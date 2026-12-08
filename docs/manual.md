@@ -173,6 +173,8 @@ Changes apply at once.
 
 ## 11. Playing together
 
+![Two JamCoders in one session](images/session.png)
+
 Several people write in the same text, and the sound comes from the host's machine. This needs the extra `collab`; the install script takes care of it.
 
 1. The host chooses Session > Host session. The status line and the console show one line with address, port and token.

@@ -128,6 +128,86 @@ def main() -> None:
     pump(app, 0.8)
     shot(app, "controller")
     app.close(force=True)
+    session_shot(tmp)
+
+
+SHARED = """\
+Clock.bpm = 124
+
+d1 >> play("x-o-", amp=0.9)
+
+d2 >> play("  * ", room=0.3)
+
+b1 >> bass([0, 0, 3, 4], dur=1/2, lpf=800)
+
+p1 >> pluck([0, 2, 4, 7], dur=1/4, echo=0.5)
+"""
+
+
+def session_shot(tmp: Path) -> None:
+    """Two JamCoders in one session, side by side: each sees what the other
+    has selected, with a name tag at the other's cursor."""
+    from PIL import Image
+
+    def start(name: str) -> App:
+        root = tk.Tk()
+        app = App(root, FakeBackend, autosave_dir=tmp / name / "a", config_dir=tmp / name / "c")
+        root.geometry("700x400+0+0")
+        app.settings["name"] = name
+        app.toggle_console()  # the picture is about the text
+        return app
+
+    ada, bea = start("ada"), start("bea")
+
+    def both(seconds: float) -> None:
+        deadline = time.time() + seconds
+        while time.time() < deadline:
+            ada.root.update()
+            bea.root.update()
+            time.sleep(0.005)
+
+    def select(app: App, start_index: str, end_index: str) -> None:
+        text = app.tab.text
+        text.focus_force()
+        text.tag_add("sel", start_index, end_index)
+        text.mark_set("insert", end_index)
+        text.event_generate("<<Selection>>")
+        text.event_generate("<KeyRelease>")
+        both(0.6)
+
+    both(0.3)
+    ada.tab.set_text(SHARED)
+    host = ada.host_session(port=0, name="ada", bind="127.0.0.1")
+    both(0.5)
+    bea.join_session("127.0.0.1", host.port, host.token, name="bea")
+    both(1.5)
+    shared = bea.tab
+    bea.notebook.select(bea.tabs[0])  # her empty start tab is not part of the picture
+    bea.close_tab()
+    bea.notebook.select(shared)
+    both(0.3)
+    bea.tab.text.insert("end-1c", "\nl1 >> pluck([4, 2, 0], dur=2, oct=6)\n")
+    both(0.6)
+    select(ada, "7.0", "7.42")
+    select(bea, "11.0", "11.36")
+    both(1.0)
+    parts = []
+    for app in (ada, bea):
+        path = tmp / f"{app.settings['name']}.png"
+        app.root.lift()  # the picture is taken from the screen: nothing may cover it
+        app.root.focus_force()
+        both(0.6)
+        app.screenshot(str(path))
+        parts.append(Image.open(path).convert("RGB"))
+    gap = 16
+    width = sum(part.width for part in parts) + gap
+    picture = Image.new("RGB", (width, max(part.height for part in parts)), "white")
+    picture.paste(parts[0], (0, 0))
+    picture.paste(parts[1], (parts[0].width + gap, 0))
+    picture.save(OUT / "session.png")
+    print("wrote docs/images/session.png")
+    bea.close(force=True)
+    ada.close(force=True)
 
 
 if __name__ == "__main__":

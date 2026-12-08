@@ -50,7 +50,9 @@ A second window for a projector or a stream shows the code in large letters, wit
 
 ### Play together
 
-Share a tab over the network: everyone writes in the same text and hears the same music.
+![Two JamCoders in one session](docs/images/session.png)
+
+Share a tab over the network: everyone writes in the same text and hears the same music. You see what the others have selected, each in their colour, with a name tag at their cursor.
 
 ### Hardware, if you have it
 
