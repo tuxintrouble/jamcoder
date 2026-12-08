@@ -1,0 +1,82 @@
+/* The look of handbook and tutorial as PDFs (scripts/handbook_pdf.py, docs_pdf.py). */
+@page {
+  size: A4;
+  margin: 22mm 20mm 24mm 20mm;
+  @bottom-center { content: counter(page); font-family: "IBM Plex Sans", sans-serif; font-size: 9pt; color: #7b8794; }
+}
+@page :first { @bottom-center { content: none; } }
+html { font-size: 10.5pt; }
+body {
+  font-family: "IBM Plex Serif", "Noto Serif", serif;
+  line-height: 1.5; color: #1f2933; max-width: none; margin: 0; padding: 0;
+  hyphens: auto; text-align: left;
+}
+h1, h2, h3, h4, th, .cover, nav, .box-title, figcaption {
+  font-family: "IBM Plex Sans", "Noto Sans", sans-serif;
+}
+h1 { font-size: 26pt; line-height: 1.15; margin: 0 0 14pt; color: #d9480f; break-before: page; break-after: avoid; }
+h2 { font-size: 16pt; margin: 26pt 0 8pt; padding-bottom: 3pt; border-bottom: 1.5pt solid #1f2933; break-after: avoid; }
+h3 { font-size: 12pt; margin: 16pt 0 5pt; break-after: avoid; }
+p { margin: 0 0 7pt; orphans: 3; widows: 3; }
+ul, ol { margin: 0 0 8pt; padding-left: 16pt; }
+li { margin-bottom: 2pt; }
+a { color: #1971c2; text-decoration: none; }
+strong { font-weight: 600; }
+
+code {
+  font-family: "IBM Plex Mono", "DejaVu Sans Mono", monospace; font-size: 0.88em;
+  background: #f1eee6; padding: 0.5pt 2.5pt; border-radius: 2pt; hyphens: none;
+}
+pre, div.sourceCode {
+  background: #f7f5ef; border-left: 3pt solid #d9480f; border-radius: 0 3pt 3pt 0;
+  margin: 6pt 0 10pt; break-inside: avoid;
+}
+pre { padding: 7pt 10pt; white-space: pre-wrap; overflow-wrap: anywhere; }
+div.sourceCode pre { margin: 0; border: 0; background: none; }
+pre code { background: none; padding: 0; font-size: 8.6pt; line-height: 1.45; }
+code span.co { color: #7b8794; font-style: italic; }
+code span.st { color: #2b8a3e; }
+code span.dv, code span.fl { color: #1971c2; }
+code span.kw, code span.cf, code span.im { color: #9c36b5; font-weight: 600; }
+code span.bu { color: #d9480f; }
+
+table { border-collapse: collapse; width: 100%; margin: 6pt 0 11pt; font-size: 9.3pt; break-inside: avoid; }
+th, td { border-bottom: 0.6pt solid #cfc9bb; padding: 3.5pt 6pt; text-align: left; vertical-align: top; }
+th { border-bottom: 1.2pt solid #1f2933; font-weight: 600; font-size: 8.8pt; }
+td code { font-size: 0.9em; }
+
+img { max-width: 100%; max-height: 105mm; display: block; margin: 9pt auto; break-inside: avoid; }
+blockquote { margin: 9pt 0; padding: 0 0 0 11pt; border-left: 2pt solid #cfc9bb; color: #3e4c59; break-inside: avoid; }
+blockquote.try, blockquote.task {
+  border: 0; border-radius: 4pt; padding: 8pt 11pt 3pt; color: #1f2933;
+  font-family: "IBM Plex Sans", sans-serif; font-size: 9.6pt;
+}
+blockquote.try { background: #e7f0fa; }
+blockquote.task { background: #fbe9df; }
+blockquote.try p:first-child strong:first-child, blockquote.task p:first-child strong:first-child {
+  display: block; margin-bottom: 2pt; font-size: 8.8pt; letter-spacing: 0.6pt; text-transform: uppercase;
+}
+blockquote.try p:first-child strong:first-child { color: #1971c2; }
+blockquote.task p:first-child strong:first-child { color: #d9480f; }
+
+.cover { break-after: page; height: 235mm; display: flex; flex-direction: column; justify-content: center; }
+.cover .kicker { font-size: 12pt; letter-spacing: 2pt; text-transform: uppercase; color: #7b8794; }
+.cover .title { font-size: 40pt; font-weight: 700; line-height: 1.08; color: #1f2933; margin: 10pt 0 14pt; }
+.cover .title em { font-style: normal; color: #d9480f; }
+.cover .sub { font-size: 15pt; color: #3e4c59; max-width: 125mm; line-height: 1.35; }
+.cover pre { margin-top: 30pt; max-width: 120mm; font-size: 10pt; }
+.cover .author { margin-top: 26pt; font-size: 14pt; font-weight: 600; color: #1f2933; }
+.cover .foot { margin-top: auto; font-size: 9.5pt; color: #7b8794; }
+
+nav#TOC { break-after: page; font-size: 10pt; }
+nav#TOC::before { content: "Inhalt"; display: block; font-size: 26pt; font-weight: 700; color: #d9480f; margin-bottom: 12pt; }
+nav#TOC ul { list-style: none; padding-left: 0; margin: 0; }
+nav#TOC > ul > li { margin-top: 8pt; font-weight: 600; }
+nav#TOC > ul > li > ul { font-weight: 400; padding-left: 12pt; columns: 2; column-gap: 18pt; margin-top: 2pt; }
+nav#TOC a { color: #1f2933; }
+
+section.footnotes { break-before: page; font-size: 9.2pt; }
+section.footnotes hr { display: none; }
+section.footnotes::before { content: "Anmerkungen"; display: block; font-family: "IBM Plex Sans", sans-serif; font-size: 26pt; font-weight: 700; color: #d9480f; margin-bottom: 12pt; }
+a.footnote-ref sup { font-family: "IBM Plex Sans", sans-serif; font-size: 7pt; }
+ul.task-list { list-style: none; padding-left: 2pt; }
