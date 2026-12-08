@@ -335,6 +335,19 @@ def test_icon_and_splash_screen(app, monkeypatch):
     opening.close()  # twice is fine
 
 
+def test_help_opens_the_repository_in_the_browser(app, monkeypatch):
+    import webbrowser
+
+    opened = []
+    monkeypatch.setattr(webbrowser, "open", lambda url: opened.append(url) or True)
+    app.open_home()
+    assert opened == ["https://github.com/tuxintrouble/jamcoder"]
+    assert app.status_msg.get() == opened[0]
+    monkeypatch.setattr(webbrowser, "open", lambda url: False)  # no browser here
+    app.open_home()
+    assert app.status_msg.get() == "no browser: https://github.com/tuxintrouble/jamcoder"
+
+
 def test_about_dialog_shows_author_and_licence(app):
     dialog = app.show_about()
     pump(app, 0.2)

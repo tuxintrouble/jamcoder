@@ -17,6 +17,7 @@ NOTICE = (
     "It comes without any warranty."
 )
 URL = "https://www.gnu.org/licenses/gpl-3.0.html"
+HOME = "https://github.com/tuxintrouble/jamcoder"  # source, releases, questions
 # what JamCoder runs or uses without containing it
 THIRD_PARTY = (
     ("Renardo", "CC BY-SA 4.0"),
@@ -37,6 +38,7 @@ def facts() -> list[tuple[str, str]]:
         ("version", __version__),
         ("author", __author__),
         ("licence", __license__),
+        ("home", HOME.removeprefix("https://")),
         ("uses", ", ".join(f"{name} ({licence})" for name, licence in THIRD_PARTY)),
     ]
 

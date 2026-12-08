@@ -14,6 +14,7 @@ import queue
 import re
 import subprocess
 import tkinter as tk
+import webbrowser
 from collections import deque
 from collections.abc import Callable
 from pathlib import Path
@@ -39,7 +40,7 @@ from . import (
     stage,
 )
 from . import theme as themes
-from .about import AboutDialog
+from .about import HOME, AboutDialog
 from .app_panels import PanelPart
 from .app_session import SessionPart
 from .backends.base import Backend, ExecResult
@@ -752,6 +753,7 @@ class App(SessionPart, PanelPart):
                     ("Examples…", "", [], lambda: self.lesson_palette("examples")),
                     ("Cheat sheet", "", [], lambda: self.open_lesson(learn.CHEATSHEET)),
                     None,
+                    ("JamCoder on GitHub", "", [], self.open_home),
                     ("About JamCoder", "", [], self.show_about),
                 ],
             ),
@@ -2064,6 +2066,14 @@ class App(SessionPart, PanelPart):
     def osc_text(self) -> str:
         """The latest OSC lines, for the projection."""
         return "\n".join(self._osc_lines)
+
+    def open_home(self) -> None:
+        """Help > JamCoder on GitHub: the repository in the system's browser."""
+        try:
+            opened = webbrowser.open(HOME)
+        except Exception:  # no browser, no display: the address is still of use
+            opened = False
+        self.status_msg.set(HOME if opened else f"no browser: {HOME}")
 
     def show_about(self) -> AboutDialog:
         if not self._raised(self.about_dialog):

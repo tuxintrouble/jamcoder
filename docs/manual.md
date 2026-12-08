@@ -78,7 +78,7 @@ The block flashes when it runs. On an error its line is marked, and the message 
 
 While a player runs, the step that is sounding lights up in the text. That shows where the music is, even in long patterns.
 
-New to Renardo? The [tutorial](tutorial.md) explains the ideas, from players and patterns to a jam with others. Help > Tutorials leads in seven short lessons from the first sound to the keyboard. Help > Examples has finished pieces, Help > Cheat sheet an overview.
+New to Renardo? The [tutorial](tutorial.md) explains the ideas, from players and patterns to a jam with others. Help > Tutorials leads in seven short lessons from the first sound to the keyboard. Help > Examples has finished pieces, Help > Cheat sheet an overview. Help > JamCoder on GitHub opens the project's page in your browser: new versions, the source and a place for questions.
 
 ## 4. Controlling players
 

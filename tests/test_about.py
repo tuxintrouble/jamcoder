@@ -6,6 +6,9 @@ def test_author_and_licence():
     facts = dict(about.facts())
     assert facts["author"] == __author__ and facts["licence"] == __license__
     assert "Renardo (CC BY-SA 4.0)" in facts["uses"]
+    assert facts["home"] == "github.com/tuxintrouble/jamcoder" and about.HOME.endswith(
+        facts["home"]
+    )
     assert about.copyright_line() == "© 2026 Sebastian Stetter"
 
 
