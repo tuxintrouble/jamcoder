@@ -66,6 +66,7 @@ blockquote.task p:first-child strong:first-child { color: #d9480f; }
 .cover .sub { font-size: 15pt; color: #3e4c59; max-width: 125mm; line-height: 1.35; }
 .cover pre { margin-top: 30pt; max-width: 120mm; font-size: 10pt; }
 .cover .author { margin-top: 26pt; font-size: 14pt; font-weight: 600; color: #1f2933; }
+.cover .repo { margin-top: 4pt; font-size: 11pt; color: #3e4c59; }
 .cover .foot { margin-top: auto; font-size: 9.5pt; color: #7b8794; }
 
 nav#TOC { break-after: page; font-size: 10pt; }

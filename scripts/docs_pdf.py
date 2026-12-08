@@ -32,7 +32,8 @@ from the first note to a jam with friends.</div>
 <pre><code>d1 &gt;&gt; play("x-o-")
 
 b1 &gt;&gt; bass([0, 0, 3, 4], dur=1/2)</code></pre>
-<div class="author">github.com/tuxintrouble/jamcoder</div>
+<div class="author">Compiled by Sebastian Stetter</div>
+<div class="repo">github.com/tuxintrouble/jamcoder</div>
 <div class="foot">{date} · Licence: CC BY-SA 4.0, code examples CC0</div>
 </div>
 """
