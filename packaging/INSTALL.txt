@@ -43,7 +43,9 @@ From the start menu, or:
     Windows   "JamCoder" in the start menu
 
 New here? In JamCoder: Help > Tutorials.
-The manual is in docs/ (JamCoder-Manual.pdf or manual.md).
+The manual is docs/manual.md. As PDFs, the manual and the book
+"Live Coding Music with Renardo and JamCoder" (English and German)
+are at the address below, in docs/pdf.
 
 New versions, source code and questions:
 

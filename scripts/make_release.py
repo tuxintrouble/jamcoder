@@ -3,9 +3,9 @@
     python3 scripts/make_release.py          # writes dist/jamcoder-<version>.zip
 
 The zip holds one folder with the program, the install script, a starter to
-double-click for each system (from packaging/) and the manual. The manual's
-PDF comes along if it is in build/. The German handbook is a download of its
-own (scripts/handbook_pdf.py) and stays out. Standard library only.
+double-click for each system (from packaging/) and the manual as Markdown
+with its pictures. No PDFs: manual and handbooks are downloads of their own
+(docs/pdf/ in the repository). Standard library only.
 """
 
 from __future__ import annotations
@@ -28,7 +28,6 @@ FILES = (
 )
 DOCS = ("manual.md", "tutorial.md")
 TOP = ("INSTALL.txt", "install.sh", "install.command", "install.bat")  # from packaging/
-PDFS = ("JamCoder-Manual.pdf",)  # from build/, if there
 STARTERS = ("install.sh", "install.command")  # keep their executable bit
 SKIP = ("__pycache__", ".pyc", ".egg-info")
 
@@ -48,8 +47,6 @@ def members(root: Path) -> list[tuple[Path, str]]:
     found += [(root / name, name) for name in FILES]
     found += [(path, path.relative_to(root).as_posix()) for path in _manual_pictures(root)]
     found += [(root / "packaging" / name, name) for name in TOP]
-    pdfs = [root / "build" / name for name in PDFS]
-    found += [(path, f"docs/{path.name}") for path in pdfs if path.exists()]
     return found
 
 
@@ -89,10 +86,7 @@ def pack(root: Path, target: Path) -> list[str]:
 def main() -> int:
     target = ROOT / "dist" / f"jamcoder-{version(ROOT)}.zip"
     names = pack(ROOT, target)
-    missing = [name for name in PDFS if not (ROOT / "build" / name).exists()]
     print(f"{target}  ({len(names)} files, {target.stat().st_size // 1024} KiB)")
-    for name in missing:
-        print(f"without docs/{name}: it is not in build/")
     return 0
 
 
