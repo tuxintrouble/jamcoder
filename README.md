@@ -12,6 +12,8 @@
 
 A live coding editor for [Renardo](https://renardo.org/), the Python environment for making music with code (successor of FoxDot). JamCoder is built to make Renardo easy to learn, quick to play on stage, and fun to jam with others.
 
+> **New to live coding?** The book *Live Coding Music with Renardo and JamCoder* takes you from the first line of code to the stage: [Learn-Live-Coding.pdf](docs/pdf/Learn-Live-Coding.pdf) (English) · [Lerne-Live-Coding.pdf](docs/pdf/Lerne-Live-Coding.pdf) (Deutsch)
+
 ![The JamCoder window](docs/images/window.png)
 
 ## A tour
