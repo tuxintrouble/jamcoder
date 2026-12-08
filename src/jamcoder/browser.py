@@ -1,0 +1,427 @@
+"""Browser window: samples, synths, effects and scales (F2).
+
+A thin Tk layer over `library` and the backend's `Language`. Everything the
+window does to the editor goes through the `host` (the App).
+"""
+
+from __future__ import annotations
+
+import tkinter as tk
+from tkinter import ttk
+
+from . import library
+from .keys import breaking
+from .theme import DARK, FONT_FAMILY, UI_FONT_SIZE
+
+TABS = ("Samples", "Synths", "Effects", "Scales")
+WAVE_W, WAVE_H = 420, 90
+KEY_W, KEY_H = 26, 80
+
+
+def style_trees(root: tk.Misc, theme: dict) -> None:
+    style = ttk.Style(root)
+    font = (FONT_FAMILY, UI_FONT_SIZE)
+    style.configure(
+        "Treeview",
+        background=theme["bg"],
+        fieldbackground=theme["bg"],
+        foreground=theme["fg"],
+        font=font,
+        borderwidth=0,
+        relief="flat",
+        bordercolor=theme["bg"],
+        lightcolor=theme["bg"],
+        darkcolor=theme["bg"],
+        rowheight=UI_FONT_SIZE * 2 + 4,
+    )
+    style.configure(
+        "Treeview.Heading",
+        background=theme["panel"],
+        foreground=theme["muted"],
+        font=font,
+        relief="flat",
+        borderwidth=0,
+        padding=(6, 4),
+        bordercolor=theme["panel"],
+        lightcolor=theme["panel"],
+        darkcolor=theme["panel"],
+    )
+    style.map("Treeview.Heading", background=[("active", theme["panel"])])
+    style.map(
+        "Treeview",
+        background=[("selected", theme["select"])],
+        foreground=[("selected", theme["fg"])],
+    )
+
+
+class Browser:
+    def __init__(self, host, theme: dict = DARK) -> None:
+        self.host = host
+        self._quiet = False
+        self.theme = theme
+        self.backend = host.backend
+        self.language = host.backend.language
+        self.samples: dict = {}
+        self.scales: dict = {}
+        self.favorites = library.Favorites(host.config_dir / "favorites.json")
+        self.font = (FONT_FAMILY, UI_FONT_SIZE)
+        style_trees(host.root, theme)
+        self.window = window = tk.Toplevel(host.root, bg=theme["panel"])
+        window.title("Browser – JamCoder")
+        window.geometry("760x520")
+        window.protocol("WM_DELETE_WINDOW", self.close)
+        window.bind("<Escape>", lambda e: self.close())
+        self.notebook = ttk.Notebook(window, style="Plain.TNotebook")  # tabs without an x
+        self.notebook.pack(fill=tk.BOTH, expand=True)
+        self.frames = {}
+        for name in TABS:
+            frame = tk.Frame(self.notebook, bg=theme["panel"], padx=8, pady=8)
+            self.notebook.add(frame, text=name)
+            self.frames[name] = frame
+        self._build_samples(self.frames["Samples"])
+        self._build_synths(self.frames["Synths"])
+        self._build_effects(self.frames["Effects"])
+        self._build_scales(self.frames["Scales"])
+        self.notebook.bind("<<NotebookTabChanged>>", self._tab_shown, add=True)
+        self.refresh()
+
+    def refresh(self) -> None:
+        """Ask for the lists again: the runtime may have connected, or come
+        back, after the window was opened."""
+        if not self.open:
+            return
+        self.show_synths()
+        self.show_effects()
+        self.backend.fetch("samples", self._got_samples)
+        self.backend.fetch("scales", self._got_scales)
+
+    # --- helpers ---------------------------------------------------------------------
+
+    @property
+    def open(self) -> bool:
+        return self.window is not None
+
+    def close(self) -> None:
+        if self.window is not None:
+            self.window.destroy()
+            self.window = None
+
+    def _tab_shown(self, event=None) -> None:
+        """Tell the host, so F2 comes back to this tab."""
+        try:
+            name = self.notebook.tab(self.notebook.select(), "text")
+        except tk.TclError:
+            return
+        self.host.browser_tab_shown(name)
+
+    def show(self, tab: str) -> None:
+        """Come to the front at a tab; an unknown name means the first."""
+        self.notebook.select(self.frames.get(tab) or self.frames[TABS[0]])
+        self.window.deiconify()
+        self.window.lift()
+
+    def _tree(self, parent: tk.Misc, columns: dict[str, int], height: int = 8) -> ttk.Treeview:
+        tree = ttk.Treeview(
+            parent, columns=list(columns), show="headings", height=height, selectmode="browse"
+        )
+        for name, width in columns.items():
+            tree.heading(name, text=name)
+            tree.column(name, width=width, stretch=width > 120, anchor="w")
+        return tree
+
+    def _label(self, parent: tk.Misc, text: str = "", **options) -> tk.Label:
+        options = {
+            "bg": self.theme["panel"],
+            "fg": self.theme["muted"],
+            "font": self.font,
+            "anchor": "w",
+            "justify": "left",
+        } | options
+        return tk.Label(parent, text=text, **options)
+
+    def _entry(self, parent: tk.Misc, variable: tk.StringVar, width: int = 24) -> ttk.Entry:
+        return ttk.Entry(parent, textvariable=variable, width=width, font=self.font)
+
+    def _button(self, parent: tk.Misc, text: str, command) -> ttk.Button:
+        return ttk.Button(parent, text=text, command=command, style="Small.TButton")
+
+    @staticmethod
+    def _selected(tree: ttk.Treeview) -> str | None:
+        rows = tree.selection()
+        return rows[0] if rows else None
+
+    @staticmethod
+    def _fill(tree: ttk.Treeview, rows: list[tuple[str, tuple]]) -> None:
+        tree.delete(*tree.get_children())
+        for iid, values in rows:
+            tree.insert("", "end", iid=iid, values=values)
+
+    # --- samples ----------------------------------------------------------------------
+
+    def _build_samples(self, frame: tk.Frame) -> None:
+        top = tk.Frame(frame, bg=self.theme["panel"])
+        top.pack(fill=tk.X, pady=(0, 6))
+        self.sample_query = tk.StringVar()
+        self.sample_query.trace_add("write", lambda *a: self._show_chars())
+        self._entry(top, self.sample_query).pack(side=tk.LEFT)
+        self.favorites_only = tk.BooleanVar(value=False)
+        ttk.Checkbutton(
+            top, text="favourites", variable=self.favorites_only, command=self._show_chars
+        ).pack(side=tk.LEFT, padx=8)
+        self._button(top, "★", self.toggle_favorite).pack(side=tk.LEFT)
+        self._button(top, "play", self.preview_sample).pack(side=tk.LEFT, padx=(8, 0))
+        self._button(top, "insert", self.insert_sample).pack(side=tk.LEFT, padx=8)
+        self._label(top, "space: hear it").pack(side=tk.LEFT)
+        lists = tk.Frame(frame, bg=self.theme["panel"])
+        lists.pack(fill=tk.BOTH, expand=True)
+        self.chars = self._tree(lists, {"char": 50, "description": 220, "files": 50}, height=12)
+        self.chars.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 6))
+        self.files = self._tree(lists, {"★": 30, "n": 40, "file": 230}, height=12)
+        self.files.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        self.chars.bind("<<TreeviewSelect>>", lambda e: self._show_files())
+        self.files.bind("<<TreeviewSelect>>", lambda e: self.preview_sample())
+        for tree in (self.chars, self.files):  # again, without choosing another one
+            tree.bind("<space>", breaking(self.preview_sample))
+        self.files.bind("<Double-Button-1>", lambda e: self.insert_sample())
+        self.sample_info = self._label(frame)
+        self.sample_info.pack(fill=tk.X, pady=(6, 2))
+        self.wave = tk.Canvas(
+            frame, width=WAVE_W, height=WAVE_H, bg=self.theme["bg"], highlightthickness=0
+        )
+        self.wave.pack(fill=tk.X)
+
+    def _got_samples(self, samples: dict) -> None:
+        if self.open:
+            self.samples = samples
+            self._show_chars()
+
+    def _show_chars(self) -> None:
+        only = self.favorites.chars() if self.favorites_only.get() else None
+        rows = library.filter_samples(self.samples, self.sample_query.get(), only)
+        self._fill(self.chars, [(f"c{ord(c)}", (c, text, count)) for c, text, count in rows])
+        self._fill(self.files, [])
+
+    def selected_char(self) -> str | None:
+        row = self._selected(self.chars)
+        return chr(int(row[1:])) if row else None
+
+    def _show_files(self) -> None:
+        char = self.selected_char()
+        files = self.samples.get(char, {}).get("files") or [] if char else []
+        self._fill(
+            self.files,
+            [
+                (
+                    str(f["index"]),
+                    ("★" if self.favorites.has(char, f["index"]) else "", f["index"], f["name"]),
+                )
+                for f in files
+            ],
+        )
+
+    def selected_sample(self) -> tuple[str, dict] | None:
+        char, row = self.selected_char(), self._selected(self.files)
+        if char is None or row is None:
+            return None
+        return char, self.samples[char]["files"][int(row)]
+
+    def preview_sample(self) -> None:
+        """Selecting a file plays it once and draws its waveform."""
+        found = self.selected_sample()
+        if found is None or self._quiet:
+            return
+        char, entry = found
+        self.backend.play_sample(char, entry["index"])
+        shape = library.peaks(entry.get("path") or "", WAVE_W // 2) if entry.get("path") else None
+        self.wave.delete("all")
+        hint = f'play("{char}", sample={entry["index"]})'
+        if shape is None:
+            self.sample_info.configure(text=f"{entry['name']}   {hint}")
+            return
+        values, seconds = shape
+        middle = WAVE_H / 2
+        for i, value in enumerate(values):
+            half = max(1.0, value * (middle - 4))
+            self.wave.create_line(
+                i * 2 + 1, middle - half, i * 2 + 1, middle + half, fill=self.theme["knob"]
+            )
+        self.sample_info.configure(
+            text=f"{entry['name']}   {library.duration_text(seconds)}   {hint}"
+        )
+
+    def toggle_favorite(self) -> None:
+        found = self.selected_sample()
+        if found is not None:
+            self.favorites.toggle(found[0], found[1]["index"])
+            if self.favorites.error:
+                self.host.say(f"favourite not kept: {self.favorites.error}", error=True)
+            row = self._selected(self.files)
+            self._quiet = True  # refilling selects again: that is no wish to hear it
+            try:
+                self._show_files()
+                self.files.selection_set(row)
+                self.files.update()  # the selection events arrive now, still quiet
+            finally:
+                self._quiet = False
+
+    def insert_sample(self) -> None:
+        found = self.selected_sample()
+        if found is not None:
+            self.host.insert_sample(found[0], found[1]["index"])
+
+    # --- synths -----------------------------------------------------------------------
+
+    def _build_synths(self, frame: tk.Frame) -> None:
+        self.synths = self._tree(frame, {"synth": 150, "parameters": 520}, height=12)
+        self.synths.pack(fill=tk.BOTH, expand=True)
+        self.synths.bind("<<TreeviewSelect>>", lambda e: self._show_synth())
+        self.synths.bind("<Double-Button-1>", lambda e: self.insert_synth())
+        self.synth_info = self._label(frame, wraplength=720)
+        self.synth_info.pack(fill=tk.X, pady=6)
+        row = tk.Frame(frame, bg=self.theme["panel"])
+        row.pack(fill=tk.X)
+        self._button(row, "play", self.preview_synth).pack(side=tk.LEFT)
+        self._button(row, "insert", self.insert_synth).pack(side=tk.LEFT, padx=8)
+        self.preset_name = tk.StringVar(value="default")
+        self._button(row, "save preset from cursor line", self.save_preset).pack(side=tk.RIGHT)
+        self._entry(row, self.preset_name, 14).pack(side=tk.RIGHT, padx=8)
+        self._label(row, "preset").pack(side=tk.RIGHT)
+        self.show_synths()
+
+    def show_synths(self) -> None:
+        """Synths with their presets below them (rows named synth/preset)."""
+        self.language.presets = library.load_presets(self.host.config_dir / "presets")
+        rows = []
+        for name in sorted(self.language.synths):
+            args = ", ".join(f"{k}={v}" for k, v in self.language.synths[name].items())
+            rows.append((name, (name, args)))
+            for preset, body in self.language.presets.get(name, {}).items():
+                rows.append((f"{name}/{preset}", (f"  ↳ {preset}", body)))
+        self._fill(self.synths, rows)
+
+    def selected_synth(self) -> tuple[str, str | None] | None:
+        row = self._selected(self.synths)
+        if row is None:
+            return None
+        name, _, preset = row.partition("/")
+        return name, preset or None
+
+    def _show_synth(self) -> None:
+        found = self.selected_synth()
+        if found is not None:
+            self.synth_info.configure(text=self.language.help(found[0]) or found[0])
+
+    def _template(self, synth: str, preset: str | None) -> str:
+        if preset:
+            return self.language.presets[synth][preset]
+        return self.language.synth_template(synth)
+
+    def preview_synth(self) -> None:
+        found = self.selected_synth()
+        if found is not None:
+            self.backend.play_synth(found[0])
+
+    def insert_synth(self) -> None:
+        found = self.selected_synth()
+        if found is not None:
+            self.host.insert_player(found[0], self._template(*found))
+
+    def save_preset(self) -> None:
+        """Keep the player line at the cursor as a preset of its synth. The
+        preset named "default" becomes the synth's Tab template."""
+        saved = self.host.save_preset(self.preset_name.get())
+        if saved:
+            self.show_synths()
+
+    # --- effects ----------------------------------------------------------------------
+
+    def _build_effects(self, frame: tk.Frame) -> None:
+        columns = {"effect": 110, "parameters": 240, "what it does": 370}
+        self.effects = self._tree(frame, columns, height=16)
+        self.effects.pack(fill=tk.BOTH, expand=True)
+        self.effects.bind("<<TreeviewSelect>>", lambda e: self._show_effect())
+        self.effects.bind("<Double-Button-1>", lambda e: self.insert_effect())
+        self.effect_info = self._label(frame, wraplength=720)
+        self.effect_info.pack(fill=tk.X, pady=6)
+        self.show_effects()
+
+    def show_effects(self) -> None:
+        rows = []
+        for name in sorted(self.language.effects):
+            args = self.language.effects[name]
+            doc = self.language.params.get(name, {}).get("doc", "")
+            text = ", ".join(f"{k}={v}" for k, v in args.items() if k != "sus")
+            rows.append((name, (name, text, doc)))
+        self._fill(self.effects, rows)
+
+    def _show_effect(self) -> None:
+        name = self._selected(self.effects)
+        if name is not None:
+            self.effect_info.configure(text=self.language.help(name) or name)
+
+    def insert_effect(self) -> None:
+        name = self._selected(self.effects)
+        if name is not None:
+            default = self.language.effects[name].get(name, 0)
+            self.host.insert_text(f"{name}={default}")
+
+    # --- scales -----------------------------------------------------------------------
+
+    def _build_scales(self, frame: tk.Frame) -> None:
+        self.scale_list = self._tree(frame, {"scale": 180, "semitones": 480}, height=12)
+        self.scale_list.pack(fill=tk.BOTH, expand=True)
+        self.scale_list.bind("<<TreeviewSelect>>", lambda e: self._show_scale())
+        self.scale_list.bind("<Double-Button-1>", lambda e: self.insert_scale())
+        self.keys = tk.Canvas(
+            frame,
+            width=8 * KEY_W + 2,
+            height=KEY_H + 2,
+            bg=self.theme["panel"],
+            highlightthickness=0,
+        )
+        self.keys.pack(anchor="w", pady=8)
+        self._button(frame, "set as default scale", self.insert_scale).pack(anchor="w")
+        self._draw_keys(set())
+
+    def _got_scales(self, scales: dict) -> None:
+        if self.open:
+            self.scales = scales
+            self._fill(
+                self.scale_list,
+                [
+                    (name, (name, " ".join(f"{s:g}" for s in steps)))
+                    for name, steps in scales.items()
+                ],
+            )
+
+    def _draw_keys(self, lit: set[int]) -> None:
+        """One octave; the notes of the scale are filled."""
+        theme, keys = self.theme, self.keys
+        keys.delete("all")
+        layout = library.piano_keys()
+        for black_pass in (False, True):  # black keys on top
+            for semitone, black, x in layout:
+                if black != black_pass:
+                    continue
+                on = semitone % 12 in lit
+                width, height = (KEY_W * 0.6, KEY_H * 0.6) if black else (KEY_W, KEY_H)
+                fill = theme["knob"] if on else (theme["bg"] if black else theme["fg"])
+                keys.create_rectangle(
+                    1 + x * KEY_W,
+                    1,
+                    1 + x * KEY_W + width,
+                    1 + height,
+                    fill=fill,
+                    outline=theme["scroll"],
+                    tags=("lit",) if on else (),
+                )
+
+    def _show_scale(self) -> None:
+        name = self._selected(self.scale_list)
+        if name is not None:
+            self._draw_keys({int(round(s)) % 12 for s in self.scales.get(name, [])})
+
+    def insert_scale(self) -> None:
+        name = self._selected(self.scale_list)
+        if name is not None:
+            self.host.insert_text(f"Scale.default = Scale.{name}")

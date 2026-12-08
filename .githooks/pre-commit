@@ -1,0 +1,14 @@
+#!/bin/sh
+# Before each commit: lint, format and the fast tests (about 20 s).
+# Checks the working tree, not only what is staged.
+# Skip once with: git commit --no-verify
+set -e
+cd "$(git rev-parse --show-toplevel)"
+BIN=.venv/bin
+if [ ! -x "$BIN/ruff" ]; then
+    echo "pre-commit: no .venv, checks skipped (pip install -e '.[dev]')" >&2
+    exit 0
+fi
+"$BIN/ruff" check --quiet src tests scripts
+"$BIN/ruff" format --check --quiet src tests
+"$BIN/python" -m pytest -q -x -p no:cacheprovider

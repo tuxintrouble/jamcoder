@@ -1,0 +1,939 @@
+"""One editor tab: Tk Text with line numbers and syntax tags.
+
+What to colour comes from `highlight.Highlighter`, what a block is from
+`blocks`, file handling from `documents`. Notes, numbers and sliders are in
+editor_live, shared editing in editor_shared.
+"""
+
+from __future__ import annotations
+
+import itertools
+import re
+import tkinter as tk
+from collections.abc import Callable
+from tkinter import font as tkfont
+from tkinter import ttk
+
+from . import bookmarks, collab, indent, snippets
+from .blocks import Block, find_block
+from .documents import Document
+from .editor_live import InlineSlider, LivePart
+from .editor_shared import SharedPart
+from .find_bar import FindBar
+from .highlight import TAGS, Highlighter
+from .keys import breaking
+from .language import AUTO_CHARS, Language, PlayerLine, Problem, in_string, opens_by_itself
+from .popups import CompletionPopup, HelpPopup
+from .theme import DARK, FONT_FAMILY, blend
+from .tkindex import at, offset, position
+
+HIGHLIGHT_DELAY_MS = 30  # bundle fast typing into one pass
+LINT_DELAY_MS = 400
+# The switch "at the bar" is R inside (as on the nanoKONTROL2) and B in the strip:
+# R reads as "record" there.
+STRIP_LETTERS = {"R": "B"}
+EMPTY_HINT = (
+    "Ctrl+Enter runs the block at the cursor  ·  Ctrl+. stops everything\n"
+    "Ctrl+Space completes  ·  Ctrl+P all commands  ·  Help > Tutorials"
+)
+COMPLETE_WINDOW = 200  # lines above and below the cursor that completion sees
+INDENT = "    "
+_serial = itertools.count(1)
+
+
+class Host:
+    """What a tab asks of the window around it. The default does nothing."""
+
+    def tab_player(self, tab, player: PlayerLine, letter: str) -> None: ...
+
+    def tab_live(self, tab, line: int, col: int) -> None: ...
+
+    def tab_slider(self, tab, slider_id: str, value: float) -> None: ...
+
+    def tab_escape(self, tab) -> None: ...
+
+    def tab_failed(self, tab, text: str) -> None:
+        """Something in the tab went wrong and was skipped (for the log)."""
+
+
+CONTROL = 0x4  # the Ctrl bit in a Tk event's state
+_QUIET_KEYS = {"Up", "Down", "Return", "KP_Enter", "Tab", "Escape", "space"}
+_MOVE_KEYS = {"Left", "Right", "Home", "End", "Prior", "Next"}
+_MODIFIER_KEYS = {
+    "Shift_L",
+    "Shift_R",
+    "Control_L",
+    "Control_R",
+    "Alt_L",
+    "Alt_R",
+    "Super_L",
+    "Super_R",
+    "Meta_L",
+    "Meta_R",
+    "Caps_Lock",
+    "ISO_Level3_Shift",
+    "Mode_switch",
+}
+
+
+class EditorTab(LivePart, SharedPart, ttk.Frame):
+    def __init__(
+        self,
+        parent: tk.Misc,
+        document: Document,
+        font_size: int,
+        on_change: Callable[[EditorTab], None],
+        theme: dict = DARK,
+        language: Language | None = None,
+        on_info: Callable[[EditorTab, str, bool], None] | None = None,
+        host: Host | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.document = document
+        self.theme = theme
+        self.on_change = on_change
+        self.language = language or Language()
+        self.on_info = on_info or (lambda tab, text, warn: None)
+        self.host = host or Host()
+        self.find: FindBar | None = None  # made with the first Ctrl+F
+        self.auto_complete = AUTO_CHARS  # letters before the list opens by itself; 0: never
+        self._chosen = False  # the open list was asked for, or an item picked: Return takes it
+        self._failures: set[tuple[str, str]] = set()  # reported once each
+        self.serial = next(_serial)
+        self.players: list[PlayerLine] = []
+        self.player_states: dict[str, dict] = {}
+        self.bindings: dict[str, int] = {}
+        self.sliders: list[InlineSlider] = []
+        self._slider_count = itertools.count(1)
+        self._lit: dict[str, tuple[list, str]] = {}  # player -> (ranges, timer)
+        self._note_tags: set[str] = set()
+        self._gutter_job: str | None = None
+        self._merging = False  # the last change may take the next one into its undo step
+        self.linting = True
+        self._live_job: str | None = None
+        self._has_strip = type(self.language).players is not Language.players
+        self.problems: list[Problem] = []
+        self._lint_job: str | None = None
+        self._stops: list[tuple[str, str]] = []  # marks of the snippet being filled in
+        self._stop = 0
+        self.highlighter = Highlighter()
+        # shared editing: local edits go out through `on_edit`, see apply_remote
+        self.on_edit: Callable[[collab.Change], None] | None = None
+        self.authors = collab.Authors()
+        self.author_id = collab.LOCAL  # this person's number in a session
+        self.last_edit: int | None = None  # offset of the newest edit, whoever made it
+        self.edits = 0  # counts edits, so viewers notice new authors
+        self.show_authors = False
+        self.peers: dict[int, tuple[collab.Peer, tk.Label]] = {}
+        self._shadow = ""  # the text as the other side knows it (kept in a session only)
+        self._starts: list[int] | None = None  # offsets of the line starts in _shadow
+        self._badge: tk.Label | None = None  # "● session" while the tab is shared
+        self._highlight_job: str | None = None
+        self._loading = False
+
+        self.gutter = tk.Canvas(self, width=48, bg=theme["bg"], highlightthickness=0, bd=0)
+        self.text = tk.Text(
+            self,
+            bg=theme["bg"],
+            fg=theme["fg"],
+            insertbackground=theme["fg"],
+            selectbackground=theme["select"],
+            selectforeground=theme["fg"],
+            inactiveselectbackground=theme["select"],
+            undo=True,
+            maxundo=-1,
+            # the selection stays this editor's own: not handed to X as PRIMARY,
+            # where any other selection (another tab, another JamCoder in a
+            # session on the same desktop) would take it away; Ctrl+C still copies
+            exportselection=False,
+            autoseparators=True,
+            wrap="none",
+            borderwidth=0,
+            highlightthickness=0,
+            padx=6,
+            pady=6,
+            insertwidth=2,
+        )
+        self.scroll = ttk.Scrollbar(self, orient=tk.VERTICAL, command=self.text.yview)
+        self.text.configure(yscrollcommand=self._on_scroll)
+        self.gutter.pack(side=tk.LEFT, fill=tk.Y)
+        self.gutter.bind("<Button-1>", self._strip_clicked)
+        self.scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        self.text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
+        for tag in TAGS:
+            self.text.tag_configure(tag, foreground=theme["syntax"][tag])
+        self.text.tag_configure("current_line", background=theme["current_line"])
+        self.text.tag_configure("pending", background=theme["pending"])
+        self.text.tag_configure("flash", background=theme["flash"])
+        self.text.tag_configure(
+            "error", underline=True, underlinefg=theme["error"], background=theme["error_bg"]
+        )
+        self.text.tag_configure("warning", underline=True, underlinefg=theme["warn"])
+        self.text.tag_configure("note", background=theme["note"])
+        self.text.tag_raise("note")
+        self.text.tag_lower("current_line")
+        self.text.tag_raise("sel")
+        self.popup = CompletionPopup(self.text, theme)
+        self.help = HelpPopup(self.text, theme)
+        # an empty editor says how to go on; the first letter takes it away
+        self.hint = tk.Label(
+            self.text,
+            text=EMPTY_HINT,
+            bg=theme["bg"],
+            fg=theme["gutter"],
+            font=(FONT_FAMILY, 10),
+            justify="left",
+            cursor="xterm",
+        )
+        self.hint.bind("<Button-1>", lambda e: self.text.focus_set())
+        self._show_hint()
+        for event in ("<KeyPress>", "<ButtonPress>", "<FocusOut>", "<Destroy>"):
+            self.text.bind(event, lambda e: self.help.hide(), add=True)
+        self._hover_job: str | None = None
+        self._hover_word: tuple[str, str] | None = None  # shown by hovering: (word, start)
+        self.text.bind("<Motion>", self._hover, add=True)
+        self.text.bind("<Leave>", lambda e: self._hover_end(), add=True)
+
+        self.set_font_size(font_size)
+        self.text.bind("<<Modified>>", self._on_modified)
+        self.text.bind("<KeyPress>", self.end_merge, add=True)
+        self.text.bind("<Configure>", lambda e: self._draw_gutter())
+        self.text.bind("<KeyRelease>", self._key_released, add=True)
+        self.text.bind("<ButtonRelease-1>", self._clicked, add=True)
+        self.text.bind("<FocusOut>", lambda e: self.popup.hide(), add=True)
+        self.text.bind("<Tab>", self._tab)
+        for sequence in ("<Shift-Tab>", "<ISO_Left_Tab>"):  # X11 names Shift+Tab its own key
+            try:
+                self.text.bind(sequence, self._back_tab)
+            except tk.TclError:
+                pass  # no such key on this system
+        self.text.bind("<BackSpace>", self._backspace)
+        self.text.bind("<KP_Enter>", self._return)
+        for sequence, direction, fine in (
+            ("<Alt-Up>", 1, False),
+            ("<Alt-Down>", -1, False),
+            ("<Alt-Shift-Up>", 1, True),
+            ("<Alt-Shift-Down>", -1, True),
+        ):
+            self.text.bind(sequence, breaking(self.step_number, direction, fine))
+        self._slider: dict | None = None  # the value slider (Ctrl+E) while it is up
+        self.text.bind("<Control-ButtonPress-1>", self._ctrl_click)
+        # Tk's Emacs keys that would change the text by surprise on stage
+        self.text.bind("<Control-t>", lambda e: "break")  # swap two characters
+        self.text.bind("<Alt-Button-4>", lambda e: self._wheel(e, 1))
+        self.text.bind("<Alt-Button-5>", lambda e: self._wheel(e, -1))
+        self.text.bind("<Alt-MouseWheel>", lambda e: self._wheel(e, 1 if e.delta > 0 else -1))
+        self.text.bind("<Return>", self._return)
+        self.text.bind("<Escape>", self._escape)
+        self.text.bind("<Up>", lambda e: self._popup_move(-1))
+        self.text.bind("<Down>", lambda e: self._popup_move(1))
+        self.text.bind("<<Accept>>", lambda e: self.accept_completion())
+        self.text.bind("<Destroy>", lambda e: self.popup.hide(), add=True)
+
+    def destroy(self) -> None:
+        """Take the timers along: one that fires after the widgets are gone
+        raises in Tk's event loop."""
+        jobs = ("_gutter_job", "_live_job", "_lint_job", "_highlight_job", "_hover_job")
+        timers = [getattr(self, name, None) for name in jobs]
+        timers += [timer for _ranges, timer in self._lit.values()]
+        for timer in timers:
+            if timer is not None:
+                try:
+                    self.after_cancel(timer)
+                except tk.TclError:
+                    pass
+        self._lit = {}
+        super().destroy()
+
+    # --- text ---------------------------------------------------------------------
+
+    def get_text(self) -> str:
+        return self.text.get("1.0", "end-1c")
+
+    def set_text(self, text: str, dirty: bool = False) -> None:
+        """Replace the whole buffer (load, restore). Clears the undo history."""
+        self._loading = True
+        self.text.delete("1.0", "end")
+        self.text.insert("1.0", text)
+        self.text.edit_reset()
+        self.text.edit_modified(False)
+        self._loading = False
+        self._show_hint()
+        self._shadow, self._starts = text, None
+        self.authors.reset(len(text))
+        self.text.mark_set("insert", "1.0")
+        self.document.dirty = dirty
+        self.document.backed_up = not dirty
+        self.highlight_now()
+        self.lint_now()
+        self._cursor_moved()
+
+    @property
+    def cursor_line(self) -> int:
+        return int(self.text.index("insert").split(".")[0])
+
+    def set_font_size(self, size: int) -> None:
+        self.font = (FONT_FAMILY, size)
+        self.text.configure(font=self.font)
+        self._char = tkfont.Font(font=self.font).measure("0")
+        strip = 10 * self._char if self._has_strip else 0
+        self.gutter.configure(width=strip + 4 * self._char + 14)
+        self._draw_gutter()
+
+    # --- change tracking -------------------------------------------------------
+
+    def _show_hint(self) -> None:
+        """The hint is there exactly while the editor is empty."""
+        if self.text.compare("end-1c", "==", "1.0"):
+            self.hint.place(x=10, y=48)  # below the first line, where the cursor is
+        else:
+            self.hint.place_forget()
+
+    def _on_modified(self, event=None) -> None:
+        if not self.text.edit_modified():
+            return
+        self.text.edit_modified(False)  # re-arm: <<Modified>> fires only on a flag change
+        self._show_hint()
+        if self._loading:
+            return
+        self._take_local()
+        self.document.dirty = True
+        self.document.backed_up = False
+        if self._highlight_job is None:
+            self._highlight_job = self.after(HIGHLIGHT_DELAY_MS, self.highlight_now)
+        if self._lint_job is not None:
+            self.after_cancel(self._lint_job)
+        self._lint_job = self.after(LINT_DELAY_MS, self.lint_now)
+        self.on_change(self)
+
+    def _take_local(self) -> None:
+        """Find what was typed here since the last look and pass it on.
+        Only a session needs that; alone, nobody asks who wrote what."""
+        if not self.show_authors and self.on_edit is None:
+            return
+        change = collab.diff(self._shadow, self.get_text())
+        if change is not None:  # typed here, not applied from a peer
+            self._shadow = collab.apply(self._shadow, change)
+            self.authors.change(change, self.author_id)
+            self._moved_by(change, self.author_id)
+            if self.on_edit is not None:
+                self.on_edit(change)
+
+    def flush_local(self) -> None:
+        """Pass on what was typed here right now. <<Modified>> comes late:
+        an edit from someone else must not meet a text the others do not
+        know yet, or it lands in the wrong place."""
+        if self.text.edit_modified():
+            self._on_modified()
+
+    def _replace(self, start: str, end: str, new: str, merge: bool = False) -> None:
+        """Put `new` in the place of start..end as one undo step. With
+        `merge` it joins the step before it, if that was such a change too."""
+        text = self.text
+        if not merge or not self._merging:
+            text.edit_separator()
+        text.configure(autoseparators=False)  # or delete and insert are two steps
+        try:
+            text.replace(start, end, new)
+        finally:
+            text.configure(autoseparators=True)
+        self._merging = merge
+        if not merge:
+            text.edit_separator()
+
+    def shift_lines(self, out: bool = False) -> None:
+        """Ctrl+I / Ctrl+Shift+I: the selected lines (or the cursor's) one step
+        in or out, as one undo step; the selection stays on them."""
+        text = self.text
+        selected = bool(text.tag_ranges("sel"))
+        if selected:
+            first = int(text.index("sel.first").split(".")[0])
+            last_index = text.index("sel.last")
+            last = int(last_index.split(".")[0])
+            if last > first and last_index.endswith(".0"):
+                last -= 1  # a selection that ends at a line start leaves that line alone
+        else:
+            first = last = self.cursor_line
+        old = text.get(f"{first}.0", f"{last}.end")
+        new = "\n".join(indent.shift_lines(old.split("\n"), out))
+        if new == old:
+            return
+        line, col = position(text, "insert")
+        inside = first <= line <= last
+        moved = (
+            len(new.split("\n")[line - first]) - len(old.split("\n")[line - first]) if inside else 0
+        )
+        self._replace(f"{first}.0", f"{last}.end", new)
+        text.tag_remove("sel", "1.0", "end")
+        if selected:  # the same lines stay selected, for another step
+            text.tag_add("sel", f"{first}.0", f"{last}.end")
+        if inside:  # the cursor moves with its line's text
+            text.mark_set("insert", at(line, max(0, col + moved)))
+        self._draw_gutter()
+
+    def replace_ranges(self, ranges: list[tuple[int, int]], new: str) -> None:
+        """Put `new` in every (start, end) character range, as one undo step.
+        From the last to the first, so the earlier offsets stay right."""
+        text = self.text
+        text.edit_separator()
+        text.configure(autoseparators=False)
+        try:
+            for start, end in sorted(ranges, reverse=True):
+                text.replace(offset(start), offset(end), new)
+        finally:
+            text.configure(autoseparators=True)
+        text.edit_separator()
+
+    def show_find(self, replace: bool = False) -> FindBar:
+        if self.find is None:
+            self.find = FindBar(self)
+        self.find.show(replace)
+        return self.find
+
+    def find_next(self, direction: int) -> int | None:
+        """Ctrl+G: on with the last search, also when the bar is closed."""
+        if self.find is None or not self.find.query.get():
+            self.show_find()
+            return None
+        return self.find.go(direction)
+
+    def end_merge(self, event=None) -> None:
+        """What comes next is an undo step of its own."""
+        if self._merging:
+            self._merging = False
+            self.text.edit_separator()
+
+    def mark_saved(self) -> None:
+        self.document.dirty = False
+        self.document.backed_up = True
+
+    # --- highlighting --------------------------------------------------------------
+
+    def set_synths(self, names) -> None:
+        if self.highlighter.set_synths(names):
+            self.highlight_now()
+
+    def highlight_now(self) -> None:
+        if self._highlight_job is not None:
+            self.after_cancel(self._highlight_job)
+            self._highlight_job = None
+        text = self.text
+        for line, tokens in self.highlighter.update(self.get_text().split("\n")):
+            for tag in TAGS:
+                text.tag_remove(tag, f"{line}.0", f"{line}.end")
+            for token in tokens:
+                text.tag_add(token.tag, at(line, token.start), at(line, token.end))
+        self._draw_gutter()
+
+    # --- gutter ---------------------------------------------------------------------
+
+    def _on_scroll(self, first: str, last: str) -> None:
+        self.scroll.set(first, last)
+        self._draw_gutter()
+        if self.peers:
+            self._place_peers()
+
+    def _cursor_moved(self) -> None:
+        self.text.tag_remove("current_line", "1.0", "end")
+        self.text.tag_add("current_line", "insert linestart", "insert lineend+1c")
+        self._draw_gutter()
+        self._inform()
+
+    def _clicked(self, event=None) -> None:
+        self.popup.hide()
+        self.end_snippet()
+        self._cursor_moved()
+
+    def _key_released(self, event) -> None:
+        self._cursor_moved()
+        if event.keysym in _MOVE_KEYS:
+            self.popup.hide()
+        elif (
+            event.keysym not in _QUIET_KEYS
+            and event.keysym not in _MODIFIER_KEYS
+            and not event.state & CONTROL  # not a Ctrl shortcut
+        ):
+            # by the key, not by event.char: with an input method (IBus, Fcitx)
+            # a key release carries no character; complete() looks at the text
+            self.complete(auto=True)
+
+    # --- status-line help and warnings ------------------------------------------
+
+    def _inform(self) -> None:
+        line, col = self._cursor()
+        for problem in self.problems:
+            if problem.line == line:
+                self.on_info(self, problem.message, True)
+                return
+        self.on_info(self, self.language.hint(self._line_text(), col), False)
+
+    def set_linting(self, on: bool) -> None:
+        """Off for files that are not code to run, such as snippets."""
+        self.linting = on
+        self.lint_now()
+
+    def _failed_once(self, where: str, exc: Exception) -> None:
+        """Tell the host about a skipped step, once per step and kind of error."""
+        key = (where, type(exc).__name__)
+        if key not in self._failures:
+            self._failures.add(key)
+            self.host.tab_failed(self, f"{where} skipped after {exc!r}")
+
+    def lint_now(self) -> None:
+        if self._lint_job is not None:
+            self.after_cancel(self._lint_job)
+            self._lint_job = None
+        text = self.get_text()
+        try:
+            self.problems = self.language.lint(text) if self.linting else []
+            self.players = self.language.players(text)
+        except Exception as exc:  # a linter bug must never get in the way of playing
+            self.problems, self.players = [], []
+            self._failed_once("lint", exc)
+        self._scan_sliders()
+        self._draw_gutter()
+        self.text.tag_remove("warning", "1.0", "end")
+        for p in self.problems:
+            self.text.tag_add("warning", at(p.line, p.start), at(p.line, p.end))
+
+    # --- completion ---------------------------------------------------------------
+
+    def _cursor(self) -> tuple[int, int]:
+        return position(self.text, "insert")
+
+    def _line_text(self) -> str:
+        return self.text.get("insert linestart", "insert lineend")
+
+    def complete(self, auto: bool = False) -> None:
+        """Open the completion list (Ctrl+Space, or by itself where it helps)."""
+        line, col = self._cursor()
+        # Completion looks at the block around the cursor: a window of lines is
+        # enough, the whole buffer per key press is not needed.
+        first = max(1, line - COMPLETE_WINDOW)
+        lines = self.text.get(f"{first}.0", f"{line + COMPLETE_WINDOW}.0 lineend").split("\n")
+        before = self._line_text()[:col]
+        if auto and in_string(before):
+            self.popup.hide()  # "x-o-" in a play() is not a name
+            return
+        found = self.language.complete(lines, line - first + 1, col)
+        typed = before[found.start :] if found else ""
+        opens = found is not None and (
+            self.popup.visible or opens_by_itself(typed, found.auto, self.auto_complete)
+        )
+        if found is None or (auto and not opens):
+            self.popup.hide()
+        elif len(found.items) == 1 and found.items[0].insert == typed:
+            self.popup.hide()  # nothing left to complete
+        else:
+            if not self.popup.visible:
+                # Return takes the item if it was asked for, or where the language
+                # offers the list (a synth after >>, a parameter); not for a plain
+                # word list that opened only because letters were typed
+                self._chosen = not auto or found.auto
+            self.popup.show(at(line, found.start), found.items)
+
+    def accept_completion(self) -> str:
+        """The chosen item in the place of the word before the cursor. Not
+        from where the list opened: a blank typed since (after a comma)
+        would go with it."""
+        item = self.popup.selected
+        self.popup.hide()
+        if item is not None:
+            line, col = self._cursor()
+            typed = re.search(r"\w*\Z", self._line_text()[:col]).group()
+            self._replace(at(line, col - len(typed)), "insert", item.insert)
+        return "break"
+
+    def _popup_move(self, step: int) -> str | None:
+        if not self.popup.visible:
+            return None  # the normal cursor movement
+        self.popup.move(step)
+        self._chosen = True  # picked with the arrows: Return takes it
+        return "break"
+
+    def _tab(self, event=None) -> str:
+        if self.popup.visible:
+            return self.accept_completion()
+        if self._stops:
+            self.next_stop()
+            return "break"
+        if self._selected_lines() > 1:  # as everywhere: Tab moves the selected lines in
+            self.shift_lines()
+            return "break"
+        line, col = self._cursor()
+        template = self.language.template(self._line_text(), col)
+        if template is not None:
+            self.text.delete(at(line, template[0]), "insert")
+            self.insert_snippet(template[1])
+        else:
+            self.text.insert("insert", INDENT)
+        return "break"
+
+    def _selected_lines(self) -> int:
+        """How many lines the selection touches (0 without one)."""
+        if not self.text.tag_ranges("sel"):
+            return 0
+        first = int(self.text.index("sel.first").split(".")[0])
+        last_index = self.text.index("sel.last")
+        last = int(last_index.split(".")[0])
+        if last > first and last_index.endswith(".0"):
+            last -= 1
+        return last - first + 1
+
+    def _back_tab(self, event=None) -> str:
+        """Shift+Tab: the selected lines, or the cursor's, one step out."""
+        if self.popup.visible:
+            self.popup.hide()
+        self.shift_lines(out=True)
+        return "break"
+
+    def _return(self, event=None) -> str | None:
+        if self.popup.visible:
+            if self._chosen:
+                return self.accept_completion()
+            self.popup.hide()  # it opened by itself: Return is a new line; Tab takes the item
+        if self._stops:
+            self.end_snippet(to_end=True)
+            return "break"
+        return self.new_line()
+
+    def new_line(self) -> str:
+        """Return: the new line starts where the block goes on (indent.py)."""
+        text = self.text
+        if text.tag_ranges("sel"):
+            text.delete("sel.first", "sel.last")
+        before = text.get("insert linestart", "insert")
+        text.edit_separator()
+        if before and not before.strip():
+            text.delete("insert linestart", "insert")  # no blanks on an empty line
+        text.insert("insert", "\n" + indent.after_return(before))
+        text.see("insert")
+        return "break"
+
+    def _backspace(self, event=None) -> str | None:
+        if self.text.tag_ranges("sel"):
+            return None
+        count = indent.backspace(self.text.get("insert linestart", "insert"))
+        if count < 2:
+            return None  # Tk's own
+        self.text.delete(f"insert - {count}c", "insert")
+        return "break"
+
+    def _escape(self, event=None) -> str:
+        self.popup.hide()
+        self.end_snippet()
+        self.host.tab_escape(self)
+        return "break"
+
+    # --- snippets --------------------------------------------------------------------
+
+    def insert_snippet(self, body: str) -> None:
+        """Insert at the cursor and select the first placeholder."""
+        self.end_snippet()
+        indent = self._line_text()[: self._cursor()[1]]
+        if not indent.strip():  # keep the indentation for the following lines
+            body = body.replace("\n", "\n" + indent)
+        plain, stops = snippets.expand(body)
+        self.text.edit_separator()
+        self.text.mark_set("snippet", "insert")
+        self.text.mark_gravity("snippet", "left")
+        self.text.insert("insert", plain)
+        for i, stop in enumerate(stops):
+            names = (f"stop{i}a", f"stop{i}b")
+            for name, chars, gravity in zip(
+                names, (stop.start, stop.end), ("left", "right"), strict=True
+            ):
+                self.text.mark_set(name, f"snippet+{chars}c")
+                self.text.mark_gravity(name, gravity)
+            self._stops.append(names)
+        self._stop = -1
+        if self._stops:
+            self.next_stop()
+        self.text.focus_set()
+
+    def next_stop(self) -> None:
+        self._stop += 1
+        if self._stop >= len(self._stops):
+            self.end_snippet(to_end=True)
+            return
+        start, end = self._stops[self._stop]
+        self.text.tag_remove("sel", "1.0", "end")
+        self.text.mark_set("insert", end)
+        if self.text.compare(start, "<", end):
+            self.text.tag_add("sel", start, end)
+        self.text.see("insert")
+        if self._stop == len(self._stops) - 1:
+            self.end_snippet()  # the last stop: nothing left to jump to
+        self._cursor_moved()
+
+    def end_snippet(self, to_end: bool = False) -> None:
+        if not self._stops:
+            return
+        if to_end:
+            self.text.tag_remove("sel", "1.0", "end")
+            self.text.mark_set("insert", self._stops[-1][1])
+        for names in self._stops:
+            for name in names:
+                self.text.mark_unset(name)
+        self._stops = []
+        self._cursor_moved()
+
+    # --- bookmarks: Tk marks at the start of a line, so they move with the text ---
+
+    def bookmarks(self) -> list[int]:
+        """The bookmarked lines, in order."""
+        text = self.text
+        return sorted(
+            {int(text.index(m).split(".")[0]) for m in text.mark_names() if m.startswith("bm:")}
+        )
+
+    def _bookmark_marks(self, line: int) -> list[str]:
+        text = self.text
+        return [
+            m
+            for m in text.mark_names()
+            if m.startswith("bm:") and int(text.index(m).split(".")[0]) == line
+        ]
+
+    def toggle_bookmark(self, line: int | None = None) -> bool:
+        """Bookmark the line (the cursor's) or take its bookmark away; True if it has one now."""
+        line = self.cursor_line if line is None else line
+        marks = self._bookmark_marks(line)
+        for mark in marks:
+            self.text.mark_unset(mark)
+        if not marks:
+            self._add_bookmark(line)
+        self._draw_gutter()
+        return not marks
+
+    def _add_bookmark(self, line: int) -> None:
+        name = f"bm:{next(_serial)}"
+        self.text.mark_set(name, f"{line}.0")
+        self.text.mark_gravity(name, "right")  # Return at the line start: it goes with the code
+
+    def set_bookmarks(self, lines: list[int]) -> None:
+        """Replace all bookmarks; lines past the end are left out."""
+        for mark in [m for m in self.text.mark_names() if m.startswith("bm:")]:
+            self.text.mark_unset(mark)
+        last = int(self.text.index("end-1c").split(".")[0])
+        for line in lines:
+            if 0 < line <= last:
+                self._add_bookmark(line)
+        self._draw_gutter()
+
+    def goto_bookmark(self, direction: int) -> int | None:
+        """Jump to the next (1) or previous (-1) bookmark; its line, or None."""
+        line = bookmarks.step(self.bookmarks(), self.cursor_line, direction)
+        if line is not None:
+            self.text.mark_set("insert", f"{line}.0")
+            self.text.see("insert")
+            self._cursor_moved()
+        return line
+
+    # --- drawing the gutter: line numbers and the S/M/R strip ----------------------
+
+    def _draw_gutter(self) -> None:
+        """Draw the gutter soon. One keystroke asks for it several times
+        (highlight, cursor, lint); it is drawn once, when Tk is idle."""
+        if self._gutter_job is None:
+            self._gutter_job = self.after_idle(self._draw_gutter_now)
+
+    def _draw_gutter_now(self) -> None:
+        self._gutter_job = None
+        gutter, text = self.gutter, self.text
+        gutter.delete("all")
+        width = int(gutter.cget("width"))
+        current = self.cursor_line
+        index = text.index("@0,0")
+        full_height = 0
+        players = {p.line: p for p in self.players}
+        marked = set(self.bookmarks())
+        self._place_sliders()
+        while True:
+            info = text.dlineinfo(index)
+            if info is None or info[3] < full_height:
+                break  # past the last fully visible line (Tk reports the clipped height)
+            full_height = full_height or info[3]
+            line = int(index.split(".")[0])
+            if line in marked:  # a bar at the very left edge
+                gutter.create_rectangle(
+                    0, info[1] + 2, 4, info[1] + info[3] - 2, fill=self.theme["knob"], width=0
+                )
+            player = players.get(line)
+            if player is not None:
+                self._draw_player(player, info[1] + info[3] // 2)
+            gutter.create_text(
+                width - 8,
+                info[1] + info[3] // 2,
+                anchor="e",
+                text=str(line),
+                font=self.font,
+                fill=self.theme["fg"] if line == current else self.theme["gutter"],
+            )
+            index = text.index(f"{line + 1}.0")
+            if int(index.split(".")[0]) == line:  # last line
+                break
+
+    def _draw_player(self, player: PlayerLine, y: int) -> None:
+        """Channel, running dot and S/M/R, with the LED logic of the nanoKONTROL2:
+        S lit = stopped, M lit = muted, R lit = stop at the bar is pending."""
+        gutter, theme, char = self.gutter, self.theme, self._char
+        state = self.player_states.get(player.name)
+        channel = self.bindings.get(player.name)
+        font = (FONT_FAMILY, max(7, self.font[1] - 2))
+        if channel:
+            gutter.create_text(
+                2 * char + 2, y, anchor="e", text=str(channel), font=font, fill=theme["muted"]
+            )
+        dot = theme["knob"] if state and state.get("solo") else theme["ok"]
+        gutter.create_text(
+            3 * char + 2,
+            y,
+            text="●" if state else "○",
+            font=font,
+            fill=dot if state else theme["gutter"],
+        )
+        lit = {
+            "S": (state is None, theme["led_on"]),
+            "M": (bool(state and state.get("muted")), theme["warn"]),
+            "R": (bool(state and state.get("stopping")), theme["led_on"]),
+        }
+        for i, (letter, (on, colour)) in enumerate(lit.items()):
+            gutter.create_text(
+                (5 + 1.6 * i) * char,
+                y,
+                text=STRIP_LETTERS.get(letter, letter),
+                font=font + ("bold",),
+                fill=colour if on else theme["gutter"],
+                tags=("strip", f"line:{player.line}", f"key:{letter}"),
+            )
+
+    def _strip_clicked(self, event) -> None:
+        """A click on S, M or R. One binding for the whole gutter: a binding
+        per item would stay in Tk for good each time the gutter is redrawn."""
+        gutter = self.gutter
+        for item in gutter.find_overlapping(event.x - 2, event.y - 2, event.x + 2, event.y + 2):
+            tags = gutter.gettags(item)
+            if "strip" not in tags:
+                continue
+            line = next(int(t[5:]) for t in tags if t.startswith("line:"))
+            key = next(t[4:] for t in tags if t.startswith("key:"))
+            if self._highlight_job is not None:  # typed just now: the strip is old
+                self.highlight_now()
+            player = next((p for p in self.players if p.line == line), None)
+            if player is not None:
+                self.host.tab_player(self, player, key)
+            return
+
+    def set_players(self, states: dict[str, dict], bindings: dict[str, int]) -> None:
+        """Running players and controller channels, for the strip in the gutter."""
+        if (states, bindings) != (self.player_states, self.bindings):
+            self.player_states, self.bindings = states, bindings
+            self._draw_gutter()
+
+    def player_at_cursor(self) -> PlayerLine | None:
+        line = self.cursor_line
+        return next((p for p in self.players if p.line <= line <= p.end_line), None)
+
+    def statement(self, player: PlayerLine) -> Block:
+        lines = self.text.get(f"{player.line}.0", f"{player.end_line}.end")
+        return Block(player.line, player.end_line, lines)
+
+    # --- small edits --------------------------------------------------------------------
+
+    def selected_lines(self) -> tuple[int, int]:
+        """The lines of the selection (one ending at a line start leaves that
+        line out), or the cursor's line."""
+        text = self.text
+        if not text.tag_ranges("sel"):
+            return self.cursor_line, self.cursor_line
+        first = int(text.index("sel.first").split(".")[0])
+        end = text.index("sel.last")
+        last = int(end.split(".")[0])
+        if last > first and end.endswith(".0"):
+            last -= 1
+        return first, last
+
+    def toggle_comment(self) -> tuple[bool, int, int]:
+        """Ctrl+/: the selected lines (or the cursor's) in or out of comments
+        together, as one undo step (indent.toggle_comments). Returns whether
+        they are comments now, and the first and last line."""
+        text = self.text
+        first, last = self.selected_lines()
+        selected = bool(text.tag_ranges("sel"))
+        old = text.get(f"{first}.0", f"{last}.end")
+        lines, on = indent.toggle_comments(old.split("\n"))
+        new = "\n".join(lines)
+        if new != old:
+            line, col = position(text, "insert")
+            change = (
+                len(lines[line - first]) - len(old.split("\n")[line - first])
+                if first <= line <= last
+                else 0
+            )
+            self._replace(f"{first}.0", f"{last}.end", new)
+            if selected:
+                text.tag_add("sel", f"{first}.0", f"{last}.end")
+            if first <= line <= last:
+                text.mark_set("insert", at(line, max(0, col + change)))
+            self._cursor_moved()
+        return on, first, last
+
+    def duplicate_block(self) -> None:
+        """Copy the block below itself, as a starting point for a variation."""
+        block = find_block(self.get_text(), self.cursor_line)
+        if block is None:
+            return
+        self.text.edit_separator()
+        self.text.insert(f"{block.last_line}.end", "\n\n" + block.code)
+        self.text.mark_set("insert", f"{block.last_line + 2}.0")
+        self.text.see(f"{block.last_line + 2 + block.last_line - block.first_line}.0")
+        self._cursor_moved()
+
+    def replace_block(self, block: Block, code: str) -> None:
+        """Put `code` in the place of `block` (one undo step)."""
+        self._replace(f"{block.first_line}.0", f"{block.last_line}.end", code)
+        self.text.mark_set("insert", f"{block.first_line}.0")
+        self.text.see("insert")
+        self._cursor_moved()
+
+    # --- run feedback ---------------------------------------------------------------
+
+    def mark_block(self, name: str, first_line: int) -> None:
+        """Remember where a block starts, even if lines above it change."""
+        self.text.mark_set(name, f"{first_line}.0")
+        self.text.mark_gravity(name, "right")  # text inserted right here pushes it down
+
+    def block_line(self, name: str, default: int) -> int:
+        try:
+            line = int(self.text.index(name).split(".")[0])
+            self.text.mark_unset(name)
+            return line
+        except tk.TclError:
+            return default
+
+    def set_pending(self, first: int, last: int, on: bool) -> None:
+        if on:
+            self.text.tag_add("pending", f"{first}.0", f"{last}.end+1c")
+        else:
+            self.text.tag_remove("pending", "1.0", "end")
+
+    def flash(self, first: int, last: int, ms: int = 250, colour: str | None = None) -> None:
+        """Light a block up; in a session in the colour of who ran it."""
+        tint = blend(colour, self.theme["bg"], 0.55) if colour else self.theme["flash"]
+        self.text.tag_configure("flash", background=tint)
+        start, end = f"{first}.0", f"{last}.end+1c"
+        self.text.tag_add("flash", start, end)
+        self.after(ms, self._flash_off)
+
+    def _flash_off(self) -> None:
+        if self.text.winfo_exists():
+            self.text.tag_remove("flash", "1.0", "end")
+
+    def clear_errors(self, first: int, last: int) -> None:
+        self.text.tag_remove("error", f"{first}.0", f"{last}.end+1c")
+
+    def mark_error(self, line: int) -> None:
+        self.text.tag_add("error", f"{line}.0", f"{line}.end")
+        self.text.see(f"{line}.0")

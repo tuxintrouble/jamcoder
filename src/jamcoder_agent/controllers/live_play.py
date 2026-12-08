@@ -1,0 +1,517 @@
+"""Play Renardo synths live from a MIDI keyboard, without the clock's latency.
+
+Renardo's clock processes every note 0.25 s ahead (`Clock.latency`) and sends
+it with a timestamp, which is right for patterns and far too late for keys.
+This module builds the very same OSC bundle a Player would send (synth plus
+its effect chain, see `Server.get_bundle`) and sends it with timestamp 0, which
+SuperCollider plays at once. Parameters are evaluated per note like in a
+Player, so TimeVars (var, linvar, nanoKONTROL2 knobs) stay live.
+
+    from live_play import LivePlay
+    kb = LivePlay(pluck, amp=0.8, sus=1, lpf=2000, room=0.3)
+    kb.synth(pads, sus=4, room=0.6)          # another sound, like >>
+    kb.set(lpf=nkp[1].hz(200, 8000))         # change single parameters
+    kb.hold = True                           # key up ends the note (may click)
+    kb.stats()                               # how long Python takes per note
+
+Runs inside the Renardo process. Needs mido (with python-rtmidi) only for the
+MIDI input; `kb.note(60)` plays without any keyboard.
+"""
+
+from __future__ import annotations
+
+import math
+import threading
+import time
+from typing import Any
+
+LOG_LEVELS = {"quiet": 0, "normal": 1, "verbose": 2, "debug": 3}
+SKIP_PORTS = ("midi through", "nanokontrol")
+PREFERRED_PORTS = ("keystation",)
+SAMPLE_SYNTHS = ("play", "play1", "play2", "loop")
+RECENT_NOTES = 8
+CLICK_HIGH, CLICK_LOW = 84, 79  # the count-in: C6 on the one, G5 on the other beats
+
+
+def _setting() -> str:
+    """The keyboard port from the IDE's settings ("" without the IDE)."""
+    try:
+        from . import keyboard_port
+    except ImportError:  # loaded on its own, outside the agent's package
+        return ""
+    return keyboard_port
+
+
+def _log_level(value: Any) -> int:
+    if isinstance(value, int):
+        return value
+    text = str(value).strip().lower()
+    return int(text) if text.isdigit() else LOG_LEVELS.get(text, 1)
+
+
+def midi_to_freq(note: float) -> float:
+    return 440.0 * 2.0 ** ((note - 69.0) / 12.0)
+
+
+def velocity_gain(velocity: int, amount: float) -> float:
+    """1.0 at full velocity; `amount` 0 ignores velocity, 1 follows it fully."""
+    amount = min(max(float(amount), 0.0), 1.0)
+    v = min(max(int(velocity), 0), 127) / 127.0
+    return (1.0 - amount) + amount * v
+
+
+def choose_port(names: list[str], wanted: str | None = None) -> str | None:
+    """Pick an input: `wanted` as a substring, else a Keystation, else the first
+    port that is neither MIDI Through nor the nanoKONTROL2."""
+    lowered = [(name, name.lower()) for name in names]
+    if wanted:
+        for name, low in lowered:
+            if wanted.lower() in low:
+                return name
+        return None
+    for pref in PREFERRED_PORTS:
+        for name, low in lowered:
+            if pref in low:
+                return name
+    for name, low in lowered:
+        if not any(skip in low for skip in SKIP_PORTS):
+            return name
+    return None
+
+
+def _synth_name_and_params(synth: Any) -> tuple[str, dict[str, Any]]:
+    """Accepts pluck, pluck(sus=2) (a SynthDefProxy) or "pluck"."""
+    if isinstance(synth, str):
+        return synth, {}
+    if callable(synth) and not hasattr(synth, "name"):
+        return getattr(synth, "__name__", "?"), {}  # e.g. the play() function
+    kwargs = getattr(synth, "kwargs", None)
+    name = getattr(synth, "name", None) or str(synth)
+    return str(name), dict(kwargs or {})
+
+
+def counted(rec: dict[str, Any] | None) -> int:
+    """Notes a recording has so far, without those of the count-in."""
+    if rec is None:
+        return 0
+    first = rec["start"] - rec["bar"] / 16
+    return sum(1 for entry in rec["notes"] if entry[0] >= first)
+
+
+def take(rec: dict[str, Any], end: float) -> dict[str, Any]:
+    """The notes of a recording relative to its start, as whole bars. A note
+    struck a little before the start (an eager first note) counts as on it;
+    a key still down ends with the recording."""
+    start, bar = rec["start"], rec["bar"]
+    early = bar / 16
+    notes = []
+    for beat, note, velocity, length in rec["notes"]:
+        if beat < start - early:  # the count-in (the same limit as `counted`)
+            continue
+        at = max(0.0, beat - start)
+        held = length if length is not None else max(0.0, end - beat)
+        notes.append({"beat": at, "note": note, "velocity": velocity, "length": held})
+    played = max(end - start, max((n["beat"] + 1e-6 for n in notes), default=0.0))
+    bars = max(1, math.ceil(played / bar - 1e-6))
+    return {"notes": notes, "bars": bars, "beats_per_bar": bar}
+
+
+class RenardoVoice:
+    """Turns a note into Renardo's OSC bundle and sends it immediately."""
+
+    def __init__(self, name: str = "_live_play") -> None:
+        from renardo_lib.OSC3 import OSCMessage, decodeOSC
+        from renardo_lib.Patterns import PGroup
+        from renardo_lib.runtime import Player, SynthDefs
+
+        self._Player = Player
+        self._synthdefs = SynthDefs
+        self._PGroup = PGroup
+        self._OSCMessage = OSCMessage
+        self._decode = decodeOSC
+        self._lock = threading.Lock()
+        # A Player that is never scheduled: it only holds the attributes and
+        # evaluates them per note, exactly like a running Player would.
+        self.player = Player(name)
+        self.player.reset()
+        self.server = self.player.metro.server
+        self.synth_name = "pluck"
+
+    def beat(self) -> float:
+        """The beat one hears now. Clock.now() is the block being planned, which
+        is `latency` ahead; _now() is the clock's time, the sound follows it
+        by `latency` (see renardo-internals.md)."""
+        clock = self.player.metro
+        now = clock._now() if hasattr(clock, "_now") else clock.now()
+        return float(now) - float(clock.latency) * float(clock.get_bpm()) / 60.0
+
+    def bar_length(self) -> float:
+        return float(self.player.metro.bar_length())
+
+    def bpm(self) -> float:
+        return float(self.player.metro.get_bpm())
+
+    def configure(self, synth: str, params: dict[str, Any], replace: bool) -> None:
+        if synth in SAMPLE_SYNTHS or synth not in self._synthdefs:
+            raise ValueError(f"not a playable synth: {synth!r}; try pluck, pads or keys")
+        with self._lock:
+            p = self.player
+            if replace:
+                p.reset()
+            p.synthdef = synth
+            if replace or "scale" in params:
+                p.scale = params.pop("scale", self._Player.default_scale)
+            if replace or "root" in params:
+                p.root = params.pop("root", self._Player.default_root)
+            for key, value in params.items():
+                setattr(p, key, value)
+            self.synth_name = synth
+
+    def play(self, note: float, gain: float, sus_beats: float | None = None) -> int | None:
+        """Send one note now; returns its group id (for release) or None."""
+        with self._lock:
+            p = self.player
+            p.event_n = 0  # parameters are constants or TimeVars: take element 0
+            p.get_event()
+            packet = {}
+            for key, value in p.event.items():
+                if isinstance(value, self._PGroup):
+                    value = value[0] if len(value) else 0
+                packet[key] = value
+            if sus_beats is not None:
+                packet["sus"] = sus_beats
+            packet["amp"] = packet.get("amp", 1) * packet.get("amplify", 1) * gain
+            message = p.new_message_header(packet)
+            if message.get("amp", 0) <= 0:
+                return None
+            message["freq"] = midi_to_freq(note)
+            message["midinote"] = note
+            bundle = self.server.get_bundle(p.get_synth_name(), message, timestamp=0)
+        self.server.sendOSC(bundle)
+        try:
+            first = self._decode(bundle.getBinary())[2]  # ['/g_new', ',iii', group, 1, 1]
+            return int(first[2])
+        except Exception as exc:  # the note plays, but key-up cannot end it
+            print(f"[live] no group id, hold will not release: {exc!r}", flush=True)
+            return None
+
+    def release(self, group: int) -> None:
+        msg = self._OSCMessage("/n_free")
+        msg.append(group)
+        self.server.sendOSC(msg)
+
+
+class LivePlay:
+    """A MIDI keyboard that plays a Renardo synth without the clock's latency."""
+
+    _active: LivePlay | None = None
+
+    def __init__(
+        self,
+        synth: Any = "pluck",
+        port_name: str | None = None,
+        hold: bool = False,
+        velocity: float = 1.0,
+        transpose: int = 0,
+        log: str | int = "normal",
+        voice: Any = None,
+        connect: bool = True,
+        **params: Any,
+    ) -> None:
+        if LivePlay._active is not None:
+            LivePlay._active.close()
+        LivePlay._active = self
+        self.log = log
+        self.hold = hold
+        self.velocity = velocity
+        self.transpose = int(transpose)
+        self.max_hold_beats = 32.0
+        self._voice = voice if voice is not None else RenardoVoice()
+        self._port = None
+        self.port_name: str | None = None
+        self.wanted_port: str | None = port_name  # from live code; None = the IDE's setting
+        self._recent: list[int] = []  # the last notes played, for the IDE
+        self._played = 0
+        self._pressed: set[int] = set()  # keys down now (MIDI or the IDE's keyboard)
+        self._rec: dict[str, Any] | None = None  # a recording, armed or running
+        self._click: Any = None  # the count-in's voice
+        self._held: dict[int, list[int]] = {}
+        self._times: list[float] = []
+        self._lock = threading.Lock()
+        self.synth(synth, **params)
+        if connect:
+            self.connect(port_name)
+
+    # --- logging ----------------------------------------------------------------
+
+    @property
+    def log(self) -> int:
+        return self._log
+
+    @log.setter
+    def log(self, value: str | int) -> None:
+        self._log = _log_level(value)
+
+    def _print(self, level: int, text: str) -> None:
+        if self._log >= level:
+            print(f"[live] {text}", flush=True)
+
+    # --- sound ----------------------------------------------------------------
+
+    def synth(self, synth: Any, **params: Any) -> LivePlay:
+        """Choose the sound, like `>>`: unnamed parameters fall back to defaults."""
+        name, proxy_params = _synth_name_and_params(synth)
+        proxy_params.update(params)
+        self._voice.configure(name, proxy_params, replace=True)
+        self._print(1, f"synth {name}")
+        return self
+
+    def set(self, **params: Any) -> LivePlay:
+        """Change single parameters and keep the others."""
+        name = getattr(self._voice, "synth_name", "")
+        self._voice.configure(name, dict(params), replace=False)
+        return self
+
+    # --- notes ------------------------------------------------------------------
+
+    def note(self, note: int, velocity: int = 100) -> None:
+        """Play a note from code (also used by the MIDI input)."""
+        start = time.perf_counter()
+        gain = velocity_gain(velocity, self.velocity)
+        sus = self.max_hold_beats if self.hold else None
+        try:
+            group = self._voice.play(note + self.transpose, gain, sus)
+        except Exception as exc:  # never break Renardo
+            self._print(1, f"note failed: {exc!r}")
+            return
+        elapsed = (time.perf_counter() - start) * 1000.0
+        with self._lock:
+            self._times.append(elapsed)
+            del self._times[:-200]
+            self._recent.append(int(note) + self.transpose)
+            del self._recent[:-RECENT_NOTES]
+            self._played += 1
+            if self.hold and group is not None:
+                self._held.setdefault(note, []).append(group)
+        self._print(3, f"note {note} vel {velocity} {elapsed:.2f} ms")
+
+    def note_off(self, note: int) -> None:
+        if not self.hold:
+            return
+        with self._lock:
+            groups = self._held.pop(note, [])
+        for group in groups:
+            try:
+                self._voice.release(group)
+            except Exception as exc:
+                self._print(1, f"release failed: {exc!r}")
+
+    def panic(self) -> None:
+        """End every held note."""
+        with self._lock:
+            groups = [g for gs in self._held.values() for g in gs]
+            self._held.clear()
+            self._pressed.clear()
+        for group in groups:
+            try:
+                self._voice.release(group)
+            except Exception as exc:
+                self._print(3, f"panic release failed: {exc!r}")
+
+    def stats(self) -> dict[str, float]:
+        """Time Python needs per note (build and send), in milliseconds."""
+        with self._lock:
+            times = list(self._times)
+        if not times:
+            self._print(0, "no notes yet")
+            return {}
+        result = {
+            "notes": len(times),
+            "avg_ms": sum(times) / len(times),
+            "max_ms": max(times),
+        }
+        self._print(
+            0,
+            f"{result['notes']} notes: avg {result['avg_ms']:.2f} ms, max {result['max_ms']:.2f} ms"
+            " (Python only; add the audio buffer)",
+        )
+        return result
+
+    # --- MIDI -------------------------------------------------------------------
+
+    def key_down(self, note: int, velocity: int = 100) -> None:
+        """A key goes down, on the MIDI keyboard or the IDE's: play and show it."""
+        self.note(note, velocity)  # the sound first
+        with self._lock:
+            self._pressed.add(int(note))
+            rec = self._rec
+            if rec is not None:
+                beat = self._beat()
+                if beat is not None:
+                    rec["open"][int(note)] = len(rec["notes"])
+                    rec["notes"].append([beat, int(note) + self.transpose, int(velocity), None])
+
+    def key_up(self, note: int) -> None:
+        self.note_off(note)
+        with self._lock:
+            self._pressed.discard(int(note))
+            rec = self._rec
+            if rec is not None and int(note) in rec["open"]:
+                entry = rec["notes"][rec["open"].pop(int(note))]
+                beat = self._beat()
+                if beat is not None:
+                    entry[3] = max(0.0, beat - entry[0])
+
+    # --- recording --------------------------------------------------------------
+
+    def _beat(self) -> float | None:
+        try:
+            return self._voice.beat()
+        except Exception as exc:  # no clock: no recording, the sound goes on
+            self._print(3, f"no beat: {exc!r}")
+            return None
+
+    def record(self, action: str, click: bool = True) -> dict[str, Any]:
+        """ "start": record from the next bar on (what comes before is the count-in,
+        with a click on every beat unless `click` is False);
+        "stop": end, and return the notes; "cancel": throw away; "toggle": start
+        or stop, whichever fits (the REC button).
+
+        The notes come back relative to the start, in beats:
+        {"notes": [{"beat", "note", "velocity", "length"}], "bars", "beats_per_bar"}."""
+        if action == "toggle":
+            action = "start" if self._rec is None else "stop"
+        if action == "start":
+            now, bar = self._voice.beat(), self._voice.bar_length()
+            start = (math.floor(now / bar) + 1) * bar
+            if start - now < bar / 2:  # too little time to get ready: one bar more
+                start += bar
+            rec = {"start": start, "bar": bar, "notes": [], "open": {}}
+            with self._lock:
+                self._rec = rec
+            if click:
+                threading.Thread(
+                    target=self._count_in, args=(rec,), name="live-count-in", daemon=True
+                ).start()
+            self._print(1, f"recording from beat {start:g}")
+            return {"start": start, "beats_per_bar": bar}
+        with self._lock:
+            rec, self._rec = self._rec, None
+        if action != "stop" or rec is None:
+            return {}
+        end = self._voice.beat()
+        return take(rec, end)
+
+    def _count_in(self, rec: dict[str, Any]) -> None:
+        """A click on each beat until the recording starts, higher on the one.
+        Waits for the beat one hears and plays at once, like a key."""
+        voice = self._click_voice()
+        if voice is None:
+            return
+        clicked = -math.inf
+        while self._rec is rec:
+            try:
+                now = self._voice.beat()
+                # the next whole beat; waking a hair early must not click it twice
+                beat = max(math.floor(now + 1e-6) + 1, clicked + 1)
+                if beat > rec["start"]:
+                    return
+                time.sleep(max(0.0, (beat - now) * 60.0 / self._voice.bpm()))
+                if self._rec is not rec:
+                    return  # stopped or cancelled meanwhile
+                accent = beat % rec["bar"] == 0
+                voice.play(CLICK_HIGH if accent else CLICK_LOW, 1.0 if accent else 0.7)
+                clicked = beat
+                if beat >= rec["start"]:
+                    return  # the one of the recording: the last click
+            except Exception as exc:  # no click is better than a broken Renardo
+                self._print(1, f"click failed: {exc!r}")
+                return
+
+    def _click_voice(self) -> Any:
+        """A voice of its own for the click (its Player's name starts with "_",
+        so its notes are not shown); made at the first count-in."""
+        if self._click is None:
+            try:
+                self._click = RenardoVoice("_live_click")
+                self._click.configure("blip", {"amp": 0.6, "sus": 0.15}, replace=True)
+            except Exception as exc:
+                self._print(1, f"no click: {exc!r}")
+                return None
+        return self._click
+
+    def _on_midi(self, msg: Any) -> None:
+        kind = getattr(msg, "type", "")
+        if kind == "note_on" and getattr(msg, "velocity", 0) > 0:
+            self.key_down(msg.note, msg.velocity)
+        elif kind == "note_off" or (kind == "note_on" and getattr(msg, "velocity", 0) == 0):
+            self.key_up(msg.note)
+        elif kind == "control_change" and getattr(msg, "control", None) in (120, 123):
+            self.panic()  # all sound off / all notes off
+
+    def snapshot(self) -> dict[str, Any]:
+        """Plain data for the IDE's status line."""
+        with self._lock:
+            recent, played, pressed = list(self._recent), self._played, sorted(self._pressed)
+            rec = self._rec
+            recording = ""
+            if rec is not None:
+                beat = self._beat()
+                recording = "on" if beat is not None and beat >= rec["start"] else "armed"
+        return {
+            "port": self.port_name or "",
+            "connected": self._port is not None,
+            "synth": str(getattr(self._voice, "synth_name", "")),
+            "hold": bool(self.hold),
+            "transpose": self.transpose,
+            "recent": recent,
+            "played": played,
+            "pressed": pressed,
+            "recording": recording,
+            "recorded": counted(rec),
+        }
+
+    def connect(self, port_name: str | None = None) -> bool:
+        """Open a MIDI input; returns False (and keeps working from code) if none.
+        Without a name: the one from live code, else the IDE's setting."""
+        self.disconnect()
+        if port_name is None:
+            port_name = self.wanted_port or _setting() or None
+        else:
+            self.wanted_port = port_name
+        try:
+            import mido
+        except ImportError:
+            self._print(1, "mido missing: play with kb.note(60)")
+            return False
+        try:
+            name = choose_port(list(mido.get_input_names()), port_name)
+            if name is None:
+                self._print(1, f"no MIDI input{f' like {port_name!r}' if port_name else ''}")
+                return False
+            self._port = mido.open_input(name, callback=self._on_midi)
+            self.port_name = name
+            self._print(1, f"listening on {name}")
+            return True
+        except Exception as exc:
+            self._print(1, f"MIDI failed: {exc!r}")
+            return False
+
+    def disconnect(self) -> None:
+        port, self._port = self._port, None
+        if port is not None:
+            try:
+                port.close()
+            except Exception as exc:
+                self._print(3, f"port close failed: {exc!r}")
+        self.port_name = None
+
+    def close(self) -> None:
+        self.panic()
+        self.disconnect()
+        if LivePlay._active is self:
+            LivePlay._active = None
+
+    def __repr__(self) -> str:
+        name = getattr(self._voice, "synth_name", "?")
+        return f"<LivePlay {name} on {self.port_name or 'no input'}>"

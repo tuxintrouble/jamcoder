@@ -1,0 +1,214 @@
+"""LivePlay with a stand-in voice; the real bundle path is checked by
+scripts/live_play_check.py under Renardo's own Python."""
+
+import types
+
+import pytest
+
+from jamcoder_agent import protocol
+from jamcoder_agent.controllers import live_play as lp
+
+
+class FakeVoice:
+    def __init__(self):
+        self.synth_name = None
+        self.params = {}
+        self.played = []
+        self.released = []
+        self.next_group = 1000
+        self.now = 0.0  # the beat one hears, set by the test
+
+    def beat(self):
+        return self.now
+
+    def bar_length(self):
+        return 4.0
+
+    def configure(self, synth, params, replace):
+        if replace:
+            self.params = {}
+        self.synth_name = synth
+        self.params.update(params)
+
+    def play(self, note, gain, sus_beats=None):
+        self.next_group += 1
+        self.played.append((note, round(gain, 3), sus_beats))
+        return self.next_group
+
+    def release(self, group):
+        self.released.append(group)
+
+
+def msg(**kw):
+    return types.SimpleNamespace(**kw)
+
+
+@pytest.fixture
+def kb():
+    voice = FakeVoice()
+    k = lp.LivePlay("pluck", voice=voice, connect=False, log="quiet", amp=0.8)
+    yield k
+    k.close()
+
+
+def test_choose_port():
+    names = [
+        "Midi Through:Midi Through Port-0 14:0",
+        "nanoKONTROL2:nanoKONTROL2 _ CTRL 24:0",
+        "Keystation Mini 32 MK3:Keystation Mini 32 MK3 MIDI 1 28:0",
+    ]
+    assert lp.choose_port(names).startswith("Keystation")
+    assert lp.choose_port(names[:2]) is None
+    assert lp.choose_port(names, "nanokontrol").startswith("nanoKONTROL2")
+    assert lp.choose_port(names, "launchkey") is None
+    assert lp.choose_port(["Midi Through", "Arturia"]) == "Arturia"
+
+
+def test_velocity_and_freq():
+    assert lp.velocity_gain(127, 1) == 1
+    assert lp.velocity_gain(0, 0) == 1
+    assert lp.velocity_gain(64, 0.5) == pytest.approx(0.5 + 0.5 * 64 / 127)
+    assert lp.midi_to_freq(69) == 440
+    assert lp.midi_to_freq(81) == pytest.approx(880)
+
+
+def test_note_on_off_without_hold(kb):
+    kb._on_midi(msg(type="note_on", note=60, velocity=127))
+    kb._on_midi(msg(type="note_off", note=60, velocity=0))
+    assert kb._voice.played == [(60, 1.0, None)]
+    assert kb._voice.released == []
+
+
+def test_hold_releases_each_note(kb):
+    kb.hold = True
+    kb.transpose = 12
+    kb._on_midi(msg(type="note_on", note=60, velocity=127))
+    kb._on_midi(msg(type="note_on", note=64, velocity=127))
+    kb._on_midi(msg(type="note_on", note=60, velocity=0))  # running status note-off
+    assert kb._voice.played[0] == (72, 1.0, kb.max_hold_beats)
+    assert kb._voice.released == [1001]
+    kb.panic()
+    assert kb._voice.released == [1001, 1002]
+
+
+def test_all_notes_off_cc(kb):
+    kb.hold = True
+    kb.note(60)
+    kb._on_midi(msg(type="control_change", control=123, value=0))
+    assert kb._voice.released == [1001]
+
+
+def test_synth_and_set(kb):
+    proxy = types.SimpleNamespace(name="pads", kwargs={"sus": 4})
+    kb.synth(proxy, room=0.6)
+    assert kb._voice.synth_name == "pads"
+    assert kb._voice.params == {"sus": 4, "room": 0.6}
+    kb.set(lpf=800)
+    assert kb._voice.synth_name == "pads" and kb._voice.params["lpf"] == 800
+
+
+def test_stats_and_failure_does_not_raise(kb, capsys):
+    kb.note(60)
+    assert kb.stats()["notes"] == 1
+
+    def boom(*a, **k):
+        raise RuntimeError("server gone")
+
+    kb._voice.play = boom
+    kb.log = "normal"
+    kb.note(61)  # must not raise
+    assert "note failed" in capsys.readouterr().out
+
+
+def test_new_instance_closes_old():
+    a = lp.LivePlay("pluck", voice=FakeVoice(), connect=False, log="quiet")
+    b = lp.LivePlay("pluck", voice=FakeVoice(), connect=False, log="quiet")
+    assert lp.LivePlay._active is b
+    b.close()
+    assert lp.LivePlay._active is None and a is not b
+
+
+def test_connect_without_mido(monkeypatch, kb):
+    import builtins
+
+    real_import = builtins.__import__
+
+    def fake_import(name, *args, **kwargs):
+        if name == "mido":
+            raise ImportError
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", fake_import)
+    assert kb.connect() is False
+
+
+def test_recording_starts_at_the_next_bar_and_returns_whole_bars(kb):
+    voice = kb._voice
+    voice.now = 5.0  # in the second bar: the count-in runs to beat 8
+    assert kb.record("start") == {"start": 8.0, "beats_per_bar": 4.0}
+    kb.key_down(50)  # during the count-in: played, not recorded
+    kb.key_up(50)
+    assert kb.snapshot()["recording"] == "armed" and kb.snapshot()["recorded"] == 0
+    assert set(kb.snapshot()) | {"present"} == set(protocol.EVENTS["keyboard"])
+    voice.now = 7.9  # an eager first note, a little early
+    kb.key_down(60, 90)
+    voice.now = 8.9
+    kb.key_up(60)
+    voice.now = 9.5
+    kb.key_down(64, 127)
+    kb.key_down(67, 127)
+    voice.now = 10.0
+    kb.key_up(64)
+    assert kb.snapshot()["recording"] == "on"
+    voice.now = 13.0  # 67 still down: it ends with the recording
+    take = kb.record("stop")
+    assert take["bars"] == 2 and take["beats_per_bar"] == 4.0
+    notes = [(n["beat"], n["note"], n["velocity"], round(n["length"], 3)) for n in take["notes"]]
+    assert notes == [(0.0, 60, 90, 1.0), (1.5, 64, 127, 0.5), (1.5, 67, 127, 3.5)]
+    assert kb.snapshot()["recording"] == "" and len(voice.played) == 4  # all were heard
+
+
+def test_recording_close_to_the_bar_waits_one_more_and_can_be_cancelled(kb):
+    kb._voice.now = 7.5  # half a beat before the bar: too little time to get ready
+    assert kb.record("start")["start"] == 12.0
+    kb.key_down(60)
+    assert kb.record("cancel") == {} and kb.record("stop") == {}
+    kb._voice.now = 0.0
+    kb.record("start")
+    kb._voice.now = 4.5  # nothing played: still one bar
+    assert kb.record("stop") == {"notes": [], "bars": 1, "beats_per_bar": 4.0}
+
+
+class RunningVoice(FakeVoice):
+    """A clock that runs: 20 beats a second from beat 5."""
+
+    def __init__(self):
+        super().__init__()
+        import time
+
+        self._time, self._t0 = time, time.monotonic()
+
+    def beat(self):
+        return 5.0 + (self._time.monotonic() - self._t0) * 20
+
+    def bpm(self):
+        return 1200.0
+
+
+def test_count_in_clicks_each_beat_up_to_the_start():
+    import time
+
+    voice, click = RunningVoice(), FakeVoice()
+    k = lp.LivePlay("pluck", voice=voice, connect=False, log="quiet")
+    k._click = click
+    try:
+        assert k.record("start")["start"] == 8.0
+        time.sleep(0.4)  # beats 6, 7 and 8 have passed
+        assert [note for note, _, _ in click.played] == [79, 79, lp.CLICK_HIGH]
+        assert voice.played == []  # the click has its own voice
+        k.record("cancel")
+        assert k.record("start", click=False)["start"] in (16.0, 20.0)
+        time.sleep(0.2)
+        assert len(click.played) == 3  # no click when asked for none
+    finally:
+        k.close()

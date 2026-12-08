@@ -1,0 +1,443 @@
+import pytest
+
+from jamcoder.backends.renardo.language import RenardoLanguage, free_player, load_params
+from jamcoder.language import Language
+
+SYNTHS = [
+    {"name": "pluck", "args": {"amp": 1, "sus": 1, "pan": 0, "freq": 0, "vib": 0}},
+    {"name": "pads", "args": {"amp": 1, "sus": 1}},
+    {"name": "acidbass", "args": {"amp": 1, "cutoff": 800, "rq": 0.3}},
+    {"name": "play", "args": {"sample": 0}},
+]
+
+
+@pytest.fixture
+def lang():
+    language = RenardoLanguage()
+    language.set_synths(SYNTHS)
+    language.set_attributes(
+        ["degree", "oct", "dur", "amp", "sample"],
+        {"lpf": {"lpf": 0, "lpr": 1}, "room": {"room": 0, "mix": 0.1}, "vib": {"vib": 0, "sus": 1}},
+    )
+    return language
+
+
+def labels(completion):
+    return [item.label for item in completion.items]
+
+
+def complete(lang, line, text=None):
+    lines = (text or line).split("\n")
+    return lang.complete(lines, lines.index(line) + 1, len(line))
+
+
+def test_base_language_is_silent():
+    base = Language()
+    assert base.complete(["d1 >> p"], 1, 7) is None and base.hint("lpf=3", 4) == ""
+    assert base.template("d1 >> pads", 10) is None and base.lint("x(lpr=0)") == []
+
+
+def test_synths_after_the_shift(lang):
+    done = complete(lang, "d1 >> p")
+    assert (done.start, done.auto) == (6, True)
+    assert labels(done) == ["pads", "play", "pluck"]
+    assert labels(complete(lang, "d1 >> ")) == ["acidbass", "pads", "play", "pluck"]
+    assert labels(complete(lang, "d1 >> bas")) == ["acidbass"]  # contained, not only prefix
+    assert complete(lang, "d1 >> zz") is None
+    assert complete(lang, "# d1 >> p") is None
+
+
+def test_parameters_inside_a_player_call(lang):
+    done = complete(lang, "b1 >> acidbass([0, 3], ")
+    names = labels(done)
+    assert done.auto and done.items[1].insert == "cutoff="
+    assert names[:3] == ["amp", "cutoff", "rq"]  # the synth's own first
+    assert names.index("rq") < names.index("dur") < names.index("lpf")  # keywords, then effects
+    assert names.count("amp") == 1 and "sus" in names
+    assert labels(complete(lang, "b1 >> acidbass([0, 3], dur=1, l"))[:3] == ["lpf", "lpr", "delay"]
+    used = labels(complete(lang, "b1 >> acidbass([0, 3], dur=1, "))
+    assert "dur" not in used and "amp" in used
+    assert complete(lang, "b1 >> acidbass([0, ") is None  # inside the list
+    assert complete(lang, "b1 >> acidbass([0, 3], dur=") is None  # a value, not a name
+    assert complete(lang, "print(") is None
+
+
+def test_parameter_details_come_from_the_reference(lang):
+    items = {i.label: i for i in complete(lang, "b1 >> acidbass(").items}
+    assert items["lpf"].detail == "Hz · low-pass cutoff in Hz"
+    assert items["cutoff"].detail == "default 800"
+
+
+def test_attributes_after_a_player_dot(lang):
+    done = complete(lang, "p1.l")
+    assert labels(done)[:3] == ["lpf", "lpr", "sample"] and done.items[0].insert == "lpf"
+    assert "solo" in labels(done)  # methods come after the attributes
+    assert not done.auto
+
+
+def test_free_player_names_on_an_empty_line(lang):
+    text = "d1 >> play('x')\nd2 >> play('o')\nb1 >> bass()\n"
+    done = complete(lang, "", text)
+    assert [(i.label, i.insert) for i in done.items][:3] == [
+        ("d3", "d3 >> "),
+        ("b2", "b2 >> "),
+        ("p1", "p1 >> "),
+    ]
+    assert done.items[0].detail == "next free · drums"
+    assert labels(complete(lang, "b", text + "b")) == ["b2"]
+    assert free_player("d", "\n".join(f"d{n} >> play('x')" for n in range(1, 10))) is None
+
+
+def test_words_from_the_buffer_and_renardo_names(lang):
+    done = complete(lang, "x = chor", "chords = var([0, 3])\nx = chor")
+    assert labels(done) == ["chords"]
+    assert "Clock" in labels(complete(lang, "Cl"))
+    assert complete(lang, "x = ") is None
+
+
+def test_hint_shows_type_range_and_meaning(lang):
+    line = "l1 >> pluck([0, 2], lpf=2000, lpr=0.3, oct=var([4, 5], 8))"
+    assert lang.hint(line, line.index("2000") + 2) == (
+        "lpf: Hz · default 0 (off) · try 200–8000 · low-pass cutoff in Hz"
+    )
+    assert lang.hint(line, line.index("lpr") + 1).startswith("lpr: float · default 1 · try 0.1–1")
+    assert lang.hint(line, line.index("[4, 5]") + 2).startswith("oct: int")  # nested value
+    assert lang.hint(line, line.index("[0, 2]") + 1) == ""
+    assert lang.hint("p1.room = 0.5", 12).startswith("room: float")
+    assert lang.hint("b1 >> acidbass(cutoff=300)", 24) == "cutoff: default 800"
+    assert lang.hint("x = 1", 3) == ""
+
+
+def test_params_file_has_ranges():
+    params = load_params()
+    assert params["lpf"]["range"] == [200, 8000] and params["pan"]["range"] == [-1, 1]
+    assert params["dur"]["range"] is None and len(params) > 40
+
+
+def test_template_for_a_bare_player_line(lang):
+    start, snippet = lang.template("d1 >> pads", 10)
+    assert start == 10 and snippet.startswith("(${1:[0, 2, 4]}, dur=${2:4}")
+    assert lang.template("b1 >> acidbass", 14)[1].startswith("(${1:[0, 0, 3, 4]}")  # by family
+    assert lang.template("d1 >> play", 10)[1].startswith('("${1:x-o-}"')
+    assert lang.template("d1 >> nosuch", 12) is None
+    assert lang.template("d1 >> pads()", 10) is None  # something follows
+    assert lang.template("x = pads", 8) is None
+
+
+def test_lint(lang):
+    text = (
+        "d1 >> play('x-o-', lpr=0, att=0.1)\n"
+        "\n"
+        "p1 >> pluck([0, 2], lpr=0.5)\n"
+        "p1.hpr = 0\n"
+        "\n"
+        "s = var(['saw', 'p'], 4)\n"
+        "p1 >> nosuch([0])\n"
+        "p1 >> pluck([1])\n"
+        "\n"
+        "mine = pluck\n"
+        "q1 >> mine([0])\n"
+        "\n"
+        "broken >> (\n"
+    )
+    found = [(p.line, p.message) for p in lang.lint(text)]
+    assert found == [
+        (1, "lpr=0 breaks the filter; use 0.1–1"),
+        (1, "att is not a keyword; the attack is atk"),
+        (4, "hpr=0 breaks the filter; use 0.1–1"),
+        (6, "var() splits strings into characters"),
+        (7, "unknown synth nosuch"),  # p1 again in another block: that is live coding
+        (8, "p1 is already used in line 7"),  # twice in one block is a slip
+    ]
+    first = lang.lint(text)[0]
+    assert text.split("\n")[0][first.start : first.end] == "lpr=0"
+    assert RenardoLanguage().lint("p1 >> anything([0])") == []  # synths not known yet
+
+
+def test_players_with_the_text_positions_of_their_steps(lang):
+    text = (
+        "# größer\n"
+        "d1 >> play('x-[--](ko)', amp=1)\n"
+        "\n"
+        "p1 >> pluck([0, [2, 4], (0, 2)], dur=P[1, 1/2], oct=5,\n"
+        "            amp=[0.5, 1])\n"
+        "x = 3\n"
+        "d2 >> play('<x-><o->')\n"
+    )
+    d1, p1, d2 = lang.players(text)
+    assert (d1.name, d1.line, d1.end_line, d1.start, d1.end) == ("d1", 2, 2, 0, 2)
+    line = text.split("\n")[1]
+    assert [line[a:b] for _, a, b in d1.sequences[0]] == ["x", "-", "[--]", "(ko)"]
+    assert (p1.line, p1.end_line) == (4, 5)
+    line = text.split("\n")[3]
+    assert [line[a:b] for _, a, b in p1.sequences[0]] == ["0", "[2, 4]", "(0, 2)"]
+    assert [line[a:b] for _, a, b in p1.sequences[1]] == ["1", "1/2"]
+    assert [row for row, _, _ in p1.sequences[2]] == [5, 5]
+    assert d2.sequences == ()  # layered: only the name lights up
+    assert lang.players("d1 >> play('ä-o')")[0].sequences[0][2] == (1, 14, 15)
+
+
+def test_live_target_is_a_number_that_is_a_whole_keyword_value(lang):
+    text = "x = 1\n\np1 >> pluck([0, 2], lpf=2000, pan=-0.5, dur=[1, 2], amp=0.5 * 2)"
+    line = text.split("\n")[2]
+    assert lang.live_target(text, 3, line.index("2000") + 1) == ("p1", "lpf")
+    assert lang.live_target(text, 3, line.index("-0.5") + 4) == ("p1", "pan")
+    assert lang.live_target(text, 3, line.index("[1, 2]") + 1) is None  # in a pattern
+    assert lang.live_target(text, 3, line.index("0.5 *") + 1) is None  # part of an expression
+    assert lang.live_target(text, 3, line.index("[0, 2]") + 1) is None
+    assert lang.live_target(text, 1, 5) is None
+
+
+def test_slider_calls_and_ids(lang):
+    line = (
+        "p1 >> pluck([0], lpf=slider(2000, 200, 8000), room=slider(0.3, 0, 1))  # slider(1, 0, 2)"
+    )
+    first, second = lang.sliders(line)
+    assert line[first.start : first.end] == "slider(2000, 200, 8000)"
+    assert (first.value, first.lo, first.hi) == ("2000", "200", "8000")
+    assert line[second.value_start : second.value_end] == "0.3"
+    code = "a = slider(1, 0, 2)\nb = slider(5,0,9) + slider(2, 0, 4)"
+    assert lang.with_slider_ids(code, ["s1", "s2"]) == (
+        'a = slider(1, 0, 2, _id="s1")\nb = slider(5,0,9, _id="s2") + slider(2, 0, 4)'
+    )
+    assert lang.with_slider_ids(code, ["s1", "s2"]).count("\n") == code.count("\n")
+
+
+def test_learn_code_uses_the_parameter_reference(lang):
+    assert lang.learn_code("knob", 3, "lpf", "2000") == "nkp[3].hz(200, 8000, default=2000)"
+    assert lang.learn_code("fader", 9, "room", "0.3") == "nkf[9].f(0, 1, default=0.3)"
+    assert lang.learn_code("knob", 1, "lpf", "12000") == "nkp[1].hz(200, 12000, default=12000)"
+    assert lang.learn_code("knob", 1, "pan", "0") == "nkp[1].pan(default=0)"
+    assert lang.learn_code("knob", 2, "chop", "4") == "nkp[2].i(0, 16, default=4)"
+    assert lang.learn_code("knob", 2, "cutoff", "800") == "nkp[2].i(0, 1600, default=800)"
+    assert lang.learn_code("knob", 2, None, "0.25") == "nkp[2].f(0, 1, default=0.25)"
+    assert lang.learn_code("knob", 3, "lpf", "") == "nkp[3].hz(200, 8000)"  # no value yet
+    assert lang.learn_code("fader", 2, "pan", "") == "nkf[2].pan()"
+    assert lang.learn_code("knob", 2, "cutoff", "") == "nkp[2].f(0, 1)"
+
+
+def test_help_for_parameters_synths_effects_and_names(lang):
+    lang.scales = {"minor": [0, 2, 3, 5, 7, 8, 10]}
+    lang.presets = {"pads": {"default": "([0], dur=8)", "wide": "([0], room=0.9)"}}
+    assert lang.help("lpf").split("\n") == [
+        "lpf: Hz · default 0 (off) · try 200–8000 · low-pass cutoff in Hz",
+        "bind: nkp[1].hz(200, 8000, default=8000)",
+        "lpf: effect (lpf=0, lpr=1)",
+    ]
+    assert lang.help("acidbass") == "acidbass: synth\namp=1, cutoff=800, rq=0.3"
+    assert lang.help("pads").endswith("preset: default\npreset: wide")
+    assert lang.help("minor") == "Scale.minor: [0, 2, 3, 5, 7, 8, 10]"
+    assert lang.help("PDur").startswith("PDur: PDur(3, 8): euclidean rhythm")
+    lang.attributes.append("spack")
+    assert lang.help("spack") == "spack: player keyword"
+    assert lang.help("degree").endswith("bind: nkp[1].deg(-7, 7)")
+    assert lang.help("nonsense") == ""
+    assert lang.template("p1 >> pads", 10)[1] == "([0], dur=8)"  # the default preset wins
+    assert lang.player_name("play", "d1 >> play('x')") == "d2"
+    assert lang.player_name("acidbass", "") == "b1" and lang.player_name("pluck", "") == "p1"
+
+
+def test_fix_suggestions():
+    lang = RenardoLanguage()
+    lang.set_synths([{"name": n, "args": {}} for n in ("pluck", "bass", "pads", "play")])
+    lang.set_attributes(["amp", "dur", "lpf", "sus", "room"], {})
+    lang.scales = {"minor": [0, 2, 3], "major": [0, 2, 4]}
+    fix = lang.fix
+    assert (
+        fix("NameError", "name 'plukc' is not defined", "p1 >> plukc([0])") == "did you mean pluck?"
+    )
+    assert (
+        fix("NameError", "name 'zzz' is not defined", "p1 >> zzz()")
+        == "unknown synth (F2 lists them)"
+    )
+    assert (
+        fix("NameError", "name 'linvr' is not defined", "x = linvr([0, 1])")
+        == "did you mean linvar?"
+    )
+    assert fix("NameError", "name 'mine' is not defined", "p1 >> pluck(mine)").startswith(
+        "not defined"
+    )
+    assert fix("SyntaxError", "'(' was never closed", "p1 >> pluck([0, 2]") == "a ) is missing"
+    assert fix("SyntaxError", "unmatched ')'", "p1 >> pluck[0, 2])") == "a ( is missing"
+    assert fix("SyntaxError", "invalid syntax", 'p1 >> pluck("(", [0)') == "a ] is missing"
+    assert fix(
+        "SyntaxError", "unterminated string literal (detected at line 1)", "d1 >> play('x"
+    ) == ("a ) is missing")
+    assert fix("SyntaxError", "unterminated string literal", "x = 'abc") == "a quote is missing"
+    assert fix("SyntaxError", "invalid syntax", "p1 >> >> pluck()") == ""
+    message = "Player.__init__() got an unexpected keyword argument 'rom'"
+    assert fix("TypeError", message, "") == "did you mean room?"
+    assert (
+        fix("AttributeError", "'Player' object has no attribute 'stopp'", "")
+        == "did you mean stop?"
+    )
+    assert (
+        fix("AttributeError", "type object 'Scale' has no attribute 'mino'")
+        == "did you mean minor?"
+    )
+    assert "split into characters" in fix("KeyError", "'l'", "p1 >> var(['pluck', 'bass'], 4)")
+    assert fix("KeyError", "'§'", 'd1 >> play("x§")') == "no sample for '§' (F2 lists them)"
+    assert fix("KeyError", "'majr'", "") == "did you mean major?"
+    assert fix("ZeroDivisionError", "division by zero", "").startswith("something is divided by 0")
+    assert fix("ValueError", "whatever", "") == ""
+
+
+def test_completion_after_a_closing_bracket_and_in_multi_line_calls():
+    lang = RenardoLanguage()
+    lang.set_synths([{"name": "pluck", "args": {"amp": 1}}, {"name": "bass", "args": {}}])
+    lang.set_attributes(["amp", "dur", "oct", "sus"], {})
+
+    def names(lines, line, col=None):
+        col = len(lines[line - 1]) if col is None else col
+        found = lang.complete(lines, line, col)
+        return (found.auto, [item.insert for item in found.items]) if found else None
+
+    auto, items = names(["p1 >> pluck([0, 2])."], 1)
+    assert auto and items[:3] == ["stop(", "solo(", "only("]
+    assert names(["p1 >> pluck([0, 2]).ev"], 1) == (True, ["every(", "reverse(", "never("])
+    assert names(["p1 >> pluck([0, 2], dur=PDur(3, 8))."], 1)[1][0] == "stop("
+    assert names(["x = (1 + 2)."], 1) is None  # not a player line
+    auto, items = names(["p1.st"], 1)
+    assert not auto and items[0] == "stop(" and "stutter(" in items
+    assert "dur" in names(["p1."], 1)[1] and "stop(" in names(["p1."], 1)[1]
+
+    call = ["p1 >> pluck(", "    [0, 2],", "    d", ")"]
+    assert names(call, 3)[1][0] == "dur="
+    two = ["b1 >> bass([0])", "p1 >> pluck([0, 2], dur=1,", "    a)"]
+    auto, items = names(two, 3, 5)
+    assert auto and items[0] == "amp=" and "dur=" not in items  # dur is used in the line above
+    assert names(["p1 >> pluck([0, 2], a)"], 1, 21)[1][0] == "amp="  # in front of the bracket
+    assert names(["", "    d"], 2) != names(call, 3)  # a blank line ends the call
+
+
+def test_completion_for_the_midi_controller():
+    language = RenardoLanguage()
+
+    def labels(text):
+        found = language.complete([text], 1, len(text))
+        return [item.label for item in found.items] if found else []
+
+    found = language.complete(["nk[1]."], 1, 6)
+    assert found.auto and [i.label for i in found.items][:3] == ["bind", "amp", "pan"]
+    assert found.items[0].insert == "bind(" and found.items[1].insert == "amp"
+    assert "work this player" in found.items[0].detail
+    assert labels("nk[1].b") == ["bind"]
+    assert labels("p1 >> pluck([0], lpf=nkp[3].")[:3] == ["f", "i", "hz"]
+    hz = language.complete(["l1.lpf = nkf[2].h"], 1, 17).items[0]
+    assert (hz.label, hz.insert) == ("hz", "hz(")
+    assert labels("nk.")[:2] == ["knobs", "faders"] and "stop" not in labels("nk.")
+    assert "stop" in labels("p1.")  # a player still gets its own
+
+
+def test_fix_suggestions_for_the_midi_controller():
+    fix = RenardoLanguage().fix
+    missing = fix("NameError", "name 'NanoKontrol2' is not defined", "nk = NanoKontrol2()")
+    assert missing == "run first: from nanokontrol2 import NanoKontrol2"
+    assert "controller lines" in fix("NameError", "name 'nk' is not defined", "nk[1].bind(k1)")
+    low = fix("IndexError", "nk[0] does not exist – valid: 1 to 32", "nk[0].bind(k1)")
+    assert low == "channels and controls count from 1"
+    whole = fix("AttributeError", "'NanoKontrol2' object has no attribute 'bind'", "nk.bind(k1)")
+    assert whole == "that belongs to a channel: nk[1].bind"
+    typo = fix("AttributeError", "'NanoChannel' object has no attribute 'bnid'", "nk[1].bnid(k1)")
+    assert typo == "did you mean bind?"
+    bare = fix("TypeError", "__str__ returned non-string (type bytes)", "k1 >> alva")
+    assert bare == "a synth needs brackets: p1 >> pluck()"
+    assert fix("TypeError", "unsupported operand", "k1 >> alva([0])") == ""
+
+
+def test_chained_methods_do_not_hide_the_synth_call():
+    language = RenardoLanguage()
+    text = 'p1 >> pluck([0, 1, 2, 3], amp=0.5).every(4, "reverse", n=2)'
+    (player,) = language.players(text)
+    assert [text[a:b] for _line, a, b in player.sequences[0]] == ["0", "1", "2", "3"]
+    assert len(player.sequences) == 1  # not the letters of "reverse"
+    assert language.live_target(text, 1, text.index("0.5")) == ("p1", "amp")
+    assert language.live_target(text, 1, text.index("n=2") + 2) is None
+    language.set_synths([{"name": "pluck"}])
+    assert language.lint(text) == []
+    assert [p.message for p in language.lint("p1 >> plick([0]).every(4, 'reverse')")] == [
+        "unknown synth plick"
+    ]
+
+
+def test_slider_ids_skip_calls_in_comments():
+    language = RenardoLanguage()
+    code = (
+        "# d1 >> play('x', amp=slider(0.5, 0, 1))\n"
+        "d2 >> play('#', amp=slider(0.7, 0, 1))  # slider(1, 0, 2)"
+    )
+    assert [len(language.sliders(line)) for line in code.split("\n")] == [0, 1]
+    assert language.with_slider_ids(code, ["a", "b"]).split("\n") == [
+        "# d1 >> play('x', amp=slider(0.5, 0, 1))",
+        "d2 >> play('#', amp=slider(0.7, 0, 1, _id=\"a\"))  # slider(1, 0, 2)",
+    ]
+
+
+def test_analysis_moves_with_the_block_and_counts_characters():
+    language = RenardoLanguage()
+    block = "d1 >> play('x-o-', lpr=0)  # 🦊\nd1 >> play('é', att=1, hpr=0)"
+    for above in (0, 3):
+        text = "\n" * above + "x = '🦊'\n\n" + block
+        first = above + 3
+        problems = language.lint(text)
+        assert [(p.line, p.message) for p in problems] == [
+            (first, "lpr=0 breaks the filter; use 0.1–1"),
+            (first + 1, f"d1 is already used in line {first}"),
+            (first + 1, "att is not a keyword; the attack is atk"),
+            (first + 1, "hpr=0 breaks the filter; use 0.1–1"),
+        ]
+        line = text.split("\n")[first]
+        assert [line[p.start : p.end] for p in problems[1:]] == ["d1", "att=1", "hpr=0"]
+        players = language.players(text)
+        assert [(p.name, p.line) for p in players] == [("d1", first), ("d1", first + 1)]
+        assert players[0].sequences[0][0] == (first, 12, 13)
+
+
+def test_a_block_is_parsed_once(monkeypatch):
+    from jamcoder.backends.renardo import language as module
+
+    language = RenardoLanguage()
+    text = "\n\n".join(f"d{i} >> play('x-o-', amp={i})" for i in range(1, 40))
+    language.lint(text), language.players(text)
+    parsed = []
+    real = module.ast.parse
+    monkeypatch.setattr(module.ast, "parse", lambda source: parsed.append(source) or real(source))
+    edited = text.replace("amp=7", "amp=0.7")
+    language.lint(edited), language.players(edited), language.live_target(edited, 13, 20)
+    assert parsed == ["d7 >> play('x-o-', amp=0.7)"]
+
+
+def test_value_range_comes_from_the_parameter_reference():
+    language = RenardoLanguage()
+    line = "p1 >> pluck([0], amp=0.5, oct=5, lpf=800, foo=3)"
+    assert language.value_range(line, line.index("0.5")) == (0.0, 1.0, False)
+    assert language.value_range(line, line.index("oct=") + 4) == (3.0, 7.0, True)
+    assert language.value_range(line, line.index("800")) == (200.0, 8000.0, False)
+    assert language.value_range(line, line.index("3)")) is None
+    assert language.value_range(line, line.index("0]")) is None
+    assert language.value_range("p1.pan = 0", 9) == (-1.0, 1.0, False)
+
+
+def test_completion_opens_by_itself_after_letters_but_not_in_strings():
+    from jamcoder.language import in_string, opens_by_itself
+
+    assert in_string('d1 >> play("x-o') and in_string("d1 >> play('x")
+    assert not in_string('d1 >> play("x-o-"), p1 >> plu')
+    assert in_string('d1 >> play("a\\"b') and not in_string('x = 1  # "not a string')
+    assert opens_by_itself("pl", False, 2) and not opens_by_itself("p", False, 2)
+    assert opens_by_itself("p", False, 1) and not opens_by_itself("plu", False, 0)
+    assert not opens_by_itself("12", False, 1)  # a number is no name
+    assert opens_by_itself("", True, 0)  # where the language wants it: always
+
+
+def test_notes_light_up_in_the_line_that_was_run():
+    from types import SimpleNamespace as P
+
+    from jamcoder.language import sounding_lines
+
+    players = [P(name="p1", line=2), P(name="d1", line=3), P(name="p1", line=7)]
+    assert sounding_lines(players, {})["p1"].line == 7  # nothing run: the last, as before
+    assert sounding_lines(players, {"p1": 2})["p1"].line == 2  # the first was run
+    assert sounding_lines(players, {"p1": 7})["p1"].line == 7
+    assert sounding_lines(players, {"p1": 5})["p1"].line == 7  # that line is gone
+    assert sounding_lines(players, {"p1": 2})["d1"].line == 3

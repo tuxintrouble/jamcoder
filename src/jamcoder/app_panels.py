@@ -1,0 +1,453 @@
+"""The part of the main window that places its panels: controller, console
+and OSC stream, docked, detached or hidden, and auto-hide at the edges."""
+
+from __future__ import annotations
+
+import re
+import time
+import tkinter as tk
+from tkinter import ttk
+
+from . import (
+    panels,
+)
+from .controller_panel import ControllerPanel
+from .keys import breaking
+from .osc_window import OscView, OscWindow
+
+SASH = 7  # height of the handle between editor and panels
+HOVER_MS = 100  # how often the pointer is looked at for auto-hide
+HOVER_IDLE_MS = 500  # the same while no edge hides its panels
+
+
+def midi_text(state: dict | None) -> str:
+    """'midi: nanoKONTROL2' if hardware is connected, else 'midi off'."""
+    state = state or {}
+    if not state.get("connected"):
+        return "midi off"
+    name = str(state.get("port") or state.get("device") or "on")
+    name = re.sub(r"\s+\d+:\d+$", "", name)  # ALSA's client:port numbers
+    first, _, rest = name.partition(":")  # "nanoKONTROL2:nanoKONTROL2 MIDI 1"
+    return f"midi: {first if rest.startswith(first) else name}"[:30]
+
+
+class PanelPart:
+    """Mixed into `App`; uses its window, settings and backend."""
+
+    # --- controller panel -------------------------------------------------------
+
+    def _controller_event(self, state: dict) -> None:
+        present = bool(state.get("present", True))
+        self._controller_state = state if present else None
+        self._show_midi()
+        # by itself it comes with a device; without one F6 shows the on-screen controller
+        wanted = present and bool(state.get("connected"))
+        if self._controller_auto and wanted != self.show_controller.get():
+            self.show_controller.set(wanted)
+            self._place_controller()
+        if self.controller is not None and present:
+            self.controller.show(state)
+
+    def _show_midi(self) -> None:
+        """Status line: is a MIDI controller connected, and which."""
+        if not self.backend.capabilities.controller:
+            return
+        state = self._controller_state or {}
+        connected = bool(state.get("connected"))
+        self.status_midi.set(midi_text(state))
+        self.midi_label.configure(fg=self.theme["ok" if connected else "muted"])
+
+    def _controller_toggled(self) -> None:
+        self._controller_auto = False  # from now on the user decides
+        self._place_controller()
+
+    def toggle_controller(self) -> None:
+        if self.backend.capabilities.controller:
+            self.show_controller.set(not self.show_controller.get())
+            self._controller_toggled()
+
+    def _controller_wanted(self) -> bool:
+        """Shown for good (View menu, F6), or for now while the pointer is
+        at the bottom edge and there is a controller to show."""
+        if self.show_controller.get():
+            return True
+        return (
+            self._hover("bottom")
+            and not self.detach_controller.get()
+            and self._controller_state is not None
+        )
+
+    # --- docks: console and OSC stream at the right or the bottom -----------------
+    # Each edge has a dock: at the right the panels in it are stacked, at the
+    # bottom they stand side by side, each taking half. The dock is in the
+    # window only while something is in it; its width (right) or height
+    # (bottom) is remembered per edge.
+
+    @property
+    def console_side(self) -> str:
+        return panels.console_side(self.settings.get("console_side"))
+
+    @property
+    def osc_side(self) -> str:
+        return panels.osc_side(self.settings.get("osc_side"))
+
+    def _dock_parent(self, edge: str) -> ttk.PanedWindow:
+        return self.split if edge == "right" else self.pane
+
+    def _console_pane(self) -> ttk.PanedWindow:
+        return self.docks[self.console_side]
+
+    def _dock_shown(self, edge: str) -> bool:
+        return str(self.docks[edge]) in self._dock_parent(edge).panes()
+
+    def _console_shown(self) -> bool:
+        return self._dock_shown(self.console_side) and str(self.log_frame) in (
+            self._console_pane().panes()
+        )
+
+    def _osc_docked_shown(self) -> bool:
+        view = self.osc_dock
+        return view is not None and str(view) in self.docks[self.osc_side].panes()
+
+    def _dock_wanted(self, edge: str) -> list[tk.Misc]:
+        """What the dock at this edge shows now: the console when it is
+        pinned (F4) or the edge shows its panels; the OSC stream while it is
+        on, unless the edge hides its panels and the pointer is elsewhere."""
+        out: list[tk.Misc] = []
+        if self.console_side == edge and (self.show_console.get() or self._hover(edge)):
+            out.append(self.log_frame)
+        hidden = self.auto_hide[edge].get() and not self._revealed[edge]
+        if self.osc_dock is not None and self.osc_side == edge and not hidden:
+            out.append(self.osc_dock)
+        return out
+
+    def _place_docks(self) -> None:
+        for edge, dock in self.docks.items():
+            wanted = [str(widget) for widget in self._dock_wanted(edge)]
+            parent, shown = self._dock_parent(edge), self._dock_shown(edge)
+            if list(dock.panes()) == wanted and shown == bool(wanted):
+                continue
+            if shown:
+                self._remember_size(edge)
+            for name in dock.panes():
+                dock.forget(name)
+            for name in wanted:
+                dock.add(name, weight=1)
+            if wanted and not shown:
+                parent.add(dock, weight=0)
+            elif not wanted and shown:
+                parent.forget(dock)
+            if wanted:
+                self._restore_size(edge)
+
+    @staticmethod
+    def _size_key(edge: str) -> str:
+        return "console_width" if edge == "right" else "console_height"
+
+    def _remember_size(self, only: str | None = None) -> None:
+        for edge in [only] if only else panels.SIDES:
+            dock = self.docks[edge]
+            if self._dock_shown(edge) and dock.winfo_ismapped():
+                size = dock.winfo_width() if edge == "right" else dock.winfo_height()
+                if size >= panels.CONSOLE_MIN:
+                    self.settings[self._size_key(edge)] = size
+
+    def _restore_size(self, only: str | None = None, tries: int = 20) -> None:
+        """Put the handle where the dock has its remembered width or height,
+        and share the dock evenly between what is in it."""
+        if self._closed:
+            return
+        for edge in [only] if only else panels.SIDES:
+            if not self._dock_shown(edge):
+                continue
+            dock, paned, wide = self.docks[edge], self._dock_parent(edge), edge == "right"
+            paned.update_idletasks()
+            total = paned.winfo_width() if wide else paned.winfo_height()
+            if total <= 1 or not dock.winfo_ismapped():  # not on screen yet
+                if tries:
+                    self.root.after(30, lambda edge=edge: self._restore_size(edge, tries - 1))
+                continue
+            default = panels.CONSOLE_WIDTH if wide else panels.CONSOLE_HEIGHT
+            size = panels.console_height(self.settings.get(self._size_key(edge)), total, default)
+            paned.sashpos(list(paned.panes()).index(str(dock)) - 1, total - size - SASH)
+            if len(dock.panes()) == 2:
+                dock.update_idletasks()
+                along = dock.winfo_height() if wide else dock.winfo_width()
+                dock.sashpos(0, max(0, (along - SASH) // 2))
+
+    def set_console_size(self, size: int) -> None:
+        """Width if the console is at the right, else height (of its dock)."""
+        self.settings[self._size_key(self.console_side)] = panels.console_height(size)
+        self._restore_size(self.console_side)
+
+    def set_console_side(self, side: str) -> None:
+        """Dock the console at the right or at the bottom; its text moves along."""
+        side = panels.console_side(side)
+        self.console_place.set(side)
+        if side == self.console_side:
+            return
+        self._remember_size()
+        text = self.logbox.get("1.0", "end-1c")
+        if self._console_shown():
+            self._console_pane().forget(self.log_frame)
+        self.log_frame.destroy()
+        self.settings["console_side"] = side
+        self._build_console()
+        if text:
+            self.log(text)
+        self._place_docks()
+        self._save_settings()
+
+    # --- the OSC stream: docked or in a window of its own ------------------------
+
+    def show_osc(self) -> OscView | OscWindow | None:
+        """What goes to the sound server, live; only sent while it is shown."""
+        if not self.backend.capabilities.osc_stream:
+            self.say(f"{self.backend.name}: no OSC stream")
+            return None
+        if self.osc_window is not None:
+            self._raised(self.osc_window)
+        if not self.osc_on.get():
+            self.osc_on.set(True)
+            self._osc_toggled()
+        return self.osc_window if self.osc_side == "window" else self.osc_dock
+
+    def toggle_osc(self) -> None:
+        if self.osc_on.get():
+            self.osc_on.set(False)
+            self._osc_toggled()
+        else:
+            self.show_osc()
+
+    def _osc_toggled(self) -> None:
+        if self.osc_on.get() and not self.backend.capabilities.osc_stream:
+            self.osc_on.set(False)
+            self.say(f"{self.backend.name}: no OSC stream")
+        self.settings["osc"] = self.osc_on.get()
+        self._place_osc()
+        self._save_settings()
+
+    def set_osc_side(self, side: str) -> None:
+        """The OSC stream at the right, at the bottom, or in a window."""
+        side = panels.osc_side(side)
+        self.osc_place.set(side)
+        if side == self.osc_side:
+            return
+        self._remember_size()
+        self._drop_osc()
+        self.settings["osc_side"] = side
+        self._place_osc()
+        self._save_settings()
+
+    def _place_osc(self) -> None:
+        """Build or take away the OSC view as `osc_on` and the side say."""
+        on = self.osc_on.get() and self.backend.capabilities.osc_stream
+        side = self.osc_side
+        if self.osc_window is not None and not (on and side == "window"):
+            self._drop_osc()
+        if self.osc_dock is not None and not (on and side != "window"):
+            self._drop_osc()
+        if on and side == "window" and self.osc_window is None:
+            self.osc_window = OscWindow(self.root, self.theme, self._osc_closed)
+            self.watch_osc(self.osc_window, True)
+        elif on and side != "window" and self.osc_dock is None:
+            self.osc_dock = OscView(self.docks[side], self.theme)
+            for sequence, command in self._panel_keys():
+                self.osc_dock.text.bind(sequence, breaking(command))
+            self.watch_osc(self.osc_dock, True)
+        self._place_docks()
+
+    def _drop_osc(self) -> None:
+        """Take the OSC view away (window or docked); `osc_on` stays."""
+        window, self.osc_window = self.osc_window, None
+        if window is not None:
+            self.watch_osc(window, False)
+            window.window.destroy()
+        view, self.osc_dock = self.osc_dock, None
+        if view is not None:
+            self.watch_osc(view, False)
+            if str(view) in self.docks[self.osc_side].panes():
+                self.docks[self.osc_side].forget(view)
+            view.destroy()
+            self._place_docks()
+
+    def _osc_closed(self) -> None:
+        """The OSC window was closed by hand: the stream is off."""
+        window, self.osc_window = self.osc_window, None
+        self.watch_osc(window, False)
+        self.osc_on.set(False)
+        self.settings["osc"] = False
+        self._save_settings()
+
+    def toggle_console(self) -> None:
+        self.show_console.set(not self.show_console.get())
+        self._console_toggled()
+
+    def _console_toggled(self) -> None:
+        self.settings["console"] = self.show_console.get()
+        self._place_docks()
+        self._save_settings()
+
+    def _auto_hide_toggled(self, edge: str) -> None:
+        """On: the panels at this edge go and come up when the pointer rests
+        there; F4 and F6 still show one for good. Off: they are back."""
+        hide = self.auto_hide[edge].get()
+        if self.console_side == edge:
+            self.show_console.set(not hide)
+            self.settings["console"] = not hide
+        if edge == "bottom":
+            self._controller_auto = False
+            self.show_controller.set(not hide and self._controller_state is not None)
+        self.autohide[edge].reset()
+        self._revealed[edge] = False
+        self.settings.pop("auto_hide", None)  # the one switch of earlier versions
+        self.settings[f"auto_hide_{edge}"] = hide
+        self._place_docks()
+        self._place_controller()
+        self._save_settings()
+        self.say(f"{edge} panels hide (the edge shows them)" if hide else f"{edge} panels stay")
+
+    def _hover(self, edge: str) -> bool:
+        """The panels of this edge are up for now, because the pointer is there."""
+        return self.auto_hide[edge].get() and self._revealed[edge]
+
+    def _set_revealed(self, edge: str, revealed: bool) -> None:
+        if revealed == self._revealed[edge]:
+            return
+        self._revealed[edge] = revealed
+        self._place_docks()
+        if self._controller_wanted() != (self.controller is not None):
+            self._place_controller()
+
+    def _hover_tick(self) -> None:
+        if self._closed:
+            return
+        try:
+            now = time.monotonic()
+            for edge in panels.EDGES:
+                if self.auto_hide[edge].get():
+                    at_edge, over, held = self._pointer(edge)
+                    self._set_revealed(edge, self.autohide[edge].update(at_edge, over, now, held))
+        except tk.TclError:
+            return  # the window is gone
+        except Exception as exc:  # never let the panels stop reacting for good
+            if not self._hover_failed:
+                self._hover_failed = True
+                self.log(f"ide: auto-hide: {exc!r}")
+        # without auto-hide only a slow look, to notice when it is switched on
+        on = any(var.get() for var in self.auto_hide.values())
+        self.root.after(HOVER_MS if on else HOVER_IDLE_MS, self._hover_tick)
+
+    def _mouse_moved(self, event) -> None:
+        """Where the pointer is, from Tk's own events: asking the display for
+        it (winfo_pointerxy) is not reliable under Wayland."""
+        widget = event.widget
+        try:
+            inside = isinstance(widget, tk.Misc) and widget.winfo_toplevel() is self.root
+        except tk.TclError:
+            inside = False
+        pressed = bool(event.state & 0x100) if isinstance(event.state, int) else False
+        self._mouse = (event.x_root, event.y_root, widget, pressed) if inside else None
+        self._mouse_events = True
+
+    def _mouse_left(self, event) -> None:
+        if event.widget is self.root:  # out of the window, not into one of its parts
+            root = self.root
+            x, y = event.x_root - root.winfo_rootx(), event.y_root - root.winfo_rooty()
+            if not (0 <= x < root.winfo_width() and 0 <= y < root.winfo_height()):
+                self._mouse = None
+
+    def _pointer(self, edge: str) -> tuple[bool, bool, bool]:
+        """For the bottom or the right edge: (the pointer is at it, it is over a
+        panel of that edge that is up for now, such a panel is in use)."""
+        root = self.root
+        console_here = self.console_side == edge
+        held = self._dock_in_use(edge)
+        if self._mouse_events:
+            if self._mouse is None:
+                return False, False, held
+            x, y, under, pressed = self._mouse
+        else:  # no mouse event yet: ask the display
+            x, y = root.winfo_pointerxy()
+            under, pressed = None, False
+        left, bottom = root.winfo_rootx(), root.winfo_rooty() + root.winfo_height()
+        right = left + root.winfo_width()
+        if not left <= x < right or y > bottom:
+            return False, False, held
+        bar_top = bottom - self.bar.winfo_height()
+        on_bar = under is not None and str(under).startswith(str(self.bar))
+        if edge == "bottom":
+            at_edge = y >= bar_top - panels.EDGE or on_bar
+        else:  # not while something is dragged there, like the editor's scrollbar
+            at_edge = x >= right - panels.SIDE_EDGE and y < bar_top and not on_bar and not pressed
+        docked = self.controller if self._controller_window is None else None
+        mine = [(docked, self.show_controller.get())] if edge == "bottom" else []
+        if console_here:
+            mine.append((self.log_frame, self.show_console.get()))
+        if self.osc_side == edge:
+            mine.append((self.osc_dock, False))
+        corners = [
+            (widget.winfo_rootx(), widget.winfo_rooty())
+            for widget, pinned in mine
+            if widget is not None and not pinned and widget.winfo_ismapped()
+        ]
+        over = any(x >= px - 12 and y >= py - 12 for px, py in corners)
+        return at_edge, over, held
+
+    def _dock_in_use(self, edge: str) -> bool:
+        """Something in the dock at this edge has the keyboard."""
+        try:
+            focus = self.root.focus_get()
+        except KeyError:  # a menu is open
+            return True
+        if focus is None:
+            return False
+        mine = [self.log_frame] if self.console_side == edge else []
+        if self.osc_dock is not None and self.osc_side == edge:
+            mine.append(self.osc_dock)
+        return any(str(focus).startswith(str(widget)) for widget in mine)
+
+    def _place_controller(self) -> None:
+        """Put the panel where the View menu says: docked, detached or hidden.
+        The docked panel is built once (`_docked`) and only taken out of the
+        window while hidden: building it takes long enough to be felt with
+        auto-hide. `controller` is the panel on screen, or None."""
+        wanted = self._controller_wanted()
+        detach = wanted and self.detach_controller.get()
+        if self._controller_window is not None:
+            if detach:
+                return
+            self._controller_window.destroy()
+            self._controller_window, self.controller = None, None
+        if self.controller is not None:  # the docked one is up
+            if wanted and not detach:
+                return
+            self.pane.forget(self.controller)
+            self.controller = None
+        if not wanted:
+            return
+        if detach:
+            self._controller_window = window = tk.Toplevel(self.root, bg=self.theme["panel"])
+            window.title("Controller – JamCoder")
+            window.resizable(False, False)
+            window.protocol("WM_DELETE_WINDOW", self._controller_closed)
+            self.controller = self._new_controller(window)
+            self.controller.pack()
+        else:
+            if self._docked is None:
+                self._docked = self._new_controller(self.pane)
+            self.controller = self._docked
+            below = self._dock_shown("bottom")
+            self.pane.insert(self.docks["bottom"] if below else "end", self.controller, weight=0)
+            self._restore_size("bottom")
+        if self._controller_state is not None:
+            self.controller.show(self._controller_state)
+
+    def _new_controller(self, parent: tk.Misc) -> ControllerPanel:
+        return ControllerPanel(
+            parent, self.backend.controller_control, self.backend.controller_button, self.theme
+        )
+
+    def _controller_closed(self) -> None:
+        self.show_controller.set(False)
+        self._controller_toggled()

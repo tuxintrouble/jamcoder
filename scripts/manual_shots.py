@@ -1,0 +1,134 @@
+"""Take the pictures of the user manual (docs/manual.md) from the running
+IDE, offline, so they can be made again whenever the IDE changes:
+
+    scripts/headless.sh .venv/bin/python scripts/manual_shots.py
+
+Needs ImageMagick's `import` and Pillow. Writes to docs/images/.
+"""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+import tempfile
+import time
+import tkinter as tk
+from pathlib import Path
+
+PROJECT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(PROJECT / "src"))
+
+from jamcoder import blocks  # noqa: E402
+from jamcoder.app import App  # noqa: E402
+from jamcoder.backends.fake import FakeBackend  # noqa: E402
+
+OUT = PROJECT / "docs" / "images"
+SET = """\
+# ---- drums ----
+d1 >> play("x-o-", sample=2)
+
+d2 >> play("--[--]-", amp=0.6)
+
+# ---- bass and chords ----
+b1 >> bass([0, 0, 3, 4], dur=[1, 1/2, 2], lpf=800)
+
+p1 >> pluck([0, 2, 4, 7], dur=1/2, amp=0.7)
+
+k1 >> pads([(0, 2, 4), (3, 5, 7)], dur=4)
+"""
+
+
+def pump(app: App, seconds: float = 0.3) -> None:
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        app.root.update()
+        time.sleep(0.005)
+
+
+def shot(app: App, name: str, widget: tk.Misc | None = None, around: tk.Misc | None = None) -> None:
+    """One window; with `around` the part of the screen that window covers,
+    so a popup over it is in the picture."""
+    pump(app, 0.4)
+    path = OUT / f"{name}.png"
+    if around is None:
+        app.screenshot(str(path), widget)
+    else:
+        from PIL import Image
+
+        subprocess.run(["import", "-window", "root", str(path)], check=False, timeout=20)
+        x, y = around.winfo_rootx(), around.winfo_rooty()
+        box = (x, y, x + around.winfo_width(), y + around.winfo_height())
+        Image.open(path).crop(box).save(path)
+    print(f"wrote {path.relative_to(PROJECT)}")
+
+
+def main() -> None:
+    OUT.mkdir(parents=True, exist_ok=True)
+    tmp = Path(tempfile.mkdtemp(prefix="jamcoder-manual-"))
+    root = tk.Tk()
+    root.geometry("1180x720+0+0")
+    app = App(root, FakeBackend, autosave_dir=tmp / "autosave", config_dir=tmp / "config")
+    pump(app)
+    app.settings["name"] = "ada"  # not the name of whoever takes the pictures
+    tab = app.tab
+    tab.set_text(SET)
+    tab.lint_now()
+    for line in (2, 4, 7, 9):
+        tab.text.mark_set("insert", f"{line}.3")
+        app.run(blocks.find_block)
+        pump(app, 0.1)
+    tab.text.mark_set("insert", "9.30")
+    pump(app, 1.2)
+    shot(app, "window")
+
+    end = tab.text.index("end-1c")
+    tab.text.insert(end, "\ns1 >> p")
+    tab.text.mark_set("insert", "end-1c")
+    tab.text.focus_force()
+    app.complete()
+    shot(app, "completion", around=root)
+    tab.popup.hide()
+    tab.text.delete(end, "end-1c")
+
+    tab.text.mark_set("insert", tab.text.search("800", "1.0") + "+1c")
+    app.value_slider()
+    shot(app, "slider", around=root)
+    app.tab_escape(tab)
+
+    app.command_palette()
+    shot(app, "commands", app.palette.window)
+    app.palette.close()
+
+    app.show_browser("Samples")
+    shot(app, "browser", app.browser.window)
+    app.browser.close()
+    app.save_scene()
+    app.scene_palette()
+    shot(app, "scenes", app.palette.window)
+    app.palette.close()
+
+    app.toggle_projection()
+    pump(app, 1.0)
+    shot(app, "projection", app.projection.window)
+    dialog = app.projection_settings()
+    shot(app, "projection_settings", dialog.window)
+    dialog.close()
+    app.toggle_projection()
+
+    dialog = app.show_settings()
+    shot(app, "settings", dialog.window)
+    dialog.close()
+
+    app.show_keyboard()
+    shot(app, "keyboard", app.keyboard_window.window)
+    app.keyboard_window.close()
+
+    # the controller is in a picture only where it is the subject
+    app.toggle_controller()  # without a device it is hidden until F6
+    pump(app, 0.8)
+    shot(app, "controller")
+    app.close(force=True)
+
+
+if __name__ == "__main__":
+    main()

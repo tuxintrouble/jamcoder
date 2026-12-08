@@ -1,0 +1,858 @@
+"""Renardo as a language: completion, hints, templates and the linter (no Tk).
+
+Fed with what the runtime reports (synths, attributes, effects), so it also
+knows the user's own SynthDefs. The FakeBackend uses it with built-in lists.
+"""
+
+from __future__ import annotations
+
+import ast
+import difflib
+import json
+import re
+from pathlib import Path
+
+from ...highlight import RENARDO_NAMES
+from ...language import Completion, Item, Language, PlayerLine, Problem, SliderCall
+
+_DATA = Path(__file__).with_name("params.json")
+
+# Player keywords that every synth takes, most used first.
+COMMON = ("dur", "amp", "oct", "sus", "pan", "delay", "blur", "amplify", "scale", "root")
+PLAYER_LETTERS = {"d": "drums", "b": "bass", "p": "pads", "l": "lead", "k": "keys"}
+TEMPLATES = {
+    "play": '("${1:x-o-}", dur=${2:1/2}, amp=${3:0.8}, sample=${4:0})',
+    "pads": "(${1:[0, 2, 4]}, dur=${2:4}, oct=${3:5}, amp=${4:0.7}, lpf=${5:2000}, room=${6:0.3})",
+    "bass": "(${1:[0, 0, 3, 4]}, dur=${2:1/2}, oct=${3:3}, amp=${4:0.8}, lpf=${5:1200})",
+    "pluck": "(${1:[0, 2, 4, 7]}, dur=${2:1/2}, oct=${3:5}, amp=${4:0.7}, room=${5:0.2})",
+}
+NAME_HELP = {
+    "Clock": "the tempo clock. Clock.bpm = 120 · Clock.clear() stops everything",
+    "Scale": "Scale.default = Scale.minor sets the scale for all players",
+    "Root": "Root.default = 2 transposes everything (semitones or note name)",
+    "var": "var([0, 3], 4): a value that changes every 4 beats",
+    "linvar": "linvar([200, 4000], 16): glides between the values over 16 beats",
+    "expvar": "expvar([200, 4000], 16): like linvar, with an exponential curve",
+    "sinvar": "sinvar([0, 1], 8): swings between the values like a sine",
+    "Pvar": "Pvar([P[0, 1], P[2, 3]], 8): switches between whole patterns",
+    "PDur": "PDur(3, 8): euclidean rhythm, 3 hits spread over 8 steps",
+    "PRand": "PRand(0, 7): a random number for every step",
+    "PWhite": "PWhite(0, 1): random floats",
+    "PEuclid": "PEuclid(3, 8): euclidean pattern of 1 and 0",
+    "PStutter": "PStutter([0, 2], 2): repeats every value",
+    "PShuf": "PShuf([0, 1, 2]): the values in random order",
+    "PRange": "PRange(0, 8, 2): like range(), as a pattern",
+    "PTri": "PTri(0, 8): up and down again",
+    "PSine": "PSine(16): one sine cycle in 16 values",
+    "PStep": "PStep(4, 1, 0): every 4th value is 1, else 0",
+    "PSum": "PSum(3, 4): 3 durations that add up to 4",
+    "Group": "Group(d1, d2): change several players at once",
+    "Master": "Master(): all running players as one group",
+    "nextBar": "nextBar(function): calls it at the start of the next bar",
+    "play": 'play("x-o-"): sample player. Each character is a sample folder; '
+    "[] plays faster, () alternates, {} picks at random",
+    "P": "P[0, 1, 2]: a pattern; P(0, 2) is a chord",
+    "rest": "rest(1): a pause of 1 beat in a dur pattern",
+}
+_METHODS = [
+    "stop",
+    "solo",
+    "only",
+    "every",
+    "stutter",
+    "reverse",
+    "shuffle",
+    "rotate",
+    "offbeat",
+    "follow",
+    "accompany",
+    "spread",
+    "degrade",
+    "often",
+    "sometimes",
+    "rarely",
+    "never",
+    "always",
+    "reset",
+    "kill",
+    "changeSynth",
+]
+# The nanoKONTROL2 module: what follows the dot.
+_NK = {
+    "channel": {  # nk[1].
+        "bind": "bind(p1): S, M, R, fader and knob work this player",
+        "amp": "volume from fader and M, for amp=",
+        "pan": "panning from the knob, for pan=",
+        "vol": "the fader alone, 0 to 1",
+        "mute": "M is on",
+    },
+    "control": {  # nkp[1].  nkf[1].
+        "f": "f(lo, hi): float, linear",
+        "i": "i(lo, hi): whole number",
+        "hz": "hz(lo, hi): frequency, even to the ear (lpf, hpf)",
+        "amp": "amp(hi): volume, finer at low levels",
+        "pan": "pan(): -1 left to 1 right",
+        "oct": "oct(lo, hi): octave",
+        "deg": "deg(lo, hi): scale degree",
+        "choice": "choice([...]): one entry of a list",
+    },
+    "controller": {  # nk.
+        "knobs": "the knobs: nkp = nk.knobs",
+        "faders": "the faders: nkf = nk.faders",
+        "on_button": "on_button('play', function): a transport button",
+        "start_all": "start_all(): every bound player",
+        "stop_all": "stop_all(): every bound player",
+        "bindings": "bindings(): print what is bound and linked",
+    },
+}
+_NK_CALLS = {"bind", "f", "i", "hz", "oct", "deg", "choice", "on_button", "start_all"}
+_NK_CALLS |= {"stop_all", "bindings"}
+_NK_DOT = re.compile(r"\b(?:(nk)\[[^\]]*\]|(nk[pf])\[[^\]]*\]|(nk))\.\Z")
+DEFAULT_TEMPLATE = "(${1:[0, 2, 4]}, dur=${2:1}, oct=${3:5}, amp=${4:0.7})"
+
+_SYNTH = re.compile(r"(\w+)\s*>>\s*(\w*)\Z")
+_TEMPLATE = re.compile(r"\s*\w+\s*>>\s*(\w+)\Z")
+_PLAYER_CALL = re.compile(r"(\w+)\s*>>\s*(\w+)\s*\(")
+_WORD = re.compile(r"[^\W\d]\w*")
+_PLAYER_DEF = re.compile(r"^\s*([a-zA-Z]\w)\s*>>", re.MULTILINE)
+_NUM = r"-?(?:\d+\.\d*|\.\d+|\d+)"
+_SLIDER = re.compile(rf"\bslider\(\s*({_NUM})\s*,\s*({_NUM})\s*,\s*({_NUM})\s*\)")
+_BAD_ZERO = ("lpr", "hpr", "bpr")
+_VARS = ("var", "linvar", "expvar", "sinvar", "Pvar")
+
+
+def load_params() -> dict:
+    try:
+        return json.loads(_DATA.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _rank(prefix: str, names) -> list[str]:
+    """Names starting with the prefix first, then those containing it."""
+    prefix = prefix.lower()
+    starts = [n for n in names if n.lower().startswith(prefix)]
+    inside = [n for n in names if prefix in n.lower() and n not in starts] if prefix else []
+    return starts + inside
+
+
+def _open_call(before: str) -> tuple[int, str] | None:
+    """(position of the innermost unclosed "(", name called there) or None."""
+    depth = 0
+    for i in range(len(before) - 1, -1, -1):
+        char = before[i]
+        if char in ")]}":
+            depth += 1
+        elif char in "([{":
+            if depth:
+                depth -= 1
+            elif char == "(":
+                name = re.search(r"(\w+)\s*\Z", before[:i])
+                return i, name.group(1) if name else ""
+            else:
+                return None  # inside a list or dict: no keywords here
+    return None
+
+
+def _open_parens(before: str) -> list[int]:
+    """Positions of all unclosed "(" before the cursor, innermost first."""
+    stack: list[tuple[str, int]] = []
+    for i, char in enumerate(before):
+        if char in "([{":
+            stack.append((char, i))
+        elif char in ")]}" and stack:
+            stack.pop()
+    return [i for char, i in reversed(stack) if char == "("]
+
+
+def free_player(letter: str, text: str) -> str | None:
+    """Next unused player name for a letter: d1, d2, …"""
+    used = set(_PLAYER_DEF.findall(text))
+    for n in range(1, 10):
+        if f"{letter}{n}" not in used:
+            return f"{letter}{n}"
+    return None
+
+
+class RenardoLanguage(Language):
+    def __init__(self) -> None:
+        super().__init__(name="renardo")
+        self.synths: dict[str, dict] = {}
+        self.attributes: list[str] = list(COMMON)
+        self.effects: dict[str, dict] = {}
+        self.params = load_params()
+        self.scales: dict[str, list] = {}
+        self.presets: dict[str, dict[str, str]] = {}  # user templates per synth
+        # results per block source, so a keystroke costs one block, not the set
+        self._player_cache: dict[str, list[PlayerLine]] = {}
+        self._problem_cache: dict[str, list[tuple]] = {}
+        self._lint_key: tuple | None = None
+
+    # --- data from the runtime ----------------------------------------------------
+
+    def set_synths(self, synths: list[dict]) -> None:
+        self.synths = {s["name"]: dict(s.get("args") or {}) for s in synths}
+
+    def set_attributes(self, attributes: list[str], effects: dict[str, dict]) -> None:
+        self.attributes = list(attributes) or list(COMMON)
+        self.effects = {name: dict(args or {}) for name, args in effects.items()}
+
+    def effect_params(self) -> list[str]:
+        seen: dict[str, None] = {}
+        for args in self.effects.values():
+            for name in args:
+                if name != "sus":
+                    seen.setdefault(name)
+        return list(seen)
+
+    # --- completion ---------------------------------------------------------------
+
+    def complete(self, lines: list[str], line: int, col: int) -> Completion | None:
+        text = lines[line - 1] if 0 < line <= len(lines) else ""
+        before = text[:col]
+        prefix = re.search(r"\w*\Z", before).group()
+        start = col - len(prefix)
+        head = before[:start]
+        if before.lstrip().startswith("#"):
+            return None
+
+        synth = _SYNTH.search(before)
+        if synth:
+            items = [Item(n, n, self._synth_detail(n)) for n in _rank(prefix, sorted(self.synths))]
+            return Completion(start, items, auto=True) if items else None
+
+        # A call may run over several lines: look at the block up to the cursor.
+        first = line - 1
+        while first > 0 and lines[first - 1].strip():
+            first -= 1
+        last = line
+        while last < len(lines) and lines[last].strip():
+            last += 1
+        above = "".join(part + "\n" for part in lines[first : line - 1])
+        context = above + head
+        call = _open_call(context)
+        if call and re.search(r"[(,]\s*\Z", context):
+            opened = context[: call[0] + 1]
+            player = [m for m in _PLAYER_CALL.finditer(opened) if m.end() == len(opened)]
+            if player:
+                block = "\n".join(lines[first:last])
+                return self._params(player[0].group(2), block, prefix, start)
+            return None
+
+        controller = _NK_DOT.search(head)
+        if controller:  # nk[1].  nkp[1].  nk.
+            kind = "channel" if controller.group(1) else "control" if controller.group(2) else ""
+            names = _NK[kind or "controller"]
+            calls = _NK_CALLS | ({"amp", "pan"} if kind == "control" else set())
+            items = [
+                Item(n, f"{n}(" if n in calls else n, names[n]) for n in _rank(prefix, list(names))
+            ]
+            return Completion(start, items, auto=True) if items else None
+
+        if head.endswith("."):
+            on_player = re.search(r"\b[a-zA-Z]\w\.\Z", head)
+            after_call = head.endswith(").") and ">>" in context and call is None
+            if on_player or after_call:  # p1.  or  p1 >> pluck([0]).
+                names = [*self.attributes, *self.effect_params()] if on_player else []
+                names = list(
+                    dict.fromkeys([*_METHODS, *names] if after_call else [*names, *_METHODS])
+                )
+                items = [
+                    Item(n, f"{n}(", "method")
+                    if n in _METHODS
+                    else Item(n, n, self._param_detail(n))
+                    for n in _rank(prefix, names)
+                ]
+                return Completion(start, items, auto=bool(after_call)) if items else None
+
+        if not head.strip() and len(prefix) <= 1:
+            return self._players(prefix, "\n".join(lines), start)
+
+        if not prefix:
+            return None
+        words = set(RENARDO_NAMES) | set(self.synths)
+        for other in lines:
+            words.update(_WORD.findall(other))
+        words.discard(prefix)
+        items = [Item(n, n) for n in _rank(prefix, sorted(words))[:50]]
+        return Completion(start, items) if items else None
+
+    def _synth_detail(self, name: str) -> str:
+        args = [a for a in self.synths.get(name, {}) if a not in ("amp", "sus", "pan", "freq")]
+        return ", ".join(args[:4])
+
+    def _param_detail(self, name: str, default=None) -> str:
+        info = self.params.get(name)
+        if info:
+            return f"{info['type']} · {info['doc']}"
+        return "" if default is None else f"default {default}"
+
+    def _params(self, synth: str, text: str, prefix: str, start: int) -> Completion | None:
+        used = set(re.findall(r"(\w+)\s*=(?!=)", text))
+        own = self.synths.get(synth, {})
+        groups = [
+            [
+                (n, own[n])
+                for n in own
+                if n not in ("freq", "bus", "fmod", "rate", "blur", "beat_dur")
+            ],
+            [(n, None) for n in (*COMMON, *self.attributes)],
+            [(n, None) for n in self.effect_params()],
+        ]
+        ordered: dict[str, object] = {}
+        low = prefix.lower()
+        # Names starting with the prefix first; within that: synth parameters,
+        # then player keywords, then effects.
+        for matches in (lambda n: n.lower().startswith(low), lambda n: low in n.lower()):
+            for group in groups:
+                for name, default in group:
+                    if matches(name) and (name not in used or name == prefix):
+                        ordered.setdefault(name, default)
+        items = [Item(n, f"{n}=", self._param_detail(n, d)) for n, d in ordered.items()]
+        return Completion(start, items, auto=True) if items else None
+
+    def _players(self, prefix: str, text: str, start: int) -> Completion | None:
+        items = []
+        for letter, category in PLAYER_LETTERS.items():
+            if letter.startswith(prefix):
+                name = free_player(letter, text)
+                if name:
+                    items.append(Item(name, f"{name} >> ", f"next free · {category}"))
+        return Completion(start, items) if items else None
+
+    # --- status-line hint -----------------------------------------------------------
+
+    def hint(self, line_text: str, col: int) -> str:
+        """Type and range of the keyword argument the cursor is in."""
+        before = line_text[:col]
+        name = None
+        opened = _open_parens(before)
+        for paren in opened:  # innermost call first, then the calls around it
+            start, depth = paren + 1, 0
+            for i in range(paren + 1, col):  # last comma directly inside this call
+                char = line_text[i]
+                depth += (char in "([{") - (char in ")]}")
+                if char == "," and depth == 0:
+                    start = i + 1
+            keyword = re.match(r"\s*(\w+)\s*=(?!=)", line_text[start:])
+            if keyword:
+                name = keyword.group(1)
+                break
+        if not opened:
+            attribute = re.match(r"\s*\w+\.(\w+)\s*=(?!=)", line_text)
+            name = attribute.group(1) if attribute else None
+        if name is None:
+            word_end = re.match(r"\w*", line_text[col:]).end() + col
+            word = re.search(r"\w*\Z", before).group() + line_text[col:word_end]
+            name = word if word in self.params else None
+        return self.describe(name) if name else ""
+
+    def describe(self, name: str) -> str:
+        info = self.params.get(name)
+        if not info:
+            for args in (*self.synths.values(), *self.effects.values()):
+                if name in args:
+                    return f"{name}: default {args[name]}"
+            return ""
+        parts = [f"{name}: {info['type']}", f"default {info['default']}"]
+        if info.get("range"):
+            lo, hi = sorted(info["range"])
+            parts.append(f"try {lo:g}–{hi:g}")
+        return " · ".join(parts) + f" · {info['doc']}"
+
+    def player_name(self, synth: str, text: str) -> str:
+        letter = "d" if synth == "play" else "b" if "bass" in synth else "p"
+        return free_player(letter, text) or f"{letter}1"
+
+    # --- help ---------------------------------------------------------------------
+
+    def help(self, word: str) -> str:
+        lines = []
+        info = self.params.get(word)
+        if info:
+            lines += [self.describe(word), f"bind: {info['binding']}"]
+        if word in self.synths:
+            args = ", ".join(f"{k}={v}" for k, v in self.synths[word].items())
+            lines.append(f"{word}: synth" + (f"\n{args}" if args else ""))
+            for name in self.presets.get(word, {}):
+                lines.append(f"preset: {name}")
+        if word in self.effects:
+            args = ", ".join(f"{k}={v}" for k, v in self.effects[word].items())
+            lines.append(f"{word}: effect ({args})")
+        elif not info and word in self.effect_params():
+            owner = next(n for n, args in self.effects.items() if word in args)
+            lines.append(
+                f"{word}: parameter of the effect {owner}, default {self.effects[owner][word]}"
+            )
+        if word in self.scales:
+            lines.append(f"Scale.{word}: {self.scales[word]}")
+        if word in NAME_HELP:
+            lines.append(f"{word}: {NAME_HELP[word]}")
+        if not lines and word in self.attributes:
+            lines.append(f"{word}: player keyword")
+        return "\n".join(lines)
+
+    # --- errors ------------------------------------------------------------------------
+
+    def _closest(self, name: str, pool) -> str:
+        found = difflib.get_close_matches(name, sorted(pool), n=1, cutoff=0.75)
+        return f"did you mean {found[0]}?" if found and found[0] != name else ""
+
+    def _controller_fix(self, error_type: str, message: str, name: str, code: str) -> str:
+        if error_type == "NameError" and name == "NanoKontrol2":
+            return "run first: from nanokontrol2 import NanoKontrol2"
+        if error_type == "NameError" and name in ("nk", "nkp", "nkf"):
+            return "run the controller lines first (snippet: nanokontrol)"
+        if error_type == "IndexError" and "valid:" in message:
+            return "channels and controls count from 1"
+        if error_type == "AttributeError" and "'NanoKontrol2' object" in message:
+            if name in _NK["channel"]:
+                return f"that belongs to a channel: nk[1].{name}"
+            return self._closest(name, _NK["controller"])
+        if error_type == "AttributeError" and "'NanoChannel' object" in message:
+            return self._closest(name, _NK["channel"])
+        return ""
+
+    def fix(self, error_type: str, message: str, code: str = "") -> str:  # noqa: C901
+        """What usually helps with this error, as short as a status line."""
+        quoted = re.findall(r"'([^']*)'", message)
+        name = quoted[-1] if quoted else ""
+        controller = self._controller_fix(error_type, message, name, code)
+        if controller:
+            return controller
+        if error_type == "TypeError" and re.search(
+            r">>[ \t]*[^\W\d]\w*[ \t]*(?:#.*)?$", code, re.M
+        ):
+            return "a synth needs brackets: p1 >> pluck()"
+        if error_type == "NameError" and name:
+            if re.search(rf">>\s*{re.escape(name)}\b", code):
+                return self._closest(name, self.synths) or "unknown synth (F2 lists them)"
+            known = {*self.synths, *NAME_HELP, *RENARDO_NAMES}
+            return self._closest(name, known) or "not defined yet: run its line first"
+        if error_type == "SyntaxError":
+            plain = re.sub(r"\"[^\"\n]*\"|'[^'\n]*'|#.*", "", code)
+            for opener, closer in ("()", "[]", "{}"):
+                missing = plain.count(opener) - plain.count(closer)
+                if missing:
+                    return f"a {closer if missing > 0 else opener} is missing"
+            if "unterminated string" in message or "EOL while scanning" in message:
+                return "a quote is missing"
+            if "=" in message and "==" in message:
+                return "use == to compare"
+            return ""
+        if error_type == "TypeError" and "unexpected keyword argument" in message:
+            return self._closest(name, {*self.attributes, *self.params, *self.effect_params()})
+        if error_type == "AttributeError" and name:
+            pool = {*self.attributes, *self.params, *self.scales, *_METHODS}
+            return self._closest(name, pool)
+        if error_type == "KeyError" and len(name) == 1:
+            if re.search(r"\b(?:var|linvar|expvar|sinvar|Pvar)\s*\(", code):
+                return "a string in a var() is split into characters; use numbers"
+            return f"no sample for {name!r} (F2 lists them)" if "play(" in code else ""
+        if error_type == "KeyError" and name:
+            return self._closest(name, {*self.scales, *self.synths})
+        if error_type == "ZeroDivisionError":
+            return "something is divided by 0 (a dur or a var value?)"
+        if error_type == "IndexError":
+            return "an empty pattern or list: [] has no values"
+        return ""
+
+    # --- templates -------------------------------------------------------------------
+
+    def template(self, line_text: str, col: int) -> tuple[int, str] | None:
+        """`d1 >> pads` + Tab becomes a full player line with placeholders."""
+        match = _TEMPLATE.match(line_text[:col])
+        if not match or line_text[col:].strip() or match.group(1) not in self.synths:
+            return None
+        return col, self.synth_template(match.group(1))
+
+    def synth_template(self, synth: str) -> str:
+        if "default" in self.presets.get(synth, {}):
+            return self.presets[synth]["default"]
+        if synth in TEMPLATES:
+            return TEMPLATES[synth]
+        for key, template in TEMPLATES.items():
+            if key != "play" and key in synth:  # acidbass, spacepads, …
+                return template
+        return DEFAULT_TEMPLATE
+
+    # --- players, notes, live values ---------------------------------------------
+
+    def players(self, text: str) -> list[PlayerLine]:
+        found = []
+        for first_line, source in _blocks(text):
+            if source not in self._player_cache:
+                _keep(self._player_cache, source, self._block_players(source))
+            shift = first_line - 1
+            found += [_moved(player, shift) for player in self._player_cache[source]]
+        return found
+
+    def _block_players(self, source: str) -> list[PlayerLine]:
+        """The player lines of one block; line numbers count from its start."""
+        tree = _parsed(source)
+        lines = source.split("\n")
+        found = []
+        for node in tree.body if tree else ():
+            shift = node.value if isinstance(node, ast.Expr) else None
+            if not (isinstance(shift, ast.BinOp) and isinstance(shift.op, ast.RShift)):
+                continue
+            if not isinstance(shift.left, ast.Name):
+                continue
+            name = shift.left
+            sequences = []
+            call = _synth_call(shift.right)
+            if call is not None:
+                for value in [*call.args, *(k.value for k in call.keywords)]:
+                    steps = self._steps(value, lines)
+                    if steps and len(steps) > 1:
+                        sequences.append(tuple(steps))
+            found.append(
+                PlayerLine(
+                    name.id,
+                    node.lineno,
+                    node.end_lineno,
+                    _char_col(lines[name.lineno - 1], name.col_offset),
+                    _char_col(lines[name.lineno - 1], name.end_col_offset),
+                    tuple(sequences),
+                )
+            )
+        return found
+
+    def _steps(self, node, lines: list[str]) -> list[tuple[int, int, int]] | None:
+        """Text positions of the steps of a literal pattern, else None."""
+        if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name):
+            if node.value.id != "P":
+                return None
+            node = node.slice
+            elements = node.elts if isinstance(node, ast.Tuple) else [node]
+        elif isinstance(node, ast.List):
+            elements = node.elts
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            if node.lineno != node.end_lineno:
+                return None
+            line = lines[node.lineno - 1]
+            start = _char_col(line, node.col_offset)
+            end = _char_col(line, node.end_col_offset)
+            literal = line[start:end]
+            if len(literal) < 2 or literal[0] not in "'\"" or literal[1:-1] != node.value:
+                return None  # prefixed, triple-quoted or escaped: positions differ
+            steps = string_steps(node.value)
+            return steps and [(node.lineno, start + 1 + a, start + 1 + b) for a, b in steps]
+        else:
+            return None
+        out = []
+        for element in elements:
+            if element.lineno != element.end_lineno:
+                return None
+            line = lines[element.lineno - 1]
+            out.append(
+                (
+                    element.lineno,
+                    _char_col(line, element.col_offset),
+                    _char_col(line, element.end_col_offset),
+                )
+            )
+        return out
+
+    def live_target(self, text: str, line: int, col: int) -> tuple[str, str] | None:
+        for first_line, source in _blocks(text):
+            if not first_line <= line <= first_line + source.count("\n"):
+                continue
+            tree = _parsed(source)
+            lines = source.split("\n")
+            row = line - first_line + 1
+            for node in tree.body if tree else ():
+                shift = node.value if isinstance(node, ast.Expr) else None
+                if not (isinstance(shift, ast.BinOp) and isinstance(shift.op, ast.RShift)):
+                    continue
+                call = _synth_call(shift.right)
+                if not isinstance(shift.left, ast.Name) or call is None:
+                    continue
+                for keyword in call.keywords:
+                    value = keyword.value
+                    if isinstance(value, ast.UnaryOp) and isinstance(value.op, ast.USub):
+                        number = value.operand
+                    else:
+                        number = value
+                    if not (isinstance(number, ast.Constant) and keyword.arg):
+                        continue
+                    if isinstance(number.value, bool) or not isinstance(number.value, (int, float)):
+                        continue
+                    text_line = lines[value.lineno - 1]
+                    start = _char_col(text_line, value.col_offset)
+                    end = _char_col(text_line, value.end_col_offset)
+                    if value.lineno == row == value.end_lineno and start <= col <= end:
+                        return shift.left.id, keyword.arg
+            return None
+        return None
+
+    def value_range(self, line_text: str, start: int) -> tuple[float, float, bool] | None:
+        """From the parameter reference, for the value of `name=` or `p1.name =`."""
+        name = re.search(r"(\w+)\s*=\s*\Z", line_text[:start])
+        info = self.params.get(name.group(1), {}) if name else {}
+        if not info.get("range"):
+            return None
+        lo, hi = sorted(info["range"])
+        return float(lo), float(hi), info.get("type") == "int"
+
+    # --- sliders and MIDI learn -------------------------------------------------------
+
+    def sliders(self, line_text: str) -> list[SliderCall]:
+        return [
+            SliderCall(m.start(), m.end(), m.start(1), m.end(1), m.group(1), m.group(2), m.group(3))
+            for m in _SLIDER.finditer(line_text[: _comment_start(line_text)])
+        ]
+
+    def with_slider_ids(self, code: str, ids: list[str]) -> str:
+        remaining = list(ids)
+
+        def add_id(match) -> str:
+            if not remaining:
+                return match.group()
+            return f'{match.group()[:-1]}, _id="{remaining.pop(0)}")'
+
+        out = []
+        for line in code.split("\n"):  # the same calls `sliders` finds: none in a comment
+            cut = _comment_start(line)
+            out.append(_SLIDER.sub(add_id, line[:cut]) + line[cut:])
+        return "\n".join(out)
+
+    def learn_code(self, kind: str, number: int, attr: str | None, value: str) -> str:
+        control = f"{'nkp' if kind == 'knob' else 'nkf'}[{number}]"
+        info = self.params.get(attr or "", {})
+        kind_of = info.get("type", "")
+        if not value:  # nothing there yet: the range of the parameter, start in the middle
+            if attr in ("pan", "oct"):
+                return f"{control}.{attr}()"
+            lo, hi = info.get("range") or (0, 1)
+            method = {"Hz": "hz", "int": "i"}.get(kind_of, "f")
+            return f"{control}.{method}({lo}, {hi})"
+        number_value = float(value)
+        if attr == "pan":
+            return f"{control}.pan(default={value})"
+        if attr == "oct":
+            return f"{control}.oct(default={value})"
+        if info.get("range"):
+            lo, hi = info["range"]
+            if not min(lo, hi) <= number_value <= max(lo, hi):  # keep the value reachable
+                lo, hi = (min(lo, number_value), max(hi, number_value))
+                lo, hi = (f"{lo:g}", f"{hi:g}")
+        else:
+            lo, hi = "0", f"{max(1.0, abs(number_value) * 2):g}"
+        method = {"Hz": "hz", "int": "i"}.get(kind_of, "i" if "." not in value else "f")
+        if kind_of == "float":
+            method = "f"
+        return f"{control}.{method}({lo}, {hi}, default={value})"
+
+    # --- linter -----------------------------------------------------------------------
+
+    def lint(self, text: str) -> list[Problem]:
+        """Warnings only: they never stop a block from running."""
+        blocks = [(first, source, _parsed(source)) for first, source in _blocks(text)]
+        # a block that does not parse is left out: the runtime reports syntax errors
+        defined: set[str] = set()
+        for _first, source, tree in blocks:
+            if tree is not None:
+                defined |= _defined(source, tree)
+        key = (frozenset(defined), frozenset(self.synths))
+        if key != self._lint_key:  # what one block may use depends on all the others
+            self._lint_key, self._problem_cache = key, {}
+        problems: list[Problem] = []
+        for first, source, tree in blocks:
+            if tree is None:
+                continue
+            if source not in self._problem_cache:
+                _keep(self._problem_cache, source, self._block_problems(source, tree, defined))
+            shift = first - 1
+            for line, start, end, message, other in self._problem_cache[source]:
+                text_of = message.format(other + shift) if other else message
+                problems.append(Problem(line + shift, start, end, text_of))
+        return sorted(problems, key=lambda p: (p.line, p.start))
+
+    def _block_problems(self, source: str, tree, defined: set[str]) -> list[tuple]:
+        """(line, start, end, message, line named in the message or 0) for
+        one block, lines counted from its start, columns in characters."""
+        lines = source.split("\n")
+        found: list[Problem] = []
+        # per block: running a player's line again further down is how
+        # live coding works, twice in one block is a slip
+        players: dict[str, int] = {}
+        for node in ast.walk(tree):
+            self._check(node, defined, players, found)
+        out = []
+        for p in found:
+            line = lines[p.line - 1]
+            end = len(line) if p.end >= 10**6 else _char_col(line, p.end)
+            message, _, other = p.message.partition("\0")
+            out.append((p.line, _char_col(line, p.start), end, message, int(other or 0)))
+        return out
+
+    def _check(self, node, defined: set[str], players: dict[str, int], out: list[Problem]) -> None:  # noqa: C901
+        def add(target, message: str) -> None:
+            end = target.end_col_offset if target.end_lineno == target.lineno else 10**6
+            out.append(Problem(target.lineno, target.col_offset, end, message))
+
+        if isinstance(node, ast.keyword) and node.arg:
+            if node.arg in _BAD_ZERO and _is_zero(node.value):
+                add(node, f"{node.arg}=0 breaks the filter; use 0.1–1")
+            elif node.arg == "att":
+                add(node, "att is not a keyword; the attack is atk")
+        elif isinstance(node, ast.Assign) and len(node.targets) == 1:
+            target = node.targets[0]
+            if isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name):
+                if target.attr in _BAD_ZERO and _is_zero(node.value):
+                    add(node, f"{target.attr}=0 breaks the filter; use 0.1–1")
+                elif target.attr == "att":
+                    add(target, "att is not an attribute; the attack is atk")
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            if node.func.id in _VARS and node.args:
+                for value in ast.walk(node.args[0]):
+                    if (
+                        isinstance(value, ast.Constant)
+                        and isinstance(value.value, str)
+                        and len(value.value) > 1
+                    ):
+                        add(value, f"{node.func.id}() splits strings into characters")
+        elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.RShift):
+            if isinstance(node.left, ast.Name):
+                name = node.left.id
+                if name in players and players[name] != node.lineno:
+                    # the line number is filled in where the block stands
+                    add(node.left, f"{name} is already used in line {{}}\0{players[name]}")
+                players.setdefault(name, node.lineno)
+            call = _synth_call(node.right)
+            if call is not None and self.synths:
+                synth = call.func.id
+                if synth not in self.synths and synth not in defined:
+                    add(call.func, f"unknown synth {synth}")
+
+
+CACHE_MAX = 2000  # blocks kept per cache; a long set has a few hundred
+_trees: dict[str, ast.Module | None] = {}
+
+
+def _keep(cache: dict, key, value) -> None:
+    if len(cache) >= CACHE_MAX:
+        cache.clear()
+    cache[key] = value
+
+
+def _parsed(source: str) -> ast.Module | None:
+    """The syntax tree of one block (lines counted from its start), None if
+    it does not parse. Kept by source text: while someone types, only the
+    block under the cursor is new. Nobody may change the tree."""
+    if source not in _trees:
+        try:
+            tree = ast.parse(source)
+        except (SyntaxError, ValueError, RecursionError, MemoryError):
+            tree = None
+        _keep(_trees, source, tree)
+    return _trees[source]
+
+
+_names: dict[str, frozenset[str]] = {}
+
+
+def _defined(source: str, tree: ast.Module) -> frozenset[str]:
+    """The names a block defines."""
+    if source not in _names:
+        defined = set()
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+                defined.add(node.name)
+            elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+                defined.add(node.id)
+            elif isinstance(node, ast.alias):
+                defined.add((node.asname or node.name).split(".")[0])
+        _keep(_names, source, frozenset(defined))
+    return _names[source]
+
+
+def _synth_call(node) -> ast.Call | None:
+    """The `synth(...)` call right of a `>>`. Methods chained to it are
+    stepped over: in `pluck([0, 1]).every(4, "reverse")` it is `pluck(...)`."""
+    while isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+        node = node.func.value
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+        return node
+    return None
+
+
+def _moved(player: PlayerLine, shift: int) -> PlayerLine:
+    sequences = tuple(
+        tuple((line + shift, start, end) for line, start, end in steps)
+        for steps in player.sequences
+    )
+    return PlayerLine(
+        player.name,
+        player.line + shift,
+        player.end_line + shift,
+        player.start,
+        player.end,
+        sequences,
+    )
+
+
+def _comment_start(line: str) -> int:
+    """Where the comment of a line starts (its length if there is none)."""
+    if "#" not in line:
+        return len(line)
+    quote, skip = "", False
+    for i, char in enumerate(line):
+        if skip:
+            skip = False
+        elif char == "\\":
+            skip = True
+        elif quote:
+            quote = "" if char == quote else quote
+        elif char in "'\"":
+            quote = char
+        elif char == "#":
+            return i
+    return len(line)
+
+
+def _char_col(line: str, byte_col: int) -> int:
+    """ast counts UTF-8 bytes; the editor counts characters."""
+    return byte_col if line.isascii() else len(line.encode("utf-8")[:byte_col].decode("utf-8"))
+
+
+def string_steps(text: str) -> list[tuple[int, int]] | None:
+    """(start, end) of each step in a play string: a character or a bracket
+    group. None for layered patterns (`<...>`), which have no single position."""
+    steps, i = [], 0
+    pairs = {"[": "]", "(": ")", "{": "}"}
+    while i < len(text):
+        char = text[i]
+        if char in "<>":
+            return None
+        if char in pairs:
+            depth, j = 0, i
+            while j < len(text):
+                depth += (text[j] in pairs) - (text[j] in pairs.values())
+                j += 1
+                if depth == 0:
+                    break
+            if depth:
+                return None
+            steps.append((i, j))
+            i = j
+        else:
+            steps.append((i, i + 1))
+            i += 1
+    return steps
+
+
+def _is_zero(node) -> bool:
+    return isinstance(node, ast.Constant) and node.value == 0 and node.value is not False
+
+
+def _blocks(text: str):
+    """(first line, source) of every run of non-blank lines."""
+    start, lines = None, text.split("\n")
+    for i, line in enumerate([*lines, ""]):
+        if line.strip():
+            start = i if start is None else start
+        elif start is not None:
+            yield start + 1, "\n".join(lines[start:i])
+            start = None

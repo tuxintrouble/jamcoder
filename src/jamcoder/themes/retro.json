@@ -1,0 +1,43 @@
+{
+  "bg": "#0b1a0b",
+  "panel": "#071207",
+  "fg": "#33ff66",
+  "muted": "#1fa046",
+  "gutter": "#187a36",
+  "select": "#14532a",
+  "scroll": "#123d1f",
+  "current_line": "#0f2410",
+  "flash": "#1d6b36",
+  "pending": "#3d4a12",
+  "note": "#2a5a1a",
+  "error": "#ff6b3d",
+  "error_bg": "#3a1a0c",
+  "ok": "#66ff99",
+  "warn": "#ffcc33",
+  "knob": "#ffb000",
+  "knob_dim": "#7a5a10",
+  "led_on": "#ff5a2a",
+  "led_off": "#1a3320",
+  "syntax": {
+    "comment": "#1c8a3e",
+    "string": "#aaff66",
+    "number": "#ffcc33",
+    "keyword": "#66ffcc",
+    "builtin": "#33ddaa",
+    "renardo": "#99ff33",
+    "player": "#ffe066",
+    "synth": "#ffaa33",
+    "param": "#2bd95a"
+  },
+  "visuals": [
+    "#33ff66",
+    "#ffcc33",
+    "#66ffcc",
+    "#ffaa33",
+    "#aaff66",
+    "#33ddaa",
+    "#ffe066",
+    "#99ff33"
+  ],
+  "image": ""
+}

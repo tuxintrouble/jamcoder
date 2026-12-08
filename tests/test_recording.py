@@ -1,0 +1,124 @@
+from jamcoder import recording
+
+
+def take(notes, bars=1):
+    return {
+        "notes": [{"beat": b, "note": n, "velocity": v, "length": 0} for b, n, v in notes],
+        "bars": bars,
+        "beats_per_bar": 4.0,
+    }
+
+
+def test_a_melody_in_c_major_becomes_degrees_and_durations():
+    played = take([(0.02, 60, 127), (0.98, 62, 127), (2.1, 64, 127), (2.9, 67, 127)])
+    code = recording.to_code(played, "k1", "pluck")  # on the grid: beats 0, 1, 2 and 3
+    assert code == "k1 >> pluck([0, 1, 2, 4], dur=1, scale=Scale.major)"
+    played = take([(0.0, 60, 127), (1.0, 62, 127), (1.75, 64, 127), (3.0, 67, 127)])
+    assert recording.to_code(played).startswith("k1 >> pluck([0, 1, 2, 4], dur=[1, 3/4, 5/4, 1]")
+
+
+def test_chords_rests_amp_and_chromatic():
+    played = take([(1.0, 60, 64), (1.0, 64, 64), (1.0, 67, 64), (3.0, 61, 127)], bars=2)
+    code = recording.to_code(played, "k2", "keys")
+    assert code == (
+        "k2 >> keys([0, (0, 4, 7), 1], dur=[rest(1), 2, 5],"
+        " amp=[0.5, 0.5, 1], scale=Scale.chromatic)"
+    )
+    assert recording.to_code(take([]), "k1", "pluck") == ""
+
+
+def test_grid_and_names():
+    played = take([(0.0, 72, 127), (0.36, 71, 127), (3.99, 48, 127)])
+    assert recording.to_code(played, grid=0.5) == (
+        "k1 >> pluck([7, 6, -7], dur=[1/2, 3, 1/2], scale=Scale.major)"
+    )  # 3.99 rounds to 4, the end of the loop: it stays in as its last half beat
+    assert recording.to_code(take([(0.0, 60, 127), (2.0, 60, 127)]), grid=0.25).endswith(
+        "([0, 0], dur=2, scale=Scale.major)"
+    )
+    assert recording.number(1 / 3) == "1/3" and recording.number(2.0) == "2"
+    assert recording.free_player({"k1", "k3"}) == "k2"
+
+
+def test_held_lengths_become_sus_only_where_they_matter():
+    def held(notes):
+        return {
+            "notes": [{"beat": b, "note": 60, "velocity": 127, "length": n} for b, n in notes],
+            "bars": 1,
+            "beats_per_bar": 4.0,
+        }
+
+    legato = held([(0, 0.95), (1, 1.0), (2, 2.1)])
+    assert "sus" not in recording.to_code(legato)  # as long as the steps: Renardo's default
+    staccato = held([(0, 0.2), (1, 0.2), (2, 0.25), (3, 0.3)])
+    assert recording.to_code(staccato).endswith("dur=1, sus=1/4, scale=Scale.major)")
+    mixed = held([(1, 3.0), (2, 0.5)])  # the first rings over the second
+    assert recording.to_code(mixed) == (
+        "k1 >> pluck([0, 0, 0], dur=[rest(1), 1, 2], sus=[1, 3, 1/2], scale=Scale.major)"
+    )
+
+
+def test_grids_from_coarse_to_fine():
+    assert list(recording.GRIDS) == ["1/1", "1/2", "1/3", "1/4", "1/8", "off"]
+    played = {
+        "notes": [{"beat": 0.4, "note": 60, "velocity": 127, "length": 0}],
+        "bars": 1,
+        "beats_per_bar": 4.0,
+    }
+    assert recording.to_code(played, grid=1.0).startswith("k1 >> pluck([0], dur=4")
+
+
+def _durations(code: str) -> list:
+    """The dur list of generated code, rests counted, as exact fractions."""
+    import ast
+    from fractions import Fraction
+
+    call = ast.parse(code).body[0].value.right
+    dur = next(k.value for k in call.keywords if k.arg == "dur")
+    items = dur.elts if isinstance(dur, ast.List) else [dur]
+
+    def value(node):
+        if isinstance(node, ast.Call):  # rest(x)
+            node = node.args[0]
+        if isinstance(node, ast.BinOp):
+            return Fraction(node.left.value, node.right.value)
+        return Fraction(node.value)
+
+    return [value(n) for n in items]
+
+
+def test_off_keeps_the_timing_and_the_loop_exact():
+    import random
+
+    rng = random.Random(7)
+    notes, beat = [], 0.31
+    while beat < 7.6:  # two bars, played loosely, with notes ringing over others
+        notes.append(
+            {
+                "beat": beat,
+                "note": rng.choice([60, 62, 64, 65, 67]),
+                "velocity": rng.randint(60, 127),
+                "length": rng.uniform(0.1, 1.5),
+            }
+        )
+        beat += rng.uniform(0.11, 0.37)
+    played = {"notes": notes, "bars": 2, "beats_per_bar": 4.0}
+    code = recording.to_code(played, grid=0.0)
+    assert sum(_durations(code)) == 8  # exactly two bars: the loop does not drift
+    assert "sus=[" in code and "amp=[" in code and "rest(" in code
+    lines = code.splitlines()
+    assert len(lines) > 3 and all(len(line) <= recording.LINE for line in lines)
+    assert lines[0] == "k1 >> pluck(" and lines[-1] == ")"
+    first = notes[0]["beat"]
+    assert abs(float(_durations(code)[0]) - first) <= 1 / 96  # the rest before: to 1/48
+
+
+def test_a_third_grid_stays_exact():
+    played = {
+        "notes": [
+            {"beat": b, "note": 60, "velocity": 127, "length": 0} for b in (0, 0.34, 0.66, 1)
+        ],
+        "bars": 1,
+        "beats_per_bar": 4.0,
+    }
+    code = recording.to_code(played, grid=1 / 3)
+    assert "dur=[1/3, 1/3, 1/3, 3]" in code and sum(_durations(code)) == 4

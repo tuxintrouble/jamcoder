@@ -1,0 +1,65 @@
+JamCoder
+========
+
+A live coding editor for Renardo.
+
+
+1. Install Renardo first
+------------------------
+
+JamCoder makes no sound by itself: it needs Renardo and SuperCollider.
+Renardo's website explains the installation step by step, for every system:
+
+    https://renardo.org
+
+Without Renardo, JamCoder still starts (offline, no sound), so you can
+have a look around first.
+
+
+2. Install JamCoder
+-------------------
+
+You need Python 3.11 or newer. If you installed Renardo, you have it.
+
+Put this folder where it can stay (JamCoder runs from here), then:
+
+    Windows   double-click  install.bat
+    macOS     double-click  install.command
+    Linux     run           ./install.sh
+
+The script creates a private Python environment inside this folder,
+downloads what JamCoder needs (an internet connection is required once),
+checks for Renardo and SuperCollider, and adds JamCoder to the start menu.
+Nothing is installed outside this folder except the start menu entry.
+
+
+3. Start
+--------
+
+From the start menu, or:
+
+    Linux     jamcoder
+    macOS     ~/Applications/JamCoder.command
+    Windows   "JamCoder" in the start menu
+
+New here? In JamCoder: Help > Tutorials.
+The manual is in docs/ (JamCoder-Manual.pdf or manual.md).
+
+
+Update and removal
+------------------
+
+Update:   unpack the new version over this folder and run the install
+          script again.
+Remove:   python3 scripts/install.py --remove   (takes the start menu
+          entry out), then delete this folder.
+
+
+If something does not work
+--------------------------
+
+    python3 scripts/install.py --check
+
+says what is missing, and changes nothing.
+
+JamCoder is free software (GPL-3.0-or-later). (c) 2026 Sebastian Stetter

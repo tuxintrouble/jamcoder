@@ -1,0 +1,499 @@
+{
+ "amp": {
+  "group": "Level & stereo",
+  "doc": "volume",
+  "default": "1",
+  "type": "float",
+  "range": [
+   0,
+   1
+  ],
+  "binding": "nk[n].amp"
+ },
+ "amplify": {
+  "group": "Level & stereo",
+  "doc": "volume multiplier on top of amp",
+  "default": "1",
+  "type": "float",
+  "range": [
+   0,
+   2
+  ],
+  "binding": "nkf[1].f(0, 2, default=1)"
+ },
+ "pan": {
+  "group": "Level & stereo",
+  "doc": "stereo position, −1 left … 1 right",
+  "default": "0",
+  "type": "float",
+  "range": [
+   -1,
+   1
+  ],
+  "binding": "nk[n].pan"
+ },
+ "spin": {
+  "group": "Level & stereo",
+  "doc": "rotates the sound around the stereo field (speed)",
+  "default": "0",
+  "type": "float",
+  "range": [
+   0,
+   8
+  ],
+  "binding": "nkp[1].f(0, 8, default=0)"
+ },
+ "tremolo": {
+  "group": "Level & stereo",
+  "doc": "volume wobble per beat",
+  "default": "0",
+  "type": "float",
+  "range": [
+   0,
+   8
+  ],
+  "binding": "nkp[1].f(0, 8, default=0)"
+ },
+ "chop": {
+  "group": "Level & stereo",
+  "doc": "cuts each note into n pieces",
+  "default": "0",
+  "type": "int",
+  "range": [
+   0,
+   16
+  ],
+  "binding": "nkp[1].i(0, 16, default=0)"
+ },
+ "coarse": {
+  "group": "Level & stereo",
+  "doc": "volume pulses per note",
+  "default": "0",
+  "type": "int",
+  "range": [
+   0,
+   16
+  ],
+  "binding": "nkp[1].i(0, 16, default=0)"
+ },
+ "oct": {
+  "group": "Pitch",
+  "doc": "octave",
+  "default": "5",
+  "type": "int",
+  "range": [
+   3,
+   7
+  ],
+  "binding": "nkp[1].oct(3, 7)"
+ },
+ "root": {
+  "group": "Pitch",
+  "doc": "transposition in semitones",
+  "default": "0",
+  "type": "int",
+  "range": [
+   -12,
+   12
+  ],
+  "binding": "nkp[1].i(-12, 12, default=0)"
+ },
+ "degree": {
+  "group": "Pitch",
+  "doc": "note as scale degree (usually a pattern)",
+  "default": "0",
+  "type": "int",
+  "range": [
+   -7,
+   7
+  ],
+  "binding": "nkp[1].deg(-7, 7)"
+ },
+ "scale": {
+  "group": "Pitch",
+  "doc": "scale",
+  "default": "Scale.default",
+  "type": "choice",
+  "range": null,
+  "binding": "nkp[1].choice([Scale.major, Scale.minor]).on_change(lambda s: setattr(l1, \"scale\", s))"
+ },
+ "pshift": {
+  "group": "Pitch",
+  "doc": "pitch shift in semitones",
+  "default": "0",
+  "type": "int",
+  "range": [
+   -12,
+   12
+  ],
+  "binding": "nkp[1].i(-12, 12, default=0)"
+ },
+ "vib": {
+  "group": "Pitch",
+  "doc": "vibrato speed",
+  "default": "0",
+  "type": "float",
+  "range": [
+   0,
+   12
+  ],
+  "binding": "nkp[1].f(0, 12, default=0)"
+ },
+ "vibdepth": {
+  "group": "Pitch",
+  "doc": "depth",
+  "default": "0.02",
+  "type": "float",
+  "range": [
+   0,
+   0.1
+  ],
+  "binding": "nkp[2].f(0, 0.1, default=0.02)"
+ },
+ "slide": {
+  "group": "Pitch",
+  "doc": "slides the pitch over the note (factor, 1 = an octave up)",
+  "default": "0",
+  "type": "float",
+  "range": [
+   -1,
+   1
+  ],
+  "binding": "nkp[1].f(-1, 1, default=0)"
+ },
+ "glide": {
+  "group": "Pitch",
+  "doc": "glissando over the note, in semitones",
+  "default": "0",
+  "type": "int",
+  "range": [
+   -12,
+   12
+  ],
+  "binding": "nkp[1].i(-12, 12, default=0)"
+ },
+ "bend": {
+  "group": "Pitch",
+  "doc": "bends the pitch away and back (factor)",
+  "default": "0",
+  "type": "float",
+  "range": [
+   -1,
+   1
+  ],
+  "binding": "nkp[1].f(-1, 1, default=0)"
+ },
+ "dur": {
+  "group": "Timing",
+  "doc": "step length in beats",
+  "default": "1",
+  "type": "choice",
+  "range": null,
+  "binding": "nkp[1].choice([1/4, 1/2, 1, 2])"
+ },
+ "sus": {
+  "group": "Timing",
+  "doc": "note length in beats",
+  "default": "= dur",
+  "type": "float",
+  "range": [
+   0.1,
+   4
+  ],
+  "binding": "nkp[1].f(0.1, 4, default=1)"
+ },
+ "blur": {
+  "group": "Timing",
+  "doc": "stretches the note length (factor)",
+  "default": "1",
+  "type": "float",
+  "range": [
+   0.1,
+   4
+  ],
+  "binding": "nkp[1].f(0.1, 4, default=1)"
+ },
+ "delay": {
+  "group": "Timing",
+  "doc": "shifts the note later, in beats",
+  "default": "0",
+  "type": "choice",
+  "range": null,
+  "binding": "nkp[1].choice([0, 1/4, 1/2])"
+ },
+ "lpf": {
+  "group": "Filter",
+  "doc": "low-pass cutoff in Hz",
+  "default": "0 (off)",
+  "type": "Hz",
+  "range": [
+   200,
+   8000
+  ],
+  "binding": "nkp[1].hz(200, 8000, default=8000)"
+ },
+ "lpr": {
+  "group": "Filter",
+  "doc": "resonance (1 = none, smaller = more)",
+  "default": "1",
+  "type": "float",
+  "range": [
+   1,
+   0.1
+  ],
+  "binding": "nkp[2].f(1, 0.1, default=1)"
+ },
+ "hpf": {
+  "group": "Filter",
+  "doc": "high-pass cutoff in Hz",
+  "default": "0 (off)",
+  "type": "Hz",
+  "range": [
+   20,
+   4000
+  ],
+  "binding": "nkp[1].hz(20, 4000, default=20)"
+ },
+ "hpr": {
+  "group": "Filter",
+  "doc": "resonance",
+  "default": "1",
+  "type": "float",
+  "range": [
+   1,
+   0.1
+  ],
+  "binding": "nkp[2].f(1, 0.1, default=1)"
+ },
+ "bpf": {
+  "group": "Filter",
+  "doc": "band-pass centre in Hz",
+  "default": "0 (off)",
+  "type": "Hz",
+  "range": [
+   100,
+   8000
+  ],
+  "binding": "nkp[1].hz(100, 8000)"
+ },
+ "bpr": {
+  "group": "Filter",
+  "doc": "width (smaller = narrower)",
+  "default": "1",
+  "type": "float",
+  "range": [
+   1,
+   0.1
+  ],
+  "binding": "nkp[2].f(1, 0.1, default=1)"
+ },
+ "mpf": {
+  "group": "Filter",
+  "doc": "Moog low-pass cutoff",
+  "default": "0 (off)",
+  "type": "Hz",
+  "range": [
+   100,
+   8000
+  ],
+  "binding": "nkp[1].hz(100, 8000)"
+ },
+ "mpr": {
+  "group": "Filter",
+  "doc": "resonance (up to about 4)",
+  "default": "0",
+  "type": "float",
+  "range": [
+   0,
+   3.5
+  ],
+  "binding": "nkp[2].f(0, 3.5, default=0)"
+ },
+ "formant": {
+  "group": "Filter",
+  "doc": "vowel-like formant filter, steps 1–8",
+  "default": "0 (off)",
+  "type": "int",
+  "range": [
+   0,
+   8
+  ],
+  "binding": "nkp[1].i(0, 8, default=0)"
+ },
+ "room": {
+  "group": "Effect",
+  "doc": "reverb size",
+  "default": "0 (off)",
+  "type": "float",
+  "range": [
+   0,
+   1
+  ],
+  "binding": "nkf[1].f(0, 1, default=0)"
+ },
+ "mix": {
+  "group": "Effect",
+  "doc": "dry-wet mix",
+  "default": "0.1",
+  "type": "float",
+  "range": [
+   0,
+   1
+  ],
+  "binding": "nkf[2].f(0, 1, default=0.1)"
+ },
+ "echo": {
+  "group": "Effect",
+  "doc": "echo delay in beats",
+  "default": "0 (off)",
+  "type": "float",
+  "range": [
+   0,
+   1
+  ],
+  "binding": "nkp[1].f(0, 1, default=0)"
+ },
+ "echotime": {
+  "group": "Effect",
+  "doc": "decay in beats",
+  "default": "1",
+  "type": "float",
+  "range": [
+   0.1,
+   8
+  ],
+  "binding": "nkp[2].f(0.1, 8, default=1)"
+ },
+ "phaser": {
+  "group": "Effect",
+  "doc": "phaser amount",
+  "default": "0 (off)",
+  "type": "float",
+  "range": [
+   0,
+   1
+  ],
+  "binding": "nkf[1].f(0, 1, default=0)"
+ },
+ "phaserdepth": {
+  "group": "Effect",
+  "doc": "depth",
+  "default": "0.5",
+  "type": "float",
+  "range": [
+   0,
+   1
+  ],
+  "binding": "nkf[2].f(0, 1, default=0.5)"
+ },
+ "chorus": {
+  "group": "Effect",
+  "doc": "chorus amount",
+  "default": "0 (off)",
+  "type": "float",
+  "range": [
+   0,
+   1
+  ],
+  "binding": "nkp[1].f(0, 1, default=0)"
+ },
+ "chorusrate": {
+  "group": "Effect",
+  "doc": "speed",
+  "default": "0.5",
+  "type": "float",
+  "range": [
+   0,
+   4
+  ],
+  "binding": "nkp[2].f(0, 4, default=0.5)"
+ },
+ "dist": {
+  "group": "Effect",
+  "doc": "distortion (needs sc3-plugins)",
+  "default": "0 (off)",
+  "type": "float",
+  "range": [
+   0,
+   1
+  ],
+  "binding": "nkp[1].f(0, 1, default=0)"
+ },
+ "crush": {
+  "group": "Effect",
+  "doc": "bitcrusher: sample-rate divider",
+  "default": "0 (off)",
+  "type": "int",
+  "range": [
+   0,
+   32
+  ],
+  "binding": "nkp[1].i(0, 32, default=0)"
+ },
+ "bits": {
+  "group": "Effect",
+  "doc": "bit depth (needs sc3-plugins)",
+  "default": "8",
+  "type": "int",
+  "range": [
+   1,
+   16
+  ],
+  "binding": "nkp[2].i(1, 16, default=8)"
+ },
+ "shape": {
+  "group": "Effect",
+  "doc": "waveshaping distortion",
+  "default": "0 (off)",
+  "type": "float",
+  "range": [
+   0,
+   1
+  ],
+  "binding": "nkp[1].f(0, 1, default=0)"
+ },
+ "drive": {
+  "group": "Effect",
+  "doc": "overdrive",
+  "default": "0 (off)",
+  "type": "float",
+  "range": [
+   0,
+   1
+  ],
+  "binding": "nkp[1].f(0, 1, default=0)"
+ },
+ "lofi": {
+  "group": "Effect",
+  "doc": "tape-style lo-fi wobble",
+  "default": "0 (off)",
+  "type": "float",
+  "range": [
+   0,
+   1
+  ],
+  "binding": "nkp[1].f(0, 1, default=0)"
+ },
+ "ring": {
+  "group": "Effect",
+  "doc": "ring modulation amount",
+  "default": "0 (off)",
+  "type": "float",
+  "range": [
+   0,
+   1
+  ],
+  "binding": "nkp[1].f(0, 1, default=0)"
+ },
+ "sample": {
+  "group": "Samples (`play`)",
+  "doc": "which sample of the folder",
+  "default": "0",
+  "type": "int",
+  "range": [
+   0,
+   10
+  ],
+  "binding": "nkp[1].i(0, 10, default=0)"
+ }
+}

@@ -1,0 +1,594 @@
+"""Renardo backend.
+
+Starts `renardo --pipe [--boot]`, sends the bootstrap line that imports
+`jamcoder_agent` inside Renardo, then talks JSON Lines over a localhost
+socket (docs/agent-protocol.md). A Renardo left running by an earlier IDE is
+found through the session file and reused.
+
+Threads: one supervisor (start, connect, reconnect), one log tail, plus the
+client's reader. All of them reach the GUI only through `post`.
+"""
+
+from __future__ import annotations
+
+import os
+import secrets
+import socket
+import subprocess
+import threading
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from jamcoder_agent import protocol
+
+from ..base import Backend, Capabilities, ExecResult, Option, option_values
+from .client import AgentClient
+from .language import RenardoLanguage
+from .launch import (
+    Session,
+    bootstrap_line,
+    build_command,
+    build_env,
+    cut_log,
+    default_state_dir,
+    end_process,
+    find_renardo,
+    is_alive,
+    is_renardo,
+    keep_previous_log,
+    launch,
+    lock_file,
+    sample_path_code,
+    sclang_running,
+    split_arguments,
+)
+
+__all__ = ["RenardoBackend", "bootstrap_line", "find_renardo", "free_port"]
+
+HOST = "127.0.0.1"
+CONNECT_TIMEOUT = 30.0
+CONNECT_TIMEOUT_BOOT = 90.0  # sclang has to start first
+RETRY_SECONDS = 0.2
+ATTACH_SECONDS = 3.0  # how long a Renardo left running may take to answer
+TAIL_SECONDS = 0.05  # how often the log is looked at
+LOG_LIMIT = 16 * 1024 * 1024  # renardo.log is cut beyond this (the rest stays as .1)
+REPORT_AGAIN_SECONDS = 2.0  # the same error is logged again only after this
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind((HOST, 0))
+        return s.getsockname()[1]
+
+
+def exec_result(reply: dict[str, Any]) -> ExecResult:
+    """Turn the agent's reply to `exec` into an ExecResult."""
+    if reply.get("ok"):
+        return ExecResult(ok=True)
+    error = reply.get("error") or {}
+    return ExecResult(
+        ok=False,
+        error_type=error.get("type") or "Error",
+        message=error.get("message") or "",
+        line=error.get("line"),
+        traceback=error.get("traceback"),
+    )
+
+
+class RenardoBackend(Backend):
+    name = "renardo"
+
+    def __init__(
+        self,
+        post,
+        executable: str | None = None,
+        boot: bool = True,
+        sc3_plugins: bool = False,
+        command: list[str] | None = None,
+        state_dir: Path | None = None,
+        connect_timeout: float | None = None,
+        forced: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(post)
+        self.executable = executable or find_renardo()
+        self.boot = boot
+        self.sc3_plugins = sc3_plugins
+        self.arguments = ["--pipe"]
+        self.sample_folders: list[str] = []
+        self.midi_port = ""  # part of the MIDI input's name; "" = the controller's default
+        self.keyboard_port = ""  # the same for the keyboard LivePlay listens to
+        self.midi_ports: list[str] = []  # what the agent saw last
+        self.forced = dict(forced or {})  # from the command line: stronger than settings
+        self.command = command
+        self.state_dir = Path(state_dir) if state_dir else default_state_dir()
+        self.connect_timeout = connect_timeout or (
+            CONNECT_TIMEOUT_BOOT if boot else CONNECT_TIMEOUT
+        )
+        self.port = free_port()
+        self.token = secrets.token_hex(16)
+        self.pid: int | None = None
+        self.info: dict[str, Any] = {}
+        self._synths: list[dict[str, Any]] = []
+        self.language = RenardoLanguage()
+        self._proc: subprocess.Popen | None = None
+        self._client = AgentClient(self._on_event, self._on_close)
+        self._stop = threading.Event()
+        self._lost = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._tail_stop: threading.Event | None = None  # ends the current log tail
+        self._owner = None  # the lock that says: this IDE has the runtime
+        self._greeted = False  # the agent of this Renardo has answered once
+        self._hello_error = ""
+        self._osc_wanted = False  # the OSC window is open
+        self._audio_wanted = False  # the projection shows what is heard
+        self._reported: tuple[str, float] = ("", 0.0)
+
+    @property
+    def capabilities(self) -> Capabilities:
+        return Capabilities(
+            execute=True,
+            quantized_execute=True,
+            completion=True,
+            clock_events=True,
+            note_events=True,
+            players=True,
+            sample_browser=True,
+            synth_browser=True,
+            controller=True,
+            osc_stream=True,
+            audio=True,
+            keyboard=True,
+        )
+
+    @property
+    def connected(self) -> bool:
+        return self._client.connected
+
+    # --- lifecycle ------------------------------------------------------------------
+
+    def options(self) -> list[Option]:
+        found = find_renardo()
+        return [
+            Option("executable", "Renardo path", "path", "", f"empty: {found or 'not found'}"),
+            Option("arguments", "arguments", "text", "--pipe", "-m renardo --pipe for a python"),
+            Option("boot", "SuperCollider", "bool", True, "boot it with Renardo"),
+            Option("sc3_plugins", "SC3 plugins", "bool", False, "use sc3-plugins synths"),
+            Option("sample_folders", "sample folders", "folders", [], "also searched for files"),
+            Option(
+                "midi_port",
+                "MIDI controller",
+                "choice",
+                "",
+                "empty: nanoKONTROL2 · part of a name is enough",
+                tuple(self._midi_ports()),
+            ),
+            Option(
+                "keyboard_port",
+                "MIDI keyboard",
+                "choice",
+                "",
+                "empty: a Keystation, else the first other input",
+                tuple(self.midi_ports),
+            ),
+        ]
+
+    def _midi_ports(self) -> list[str]:
+        """The ports seen last; asks again, so that the next look is fresh."""
+        if self._client.connected:
+            self._client.request("midi_ports", self._got_midi_ports)
+        return list(self.midi_ports)
+
+    def _got_midi_ports(self, reply: dict[str, Any]) -> None:
+        if reply.get("ok"):
+            self.midi_ports = [str(name) for name in reply.get("ports") or []]
+
+    def configure(self, values: dict[str, Any]) -> None:
+        values = {**option_values(self.options(), values), **self.forced}
+        self.executable = os.path.expanduser(values["executable"]) or find_renardo()
+        self.arguments = split_arguments(values["arguments"])
+        self.boot = bool(values["boot"])
+        self.sc3_plugins = bool(values["sc3_plugins"])
+        port, self.midi_port = self.midi_port, values["midi_port"]
+        if self.midi_port != port and self._client.connected:
+            self._client.request("controller_port", name=self.midi_port)
+        keys, self.keyboard_port = self.keyboard_port, values["keyboard_port"]
+        if self.keyboard_port != keys and self._client.connected:
+            self._client.request("keyboard_port", name=self.keyboard_port)
+        folders, self.sample_folders = self.sample_folders, list(values["sample_folders"])
+        if self.sample_folders != folders and self._client.connected:
+            self._add_sample_folders()
+
+    def _add_sample_folders(self) -> None:
+        code = sample_path_code(self.sample_folders)
+        if code:
+
+            def reply(message: dict[str, Any]) -> None:
+                result = exec_result(message)
+                if not result.ok:
+                    self._log(f"renardo: sample folders: {result.message}")
+
+            self._client.request("exec", reply, code=code)
+
+    def start(self) -> None:
+        self._thread = threading.Thread(target=self._supervise, name="renardo", daemon=True)
+        self._thread.start()
+
+    def stop(self, keep_runtime: bool = False) -> None:
+        """Disconnect. Ends Renardo unless `keep_runtime`; never leaves it orphaned.
+
+        With `keep_runtime` Renardo keeps playing and the next IDE start
+        reconnects through the session file.
+        """
+        self._stop.set()
+        self._lost.set()
+        try:
+            # `_greeted`: also while a dropped connection is being made again
+            if keep_runtime and (self.connected or self._greeted):
+                self._client.close()
+                return
+            if self._owner is None and self._proc is None:
+                return  # another IDE has the runtime: not ours to end
+            if self.connected:
+                self._client.call("shutdown", timeout=1.0)  # agent first ...
+            self._client.close()
+            if self.pid is not None:
+                end_process(self.pid, self._proc)  # ... then Renardo
+            Session.remove(self.state_dir)
+        finally:
+            self._disown()
+
+    def restart(self) -> bool:
+        """Start Renardo again after it failed or exited. False if it is running."""
+        if self._thread is not None and self._thread.is_alive():
+            return False
+        self._stop.clear()
+        self._lost.clear()
+        self._greeted = False
+        self.port, self.token, self.pid, self._proc = free_port(), secrets.token_hex(16), None, None
+        self.start()
+        return True
+
+    def _status(self, state: str) -> None:
+        self.post(
+            "status", {"backend": self.name, "state": state, "connected": state == "connected"}
+        )
+
+    def _log(self, text: str) -> None:
+        self.post("log", {"level": "normal", "text": text})
+
+    def _own(self) -> bool:
+        """Take the runtime for this IDE. Two IDEs on one Renardo would throw
+        each other out of the agent's single connection for ever, and the
+        first to quit would end the music for the other."""
+        if self._owner is not None:
+            return True
+        try:
+            self.state_dir.mkdir(parents=True, exist_ok=True)
+            self._owner = lock_file(self.state_dir / "ide.lock")
+        except OSError:
+            return False
+        return True
+
+    def _disown(self) -> None:
+        owner, self._owner = self._owner, None
+        if owner is not None:
+            owner.close()
+
+    def _supervise(self) -> None:
+        try:
+            if not self._own():
+                self._log("renardo: another JamCoder has it; this one has no sound")
+                self._status("failed")
+                return
+            if not (self._attach() or self._launch()):
+                self._status("failed")
+                return
+            while True:
+                self._status("connected")
+                self._lost.wait()
+                if self._stop.is_set():
+                    return
+                self._lost.clear()
+                self._status("disconnected")
+                if not self._reconnect():
+                    if not self._stop.is_set():
+                        self._log("renardo: exited")
+                        self._status("stopped")
+                        Session.remove(self.state_dir)
+                    return
+        except Exception as exc:  # the IDE stays usable without Renardo
+            self._log(f"renardo: {exc!r}")
+            self._status("failed")
+        finally:
+            if self._tail_stop is not None:
+                self._tail_stop.set()
+            if not self._stop.is_set():
+                self._disown()  # nothing runs any more: another IDE may start it
+
+    def _hello(self, port: int, token: str) -> bool:
+        try:
+            self.info = self._client.connect(HOST, port, token)
+        except OSError as exc:
+            self._hello_error = str(exc.strerror or exc)
+            return False
+        self._greeted = True
+        self.pid = self.info.get("pid") or self.pid
+        self._client.request("list_synths", self._got_synths)
+        self._client.request("list_attributes", self._got_attributes)
+        self._subscribe()
+        self._add_sample_folders()
+        self._client.request("controller_port", name=self.midi_port)
+        self._client.request("keyboard_port", name=self.keyboard_port)
+        self._client.request("midi_ports", self._got_midi_ports)
+        return True
+
+    def _subscribe(self) -> None:
+        events = protocol.DEFAULT_EVENTS | {"notes"}
+        events |= {"osc"} if self._osc_wanted else set()
+        events |= {"audio"} if self._audio_wanted else set()
+        self._client.request("subscribe", events=sorted(events))
+
+    def keyboard_note(self, note: int, velocity: int = 100, on: bool = True) -> None:
+        self._client.request("keyboard_note", self._report, note=note, velocity=velocity, on=on)
+
+    def keyboard_synth(self, synth: str) -> None:
+        self._client.request("keyboard_synth", self._report, synth=synth)
+
+    def keyboard_record(
+        self, action: str, on_done: Callable[[dict], None] | None = None, click: bool = True
+    ) -> None:
+        def reply(message: dict[str, Any]) -> None:
+            self._report(message)
+            if on_done is not None:
+                data = {k: v for k, v in message.items() if k in ("notes", "bars", "beats_per_bar")}
+                self.post("call", {"fn": on_done, "arg": data if message.get("ok") else {}})
+
+        self._client.request("keyboard_record", reply, action=action, click=click)
+
+    def watch_osc(self, on: bool) -> None:
+        self._osc_wanted = bool(on)
+        if self.connected:
+            self._subscribe()
+
+    def watch_audio(self, on: bool) -> None:
+        self._audio_wanted = bool(on)
+        if self.connected:
+            self._subscribe()
+
+    def _got_attributes(self, reply: dict[str, Any]) -> None:
+        if reply.get("ok"):
+            self.language.set_attributes(reply.get("attributes") or [], reply.get("effects") or {})
+
+    def _got_synths(self, reply: dict[str, Any]) -> None:
+        if reply.get("ok"):
+            self._synths = list(reply.get("synths") or [])
+            self.language.set_synths(self._synths)
+            self.post("synths", {"synths": self._synths})
+
+    def synths(self) -> list[dict[str, Any]]:
+        return list(self._synths)
+
+    def _attach(self) -> bool:
+        """Reuse a Renardo that an earlier IDE left running."""
+        session = Session.load(self.state_dir)
+        if session is None:
+            return False
+        # A Renardo that is still starting does not answer yet: give it a moment
+        # before giving it up, or a second one would be started next to it.
+        deadline = time.monotonic() + ATTACH_SECONDS
+        while True:
+            if not is_alive(session.pid):
+                Session.remove(self.state_dir)
+                return False
+            if self._hello(session.port, session.token):
+                break
+            if self._stop.is_set():
+                return False
+            if time.monotonic() > deadline:
+                # alive but unreachable: nobody could ever attach to it again
+                if is_renardo(session.pid):
+                    self._log(f"renardo: pid {session.pid} does not answer, ending it")
+                    end_process(session.pid, None, grace=0)
+                Session.remove(self.state_dir)
+                return False
+            time.sleep(RETRY_SECONDS)
+        self.port, self.token = session.port, session.token
+        self._tail(Path(session.log), from_end=True)
+        self._log(f"renardo: reattached (pid {self.pid})")
+        return True
+
+    def _launch(self) -> bool:
+        command = self.command
+        if command is None:
+            if self.executable is None:
+                self._log("renardo: not found (install: https://renardo.org)")
+                return False
+            boot = self.boot
+            if boot and sclang_running():
+                boot = False  # Renardo would crash; the running SuperCollider is used
+                self._log("renardo: sclang is already running, not booting another one")
+            command = build_command(self.executable, boot, self.arguments)
+        log_path = self.state_dir / "renardo.log"
+        keep_previous_log(log_path)
+        try:
+            proc = launch(command, build_env(self.sc3_plugins), log_path, self.port, self.token)
+        except OSError as exc:
+            self._log(f"renardo: cannot start: {exc}")
+            return False
+        self._proc, self.pid = proc, proc.pid
+        Session(proc.pid, self.port, self.token, str(log_path)).save(self.state_dir)
+        self._status("starting")
+        self._tail(log_path, from_end=False)
+        deadline = time.monotonic() + self.connect_timeout
+        while not self._stop.is_set():
+            if self._hello(self.port, self.token):
+                Session(self.pid, self.port, self.token, str(log_path)).save(self.state_dir)
+                return True
+            if proc.poll() is not None:
+                self._log(f"renardo: exited during start (code {proc.returncode})")
+                break
+            if time.monotonic() > deadline:
+                why = f" ({self._hello_error})" if self._hello_error else ""
+                self._log(f"renardo: agent not reachable after {self.connect_timeout:.0f} s{why}")
+                end_process(proc.pid, proc, grace=0)
+                break
+            time.sleep(RETRY_SECONDS)
+        if not self._stop.is_set():
+            Session.remove(self.state_dir)
+        return False
+
+    def _reconnect(self) -> bool:
+        """After a dropped connection: retry while Renardo is alive."""
+        while not self._stop.is_set():
+            if self._hello(self.port, self.token):
+                return True
+            if self._proc is not None:
+                self._proc.poll()  # reap it, or it stays a zombie
+            if self.pid is None or not is_alive(self.pid):
+                return False
+            time.sleep(RETRY_SECONDS)
+        return False
+
+    # --- Renardo's own output -----------------------------------------------------
+
+    def _tail(self, path: Path, from_end: bool) -> None:
+        """Follow the log. One tail at a time: the one before is told to end."""
+        if self._tail_stop is not None:
+            self._tail_stop.set()
+        self._tail_stop = stop = threading.Event()
+        threading.Thread(
+            target=self._tail_loop, args=(path, from_end, stop), name="renardo-log", daemon=True
+        ).start()
+
+    def _tail_loop(self, path: Path, from_end: bool, stop: threading.Event) -> None:
+        try:
+            with open(path, "rb") as f:
+                if from_end:
+                    f.seek(0, 2)
+                rest = b""
+                while True:
+                    chunk = f.read(65536)
+                    if not chunk:
+                        if stop.is_set() or self._stop.is_set():
+                            return
+                        if f.tell() > LOG_LIMIT and cut_log(path, LOG_LIMIT):
+                            self._log("renardo: log cut, the earlier part is in renardo.log.1")
+                        if os.fstat(f.fileno()).st_size < f.tell():
+                            f.seek(0)  # the file was cut: start over, not in the middle
+                            rest = b""
+                        time.sleep(TAIL_SECONDS)
+                        continue
+                    # zero bytes: a Renardo of an older IDE writes on after a cut
+                    chunk = chunk.replace(b"\0", b"")
+                    *lines, rest = (rest + chunk).split(b"\n")
+                    if lines:  # one event per burst, not per line
+                        text = b"\n".join(lines).decode("utf-8", errors="replace")
+                        self.post("log", {"level": "normal", "text": text, "source": "renardo"})
+        except OSError as exc:
+            self._log(f"renardo: log unreadable: {exc}")
+
+    # --- agent callbacks (reader thread) ---------------------------------------
+
+    def _on_event(self, name: str, payload: dict[str, Any]) -> None:
+        self.post(name, payload)
+
+    def _on_close(self) -> None:
+        self._lost.set()
+
+    # --- commands ---------------------------------------------------------------------
+
+    def execute(
+        self,
+        code: str,
+        first_line: int = 1,
+        quantize: str = "now",
+        on_done: Callable[[ExecResult], None] | None = None,
+    ) -> None:
+        def reply(message: dict[str, Any]) -> None:
+            if on_done is not None:
+                self.post("call", {"fn": on_done, "arg": exec_result(message)})
+
+        self._client.request("exec", reply, code=code, quantize=quantize)
+
+    def stop_all(self) -> None:
+        self._client.request("stop_all", self._report)
+
+    def panic(self) -> None:
+        self._client.request("panic", self._report)
+
+    def fetch(self, kind: str, on_done) -> None:
+        def reply(message: dict[str, Any]) -> None:
+            data = message.get(kind) or {}
+            if kind == "scales":
+                self.language.scales = data
+            self.post("call", {"fn": on_done, "arg": data})
+
+        self._client.request(f"list_{kind}", reply)
+
+    def inspect(self, code: str, on_done) -> None:
+        def reply(message: dict[str, Any]) -> None:
+            if message.get("ok"):
+                result = {
+                    k: message[k] for k in ("kind", "values", "length", "dur") if k in message
+                }
+            else:
+                error = message.get("error") or {}
+                result = {"error": f"{error.get('type')}: {error.get('message')}"}
+            self.post("call", {"fn": on_done, "arg": result})
+
+        self._client.request("inspect", reply, code=code)
+
+    def play_sample(self, char: str, index: int) -> None:
+        self._client.request("play_sample", self._report, char=char, index=index)
+
+    def play_synth(self, synth: str, args: dict | None = None) -> None:
+        self._client.request("play_synth", self._report, synth=synth, args=args or {})
+
+    def player_action(self, player: str, action: str) -> None:
+        self._client.request("player_action", self._report, player=player, action=action)
+
+    def set_attr(self, player: str, attr: str, value: float) -> None:
+        self._client.request("set_attr", self._report, player=player, attr=attr, value=value)
+
+    def set_value(self, target: str, value: float) -> None:
+        self._client.request("set_value", self._report, target=target, value=value)
+
+    def controller_learn(self, on_done=None) -> None:
+        if on_done is None:
+            self._client.request("controller_learn", cancel=True)
+            return
+
+        def reply(message: dict[str, Any]) -> None:
+            if (message.get("error") or {}).get("type") == "Cancelled":
+                return
+            found = {"kind": message.get("kind"), "number": message.get("number")}
+            self.post("call", {"fn": on_done, "arg": found if message.get("ok") else None})
+
+        self._client.request("controller_learn", reply)
+
+    def _report(self, reply: dict[str, Any], prefix: str = "renardo") -> None:
+        """Log a failed request. A drag sends many: the same text only now and then."""
+        error = reply.get("error") or {}
+        if reply.get("ok") or error.get("type") == "Disconnected":
+            return
+        text = f"{prefix}: {error.get('type')}: {error.get('message')}"
+        last, at = self._reported
+        now = time.monotonic()
+        if text != last or now - at > REPORT_AGAIN_SECONDS:
+            self._reported = (text, now)
+            self._log(text)
+
+    def _report_controller(self, reply: dict[str, Any]) -> None:
+        self._report(reply, "controller")
+
+    def controller_control(self, kind: str, strip: int, value: float) -> None:
+        self._client.request(
+            "controller_control", self._report_controller, kind=kind, strip=strip, value=value
+        )
+
+    def controller_button(self, button: str, pressed: bool = True) -> None:
+        self._client.request(
+            "controller_button", self._report_controller, button=button, pressed=pressed
+        )

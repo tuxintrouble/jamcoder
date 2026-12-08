@@ -1,0 +1,186 @@
+"""JSON Lines protocol shared by the IDE and the in-process Renardo agent.
+
+Standard library only: this module is imported inside Renardo's own Python
+(pipx venv, Python 3.14) as well as in the IDE's venv. See docs/agent-protocol.md.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+PROTOCOL_VERSION = 1
+MAX_LINE_BYTES = 4 * 1024 * 1024  # guard against runaway messages
+
+# What is said, and with which fields: the one list. The handlers of the
+# server, the requests of the IDE, the events of the fake backend and the
+# tables in docs/agent-protocol.md are all checked against it (test_protocol).
+REQUESTS: dict[str, tuple[str, ...]] = {
+    "hello": ("token", "protocol_version", "client"),
+    "exec": ("code", "quantize"),
+    "list_synths": (),
+    "list_attributes": (),
+    "list_samples": (),
+    "list_scales": (),
+    "inspect": ("code", "count"),
+    "play_sample": ("char", "index"),
+    "play_synth": ("synth", "args"),
+    "players": (),
+    "set_value": ("target", "value"),
+    "set_attr": ("player", "attr", "value"),
+    "player_action": ("player", "action"),
+    "stop_all": (),
+    "panic": (),
+    "shutdown": (),
+    "subscribe": ("events",),
+    "midi_ports": (),
+    "controller_port": ("name",),
+    "controller_control": ("kind", "strip", "value"),
+    "controller_button": ("button", "pressed"),
+    "controller_learn": ("cancel",),
+    "keyboard_port": ("name",),
+    "keyboard_note": ("note", "velocity", "on"),
+    "keyboard_synth": ("synth",),
+    "keyboard_record": ("action", "click"),
+}
+EVENTS: dict[str, tuple[str, ...]] = {
+    "notes": ("items", "latency"),
+    "osc": ("items", "dropped"),
+    "audio": ("level", "peak", "bands", "wave"),
+    "clock": ("bpm", "beat", "bar", "beats_per_bar", "latency"),
+    "players": ("players",),
+    "server": ("avg_cpu", "peak_cpu", "synths", "ugens"),
+    "log": ("level", "text"),
+    "controller": (
+        "present",
+        "device",
+        "connected",
+        "port",
+        "mode",
+        "page",
+        "bank",
+        "pages",
+        "strips",
+        "buttons",
+        "recording",
+        "bindings",
+    ),
+    "keyboard": (
+        "present",
+        "port",
+        "connected",
+        "synth",
+        "hold",
+        "transpose",
+        "pressed",
+        "recent",
+        "played",
+        "recording",
+        "recorded",
+    ),
+    "recorded": ("notes", "bars", "beats_per_bar"),
+}
+# The fields of what the events carry in lists.
+ITEMS: dict[str, tuple[str, ...]] = {
+    "notes": ("player", "synth", "n", "sec", "pitch"),
+    "osc": ("t", "ahead", "lines"),
+    "players": ("name", "synth", "stopping", "muted", "solo"),
+    "strips": ("channel", "player", "knob", "fader", "s", "m", "r"),
+    "control": ("value", "untouched", "text", "linked"),
+}
+REQUEST_TYPES = frozenset(REQUESTS)
+EVENT_NAMES = frozenset(EVENTS)
+ON_REQUEST_EVENTS = frozenset({"notes", "osc", "audio"})  # sent only when subscribed
+DEFAULT_EVENTS = EVENT_NAMES - ON_REQUEST_EVENTS
+
+
+class ProtocolError(ValueError):
+    """Raised for malformed protocol messages."""
+
+
+def encode(message: dict[str, Any]) -> bytes:
+    """Serialise one message as a single UTF-8 JSON line terminated by a newline."""
+    if not isinstance(message, dict) or "type" not in message:
+        raise ProtocolError("message must be a dict with a 'type' field")
+    line = json.dumps(message, ensure_ascii=False, separators=(",", ":"), default=str)
+    return line.encode("utf-8") + b"\n"
+
+
+def decode(line: bytes | str) -> dict[str, Any]:
+    """Parse one JSON line into a message dict."""
+    if isinstance(line, bytes):
+        if len(line) > MAX_LINE_BYTES:
+            raise ProtocolError("message too large")
+        line = line.decode("utf-8")
+    line = line.strip()
+    if not line:
+        raise ProtocolError("empty line")
+    try:
+        message = json.loads(line)
+    except json.JSONDecodeError as exc:
+        raise ProtocolError(f"invalid JSON: {exc}") from exc
+    if not isinstance(message, dict) or not isinstance(message.get("type"), str):
+        raise ProtocolError("message must be an object with a string 'type'")
+    return message
+
+
+class LineBuffer:
+    """Collects bytes from a socket and yields complete messages."""
+
+    def __init__(self) -> None:
+        self._buffer = b""
+
+    def feed(self, data: bytes, on_error=None) -> list[dict[str, Any]]:
+        """Complete messages in `data` and what was left over before. A bad
+        line raises, unless `on_error(exc)` takes it: then the good lines
+        around it still count."""
+        self._buffer += data
+        if len(self._buffer) > MAX_LINE_BYTES and b"\n" not in self._buffer:
+            self._buffer = b""
+            raise ProtocolError("message too large")
+        *lines, self._buffer = self._buffer.split(b"\n")
+        messages = []
+        for line in lines:
+            if not line.strip():
+                continue
+            try:
+                messages.append(decode(line))
+            except ProtocolError as exc:
+                if on_error is None:
+                    raise
+                on_error(exc)
+        return messages
+
+
+# --- constructors -----------------------------------------------------------
+
+
+def request(msg_id: int, type_: str, **fields: Any) -> dict[str, Any]:
+    if type_ not in REQUEST_TYPES:
+        raise ProtocolError(f"unknown request type: {type_}")
+    return {"id": msg_id, "type": type_, **fields}
+
+
+def result_ok(msg_id: int, **fields: Any) -> dict[str, Any]:
+    return {"id": msg_id, "type": "result", "ok": True, **fields}
+
+
+def result_error(
+    msg_id: int,
+    error_type: str,
+    message: str,
+    line: int | None = None,
+    traceback: str | None = None,
+) -> dict[str, Any]:
+    return {
+        "id": msg_id,
+        "type": "result",
+        "ok": False,
+        "error": {"type": error_type, "message": message, "line": line, "traceback": traceback},
+    }
+
+
+def event(name: str, **fields: Any) -> dict[str, Any]:
+    if name not in EVENT_NAMES:
+        raise ProtocolError(f"unknown event: {name}")
+    return {"type": "event", "event": name, **fields}

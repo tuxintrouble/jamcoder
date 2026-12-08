@@ -1,0 +1,23 @@
+# 2 · Drums
+#
+# play() takes a string. Every character is a sample: x kick, o snare,
+# - hi-hat, * clap. A space is a rest. F2 lists all of them.
+
+d1 >> play("x-o-")
+
+# Square brackets fit several hits into one step.
+d1 >> play("x-o[--]")
+
+# Round brackets alternate: first time the first, next time the second.
+d1 >> play("x-o(-[--])")
+
+# sample picks another file from the same folder.
+d1 >> play("x-o-", sample=2)
+
+# Two drum players next to each other.
+d1 >> play("x x x x ")
+d2 >> play("  o   o ", amp=0.8)
+
+# Ctrl+M mutes the player of the cursor line, Ctrl+/ comments it out
+# and stops it.
+Clock.clear()

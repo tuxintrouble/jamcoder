@@ -1,0 +1,49 @@
+# Cheat sheet
+#
+# Ctrl+Enter      run the card (lines between blank lines)
+# Alt+Enter       run the line
+# Ctrl+Alt+Enter  run the card at the next bar
+# Ctrl+.          stop all       Ctrl+Shift+.  panic
+# Ctrl+Space      complete       Tab           template after  d1 >> synth
+#                 the list also opens by itself after 2 letters: Tab takes an item
+# Ctrl+K          snippets       Ctrl+P        commands
+# Alt+Up / Down   change the number (Shift: finer)
+# Ctrl+E          on a parameter (lpf=800): a slider, drag it or ↑ ↓ (Shift: finer)
+# Ctrl+M          mute player    Ctrl+Shift+M  solo player
+# F8              stop / start the player of the line   Shift+F8  at the bar
+# Ctrl+/ or Ctrl+#  comment the selected lines in or out; their players stop
+# Ctrl+D          copy card      Alt+PgUp/PgDn older / newer version
+# Alt+I           inspect pattern        F1    help for the word
+# Ctrl+I          indent the lines       Ctrl+Shift+I  unindent
+# F2              browser                F5    projection (Shift+F5 fullscreen)
+# Ctrl+Alt+S      save scene             Ctrl+L  MIDI learn
+# Ctrl+B          bookmark the line      F7 / Shift+F7  next / previous bookmark
+# Alt+letter      open a menu (the underlined letter), then a letter for the entry
+# Ctrl+F / Ctrl+H find / replace         Ctrl+G  find next (Shift: previous)
+# F4 / Shift+F4   console / OSC stream   F6    controller (View > Arrange: where)
+# F9              keyboard on screen: play with A S D F …, W E T …, ← → octave
+#                 Space there: record from the next bar, again: stop and paste as k1 >> …
+
+# Players
+p1 >> pluck([0, 2, 4], dur=1/2, oct=5, amp=0.8, sus=1, pan=0)
+d1 >> play("x-o[--]", sample=0)
+p1.stop()
+p1.solo()
+p1.solo(0)
+
+# Patterns
+notes = P[0, 2, 4] + [0, 1]       # calculate with patterns
+chord = P[0, 2, 4] + (0, 2)       # tuples are chords
+rhythm = PDur(3, 8)               # euclidean rhythm
+random_notes = PRand([0, 2, 4])   # random choice
+counting = PRange(8)              # 0 .. 7
+
+# Time
+chords = var([0, 3, 4], 4)        # steps every 4 beats
+sweep = linvar([200, 4000], 16)   # glides over 16 beats
+
+# Global
+Clock.bpm = 120
+Scale.default = Scale.minor
+Root.default = 0
+Clock.clear()

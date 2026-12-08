@@ -1,0 +1,86 @@
+"""JamCoder entry point: python -m jamcoder [--offline] [file ...]"""
+
+from __future__ import annotations
+
+import argparse
+import tkinter as tk
+from pathlib import Path
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(prog="jamcoder")
+    parser.add_argument("files", nargs="*", help="files to open")
+    parser.add_argument("--offline", action="store_true", help="run without Renardo")
+    parser.add_argument("--no-boot", action="store_true", help="do not boot SuperCollider")
+    parser.add_argument("--sc3-plugins", action="store_true", help="enable sc3-plugins synths")
+    parser.add_argument(
+        "--keep-renardo", action="store_true", help="leave Renardo playing when the IDE closes"
+    )
+    parser.add_argument(
+        "--quit-after", type=int, metavar="MS", help="close after MS milliseconds (headless checks)"
+    )
+    parser.add_argument(
+        "--screenshot", metavar="PNG", help="save the window as an image before --quit-after"
+    )
+    parser.add_argument("--theme", help="dark, light, contrast, retro or a theme of your own")
+    parser.add_argument("--projection", action="store_true", help="open the projection window")
+    parser.add_argument("--no-splash", action="store_true", help="start without the splash screen")
+    parser.add_argument("--autosave-dir", type=Path, help=argparse.SUPPRESS)
+    args = parser.parse_args()
+
+    from . import icon, library, splash, theme
+    from .app import SIZE, App
+
+    if args.offline:
+        from .backends.fake import FakeBackend as factory
+    else:
+        from .backends.renardo import RenardoBackend
+
+        def factory(post):
+            forced = {"boot": False} if args.no_boot else {}
+            if args.sc3_plugins:
+                forced["sc3_plugins"] = True
+            return RenardoBackend(post, forced=forced)
+
+    root = tk.Tk(className="JamCoder")
+    images = icon.apply(root)  # kept: Tk drops an icon whose image is gone
+    wanted = not (args.no_splash or args.quit_after)
+    settings = library.load_settings(library.config_dir())
+    wanted = wanted and settings.get("splash", True)
+    opening = None
+    if wanted:
+        # the empty window first: the desktop decides where it goes, and the
+        # splash is in its middle from the start
+        root.title("JamCoder")
+        root.geometry(SIZE)
+        try:
+            colours = theme.load(args.theme or settings.get("theme") or theme.DEFAULT)
+            root.configure(bg=colours["bg"])
+        except (OSError, ValueError, KeyError, tk.TclError):
+            pass
+        opening = splash.Splash(root, over=root)
+    app = App(
+        root,
+        factory,
+        keep_runtime=args.keep_renardo,
+        autosave_dir=args.autosave_dir,
+        theme=args.theme,
+    )
+    root.protocol("WM_DELETE_WINDOW", app.close)  # before anything below may process events
+    for name in args.files:
+        app.open_file(Path(name))
+    if args.projection:
+        app.toggle_projection()
+    app.icon_images = images
+    if opening is not None:
+        opening.centre_on(root)
+        opening.close_soon()
+    if args.quit_after:
+        if args.screenshot:
+            root.after(max(0, args.quit_after - 500), lambda: app.screenshot(args.screenshot))
+        root.after(args.quit_after, lambda: app.close(force=True))
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    main()
