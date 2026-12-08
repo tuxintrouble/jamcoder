@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/images/banner.png" width="520" alt="JamCoder – live coding for Renardo"></p>
+
 # JamCoder
 
 A live coding editor for [Renardo](https://renardo.org/), the Python environment for making music with code (successor of FoxDot). JamCoder is built to make Renardo easy to learn, quick to play on stage, and fun to jam with others.
@@ -92,9 +94,10 @@ The installation is tested on Linux. The ways for macOS and Windows are written,
 
 | | |
 | --- | --- |
+| [JamCoder-Tutorial.pdf](docs/pdf/JamCoder-Tutorial.pdf) | **the book**: *Live Coding Music with Renardo and JamCoder*, from the first line of code to the stage, for beginners from about 15. Concepts, sound synthesis, recipes for techno, ambient, trance, jungle and synthwave, practising and performing |
+| [Deutsches-JamCoder-Tutorial.pdf](docs/pdf/Deutsches-JamCoder-Tutorial.pdf) | the same book in German, the original |
 | [User manual](docs/manual.md) ([PDF](docs/pdf/JamCoder-Manual.pdf)) | every part of the program, with all keys |
-| [Tutorial](docs/tutorial.md) ([PDF](docs/pdf/JamCoder-Tutorial.pdf)) | live coding with Renardo in JamCoder, from the concepts to a shared session |
-| [Deutsches Tutorial / Handbuch (PDF, German)](docs/pdf/Deutsches-JamCoder-Tutorial.pdf) | *Live Coding Music mit Renardo und JamCoder*: a book for beginners from about 15, from the first line of code to the stage, with recipes for techno, ambient, trance, jungle and synthwave |
+| [Short tutorial](docs/tutorial.md) | the ideas on a few pages, from the concepts to a shared session |
 
 In the program: Help > Tutorials, and `F1` on any word.
 

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 ASSETS = Path(__file__).resolve().parent.parent / "src" / "jamcoder" / "assets"
 SIZES = (16, 24, 32, 48, 64, 128, 256)
@@ -62,8 +62,39 @@ def draw(size: int, back: bool = True) -> Image.Image:
     return image.resize((size, size), Image.Resampling.LANCZOS)
 
 
+BANNER = Path(__file__).resolve().parent.parent / "docs" / "images" / "banner.png"
+FONTS = Path("/usr/share/fonts/truetype/dejavu")
+
+
+def banner(scale: int = 2) -> Image.Image:
+    """Logo, name and one line, laid out like the splash screen (splash.py);
+    for the top of the README."""
+    width, height = 520 * scale, 220 * scale
+    image = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    pen = ImageDraw.Draw(image)
+    pen.rounded_rectangle((0, 0, width - 1, height - 1), radius=26 * scale, fill="#000000")
+    mark = draw(128 * scale, back=False)
+    image.alpha_composite(mark, (32 * scale, (height - mark.height) // 2))
+    title = ImageFont.truetype(str(FONTS / "DejaVuSans-Bold.ttf"), 46 * scale)
+    line = ImageFont.truetype(str(FONTS / "DejaVuSans.ttf"), 17 * scale)
+    left = 178 * scale
+    pen.text((left, 84 * scale), "JamCoder", font=title, fill="#f0f0f0", anchor="lm")
+    pen.text(
+        (left + 3 * scale, 128 * scale),
+        "live coding for Renardo",
+        font=line,
+        fill="#9a9da6",
+        anchor="lm",
+    )
+    pen.rectangle((left + 3 * scale, 152 * scale, left + 47 * scale, 156 * scale), fill=AMBER)
+    return image
+
+
 def main() -> None:
     ASSETS.mkdir(parents=True, exist_ok=True)
+    if FONTS.exists():
+        banner().save(BANNER)
+        print(f"wrote {BANNER}")
     for size in SIZES:
         draw(size).save(ASSETS / f"icon_{size}.png")
     draw(256, back=False).save(ASSETS / "mark_256.png")  # for the splash screen
