@@ -623,6 +623,10 @@ class RenardoRuntime:
     def keyboard_port(self, name: str) -> None:
         controllers.set_keyboard_port(name)
 
+    def midi_plug(self) -> None:
+        """Every few seconds: follow MIDI devices that were plugged in or out."""
+        controllers.plug_tick()
+
     def _keyboard(self) -> Any:
         """The LivePlay keyboard; one with `pluck` if live code made none."""
         keyboard = controllers.active_keyboard()

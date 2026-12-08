@@ -65,10 +65,11 @@ def choose_port(names: list[str], wanted: str | None = None) -> str | None:
     port that is neither MIDI Through nor the nanoKONTROL2."""
     lowered = [(name, name.lower()) for name in names]
     if wanted:
-        for name, low in lowered:
-            if wanted.lower() in low:
-                return name
-        return None
+        try:
+            from . import find_port  # also finds a name stored with old ALSA numbers
+        except ImportError:  # loaded on its own, outside the agent's package
+            return next((name for name, low in lowered if wanted.lower() in low), None)
+        return find_port(names, wanted)
     for pref in PREFERRED_PORTS:
         for name, low in lowered:
             if pref in low:
@@ -238,6 +239,7 @@ class LivePlay:
         self._held: dict[int, list[int]] = {}
         self._times: list[float] = []
         self._lock = threading.Lock()
+        self._midi_wanted = connect  # False: played from code only, no port is opened
         self.synth(synth, **params)
         if connect:
             self.connect(port_name)
@@ -474,7 +476,8 @@ class LivePlay:
     def connect(self, port_name: str | None = None) -> bool:
         """Open a MIDI input; returns False (and keeps working from code) if none.
         Without a name: the one from live code, else the IDE's setting."""
-        self.disconnect()
+        self._close_port()
+        self._midi_wanted = True
         if port_name is None:
             port_name = self.wanted_port or _setting() or None
         else:
@@ -498,6 +501,24 @@ class LivePlay:
             return False
 
     def disconnect(self) -> None:
+        """Close the input and leave it closed, also when the device comes back."""
+        self._midi_wanted = False
+        self._close_port()
+
+    def replug(self, names: list[str]) -> None:
+        """Called every few seconds with the inputs present: lets go of a
+        device that was unplugged and opens it again when it is back."""
+        if not self._midi_wanted:
+            return
+        if self.port_name is not None:
+            if self.port_name not in names:
+                self._print(1, f"{self.port_name} is gone")
+                self._close_port()
+            return
+        if choose_port(list(names), self.wanted_port or _setting() or None) is not None:
+            self.connect()
+
+    def _close_port(self) -> None:
         port, self._port = self._port, None
         if port is not None:
             try:

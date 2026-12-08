@@ -57,7 +57,7 @@ import mido
 from renardo_lib.runtime import Clock, Player
 from renardo_lib.TimeVar import TimeVar
 
-from . import hosted_default, preferred_port, recording, toggle_recording
+from . import find_port, hosted_default, preferred_port, recording, toggle_recording
 
 # ============================================================================
 # Logging
@@ -1367,11 +1367,7 @@ class NanoKontrol2:
     # ------------------------------------------------------------ MIDI ports
 
     def _find_port(self, names) -> str | None:
-        wanted = (self._port_name or preferred_port() or "nanokontrol").lower()
-        for name in names:
-            if wanted in name.lower():
-                return name
-        return None
+        return find_port(list(names), self._port_name or preferred_port() or "nanokontrol")
 
     def start(self):
         """Reads the hardware in a thread; waits for the device while it is missing."""

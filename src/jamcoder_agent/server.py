@@ -38,6 +38,7 @@ from .osc import describe_osc
 CLOCK_POLL_SECONDS = 0.02
 IDLE_POLL_SECONDS = 0.25
 CONTROLLER_POLL_SECONDS = 0.06
+PLUG_SECONDS = 2.0  # how often the MIDI inputs are looked at for hot-plug
 NOTES_FLUSH_SECONDS = 0.03
 PLAYERS_POLL_SECONDS = 0.2
 SERVER_EVERY = 5  # polls between two load queries
@@ -100,6 +101,7 @@ class AgentServer:
         self._events: frozenset[str] = DEFAULT_EVENTS
         self._controller_sent: Any = None
         self._keyboard_sent: Any = None  # (connection, state) sent last
+        self._plug_due = 0.0  # when the MIDI inputs are looked at next
         self._osc: list[tuple[float, Any]] = []
         self._osc_dropped = 0
         self._osc_lock = threading.Lock()
@@ -658,9 +660,23 @@ class AgentServer:
 
     # --- controller events --------------------------------------------------------
 
+    def _plug_tick(self) -> None:
+        """MIDI devices plugged in or out; never in the way of the loop."""
+        now = time.monotonic()
+        if now < self._plug_due:
+            return
+        self._plug_due = now + PLUG_SECONDS
+        try:
+            plug = getattr(self.runtime, "midi_plug", None)
+            if plug is not None:
+                plug()
+        except Exception as exc:
+            self.log(f"midi: {exc!r}", level="verbose")
+
     def _controller_loop(self) -> None:
         failures = 0
         while self._running:
+            self._plug_tick()
             conn = self._conn
             watched = {"controller", "keyboard"} & self._events
             if conn is None or not watched:

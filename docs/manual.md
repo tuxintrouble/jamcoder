@@ -136,6 +136,8 @@ The status line warns when something is wrong, for example an unknown synth.
 
 You play with the letter keys, the mouse or a MIDI keyboard. The space bar starts a recording with a count-in. The recording arrives in the editor as a new player and runs in time after `Ctrl+Enter`.
 
+**Plugging in and out.** Both devices may be plugged in while JamCoder runs. A MIDI keyboard chosen in the settings starts playing (with `pluck`) a moment after it is plugged in; pulled out and plugged in again, it carries on. The controller is found as soon as your code has created it. The settings remember a device by its name, not by the numbers the system puts behind it, so it is found again after a restart.
+
 ## 9. Projection
 
 ![The projection window](images/projection.png)

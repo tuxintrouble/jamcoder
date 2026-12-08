@@ -61,6 +61,9 @@ def test_choose_port():
     assert lp.choose_port(names[:2]) is None
     assert lp.choose_port(names, "nanokontrol").startswith("nanoKONTROL2")
     assert lp.choose_port(names, "launchkey") is None
+    # the settings store the full name; ALSA's numbers at its end change with every start
+    stored = names[-1].rsplit(" ", 1)[0] + " 99:0"
+    assert stored not in names and lp.choose_port(names, stored) == names[-1]
     assert lp.choose_port(["Midi Through", "Arturia"]) == "Arturia"
 
 

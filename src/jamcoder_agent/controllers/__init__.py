@@ -11,6 +11,7 @@ from __future__ import annotations
 import importlib
 import importlib.abc
 import importlib.util
+import re
 import sys
 from typing import Any
 
@@ -39,6 +40,29 @@ def preferred_port() -> str:
     return port
 
 
+def port_key(name: str) -> str:
+    """A port's name without what changes from one start to the next: ALSA
+    ends it with its client and port numbers ("nanoKONTROL2 MIDI 1 28:0"),
+    and those depend on the order the devices were plugged in."""
+    return re.sub(r"\s+\d+:\d+$", "", str(name)).strip().lower()
+
+
+def find_port(names: list[str], wanted: str) -> str | None:
+    """The input `wanted` means: part of a name is enough. A name stored with
+    its numbers still finds its device after they have changed."""
+    low = str(wanted or "").strip().lower()
+    if not low:
+        return None
+    for name in names:
+        if low in name.lower():
+            return name
+    key = port_key(low)
+    for name in names:
+        if key and key in port_key(name):
+            return name
+    return None
+
+
 keyboard_port = ""
 """The same for the keyboard that LivePlay listens to; "" = a Keystation, or
 the first input that is no controller."""
@@ -51,6 +75,21 @@ def set_keyboard_port(name: str) -> None:
     keyboard = active_keyboard()
     if keyboard is not None and keyboard.wanted_port is None:
         keyboard.connect()
+
+
+def plug_tick(names: list[str] | None = None) -> None:
+    """Hot-plug for the keyboard, called every few seconds by the agent. A
+    LivePlay that runs follows its device out and in. Without one, a keyboard
+    named in the IDE's settings gets its LivePlay (with `pluck`) the moment it
+    is plugged in. The controller looks for its port by itself."""
+    keyboard = active_keyboard()
+    if keyboard is None and not keyboard_port:
+        return  # nothing to wait for: the ports are not even listed
+    names = midi_ports() if names is None else names
+    if keyboard is not None:
+        keyboard.replug(names)
+    elif find_port(names, keyboard_port) is not None:
+        importlib.import_module(ALIASES["live_play"]).LivePlay("pluck")
 
 
 def midi_ports() -> list[str]:
