@@ -135,8 +135,8 @@ def test_a_later_tap_starts_at_once_and_old_bus_values_are_no_frames(tmp_path):
         first.poll()
     assert server.running and len(loaded) == 1
     first.close()
-    for _ in range(50):
-        if not server.running:
+    for _ in range(100):  # both arrive in their own time: wait for both
+        if not server.running and "/c_fill" in server.seen:
             break
         threading.Event().wait(0.02)
     assert "/c_fill" in server.seen

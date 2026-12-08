@@ -94,7 +94,7 @@ The installation is tested on Linux. The ways for macOS and Windows are written,
 | --- | --- |
 | [User manual](docs/manual.md) ([PDF](docs/pdf/JamCoder-Manual.pdf)) | every part of the program, with all keys |
 | [Tutorial](docs/tutorial.md) ([PDF](docs/pdf/JamCoder-Tutorial.pdf)) | live coding with Renardo in JamCoder, from the concepts to a shared session |
-| [Handbuch (PDF, German)](docs/pdf/JamCoder-Handbuch.pdf) | *Live Coding Music mit Renardo und JamCoder*: a book for beginners from about 15, from the first line of code to the stage, with recipes for techno, ambient, trance, jungle and synthwave |
+| [Deutsches Tutorial / Handbuch (PDF, German)](docs/pdf/Deutsches-JamCoder-Tutorial.pdf) | *Live Coding Music mit Renardo und JamCoder*: a book for beginners from about 15, from the first line of code to the stage, with recipes for techno, ambient, trance, jungle and synthwave |
 
 In the program: Help > Tutorials, and `F1` on any word.
 
