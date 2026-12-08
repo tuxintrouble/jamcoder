@@ -1,4 +1,12 @@
-<p align="center"><img src="docs/images/banner.png" width="520" alt="JamCoder – live coding for Renardo"></p>
+<p align="center"><img src="docs/images/banner.png" width="260" alt="JamCoder – live coding for Renardo"></p>
+
+<p align="center">
+  <a href="#install"><b>Install</b></a> ·
+  <a href="#a-tour">A tour</a> ·
+  <a href="#documentation">Documentation</a> ·
+  <a href="#development">Development</a> ·
+  <a href="#licence">Licence</a>
+</p>
 
 # JamCoder
 
