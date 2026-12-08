@@ -44,7 +44,7 @@ Built-in tutorials lead in short lessons from the first sound onwards; finished 
 
 ### Show it
 
-![The projection window](docs/images/projection.png)
+![The projection window](docs/images/projection_2.png)
 
 A second window for a projector or a stream shows the code in large letters, with themes and visuals that follow the sound and the notes.
 
@@ -108,6 +108,8 @@ python3 scripts/make_release.py                                # dist/jamcoder-<
 ```
 
 The GUI tests open windows and run on a virtual screen: `scripts/headless.sh .venv/bin/python -m pytest -m gui`.
+
+How the editor and the agent inside Renardo talk to each other is written down in [`docs/agent-protocol.md`](docs/agent-protocol.md) (in German).
 
 ## Licence
 

@@ -64,7 +64,7 @@ def test_every_request_type_has_its_handler_and_the_other_way_round():
 
 
 SRC = Path(__file__).resolve().parents[1] / "src"
-DOC = SRC.parent / "docs" / "agent-protocol.md"  # not in every copy of the project
+DOC = SRC.parent / "docs" / "agent-protocol.md"
 
 
 def _text(node) -> str | None:
