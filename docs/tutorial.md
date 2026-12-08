@@ -2,7 +2,7 @@
 
 This tutorial explains the ideas behind live coding with Renardo and shows how the pieces fit together, from the first note to a jam with friends. It is a companion to the [user manual](manual.md), which describes every key and window of JamCoder. The short lessons under Help > Tutorials cover the same ground hands-on, inside the editor.
 
-All code here can be typed into JamCoder and run with `Ctrl+Enter`.
+All code here can be typed into JamCoder and run with `Ctrl+Enter`. JamCoder itself is at [github.com/tuxintrouble/jamcoder](https://github.com/tuxintrouble/jamcoder); the manual's first section explains the installation.
 
 ## Contents
 

@@ -25,7 +25,7 @@ The pictures show offline mode. `scripts/headless.sh .venv/bin/python scripts/ma
 
 **Renardo first.** JamCoder makes no sound by itself: it needs Renardo and SuperCollider. [renardo.org](https://renardo.org/) explains their installation step by step for every system. With Renardo you also have the Python that JamCoder needs (3.11 or newer, with tkinter).
 
-**Then JamCoder.** Download the zip file, unpack it where the folder can stay, and start the install script in it:
+**Then JamCoder.** Download the zip file `jamcoder-<version>.zip` from [github.com/tuxintrouble/jamcoder](https://github.com/tuxintrouble/jamcoder/releases) (Releases), unpack it where the folder can stay, and start the install script in it:
 
 | System | Start |
 | --- | --- |

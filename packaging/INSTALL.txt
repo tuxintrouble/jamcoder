@@ -45,11 +45,16 @@ From the start menu, or:
 New here? In JamCoder: Help > Tutorials.
 The manual is in docs/ (JamCoder-Manual.pdf or manual.md).
 
+New versions, source code and questions:
+
+    https://github.com/tuxintrouble/jamcoder
+
 
 Update and removal
 ------------------
 
-Update:   unpack the new version over this folder and run the install
+Update:   download the new version from the address above (Releases),
+          unpack it over this folder and run the install
           script again.
 Remove:   python3 scripts/install.py --remove   (takes the start menu
           entry out), then delete this folder.
