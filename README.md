@@ -92,8 +92,9 @@ The installation is tested on Linux. The ways for macOS and Windows are written,
 
 | | |
 | --- | --- |
-| [User manual](docs/manual.md) | every part of the program, with all keys |
-| [Tutorial](docs/tutorial.md) | live coding with Renardo in JamCoder, from the concepts to a shared session |
+| [User manual](docs/manual.md) ([PDF](docs/pdf/JamCoder-Manual.pdf)) | every part of the program, with all keys |
+| [Tutorial](docs/tutorial.md) ([PDF](docs/pdf/JamCoder-Tutorial.pdf)) | live coding with Renardo in JamCoder, from the concepts to a shared session |
+| [Handbuch (PDF, German)](docs/pdf/JamCoder-Handbuch.pdf) | *Live Coding Music mit Renardo und JamCoder*: a book for beginners from about 15, from the first line of code to the stage, with recipes for techno, ambient, trance, jungle and synthwave |
 
 In the program: Help > Tutorials, and `F1` on any word.
 
@@ -117,6 +118,6 @@ How the editor and the agent inside Renardo talk to each other is written down i
 
 JamCoder is free software under the [GNU General Public License](LICENSE), version 3 or later (GPL-3.0-or-later). © 2026 Sebastian Stetter.
 
-Manual and tutorial with their pictures are licensed under [Creative Commons BY-SA 4.0](docs/LICENSE-CC-BY-SA-4.0.txt); the code examples in them are also released under CC0.
+Manual, tutorial and handbook with their pictures are licensed under [Creative Commons BY-SA 4.0](docs/LICENSE-CC-BY-SA-4.0.txt); the code examples in them are also released under CC0.
 
 Renardo is the work of Elie Gavoty and contributors, FoxDot of Ryan Kirkbride; SuperCollider of its own community. JamCoder is an independent project.
