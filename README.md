@@ -102,8 +102,8 @@ The installation is tested on Linux. The ways for macOS and Windows are written,
 
 | | |
 | --- | --- |
-| [JamCoder-Tutorial.pdf](docs/pdf/JamCoder-Tutorial.pdf) | **the book**: *Live Coding Music with Renardo and JamCoder*, from the first line of code to the stage, for beginners from about 15. Concepts, sound synthesis, recipes for techno, ambient, trance, jungle and synthwave, practising and performing |
-| [Deutsches-JamCoder-Tutorial.pdf](docs/pdf/Deutsches-JamCoder-Tutorial.pdf) | the same book in German, the original |
+| [Learn-Live-Coding.pdf](docs/pdf/Learn-Live-Coding.pdf) | **the book**: *Live Coding Music with Renardo and JamCoder*, from the first line of code to the stage, for beginners from about 15. Concepts, sound synthesis, recipes for techno, ambient, trance, jungle and synthwave, practising and performing |
+| [Lerne-Live-Coding.pdf](docs/pdf/Lerne-Live-Coding.pdf) | the same book in German, the original |
 | [User manual](docs/manual.md) ([PDF](docs/pdf/JamCoder-Manual.pdf)) | every part of the program, with all keys |
 | [Short tutorial](docs/tutorial.md) | the ideas on a few pages, from the concepts to a shared session |
 
