@@ -70,7 +70,7 @@ JamCoder starts without Renardo and SuperCollider (offline mode), to look around
 
 **Renardo first.** JamCoder makes no sound by itself: it needs Renardo and SuperCollider. [renardo.org](https://renardo.org/) explains their installation step by step for every system. With Renardo you also have the Python that JamCoder needs (3.11 or newer, with tkinter).
 
-**Then JamCoder.** Download the zip file `jamcoder-<version>.zip` from the [releases page](https://github.com/tuxintrouble/jamcoder/releases), unpack it where the folder can stay, and start the install script in it:
+**Then JamCoder.** Download the zip file `jamcoder-<version>.zip` from the [latest release](https://github.com/tuxintrouble/jamcoder/releases/latest) (under "Assets"; not "Source code", which lacks the starters below), unpack it where the folder can stay, and start the install script in it:
 
 | System | Start |
 | --- | --- |
