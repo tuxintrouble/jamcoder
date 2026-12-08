@@ -26,6 +26,7 @@ FILES = (
     "docs/tutorial.md",
     "docs/LICENSE-CC-BY-SA-4.0.txt",
 )
+DOCS = ("manual.md", "tutorial.md")
 TOP = ("INSTALL.txt", "install.sh", "install.command", "install.bat")  # from packaging/
 PDFS = ("JamCoder-Manual.pdf",)  # from build/, if there
 STARTERS = ("install.sh", "install.command")  # keep their executable bit
@@ -53,7 +54,10 @@ def members(root: Path) -> list[tuple[Path, str]]:
 
 
 def _manual_pictures(root: Path) -> list[Path]:
-    return sorted((root / "docs" / "images").glob("*.png"))
+    """The pictures manual and tutorial show, and no others."""
+    text = "".join((root / "docs" / name).read_text(encoding="utf-8") for name in DOCS)
+    pictures = sorted((root / "docs" / "images").glob("*.png"))
+    return [path for path in pictures if f"images/{path.name})" in text]
 
 
 def content(path: Path, name: str) -> bytes:

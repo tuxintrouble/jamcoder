@@ -93,6 +93,7 @@ def test_the_zip_holds_program_installer_starters_and_manual(tmp_path):
         assert f"{folder}/{name}" in names, name
     assert all(name.startswith(folder + "/") for name in names)
     assert not [name for name in names if "__pycache__" in name or "/tests/" in name]
+    assert f"{folder}/docs/images/projection_2.png" not in names  # only what the manual shows
     assert not [name for name in names if "Handbuch" in name]  # a download of its own
     assert f"{folder}/README.md" not in names  # German and for developers: INSTALL.txt is the entry
     with zipfile.ZipFile(target) as archive:
