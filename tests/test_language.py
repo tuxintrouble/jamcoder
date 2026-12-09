@@ -427,7 +427,8 @@ def test_completion_opens_by_itself_after_letters_but_not_in_strings():
     assert opens_by_itself("pl", False, 2) and not opens_by_itself("p", False, 2)
     assert opens_by_itself("p", False, 1) and not opens_by_itself("plu", False, 0)
     assert not opens_by_itself("12", False, 1)  # a number is no name
-    assert opens_by_itself("", True, 0)  # where the language wants it: always
+    assert opens_by_itself("l", True, 0)  # where the language wants it: at the first letter
+    assert not opens_by_itself("", True, 2)  # but not before anything is typed
 
 
 def test_notes_light_up_in_the_line_that_was_run():

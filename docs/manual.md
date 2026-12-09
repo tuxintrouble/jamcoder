@@ -25,6 +25,8 @@ The pictures show offline mode. `scripts/headless.sh .venv/bin/python scripts/ma
 
 **Renardo first.** JamCoder makes no sound by itself: it needs Renardo and SuperCollider. [renardo.org](https://renardo.org/) explains their installation step by step for every system. With Renardo you also have the Python that JamCoder needs (3.11 or newer, with tkinter).
 
+**SuperCollider's extra UGens (sc3-plugins).** Some of Renardo's synths, such as `radio`, use UGens from the sc3-plugins. Without them those synths stay silent; the log names them after the start ("still missing: …"). The server part must be installed, not only the classes: on Debian and Ubuntu the package `sc3-plugins-server`, on other systems the sc3-plugins release for your SuperCollider version. Then quit JamCoder with Engine > Keep running on quit switched off, so that Renardo ends too, and start it again: the server loads plugins only when it starts.
+
 **Then JamCoder.** Download the zip file `jamcoder-<version>.zip` from [github.com/tuxintrouble/jamcoder](https://github.com/tuxintrouble/jamcoder/releases) (Releases), unpack it where the folder can stay, and start the install script in it:
 
 | System | Start |
@@ -34,6 +36,15 @@ The pictures show offline mode. `scripts/headless.sh .venv/bin/python scripts/ma
 | Linux | `./install.sh` |
 
 The script creates a private Python environment inside the folder, downloads what JamCoder needs (this takes an internet connection once), says what is still missing, and adds JamCoder to the start menu. After that, start JamCoder from the start menu or, on Linux, with `jamcoder` in a terminal.
+
+**If JamCoder does not find Renardo.** JamCoder looks for the program `renardo` on the PATH and in the folder where pipx puts it. If it is somewhere else, or was installed only after the terminal was opened, enter its full path under Settings > Renardo path and choose Engine > Start. To find it, type `where renardo` (Windows) or `which renardo` (macOS, Linux) in a new terminal. Usual places:
+
+| System | Renardo installed with pipx |
+| --- | --- |
+| Windows | `C:\Users\<you>\.local\bin\renardo.exe` |
+| macOS, Linux | `~/.local/bin/renardo` |
+
+On Windows, pipx adds its folder to the PATH only for windows opened after `pipx ensurepath`; logging out and in again helps too.
 
 To update, unpack the new version over the folder and run the script again. `python3 scripts/install.py --remove` takes the start menu entry out again; `--check` only looks and changes nothing.
 
@@ -99,7 +110,7 @@ The dot in front shows whether the player runs. The number is its channel on the
 
 ![Completion](images/completion.png)
 
-- **Completion:** The list opens by itself after two letters, and `Ctrl+Space` opens it any time. It knows synths, parameters, effects, scales and free player names. `Tab` or `Enter` takes an entry, `Esc` closes the list.
+- **Completion:** The list opens by itself at the first letter you type (Settings: after 1–3 letters, or off). `Ctrl+Space` opens it any time, a blank closes it. It knows synths, parameters, effects, scales and free player names. `Tab` or `Enter` takes an entry, `Esc` closes the list.
 - **Help for a word:** `F1` explains the word under the cursor. Resting the mouse on it does the same.
 - **Inspect a pattern:** `Alt+I` shows the first values of a pattern without playing anything.
 - **Snippets:** `Ctrl+K` inserts building blocks. `Tab` jumps through their gaps. Code > Snippets > New snippet makes your own.
@@ -134,7 +145,7 @@ The status line warns when something is wrong, for example an unknown synth.
 
 ![The keyboard](images/keyboard.png)
 
-You play with the letter keys, the mouse or a MIDI keyboard. The space bar starts a recording with a count-in. The recording arrives in the editor as a new player and runs in time after `Ctrl+Enter`.
+You play with the letter keys, the mouse or a MIDI keyboard. A key you hold shows its number as you would write it in Renardo. The numbers count in `Scale.default` from `Root.default`, as your code sets them: in C major C4 is `0`, D4 `1`, and a key between two steps lies halfway, so C#4 is `0.5`. Keys outside the scale fade, a mark on top shows the root. *scale* and *root* in the window choose another one; it holds until your code changes `Scale.default` or `Root.default`. `←` and `→` move the letter keys by an octave; the keys shown move along. *length* says how long a note sounds: *key* (the default) as long as you hold the key, then it fades out in 0.2 s; *fixed* the synth's own length, as in a pattern. The space bar starts a recording with a count-in. The recording arrives in the editor as a new player and runs in time after `Ctrl+Enter`.
 
 **Plugging in and out.** Both devices may be plugged in while JamCoder runs. A MIDI keyboard chosen in the settings starts playing (with `pluck`) a moment after it is plugged in; pulled out and plugged in again, it carries on. The controller is found as soon as your code has created it. The settings remember a device by its name, not by the numbers the system puts behind it, so it is found again after a restart.
 
@@ -156,12 +167,13 @@ Settings > Projection settings sets the look:
 
 ![Projection settings](images/projection_settings.png)
 
-- **layout:** The window can be split into areas. Each area shows code, the log, the OSC stream, a picture, a Markdown file or nothing.
+- **layout:** The window can be split into areas. Each area shows code, the log, the OSC stream, a picture, a Markdown file, the camera or nothing. A code area shows the current tab or a tab you choose next to it: code in one tab, messages to the audience in another. Every code area follows its tab as it is scrolled in the editor; the cursor stays in view while it is on screen.
 - **text:** Font, size and colours.
 - **background:** Background picture, dimming and the look of the panels. The style `dots` lays a dot pattern over the picture.
 - **visuals:** What moves. `spectrum`, `scope` and `meter` show the sound, `rings` and `flow` the notes played.
+- **camera:** A webcam, either as the wallpaper behind the panels or in the `camera` areas of the layout, never both. Turn it (some cameras are mounted on their side), mirror it, let it fill its place (`cover`) or show it whole (`contain`), zoom into the middle, tint it in shades of one colour and dim it so the code stays readable. Fewer pictures per second spare the computer. The camera is only on while the projection shows it. It needs OpenCV, which the install script adds; on macOS the system asks once for permission to use the camera.
 
-Changes apply at once.
+Changes apply at once. **Saved looks** at the bottom keep the whole look under a name (`save…`); picking a name loads it again, `delete` forgets it.
 
 ## 10. Files, scenes and versions
 
@@ -171,7 +183,9 @@ Changes apply at once.
   ![The list of scenes](images/scenes.png)
 
 - **Versions of a block:** Every version of a block you ran is kept until you quit. `Alt+PgUp` brings back the older one, `Alt+PgDn` the newer one.
+- **Text files:** File > New text file (`Ctrl+Shift+N`) opens one; a tab saved as `.txt` or `.md` is one too. It is plain text: no colours, no completion, and nothing runs. Use one for messages to the audience in a projection panel.
 - **Header for new files:** In the settings you set a text that every new file starts with.
+- **Recording:** File > Record sound (`F12`) records what is heard, File > Record video (`Shift+F12`) records the projection window with the sound (it opens the projection if needed). While it records, a red **■ stop** button with the time sits at the bottom left of the main window; click it, or press the same key again (in the main window or the projection), to stop. While a video records, its picture and sound are written to a hidden folder `.parts`; when it stops they become one `.mp4`, and only that is kept. SuperCollider writes the sound itself, without any loss; with ffmpeg installed it is then kept as FLAC (or MP3, or WAV: Settings > recording). Video needs ffmpeg and works on Linux (also under Wayland) and Windows, not yet on macOS. Set the projection's size or fullscreen before you start; the video keeps the size it started with. Files go to `~/Music/JamCoder` unless you choose another folder; the log says where each one went.
 
 ## 11. Playing together
 
@@ -197,9 +211,10 @@ Themes of your own are JSON files in the folder `themes` of the configuration fo
 
 | What you see | What helps |
 | --- | --- |
-| The status line says "offline · no sound" | Renardo was not found, or JamCoder runs with `--offline`. Check `renardo` in a terminal, then Engine > Start again. |
+| The status line says "offline · no sound" | Renardo was not found, or JamCoder runs with `--offline`. See "If JamCoder does not find Renardo" in section 1. |
 | No sound, but no error | Is SuperCollider running? The console (`F4`) shows Renardo's messages. |
 | Notes that hang | `Ctrl+Shift+.` (panic). |
+| A synth is silent, in patterns too | Renardo loses synths while starting, and a few of its synth files are broken. JamCoder checks for them after the start and loads them again (mending the broken ones where it can); what is still missing is named in the log, often for want of the sc3-plugins (section 1). |
 | "midi off" | No MIDI device found. Check the port in the settings. The on-screen controller works all the same. |
 | Pictures or blur are missing in the projection | The extra `images` (Pillow) is not installed. |
 | A dialog does not fit on the screen | It is never taller than the main window and scrolls (mouse wheel, PgUp, PgDn). |
@@ -237,9 +252,11 @@ Renardo's full output is in `~/.cache/jamcoder/renardo.log`.
 | | `Ctrl+P` | all commands |
 | | `Ctrl+PgDn` / `Ctrl+PgUp` | next / previous tab |
 | Files | `Ctrl+N` / `Ctrl+O` / `Ctrl+S` | new / open / save |
+| | `Ctrl+Shift+N` | new text file |
 | | `Ctrl+Shift+S` | save as |
 | | `Ctrl+Alt+S` | save a scene |
 | | `Alt+PgUp` / `Alt+PgDn` | older / newer version of the block |
+| | `F12` / `Shift+F12` | record sound / video |
 | | `Ctrl+,` | settings |
 
 ## Licence

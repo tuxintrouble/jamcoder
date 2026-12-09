@@ -5,6 +5,7 @@ Opt-in, because it starts Renardo with the user's startup file:
     .venv/bin/python -m pytest -m renardo
 """
 
+import os
 import secrets
 import subprocess
 import time
@@ -29,6 +30,8 @@ def renardo():
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
+        # no SuperCollider of its own: leave a running one (the user's) alone
+        env={**os.environ, "JAMCODER_NO_SYNTHCHECK": "1"},
     )
     # No need to wait for Renardo: the line sits in the pipe until it reads stdin.
     proc.stdin.write(bootstrap_line(port, token) + "\n\n")
@@ -100,11 +103,25 @@ def test_clock_events(renardo):
     assert first["beats_per_bar"] == 4 and first["latency"] == 0.25
     total = lambda e: (e["bar"] - 1) * 4 + e["beat"]  # noqa: E731
     assert total(second) == total(first) + 1
+    assert first["scale"] == "major" and first["scale_steps"] == [0, 2, 4, 5, 7, 9, 11]
+    assert first["root"] == 0
+
+
+def test_clock_events_carry_the_default_scale(renardo):
+    code = 'Scale.default = Scale.minor\nRoot.default = "D"'
+    assert renardo.request("exec", code=code)["ok"] is True
+    renardo.request("subscribe", events=["clock"])
+    event = renardo.wait(lambda m: m.get("event") == "clock", timeout=2)
+    renardo.request("subscribe", events=[])
+    renardo.request("exec", code='Scale.default = "major"\nRoot.default = 0')
+    assert event["scale"] == "minor" and event["scale_steps"][:3] == [0, 2, 3]
+    assert event["root"] == 2
 
 
 def test_list_synths(renardo):
     synths = {s["name"]: s["args"] for s in renardo.request("list_synths")["synths"]}
     assert {"pluck", "pads", "play"} <= set(synths)
+    assert not {"hydra", "video"} & set(synths)  # no sound (hydra.scd defines video)
     assert synths["pluck"]["amp"] == 1
 
 
@@ -479,6 +496,9 @@ def test_ide_keyboard_plays_at_once_and_reports_its_keys(renardo):
     try:
         renardo.request("subscribe", events=["keyboard", "osc"])
         renardo.inbox.clear()  # events of earlier tests must not match below
+        # no release synth to a SuperCollider that is not ours (see the fixture)
+        assert renardo.request("keyboard_hold", hold=True)["ok"] is True
+        assert renardo.request("keyboard_hold", hold=False)["ok"] is True
         reply = renardo.request("keyboard_note", note=60, velocity=100, on=True)
         assert reply["ok"] is True, reply
         down = renardo.wait(lambda m: is_event("keyboard")(m) and m.get("pressed"), timeout=3)

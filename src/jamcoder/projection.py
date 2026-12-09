@@ -15,7 +15,7 @@ from dataclasses import replace
 from pathlib import Path
 from tkinter import font as tkfont
 
-from . import floating, glow, markdown_view, stage
+from . import camera, floating, glow, markdown_view, stage
 from .theme import DARK, FONT_FAMILY, blend
 
 TICK_MS = 33
@@ -60,7 +60,7 @@ class Projection:
         self._seen_log: tuple | None = None  # what the log areas show
         self._seen_osc: tuple | None = None  # what the OSC areas show
         self._line_fonts: dict[str, tkfont.Font] = {}  # kept: Tk drops a font nobody holds
-        self._blocks: list[tuple] = []  # (lines, layout) of every code area drawn
+        self._blocks: list[tuple] = []  # (tab key, lines, layout) of every code area drawn
         self._osc_wanted = False  # an area shows the OSC stream
         self._audio_wanted = False  # a figure drawn from the sound is up
         self.sound = stage.Sound()
@@ -84,6 +84,10 @@ class Projection:
         self._image_for: tuple | None = None
         self._fitted = None
         self._family_for = ("", FONT_FAMILY)
+        self._feed: camera.Feed | None = None  # reads the camera while it is shown
+        self._camera_photo = None  # the Tk image the camera's pictures go into
+        self._camera_serial = 0
+        self._camera_note = ""  # what the camera area says instead of a picture
         self.window = window = tk.Toplevel(host.root, bg=theme["bg"])
         window.title("Projection – JamCoder")
         window.geometry("1280x720")
@@ -100,6 +104,8 @@ class Projection:
             ("<Double-Button-1>", self.toggle_fullscreen),
             ("<Key-plus>", lambda: self.set_rows(self.rows - 2)),
             ("<Key-minus>", lambda: self.set_rows(self.rows + 2)),
+            ("<F12>", lambda: self._record("toggle_sound")),
+            ("<Shift-F12>", lambda: self._record("toggle_video")),
         ):
             window.bind(sequence, lambda e, command=command: command())
         self.look = stage.Look()
@@ -181,15 +187,23 @@ class Projection:
         self._closed = True
         self._want_osc(False)
         self._want_audio(False)
+        self._camera_off()
         # Let go of the pictures here, in the GUI thread: left to the garbage
         # collector they could be freed in another thread, which aborts Tcl.
         self._image = self._source = self._fitted = None
         self._area_source = self._area_image = None
+        self._camera_photo = None
         self.window.destroy()
         if self.on_close is not None:
             self.on_close()
 
     # --- input from the app -------------------------------------------------------
+
+    def _record(self, what: str) -> None:
+        """F12 / Shift+F12 here too: one records the projection from it."""
+        recorder = getattr(self.host, "recorder", None)
+        if recorder is not None:
+            getattr(recorder, what)()
 
     def notes(self, items: list[dict]) -> None:
         now = time.monotonic()
@@ -232,7 +246,6 @@ class Projection:
         text = tab.get_text() if tab is not None else ""
         cursor = tab.follow_line if tab is not None else 1
         edits = tab.edits if tab is not None and tab.show_authors else None
-        lit = tuple(tab.lit()) if tab is not None and self.look.notes else ()
         clock = self.host.status_clock.get() if self.look.clock else ""
         size = (self.canvas.winfo_width(), self.canvas.winfo_height())
         colour = stage.text_colour(self.look, self.theme["fg"], now)
@@ -243,16 +256,29 @@ class Projection:
             self._size, self._resized = size, now
         keys = [p.key for p in everyone] if len(everyone) >= 2 else []
         areas = stage.arrangement(self.look, keys, *size)
+        sources = self._code_sources(areas)
+        shown = [t for t in dict.fromkeys(sources) if t is not None]
+        # each tab's scroll, and the text of those besides the current one
+        tabs_seen = tuple(
+            (id(t), t.view_lines(), None if t is tab else t.get_text(), t.plain) for t in shown
+        )
+        lit = tuple((id(t), tuple(t.lit())) for t in shown) if self.look.notes else ()
         self._want_osc(any(a.kind == "osc" for a in areas))
         markdown = self._markdown_key() if any(a.kind == "markdown" for a in areas) else None
         # layers, each drawn again only when its own part changed: notes and
         # the clock change all the time, the text only when someone types
         seen = (text, cursor, size, self.mode, self.rows, self._flash, edits, self.look)
-        seen += (everyone, markdown, self._visuals_on())
+        seen += (everyone, markdown, self._visuals_on(), tabs_seen)
         if seen != self._seen:
             self._seen, self._seen_lit, self._seen_clock = seen, lit, clock
-            synths = tab.highlighter.synths if tab is not None else frozenset()
-            self._draw_areas(areas, stage.public_lines(text, synths), cursor, colour, everyone)
+            publics = {
+                id(t): stage.public_lines(text if t is tab else t.get_text(), t.highlighter.synths)
+                for t in shown
+            }
+            for t in shown:  # a text file: in the text colour, no syntax colours
+                if getattr(t, "plain", False):
+                    publics[id(t)] = [line._replace(tokens=[]) for line in publics[id(t)]]
+            self._draw_areas(areas, sources, publics, cursor, colour, everyone)
             self._draw_clock(clock, *size)
             self._draw_people(everyone, people, *size)
             self._draw_lit(lit)
@@ -269,6 +295,7 @@ class Projection:
                 self._seen_clock = clock
                 self.canvas.itemconfigure("clock", text=clock)
         self._draw_visuals(now, colour, size)
+        self._draw_camera(self._camera_place(areas, size))
         logs = [a.box for a in areas if a.kind == "log"]
         log_seen = (getattr(self.host, "log_serial", 0), tuple(logs), self.theme["fg"])
         if log_seen != self._seen_log:
@@ -316,19 +343,45 @@ class Projection:
 
     # --- areas -------------------------------------------------------------------
 
-    def _draw_areas(self, areas, public, cursor: int, colour, everyone: tuple) -> None:
-        """The picture with its panels, then what each area shows."""
+    def _code_sources(self, areas) -> list:
+        """The tab each code area shows, in order: the one named for it in the
+        look (if it is open), else the current one. In a session: the current."""
+        current = self.host.tab
+        by_name: dict = {}
+        for t in getattr(self.host, "tabs", ()):
+            by_name.setdefault(t.document.name, t)
+        names, out = self.look.code_tabs, []
+        for i, area in enumerate(a for a in areas if a.kind == "code"):
+            name = names[i] if i < len(names) and area.owner is None else ""
+            out.append(by_name.get(name, current) if name else current)
+        return out
+
+    def _draw_areas(
+        self, areas, sources: list, publics: dict, cursor: int, colour, everyone: tuple
+    ) -> None:
+        """The picture with its panels, then what each area shows: a code
+        area its tab (`sources`, one per code area; `publics` their lines)."""
         canvas = self.canvas
         canvas.delete("code")
         self._blocks, self._layout, self.lines = [], None, []
         self._draw_background(areas)
         by_key = {p.key: p for p in everyone}
         main = True
+        codes = iter(sources)
         for area in areas:
             if area.kind == "code":
+                source = next(codes, None)
+                own = source is self.host.tab
+                public = publics.get(id(source), [])
                 person = by_key.get(area.owner)
                 focuses = [(person.key, person.cursor[0])] if person else [("me", cursor)]
-                self._draw_code(area.box, public, focuses, colour, everyone, main)
+                scroll = None  # in a session an area follows its person
+                if person is None and source is not None:
+                    scroll = source.view_lines()
+                self._draw_code(
+                    area.box, public, focuses, colour, everyone if own else (), main,
+                    scroll=scroll, own=own, key=id(source),
+                )  # fmt: skip
                 if person is not None:
                     self._draw_owner(area.box, person)
                 main = False
@@ -539,9 +592,12 @@ class Projection:
         width, height = self._size
         boxes = [area.box for area in areas]
         panel = theme["panel"]
-        over_visuals = self._visuals_on() or look.panel_style == "dots"
-        pil = pillow() if not isinstance(self._source, tk.PhotoImage) else None
-        if self._source is not None and pil is not None and min(width, height) > 1:
+        # a camera wallpaper moves: panels over it are dotted, as over visuals
+        wallpaper = look.camera == "wallpaper"
+        over_visuals = self._visuals_on() or look.panel_style == "dots" or wallpaper
+        source = None if wallpaper else self._source  # the camera takes the picture's place
+        pil = pillow() if not isinstance(source, tk.PhotoImage) else None
+        if source is not None and pil is not None and min(width, height) > 1:
             tint = 0 if over_visuals else look.panel_opacity  # blur stays in the picture
             wanted = ((width, height), look.image_dim, tuple(boxes), tint, look.panel_radius,
                       look.panel_blur, panel)  # fmt: skip
@@ -562,9 +618,9 @@ class Projection:
             if not over_visuals:
                 self._stack()
                 return
-        elif isinstance(self._source, tk.PhotoImage):  # Tk alone: the picture in whole steps
+        elif isinstance(source, tk.PhotoImage):  # Tk alone: the picture in whole steps
             self._draw_plain_picture(width, height)
-        dotted = over_visuals or self._source is not None
+        dotted = over_visuals or source is not None
         fill = panel if dotted else blend(panel, theme["bg"], 1 - look.panel_opacity / 100)
         for box in boxes:
             canvas.create_polygon(
@@ -576,6 +632,92 @@ class Projection:
                 tags="panel",
             )
         self._stack()
+
+    # --- camera ---------------------------------------------------------------------
+
+    def _camera_place(self, areas, size: tuple[int, int]) -> stage.Box | None:
+        """Where the camera's picture goes: the window, the first camera area, or nowhere."""
+        look = self.look
+        if look.camera == "wallpaper":
+            return (0, 0, size[0], size[1])
+        if look.camera == "panel":
+            for area in areas:
+                if area.kind == "camera":
+                    x, y, w, h = area.box
+                    pad = max(8, int(min(w, h) * 0.03))
+                    return (x + pad, y + pad, max(1, w - 2 * pad), max(1, h - 2 * pad))
+        return None
+
+    def _camera_off(self) -> None:
+        if self._feed is not None:
+            self._feed.stop()
+            self._feed = None
+        self.canvas.delete("camera")
+        self._camera_serial = 0
+
+    def _draw_camera(self, place: stage.Box | None) -> None:
+        """Start or stop the camera as it is needed, and show its newest
+        picture; nothing is drawn when no new one has come."""
+        if place is None or min(place[2:]) < 2:
+            if self._feed is not None:
+                self._camera_off()
+            return
+        look = self.look
+        x, y, w, h = place
+        view = camera.View(
+            (w, h), look.camera_rotate, look.camera_mirror, look.camera_fit,
+            look.camera_zoom, look.camera_tint, look.camera_dim,
+        )  # fmt: skip
+        if self._feed is None or self._feed.device != look.camera_device:
+            self._camera_off()
+            self._feed = camera.Feed(look.camera_device, view, look.camera_fps)
+            self._feed.start()
+        else:
+            self._feed.set_view(view, look.camera_fps)
+        wallpaper = look.camera == "wallpaper"
+        latest = self._feed.latest()
+        note = self._feed.error if latest is None or self._feed.error else ""
+        canvas = self.canvas
+        shown = canvas.find_withtag("camera_picture")
+        if latest is not None and (latest[0] != self._camera_serial or not shown):
+            self._camera_serial = latest[0]
+            self._camera_picture(*latest[1:])
+            if not shown:
+                tags = ("camera", "camera_picture") + (("image",) if wallpaper else ("code",))
+                canvas.create_image(0, 0, image=self._camera_photo, tags=tags)
+        canvas.coords("camera_picture", x + w // 2, y + h // 2)
+        if note != self._camera_note or (note and not canvas.find_withtag("camera_note")):
+            self._camera_note = note
+            canvas.delete("camera_note")
+            if note:
+                canvas.create_text(
+                    x + w // 2, y + h // 2, text=note, fill=self.theme["fg"],
+                    font=(FONT_FAMILY, 14), tags=("camera", "camera_note", "code"),
+                )  # fmt: skip
+        if wallpaper:
+            canvas.tag_lower("camera_picture")  # under the visuals and the panels
+        elif canvas.find_withtag("panel"):
+            canvas.tag_raise("camera_picture", "panel")  # on its panel, under the text
+
+    def _camera_picture(self, size: tuple[int, int], rgb: bytes) -> None:
+        """The pixels into the Tk image (GUI thread): with Pillow they are
+        pasted into the image that is already shown, without it Tk reads a PPM."""
+        pil = pillow()
+        photo = self._camera_photo
+        if pil is not None:
+            picture = pil[0].frombuffer("RGB", size, rgb, "raw", "RGB", 0, 1)
+            if photo is not None and getattr(photo, "_jam_size", None) == size:
+                photo.paste(picture)
+                return
+            photo = pil[2].PhotoImage(picture, master=self.window)
+            photo._jam_size = size
+        else:
+            if photo is None:
+                photo = tk.PhotoImage(master=self.window)
+            photo.configure(data=camera.ppm(*size, rgb), format="PPM")
+        if photo is not self._camera_photo:
+            self._camera_photo = photo
+            self.canvas.itemconfigure("camera_picture", image=photo)
 
     def _stack(self) -> None:
         """From the bottom: the picture, the visuals, the panels, the rest."""
@@ -628,10 +770,23 @@ class Projection:
         colour: str | None,
         everyone: tuple = (),
         main: bool = True,
+        scroll: tuple[int, int] | None = None,
+        own: bool = True,
+        key: object = None,
     ) -> None:
         """Code in an area: the lines around the focuses (a cursor, or in a
         session one person's), everyone's caret, tag and selection on them.
+        With `scroll` (the editor's first and last visible line) the lines
+        are those the editor shows. `own`: the current tab's (its cursor and
+        flashes show); `key`: whose notes light up here.
         `main`: the area whose lines are `self.lines` (what the tests read)."""
+
+        def pick(rows: int) -> tuple[list, int]:
+            if scroll is not None:
+                return stage.scrolled(public, *scroll, focuses[0][1] if own else None, rows)
+            shown, row, _panes = stage.views(public, focuses, rows)
+            return shown, row
+
         canvas, theme = self.canvas, self.theme
         x0, y0, width, height = box
         pad = max(12, int(min(width, height) * 0.05))
@@ -641,7 +796,7 @@ class Projection:
         wanted = self.rows  # lines in the area
         if self.look.font_size:
             wanted = stage.rows_for(usable_h, int(self.look.font_size / LINE_FILL) + 1)
-        lines, current, panes = stage.views(public, focuses, wanted)
+        lines, current = pick(wanted)
         if main:
             self.lines = lines
         if "code" not in self.mode_name or not lines or usable_w < 20 or usable_h < 20:
@@ -660,17 +815,19 @@ class Projection:
             # smaller letters keep their line spacing, and more lines fit
             line_height = pixels / LINE_FILL
             rows = stage.rows_for(usable_h, int(line_height) + 1)
-            lines, current, panes = stage.views(public, focuses, max(wanted, rows))
+            lines, current = pick(max(wanted, rows))
             if main:
                 self.lines = lines
         self.pixels = pixels  # letter height as drawn
         layout = (left, top, line_height, font)
-        self._blocks.append((lines, layout))
+        self._blocks.append((key, lines, layout))
         if main:
             self._layout = layout
         for row, line in enumerate(lines):
             y = top + row * line_height
-            flashing = self._flash is not None and self._flash[0] <= line.number <= self._flash[1]
+            flashing = (
+                own and self._flash is not None and self._flash[0] <= line.number <= self._flash[1]
+            )
             if flashing or (row == current and self._source is None):
                 canvas.create_rectangle(
                     x0 + pad // 3,
@@ -772,9 +929,10 @@ class Projection:
         canvas.delete("lit")
         if not self._blocks or not lit:
             return
-        for lines, (left, top, line_height, font) in self._blocks:
+        spans = dict(lit)  # per tab
+        for key, lines, (left, top, line_height, font) in self._blocks:
             rows = {line.number: (row, line.text) for row, line in enumerate(lines)}
-            for number, start, end in lit:
+            for number, start, end in spans.get(key, ()):
                 if number in rows:
                     row, text = rows[number]
                     y = top + row * line_height

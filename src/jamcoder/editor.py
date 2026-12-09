@@ -76,6 +76,9 @@ _MODIFIER_KEYS = {
 }
 
 
+PLAIN_SUFFIXES = (".txt", ".md")  # text to edit, not code to run
+
+
 class EditorTab(LivePart, SharedPart, ttk.Frame):
     def __init__(
         self,
@@ -117,6 +120,7 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
         self._stops: list[tuple[str, str]] = []  # marks of the snippet being filled in
         self._stop = 0
         self.highlighter = Highlighter()
+        self._was_plain = self.plain
         # shared editing: local edits go out through `on_edit`, see apply_remote
         self.on_edit: Callable[[collab.Change], None] | None = None
         self.authors = collab.Authors()
@@ -209,6 +213,7 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
             except tk.TclError:
                 pass  # no such key on this system
         self.text.bind("<BackSpace>", self._backspace)
+        self.text.bind("<KeyPress-space>", self._space, add=True)
         self.text.bind("<KP_Enter>", self._return)
         for sequence, direction, fine in (
             ("<Alt-Up>", 1, False),
@@ -272,6 +277,13 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
     @property
     def cursor_line(self) -> int:
         return int(self.text.index("insert").split(".")[0])
+
+    def view_lines(self) -> tuple[int, int]:
+        """The first and last line visible in the editor (as scrolled; a tab
+        not shown keeps where it was scrolled to)."""
+        top = int(self.text.index("@0,0").split(".")[0])
+        bottom = int(self.text.index(f"@0,{max(0, self.text.winfo_height() - 1)}").split(".")[0])
+        return top, max(top, bottom)
 
     def set_font_size(self, size: int) -> None:
         self.font = (FONT_FAMILY, size)
@@ -414,11 +426,34 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
         if self.highlighter.set_synths(names):
             self.highlight_now()
 
+    @property
+    def plain(self) -> bool:
+        """A text file (.txt, .md): only editing; no colours, no completion,
+        nothing runs. Say, what a projection panel shows the audience."""
+        path = self.document.path
+        if path is None:
+            return self.document.text
+        return path.suffix.lower() in PLAIN_SUFFIXES
+
+    def kind_changed(self) -> None:
+        """After a save under another name: code became text or text code."""
+        if self.plain != self._was_plain:
+            self._was_plain = self.plain
+            self.highlighter = Highlighter(self.highlighter.synths)  # colours from scratch
+            self.popup.hide()
+            self.highlight_now()
+            self.lint_now()
+
     def highlight_now(self) -> None:
         if self._highlight_job is not None:
             self.after_cancel(self._highlight_job)
             self._highlight_job = None
         text = self.text
+        if self.plain:
+            for tag in TAGS:
+                text.tag_remove(tag, "1.0", "end")
+            self._draw_gutter()
+            return
         for line, tokens in self.highlighter.update(self.get_text().split("\n")):
             for tag in TAGS:
                 text.tag_remove(tag, f"{line}.0", f"{line}.end")
@@ -466,7 +501,8 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
             if problem.line == line:
                 self.on_info(self, problem.message, True)
                 return
-        self.on_info(self, self.language.hint(self._line_text(), col), False)
+        hint = "" if self.plain else self.language.hint(self._line_text(), col)
+        self.on_info(self, hint, False)
 
     def set_linting(self, on: bool) -> None:
         """Off for files that are not code to run, such as snippets."""
@@ -486,8 +522,8 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
             self._lint_job = None
         text = self.get_text()
         try:
-            self.problems = self.language.lint(text) if self.linting else []
-            self.players = self.language.players(text)
+            self.problems = self.language.lint(text) if self.linting and not self.plain else []
+            self.players = [] if self.plain else self.language.players(text)
         except Exception as exc:  # a linter bug must never get in the way of playing
             self.problems, self.players = [], []
             self._failed_once("lint", exc)
@@ -507,6 +543,9 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
 
     def complete(self, auto: bool = False) -> None:
         """Open the completion list (Ctrl+Space, or by itself where it helps)."""
+        if self.plain:
+            self.popup.hide()
+            return
         line, col = self._cursor()
         # Completion looks at the block around the cursor: a window of lines is
         # enough, the whole buffer per key press is not needed.
@@ -544,6 +583,11 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
             typed = re.search(r"\w*\Z", self._line_text()[:col]).group()
             self._replace(at(line, col - len(typed)), "insert", item.insert)
         return "break"
+
+    def _space(self, event) -> None:
+        """A blank ends the word: the list goes (Ctrl+Space opens it instead)."""
+        if not event.state & CONTROL:
+            self.popup.hide()
 
     def _popup_move(self, step: int) -> str | None:
         if not self.popup.visible:

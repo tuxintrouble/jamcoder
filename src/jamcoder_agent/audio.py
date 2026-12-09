@@ -64,12 +64,15 @@ def _pad(data: bytes) -> bytes:
 
 
 def message(address: str, *args: Any) -> bytes:
-    """An OSC message with int, float and string arguments."""
+    """An OSC message with int, float, string and blob (bytes) arguments."""
     tags, data = ",", b""
     for arg in args:
-        if isinstance(arg, bool) or not isinstance(arg, (int, float, str)):
+        if isinstance(arg, bool) or not isinstance(arg, (int, float, str, bytes)):
             raise TypeError(f"no OSC type for {arg!r}")
-        if isinstance(arg, int):
+        if isinstance(arg, bytes):
+            size = struct.pack(">i", len(arg))
+            tags, data = tags + "b", data + size + arg + b"\0" * (-len(arg) % 4)
+        elif isinstance(arg, int):
             tags, data = tags + "i", data + struct.pack(">i", arg)
         elif isinstance(arg, float):
             tags, data = tags + "f", data + struct.pack(">f", arg)

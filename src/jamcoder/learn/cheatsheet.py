@@ -5,7 +5,7 @@
 # Ctrl+Alt+Enter  run the card at the next bar
 # Ctrl+.          stop all       Ctrl+Shift+.  panic
 # Ctrl+Space      complete       Tab           template after  d1 >> synth
-#                 the list also opens by itself after 2 letters: Tab takes an item
+#                 the list also opens by itself at the first letter: Tab takes an item
 # Ctrl+K          snippets       Ctrl+P        commands
 # Alt+Up / Down   change the number (Shift: finer)
 # Ctrl+E          on a parameter (lpf=800): a slider, drag it or ↑ ↓ (Shift: finer)

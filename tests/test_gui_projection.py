@@ -226,7 +226,7 @@ def test_projection_redraws_only_the_layer_that_changed(app):
     texts = canvas.find_withtag("text")
     drawn = []
     real = projection._draw_code
-    projection._draw_code = lambda *args: drawn.append(1) or real(*args)
+    projection._draw_code = lambda *args, **kw: drawn.append(1) or real(*args, **kw)
     app.tab.show_notes([{"player": "d1", "n": 1}])
     pump(app, 0.15)
     boxes = canvas.find_withtag("lit")
@@ -547,3 +547,156 @@ def test_projection_figures_come_back_however_they_are_switched(app):
     until(app, lambda: shows(last), timeout=4.0)
     projection.set_look(dataclasses.replace(projection.look, figure="spectrum"))
     until(app, lambda: shows("spectrum"), timeout=4.0)
+
+
+class FakeFeed:
+    """Stands in for camera.Feed: the tests never open a real camera."""
+
+    made: list = []
+
+    def __init__(self, device, view, fps=15):
+        self.device, self.view, self.fps = device, view, fps
+        self.error, self.stopped, self.serial = "", False, 0
+        FakeFeed.made.append(self)
+
+    def start(self):
+        pass
+
+    def stop(self):
+        self.stopped = True
+
+    def set_view(self, view, fps=15):
+        self.view, self.fps = view, fps
+
+    def latest(self):
+        self.serial += 1  # a new picture every time it is asked
+        width, height = self.view.size
+        return self.serial, (width, height), bytes([200, 40, 40]) * (width * height)
+
+
+def test_camera_in_a_panel_or_as_the_wallpaper(app, monkeypatch):
+    from jamcoder import camera
+
+    FakeFeed.made = []
+    monkeypatch.setattr(camera, "Feed", FakeFeed)
+    type_text(app, "p1 >> pluck([0, 2])")
+    app.toggle_projection()
+    pump(app, 0.2)
+    projection, canvas = app.projection, app.projection.canvas
+    assert FakeFeed.made == [] and not canvas.find_withtag("camera")  # off: no camera opened
+    look = dataclasses.replace(
+        projection.look, panels=("code", "camera"), camera="panel", camera_rotate=90,
+        camera_tint="#ff8800",
+    )  # fmt: skip
+    projection.set_look(look)
+    until(app, lambda: canvas.find_withtag("camera_picture"))
+    feed = FakeFeed.made[-1]
+    assert feed.view.rotate == 90 and feed.view.tint == "#ff8800"
+    x, y = canvas.coords("camera_picture")
+    width = canvas.winfo_width()
+    assert x > width / 2  # in the right-hand area
+    assert "camera" in canvas.gettags(canvas.find_withtag("camera_picture")[0])
+    shot(app, "projection_camera_panel", projection.window)
+    projection.set_look(dataclasses.replace(look, camera="wallpaper"))  # one place, never both
+    pump(app, 0.2)
+    assert feed.view.size == (canvas.winfo_width(), canvas.winfo_height())
+    assert canvas.find_all()[0] == canvas.find_withtag("camera_picture")[0]  # at the bottom
+    assert all(canvas.itemcget(p, "stipple") for p in canvas.find_withtag("panel"))  # dotted
+    shot(app, "projection_camera_wallpaper", projection.window)
+    projection.set_look(dataclasses.replace(look, camera="off"))
+    pump(app, 0.1)
+    assert feed.stopped and not canvas.find_withtag("camera")
+    projection.set_look(dataclasses.replace(look, camera="panel"))
+    pump(app, 0.1)
+    app.toggle_projection()  # closing lets go of the camera
+    pump(app, 0.1)
+    assert FakeFeed.made[-1].stopped
+
+
+def test_projection_dialog_has_a_camera_page(app):
+    dialog = app.projection_settings()
+    pump(app, 0.1)
+    assert "camera" in [dialog.pages.tab(t, "text") for t in dialog.pages.tabs()]
+    dialog.camera.set("wallpaper")
+    dialog.camera_rotate.set("270")
+    dialog.camera_tint.set("#00ff00")
+    dialog.camera_device.set("2: Webcam")
+    look = dialog.look()
+    assert (look.camera, look.camera_rotate, look.camera_tint, look.camera_device) == (
+        "wallpaper", 270, "#00ff00", 1,
+    )  # fmt: skip
+    dialog.close()
+
+
+def test_code_areas_show_chosen_tabs_and_follow_the_editor_scroll(app):
+    code = app.tab
+    type_text(app, "\n".join(f"p{i} >> pluck({i})" for i in range(1, 61)))
+    news = app.new_file()
+    type_text(app, "# hello audience\n# next: drums")
+    app.notebook.select(app.tabs.index(code))
+    pump(app, 0.1)
+    app.toggle_projection()
+    pump(app, 0.2)
+    projection = app.projection
+    look = dataclasses.replace(
+        projection.look,
+        panels=("code", "code"),
+        code_tabs=(code.document.name, news.document.name),
+    )
+    app.set_look(look)
+    code.text.mark_set("insert", "1.0")
+    code.text.see("1.0")
+    pump(app, 0.2)
+
+    def texts():
+        canvas = projection.canvas
+        return {canvas.itemcget(i, "text") for i in canvas.find_withtag("text")}
+
+    assert "hello audience" in " ".join(texts())  # the second area: the other tab
+    assert projection.shown_text()[0] == "p1 >> pluck(1)"
+    code.text.yview_moveto(0.5)  # scrolled with the wheel, the cursor stays on top
+    pump(app, 0.2)
+    top = code.view_lines()[0]
+    assert top > 20 and projection.shown_text()[0] == f"p{top} >> pluck({top})"
+    shot(app, "projection_two_tabs", projection.window)
+    app.notebook.select(app.tabs.index(news))  # writing to the audience: the code stays
+    pump(app, 0.2)
+    assert projection.shown_text()[0] == f"p{top} >> pluck({top})"
+    dialog = app.projection_settings()
+    pump(app, 0.1)
+    assert len(dialog.code_tab_vars) == 2
+    dialog.code_tab_vars[1].set("current tab")
+    pump(app, 0.1)
+    assert app.look.code_tabs == (code.document.name,)
+    dialog.close()
+
+
+def test_looks_are_saved_under_a_name_and_loaded_again(app):
+    dialog = app.projection_settings()
+    pump(app, 0.1)
+    dialog.panels.set("[code, log]")
+    dialog.font_size.set("40")
+    dialog.save_preset("talk")
+    dialog.panels.set("[code, camera]")
+    dialog.band_seconds.set("9")
+    dialog.save_preset("show")
+    assert set(app.settings["projection_presets"]) == {"talk", "show"}
+    changes = []
+    real = dialog.on_change
+    dialog.on_change = lambda look: changes.append(look) or real(look)
+    dialog.load_preset("talk")
+    pump(app, 0.1)
+    assert len(changes) == 1  # one change, not one per field
+    assert app.look.panels == ("code", "log") and app.look.font_size == 40
+    assert dialog.panels.get() == stage.format_layout(("code", "log"))
+    dialog.load_preset("show")
+    assert app.look.panels == ("code", "camera") and app.look.band_seconds == 9
+    dialog.preset.set("talk")
+    dialog.delete_preset()
+    assert set(app.settings["projection_presets"]) == {"show"}
+    dialog.close()
+    again = app.projection_settings()  # the saved ones are there next time
+    pump(app, 0.1)
+    assert list(again.preset_box.cget("values")) == ["show"]
+    shot(app, "projection_presets", again.window)
+    again.close()

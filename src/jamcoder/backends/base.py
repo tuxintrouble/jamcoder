@@ -36,6 +36,7 @@ class Capabilities:
     osc_stream: bool = False  # what goes to the sound server, as `osc` events
     keyboard: bool = False  # notes played at once (on-screen keyboard, MIDI keys)
     audio: bool = False  # what is heard, analysed: `audio` events (level, bands, wave)
+    record: bool = False  # what is heard, written to a file by the sound server
     extra: frozenset[str] = field(default_factory=frozenset)
 
 
@@ -206,6 +207,17 @@ class Backend(ABC):
 
     def keyboard_synth(self, synth: str) -> None:
         return
+
+    def keyboard_hold(self, hold: bool) -> None:
+        """True: a note lasts as long as its key; False: the synth's own length."""
+        return
+
+    def record(self, path: str, on_done: Callable[[dict], None] | None = None) -> None:
+        """Record what is heard into `path` (a WAV); "" stops. `on_done` gets
+        {"ok", "time" (wall clock when it started or stopped), "error"} in the
+        GUI thread."""
+        if on_done is not None:
+            on_done({"ok": False, "error": "no recording here"})
 
     def keyboard_record(
         self, action: str, on_done: Callable[[dict], None] | None = None, click: bool = True

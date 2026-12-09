@@ -52,3 +52,20 @@ for i in range(300):
     kb.note(48 + i % 24)
 kb.stats()
 print("in clock queue:", [p.id for p in Clock.playing] or "nothing (bypassed)")
+
+
+class Capture:  # the release packet goes out on its own socket: keep it here
+    def __init__(self):
+        self.packets = []
+
+    def sendto(self, data, address):
+        self.packets.append((data, address))
+
+
+kb._voice._sock = capture = Capture()
+kb.note(62, 100)  # hold is on: the note lasts until its key is let go
+print("sus    ", arg(sent[-1], "pluck", "sus"), "s while held (max_hold_beats)")
+kb.note_off(62)
+packet, address = capture.packets[-1]
+start = packet[packet.index(b"/s_new") :]
+print("release", decodeOSC(start)[2:6], "to", address, f"({len(packet)} bytes)")

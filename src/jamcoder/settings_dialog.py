@@ -9,7 +9,7 @@ from pathlib import Path
 from tkinter import font as tkfont
 from tkinter import ttk
 
-from . import dialogs, glow, panels, stage
+from . import camera, capture, dialogs, glow, panels, prompts, stage
 from .backends.base import Option, option_values
 from .controller_panel import Tooltip
 from .language import AUTO_CHARS, AUTO_CHOICES
@@ -24,6 +24,9 @@ DEFAULTS = {
     "complete_after": AUTO_CHARS,
     "comment_stops": True,
     "new_file_header": "",
+    "record_folder": "",
+    "record_format": "flac",
+    "record_fps": capture.DEFAULT_FPS,
 }
 
 
@@ -46,7 +49,20 @@ def cleaned(values: dict) -> dict:
         "complete_after": complete_after(values.get("complete_after")),
         "comment_stops": bool(values.get("comment_stops", True)),
         "new_file_header": str(values.get("new_file_header") or "").rstrip(),
+        "record_folder": str(values.get("record_folder") or "").strip(),
+        "record_format": fmt
+        if (fmt := values.get("record_format")) in capture.FORMATS
+        else DEFAULTS["record_format"],
+        "record_fps": record_fps(values.get("record_fps")),
     }
+
+
+def record_fps(value) -> int:
+    try:
+        fps = int(str(value).strip())
+    except ValueError:
+        return capture.DEFAULT_FPS
+    return fps if fps in capture.FPS_CHOICES else capture.DEFAULT_FPS
 
 
 def complete_after(value) -> int:
@@ -253,6 +269,9 @@ class SettingsDialog(_Form):
         after = complete_after(current.get("complete_after"))
         self.complete_after = tk.StringVar(value=str(after) if after else "off")
         self.comment_stops = tk.BooleanVar(value=bool(current["comment_stops"]))
+        self.record_folder = tk.StringVar(value=str(current["record_folder"]))
+        self.record_format = tk.StringVar(value=str(current["record_format"]))
+        self.record_fps = tk.StringVar(value=str(current["record_fps"]))
 
         self.heading("session")
         first = ttk.Entry(window, textvariable=self.name, width=24)
@@ -317,6 +336,26 @@ class SettingsDialog(_Form):
         )
         self.header.insert("1.0", str(current["new_file_header"]))
         self.row("new file", self.header, "starts every new file; {date} {time} {name} {title}")
+        self.heading("recording")
+        box = self.frame()
+        self.row(
+            "folder",
+            self.line(
+                ttk.Entry(box, textvariable=self.record_folder, width=30),
+                ttk.Button(box, text="choose", style="Small.TButton", command=self._record_folder),
+            ),
+            f"empty: {capture.folder()}",
+        )
+        box = self.frame()
+        self.row(
+            "sound as",
+            self.line(
+                self._combo(box, self.record_format, capture.FORMATS, 6),
+                ttk.Label(box, text="video fps"),
+                self._combo(box, self.record_fps, [str(f) for f in capture.FPS_CHOICES], 4),
+            ),
+            "flac and mp3 need ffmpeg, as video does",
+        )
         self.fields: dict[str, tk.Variable | tk.Text] = {}
         if self.options:
             self.heading(backend_name)
@@ -412,6 +451,9 @@ class SettingsDialog(_Form):
                 "complete_after": self.complete_after.get(),
                 "comment_stops": self.comment_stops.get(),
                 "new_file_header": self.header.get("1.0", "end-1c"),
+                "record_folder": self.record_folder.get(),
+                "record_format": self.record_format.get(),
+                "record_fps": self.record_fps.get(),
             }
         )
         if self.options:
@@ -424,6 +466,16 @@ class SettingsDialog(_Form):
             values[self.backend_name] = option_values(self.options, raw)
         return values
 
+    def _combo(self, parent, variable, values, width: int) -> ttk.Combobox:
+        return ttk.Combobox(
+            parent, textvariable=variable, values=list(values), state="readonly", width=width
+        )
+
+    def _record_folder(self) -> None:
+        chosen = dialogs.open_directory(self.window, self.record_folder.get() or None, "Recordings")
+        if chosen:
+            self.record_folder.set(str(chosen))
+
     def save(self) -> None:
         values = self.values()
         self.close()
@@ -432,6 +484,9 @@ class SettingsDialog(_Form):
 
 IMAGE_HINT = {True: "any size, JPEG too", False: "PNG or GIF (more with Pillow)"}
 IMAGE_FILES = {True: "*.png *.jpg *.jpeg *.gif *.webp *.bmp", False: "*.png *.gif"}
+
+
+CURRENT_TAB = "current tab"  # a code area that shows whatever tab is open
 
 
 class ProjectionDialog(_Form):
@@ -445,9 +500,17 @@ class ProjectionDialog(_Form):
         look: stage.Look,
         on_change: Callable[[stage.Look], None],
         theme: dict = DARK,
+        tabs: Callable[[], list[str]] | None = None,
+        presets: dict | None = None,
+        save_presets: Callable[[dict], None] | None = None,
     ) -> None:
         super().__init__(parent, "Projection – JamCoder", theme)
         self.on_change = on_change
+        self.tabs = tabs or (lambda: [])  # names of the open tabs, for the code areas
+        self._code_tabs = list(look.code_tabs)  # per code area; "" = the current tab
+        self.presets = dict(presets) if isinstance(presets, dict) else {}  # name -> look
+        self._save_presets = save_presets or (lambda presets: None)
+        self._quiet = False  # while a preset fills in every field: one change at the end
         self.text = tk.StringVar(value=look.text)
         self.text_colour = tk.StringVar(value=look.text_colour)
         self.cycle_seconds = tk.StringVar(value=f"{look.cycle_seconds:g}")
@@ -473,6 +536,16 @@ class ProjectionDialog(_Form):
         self.note_colour = tk.StringVar(value=look.note_colour)
         self.font = tk.StringVar(value=look.font)
         self.font_size = tk.StringVar(value=str(look.font_size or ""))
+        self.camera = tk.StringVar(value=look.camera)
+        self._cameras = camera.devices()
+        self.camera_device = tk.StringVar(value=self._device_name(look.camera_device))
+        self.camera_rotate = tk.StringVar(value=str(look.camera_rotate))
+        self.camera_mirror = tk.BooleanVar(value=look.camera_mirror)
+        self.camera_fit = tk.StringVar(value=look.camera_fit)
+        self.camera_zoom = tk.IntVar(value=look.camera_zoom)
+        self.camera_tint = tk.StringVar(value=look.camera_tint)
+        self.camera_dim = tk.IntVar(value=look.camera_dim)
+        self.camera_fps = tk.StringVar(value=str(look.camera_fps))
 
         outer = self.body
         self.pages = ttk.Notebook(outer, style="Plain.TNotebook")  # tabs without a close button
@@ -481,17 +554,33 @@ class ProjectionDialog(_Form):
         self._text_page(self._page("text"))
         self._background_page(self._page("background"))
         self._visuals_page(self._page("visuals"))
+        self._camera_page(self._page("camera"))
         self.body, self._row = outer, 1
         self.note("in the projection window: m mode · f or F11 fullscreen · + - size")
+        self.preset = tk.StringVar(value="")
+        box = self.frame()
+        self.preset_box = self._choice(box, self.preset, sorted(self.presets), width=20)
+        self.preset_box.bind("<<ComboboxSelected>>", lambda e: self.load_preset(self.preset.get()))
+        self.row(
+            "saved looks",
+            self.line(
+                self.preset_box,
+                ttk.Button(box, text="save…", style="Small.TButton", command=self.ask_preset),
+                ttk.Button(box, text="delete", style="Small.TButton", command=self.delete_preset),
+            ),
+            "pick one to load it; save keeps everything above under a name",
+        )
         variables = [
             self.text, self.text_colour, self.cycle_seconds, self.visuals, self.figure,
             self.band_seconds, self.band_colour, self.band_glow, self.band_opacity,
             self.panels, self.area_markdown, self.area_image, self.panel_opacity,
             self.panel_radius, self.panel_blur, self.panel_style, self.image, self.opacity,
             self.image_dim, self.notes, self.clock, self.note_colour, self.font, self.font_size,
+            self.camera, self.camera_device, self.camera_rotate, self.camera_mirror,
+            self.camera_fit, self.camera_zoom, self.camera_tint, self.camera_dim, self.camera_fps,
         ]  # fmt: skip
         for variable in variables:
-            variable.trace_add("write", lambda *args: self.on_change(self.look()))
+            variable.trace_add("write", lambda *args: self._changed())
         self.panels.trace_add("write", lambda *args: self._layout_typed())
         self.window.bind("<Escape>", lambda e: self.close())
 
@@ -567,6 +656,7 @@ class ProjectionDialog(_Form):
             ),
             "the picture an \"image\" area shows",
         )  # fmt: skip
+        self.note("a code area shows the current tab or one you choose", column=0)
         self.note("in a session everyone gets a code area of their own", column=0)
         self._show_shape()
 
@@ -602,8 +692,10 @@ class ProjectionDialog(_Form):
         """The layout drawn with its numbered areas, and a choice per area."""
         for child in [*self._preview.winfo_children(), *self._slots.winfo_children()]:
             child.destroy()
+        self.code_tab_vars: list[tk.StringVar] = []
         self._picture(self._preview, self._shape, 220, 120, numbers=True).pack()
         self._slot_vars = []
+        code = 0  # code areas so far
         for n, kind in enumerate(stage.leaves(self._shape), 1):
             variable = tk.StringVar(value=kind)
             ttk.Label(self._slots, text=str(n), width=3).grid(row=n, column=0, sticky="w")
@@ -612,6 +704,79 @@ class ProjectionDialog(_Form):
             )
             variable.trace_add("write", lambda *args: self._slot_chosen())
             self._slot_vars.append(variable)
+            if kind == "code":
+                self._tab_choice(code).grid(row=n, column=2, sticky="w", padx=(6, 0), pady=2)
+                code += 1
+
+    def _tab_choice(self, index: int) -> ttk.Combobox:
+        """Which tab a code area shows: the current one, or one by name."""
+        while len(self._code_tabs) <= index:
+            self._code_tabs.append("")
+        variable = tk.StringVar(value=self._code_tabs[index] or CURRENT_TAB)
+        box = self._choice(self._slots, variable, [CURRENT_TAB], width=16)
+        box.configure(postcommand=lambda: box.configure(values=[CURRENT_TAB, *self.tabs()]))
+
+        def chosen(*args) -> None:
+            name = variable.get()
+            self._code_tabs[index] = "" if name == CURRENT_TAB else name
+            self._changed()
+
+        variable.trace_add("write", chosen)
+        self.code_tab_vars.append(variable)
+        return box
+
+    def _changed(self) -> None:
+        if not self._quiet:
+            self.on_change(self.look())
+
+    # --- saved looks ---------------------------------------------------------------
+
+    def save_preset(self, name: str) -> None:
+        """Keep the look as it is now under `name` (again: replaced)."""
+        name = name.strip()
+        if not name:
+            return
+        self.presets[name] = self.look().as_dict()
+        self._save_presets(dict(self.presets))
+        self.preset_box.configure(values=sorted(self.presets))
+        self.preset.set(name)
+
+    def ask_preset(self) -> None:
+        name = prompts.ask_text(
+            self.window, "Save look", "name", self.theme, initial=self.preset.get(), ok="save"
+        )
+        if name:
+            self.save_preset(name)
+
+    def delete_preset(self) -> None:
+        if self.presets.pop(self.preset.get(), None) is not None:
+            self._save_presets(dict(self.presets))
+            self.preset_box.configure(values=sorted(self.presets))
+            self.preset.set("")
+
+    def load_preset(self, name: str) -> None:
+        """Every field from a saved look, then one change for the projection."""
+        if name not in self.presets:
+            return
+        look = stage.look_from(self.presets[name])
+        self._quiet = True
+        try:
+            for field, value in look.as_dict().items():
+                variable = getattr(self, field, None)
+                if field == "panels":
+                    self._shape = look.panels
+                    self.panels.set(stage.format_layout(look.panels))
+                elif field == "camera_device":
+                    self.camera_device.set(self._device_name(value))
+                elif field == "font_size":
+                    self.font_size.set(str(value or ""))
+                elif isinstance(variable, tk.Variable):
+                    variable.set(f"{value:g}" if isinstance(value, float) else value)
+            self._code_tabs = list(look.code_tabs)
+            self._show_shape()
+        finally:
+            self._quiet = False
+        self.on_change(self.look())
 
     def _slot_chosen(self) -> None:
         kinds = [variable.get() for variable in self._slot_vars]
@@ -725,6 +890,64 @@ class ProjectionDialog(_Form):
         self.row("glow", self.percent_scale(self.band_glow, 0, 100), soft)
         self.row("opacity", self.percent_scale(self.band_opacity, 10, 100), "below 100: costs CPU")
 
+    def _camera_page(self, page) -> None:
+        if camera.opencv() is None:
+            self.note("needs OpenCV: install JamCoder again, or pip install opencv-python-headless")
+        self.row(
+            "show",
+            self._choice(page, self.camera, camera.MODES),
+            "wallpaper: behind the panels · panel: in the camera areas (layout page)",
+        )
+        self.row(
+            "camera",
+            self._choice(page, self.camera_device, [self._device_name(i) for i, _ in self._cameras]
+                         or [self._device_name(0)], width=28),
+        )  # fmt: skip
+        self.row("turn", self._choice(page, self.camera_rotate, camera.ROTATIONS, width=5), "°")
+        self.row("mirror", ttk.Checkbutton(page, variable=self.camera_mirror, text="left ↔ right"))
+        self.row(
+            "fit",
+            self._choice(page, self.camera_fit, camera.FITS),
+            "cover: fills the place · contain: the whole picture",
+        )
+        self.row("zoom", self.percent_scale(self.camera_zoom, camera.ZOOM_MIN, camera.ZOOM_MAX))
+        box = self.frame()
+        self.row(
+            "tint",
+            self.line(
+                ttk.Entry(box, textvariable=self.camera_tint, width=10),
+                ttk.Button(
+                    box, text="pick", style="Small.TButton",
+                    command=lambda: self.pick_into(self.camera_tint),
+                ),
+                ttk.Button(
+                    box, text="none", style="Small.TButton",
+                    command=lambda: self.camera_tint.set(""),
+                ),
+            ),
+            "in shades of one colour",
+        )  # fmt: skip
+        self.row("dim", self.percent_scale(self.camera_dim, 0, 95), "so text on it stays readable")
+        self.row(
+            "pictures/s",
+            ttk.Spinbox(
+                page, textvariable=self.camera_fps, from_=camera.FPS_MIN, to=camera.FPS_MAX,
+                increment=1, width=5,
+            ),
+            "fewer spare the CPU",
+        )  # fmt: skip
+
+    def _device_name(self, index: int) -> str:
+        names = dict(self._cameras)
+        return f"{index + 1}: {names.get(index, 'camera')}"
+
+    @staticmethod
+    def _device_index(text: str) -> int:
+        try:
+            return max(0, int(text.split(":", 1)[0]) - 1)
+        except ValueError:
+            return 0
+
     def percent_scale(self, variable: tk.IntVar, low: int, high: int) -> ttk.Frame:
         """A slider with its value in per cent beside it."""
         box = self.frame()
@@ -763,6 +986,7 @@ class ProjectionDialog(_Form):
                 "band_glow": self._number(self.band_glow, 0),
                 "band_opacity": self._number(self.band_opacity, 100),
                 "panels": stage.parse_layout(self.panels.get()) or self._shape,
+                "code_tabs": self._code_tabs,
                 "area_markdown": self.area_markdown.get().strip(),
                 "area_image": self.area_image.get().strip(),
                 "panel_opacity": self._number(self.panel_opacity, 60),
@@ -777,6 +1001,15 @@ class ProjectionDialog(_Form):
                 "note_colour": self.note_colour.get().strip(),
                 "font": self.font.get().strip(),
                 "font_size": self.font_size.get().strip() or 0,
+                "camera": self.camera.get(),
+                "camera_device": self._device_index(self.camera_device.get()),
+                "camera_rotate": self.camera_rotate.get(),
+                "camera_mirror": self.camera_mirror.get(),
+                "camera_fit": self.camera_fit.get(),
+                "camera_zoom": self._number(self.camera_zoom, 100),
+                "camera_tint": self.camera_tint.get().strip(),
+                "camera_dim": self._number(self.camera_dim, 0),
+                "camera_fps": self.camera_fps.get().strip() or camera.FPS_DEFAULT,
             }
         )
 

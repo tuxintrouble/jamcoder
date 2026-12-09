@@ -534,3 +534,30 @@ def test_block_keys_the_keys_list_and_the_question_before_quitting(app):
     app.keep_runtime.set(True)  # the sound goes on: no question
     app.close()
     assert app._closed
+
+
+def test_open_menus_close_when_the_program_loses_the_focus(app):
+    from jamcoder import menu_guard
+
+    menubar = app.root.nametowidget(app.root.cget("menu"))
+    first = next(
+        menubar.entrycget(i, "menu")
+        for i in range(menubar.index("end") + 1)
+        if menubar.type(i) == "cascade"
+    )
+    menu = app.root.nametowidget(first)
+    menu.post(100, 100)  # as if opened, then the user switches to another program
+    pump(app, 0.1)
+    assert menu_guard.open_menus(app.root)
+    assert menu_guard.close_open_menus(app.root) >= 1
+    pump(app, 0.1)
+    assert not menu_guard.open_menus(app.root) and not menu.winfo_ismapped()
+    app.root.focus_force()  # with the focus inside, nothing is closed
+    pump(app, 0.1)
+    menu.post(100, 100)
+    pump(app, 0.1)
+    app.root.event_generate("<FocusOut>")
+    pump(app, menu_guard.CHECK_MS / 1000 + 0.1)
+    if menu_guard.has_focus(app.root):
+        assert menu_guard.open_menus(app.root)
+    menu_guard.close_open_menus(app.root)

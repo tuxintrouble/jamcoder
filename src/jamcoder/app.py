@@ -29,6 +29,7 @@ from . import (
     keys,
     learn,
     library,
+    menu_guard,
     numbers,
     panels,
     prompts,
@@ -56,6 +57,7 @@ from .monitor import Monitor, monitor_text
 from .osc_window import OscView, OscWindow, format_payload
 from .popups import Palette
 from .projection import Projection
+from .recorder import Recorder
 from .settings_dialog import ProjectionDialog, SettingsDialog, complete_after
 from .theme import FONT_FAMILY, UI_FONT_SIZE
 from .tkindex import at, position
@@ -67,7 +69,7 @@ SASH = 7  # height of the handle between editor and panels
 HOVER_MS = 100  # how often the pointer is looked at for auto-hide
 DRAIN_MS = 15
 LOG_MAX_LINES = 5000
-FILETYPES = [("Python", "*.py"), ("All files", "*")]
+FILETYPES = [("Python", "*.py"), ("Text", "*.txt *.md"), ("All files", "*")]
 
 
 def documents_number(line: str, col: int) -> tuple[int, int]:
@@ -133,6 +135,7 @@ class App(SessionPart, PanelPart):
         self.font_size = documents.FONT_DEFAULT
         self.keep_runtime = tk.BooleanVar(value=keep_runtime)
         self.tabs: list[EditorTab] = []
+        self.recorder = Recorder(self)
         self.show_controller = tk.BooleanVar(value=False)
         self.detach_controller = tk.BooleanVar(value=False)
         self.controller: ControllerPanel | None = None
@@ -141,6 +144,7 @@ class App(SessionPart, PanelPart):
         self.settings_dialog = self.projection_dialog = self.about_dialog = None
         self.osc_window: OscWindow | None = None
         self.keyboard_window: KeyboardWindow | None = None
+        self._clock_state: dict = {}  # the last `clock` event (Renardo's scale)
         self._osc_watchers: set[int] = set()  # what shows the OSC stream now
         self._osc_watched = False
         self._audio_watchers: set[int] = set()  # what draws the sound now
@@ -237,6 +241,9 @@ class App(SessionPart, PanelPart):
                 self.link.send({"t": "clock", "clock": payload})
             if not self._guest():  # a guest shows the host's clock
                 self.status_clock.set(documents.clock_text(payload))
+            self._clock_state = payload
+            if self.keyboard_window is not None:
+                self.keyboard_window.show_scale(payload)
         elif name == "status":
             self._conn_text = status_text(payload)
             if not self._guest():
@@ -389,6 +396,15 @@ class App(SessionPart, PanelPart):
         keys_label.configure(fg=theme["knob"], cursor="hand2")
         keys_label.bind("<Button-1>", lambda e: self.show_keyboard())
         self._show_midi()
+        self.status_rec = tk.StringVar(value="")
+        # while recording: a stop button at the far left, red like panic; else nothing
+        self.rec_button = tk.Label(
+            bar, textvariable=self.status_rec, bg=theme["panel"], fg=theme["error"],
+            font=(FONT_FAMILY, UI_FONT_SIZE, "bold"), padx=0, cursor="hand2",
+        )  # fmt: skip
+        self.rec_button.pack(side=tk.LEFT, padx=(6, 0), pady=2)
+        self.rec_button.bind("<Button-1>", lambda e: self.recorder.stop())
+        self.recorder.show()  # after a theme change: still there if a recording runs
         self.status_load = tk.StringVar(value="")
         self.load_label = self._status_label(bar, self.status_load, tk.RIGHT)
 
@@ -528,6 +544,14 @@ class App(SessionPart, PanelPart):
             return "break"
         return None
 
+    def show_recording(self, text: str) -> None:
+        """The stop button: `text` while recording, gone (empty) after."""
+        self.status_rec.set(text)
+        theme = self.theme
+        self.rec_button.configure(
+            bg=theme["error_bg"] if text else theme["panel"], padx=8 if text else 0
+        )
+
     def _status_label(self, bar: tk.Frame, var: tk.StringVar, side: str) -> tk.Label:
         label = tk.Label(
             bar,
@@ -578,6 +602,7 @@ class App(SessionPart, PanelPart):
                 "File",
                 [
                     ("New", "Ctrl+N", ["<Control-n>"], self.new_file),
+                    ("New text file", "Ctrl+Shift+N", ["<Control-N>"], self.new_text_file),
                     ("Open…", "Ctrl+O", ["<Control-o>"], self.open_dialog),
                     ("Save", "Ctrl+S", ["<Control-s>"], self.save),
                     ("Save as…", "Ctrl+Shift+S", ["<Control-S>"], self.save_as),
@@ -585,6 +610,9 @@ class App(SessionPart, PanelPart):
                     None,
                     ("Save scene", "Ctrl+Alt+S", ["<Control-Alt-s>"], self.save_scene),
                     ("Scenes…", "", [], self.scene_palette),
+                    None,
+                    ("Record sound", "F12", ["<F12>"], self.recorder.toggle_sound),
+                    ("Record video", "Shift+F12", ["<Shift-F12>"], self.recorder.toggle_video),
                     None,
                     ("Close tab", "Ctrl+W", ["<Control-w>"], self.close_tab),
                     ("Quit", "Ctrl+Q", ["<Control-q>"], self.close),
@@ -875,6 +903,7 @@ class App(SessionPart, PanelPart):
         menubar.add_cascade(label="Help", menu=menus["Help"])
         self._underline(menubar)  # Alt+letter opens a menu, a letter picks an entry
         self.root.configure(menu=menubar)
+        menu_guard.install(self.root)  # Wayland: a menu left open over another program
 
     @classmethod
     def _underline(cls, menu: tk.Menu) -> None:
@@ -1029,6 +1058,12 @@ class App(SessionPart, PanelPart):
             current = self.notebook.index("current")
             self.notebook.select((current + step) % len(self.tabs))
 
+    def new_text_file(self) -> EditorTab:
+        """A new tab of plain text: messages for a projection panel, notes."""
+        document = self._untitled()
+        document.text = True
+        return self._add_tab(document, "")
+
     def new_file(self) -> EditorTab:
         """A new tab, starting with the header from the settings."""
         document = self._untitled()
@@ -1144,8 +1179,8 @@ class App(SessionPart, PanelPart):
             self.root,
             doc.path.parent if doc.path else Path.cwd(),
             doc.path.name if doc.path else "",
-            FILETYPES,
-            ".py",
+            FILETYPES if not tab.plain else [FILETYPES[1], FILETYPES[0], FILETYPES[2]],
+            ".txt" if tab.plain else ".py",
             confirm=self._confirm_overwrite,
         )
         return bool(name) and self._write(tab, Path(name).resolve())
@@ -1166,6 +1201,7 @@ class App(SessionPart, PanelPart):
         documents.remove_backup(document, self._backup_dir(document))  # old name's backup
         tab.document.path = path
         tab.mark_saved()
+        tab.kind_changed()  # saved as .txt: plain text from now on
         self._tab_edited(tab)
         self._tab_changed()
         self._keep_bookmarks(tab)
@@ -1703,6 +1739,9 @@ class App(SessionPart, PanelPart):
             self._run_block(tab, block, quantize)
 
     def _run_block(self, tab: EditorTab, block: Block, quantize: str = "now", flash=True) -> None:
+        if tab.plain:
+            self.say(f"{tab.document.name}: text, nothing runs")
+            return
         if self.link is not None and (tab is self.session_tab or self._guest()):
             lines = {"first_line": block.first_line, "last_line": block.last_line}
             tab.flash(block.first_line, block.last_line, colour=collab.colour_for(self.link.id))
@@ -1822,7 +1861,13 @@ class App(SessionPart, PanelPart):
     def projection_settings(self) -> ProjectionDialog:
         if not self._raised(self.projection_dialog):
             self.projection_dialog = ProjectionDialog(
-                self.root, self.look, self.set_look, self.theme
+                self.root,
+                self.look,
+                self.set_look,
+                self.theme,
+                tabs=lambda: [t.document.name for t in self.tabs],
+                presets=self.settings.get("projection_presets"),
+                save_presets=self._save_look_presets,
             )
         return self.projection_dialog
 
@@ -1838,6 +1883,10 @@ class App(SessionPart, PanelPart):
         except tk.TclError:
             return False
         return True
+
+    def _save_look_presets(self, presets: dict) -> None:
+        self.settings["projection_presets"] = presets
+        self._save_settings_soon()
 
     def set_look(self, look: stage.Look) -> None:
         self.settings["projection"] = look.as_dict()
@@ -2012,10 +2061,19 @@ class App(SessionPart, PanelPart):
                 [s["name"] for s in self.backend.synths()],
                 self._keyboard_closed,
                 self.toggle_recording,
+                scales=getattr(self.backend.language, "scales", None),
+                set_hold=self.backend.keyboard_hold,
             )
+            if not getattr(self.backend.language, "scales", None):
+                self.backend.fetch("scales", self._keyboard_scales)
+            self.keyboard_window.show_scale(self._clock_state)
             if self._keyboard_state is not None:
                 self.keyboard_window.show_state(self._keyboard_state)
         return self.keyboard_window
+
+    def _keyboard_scales(self, scales: dict) -> None:
+        if self.keyboard_window is not None and scales:
+            self.keyboard_window.set_scales(scales)
 
     def _keyboard_closed(self) -> None:
         self.keyboard_window = None  # a recording goes on: REC on the controller ends it
@@ -2193,6 +2251,7 @@ class App(SessionPart, PanelPart):
         if not force and not self._confirm_quit():
             return
         self.leave_session()
+        self.recorder.stop()  # the files are finished below, before Renardo goes
         self._remember_size()
         self._save_settings()
         self._closed = True
@@ -2206,6 +2265,7 @@ class App(SessionPart, PanelPart):
             self.root.update_idletasks()
         except tk.TclError:
             pass
+        self.recorder.wait()
         try:
             self.backend.stop(keep_runtime=self.keep_runtime.get())
         finally:

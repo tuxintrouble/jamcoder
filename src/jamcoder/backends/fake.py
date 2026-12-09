@@ -12,7 +12,9 @@ import math
 import re
 import threading
 import time
+import wave
 from collections.abc import Callable
+from pathlib import Path
 
 from jamcoder_agent.controllers.live_play import counted, take
 
@@ -44,6 +46,9 @@ FAKE_SCALES = {
     "minorPentatonic": [0, 3, 5, 7, 10],
     "chromatic": list(range(12)),
 }
+_DEFAULT_SCALE = re.compile(r"""^\s*Scale\.default\s*=\s*(?:Scale\.(\w+)|["'](\w+)["'])""", re.M)
+_DEFAULT_ROOT = re.compile(r"""^\s*Root\.default\s*=\s*(?:(-?\d+)|["']([A-Ga-g][#b]?)["'])""", re.M)
+_NOTE_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 FAKE_SYNTHS = [
     {"name": "pluck", "category": "lead", "args": {"amp": 1, "sus": 1}},
     {"name": "pads", "category": "pad", "args": {"amp": 1, "sus": 1}},
@@ -221,11 +226,23 @@ def audio_frame(beats: float, synths: list[str]) -> dict:
     }
 
 
+def silence(path: str, seconds: float, rate: int = 44100) -> None:
+    """A stereo WAV of silence, as the fake's recording."""
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(target), "wb") as out:
+        out.setnchannels(2)
+        out.setsampwidth(2)
+        out.setframerate(rate)
+        out.writeframes(bytes(4 * int(max(0.0, seconds) * rate)))
+
+
 class FakeBackend(Backend):
     name = "offline"
 
     def __init__(self, post, bpm: float = 120.0) -> None:
         super().__init__(post)
+        self.recording: tuple[str, float] | None = None  # (path, start) of a sound recording
         self.bpm = bpm
         self.players: dict[str, str] = {}
         self.muted: set[str] = set()
@@ -240,6 +257,7 @@ class FakeBackend(Backend):
         self.samples = {char: dict(entry) for char, entry in FAKE_SAMPLES.items()}
         self.previews: list[tuple] = []  # what would have been played
         self.executed: list[str] = []
+        self.scale, self.root = "major", 0  # Scale.default and Root.default
         self.panics = 0
         self.osc_wanted = False
         self.audio_wanted = False
@@ -250,7 +268,7 @@ class FakeBackend(Backend):
             "port": "",
             "connected": False,
             "synth": "pluck",
-            "hold": False,
+            "hold": True,
             "transpose": 0,
             "recent": [],
             "played": 0,
@@ -276,6 +294,7 @@ class FakeBackend(Backend):
             osc_stream=True,
             audio=True,
             keyboard=True,
+            record=True,
         )
 
     def watch_osc(self, on: bool) -> None:
@@ -318,6 +337,19 @@ class FakeBackend(Backend):
         """The fake clock's beat, for recordings (tests may replace it)."""
         return (time.monotonic() - self._started) * self.bpm / 60.0
 
+    def record(self, path: str, on_done=None) -> None:
+        """Like the sound server: on stop the file is there (silence, as
+        long as the recording ran)."""
+        now = time.time()
+        if path:
+            self.recording = (path, now)
+        elif self.recording is not None:
+            target, start = self.recording
+            self.recording = None
+            silence(target, now - start)
+        if on_done is not None:
+            self.post("call", {"fn": on_done, "arg": {"ok": True, "time": now}})
+
     def keyboard_record(self, action: str, on_done=None, click: bool = True) -> None:
         """Like the agent's LivePlay.record, with the fake clock; a take goes
         out as a `recorded` event, as from the agent."""
@@ -352,6 +384,10 @@ class FakeBackend(Backend):
 
     def keyboard_synth(self, synth: str) -> None:
         self.keyboard["synth"] = synth
+        self.post("keyboard", {"present": True, **self.keyboard})
+
+    def keyboard_hold(self, hold: bool) -> None:
+        self.keyboard["hold"] = bool(hold)
         self.post("keyboard", {"present": True, **self.keyboard})
 
     def start(self) -> None:
@@ -445,6 +481,9 @@ class FakeBackend(Backend):
                     "bar": beat // BEATS_PER_BAR + 1,
                     "beats_per_bar": BEATS_PER_BAR,
                     "latency": LATENCY,
+                    "scale": self.scale,
+                    "scale_steps": list(FAKE_SCALES[self.scale]),
+                    "root": self.root,
                 },
             )
         ]
@@ -497,6 +536,7 @@ class FakeBackend(Backend):
             compile(code, "FoxDot", "exec")
             result = ExecResult(ok=True)
             self.players = players_in(code, self.players)
+            self._defaults(code)
         except SyntaxError as exc:
             result = ExecResult(
                 ok=False, error_type="SyntaxError", message=exc.msg, line=exc.lineno
@@ -504,6 +544,22 @@ class FakeBackend(Backend):
         self._post_controller()
         if on_done is not None:
             self.post("call", {"fn": on_done, "arg": result})
+
+    def _defaults(self, code: str) -> None:
+        """Scale.default = Scale.minor, Root.default = "D", as Renardo takes them."""
+        for match in _DEFAULT_SCALE.finditer(code):
+            name = match.group(1) or match.group(2)
+            if name in FAKE_SCALES:
+                self.scale = name
+        for match in _DEFAULT_ROOT.finditer(code):
+            if match.group(1) is not None:
+                self.root = int(match.group(1))
+            else:
+                name = match.group(2).title()
+                flat = name.endswith("b")
+                self.root = (
+                    _NOTE_NAMES.index(name[0]) + (1 if name.endswith("#") else 0) - flat
+                ) % 12
 
     def stop_all(self) -> None:
         self.players = {}

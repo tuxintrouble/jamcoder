@@ -103,12 +103,28 @@ def test_parameter_completion_opens_by_itself_and_escape_closes_it(app):
     assert [i.label for i in tab.popup.items][:2] == ["lpf", "lpr"]
     press(app, "Return")
     assert tab.get_text() == "p1 >> pluck([0, 2], lpf="
-    type_text(app, "x")
+    type_text(app, "8")
     tab.complete(auto=True)  # a value: no list by itself
     assert not tab.popup.visible
     tab.complete()  # Ctrl+Space: words
     press(app, "Escape")
-    assert not tab.popup.visible and tab.get_text().endswith("lpf=x")
+    assert not tab.popup.visible and tab.get_text().endswith("lpf=8")
+
+
+def test_completion_waits_for_a_letter_and_a_blank_closes_it(app):
+    tab = app.tab
+    type_text(app, "p1 >> ")
+    tab.complete(auto=True)
+    assert not tab.popup.visible  # nothing typed yet
+    tab.complete()  # Ctrl+Space opens it without a letter
+    assert tab.popup.visible
+    press(app, "Escape")
+    type_text(app, "p")
+    tab.complete(auto=True)
+    assert tab.popup.visible  # the first letter is enough after >>
+    tab.text.event_generate("<KeyPress-space>")
+    pump(app)
+    assert not tab.popup.visible
 
 
 def test_hint_and_lint_warning_in_the_status_line(app):
@@ -671,7 +687,7 @@ def test_find_and_replace(app):
 
 def test_completion_opens_while_typing(app):
     tab = app.tab
-    assert tab.auto_complete == 2  # the default: after two letters
+    assert tab.auto_complete == 1  # the default: at the first letter
 
     def typed(text):
         tab.text.insert("insert", text)
@@ -680,7 +696,7 @@ def test_completion_opens_while_typing(app):
 
     typed("x = ")
     typed("p")
-    assert not tab.popup.visible  # one letter: not yet
+    assert tab.popup.visible  # the first letter is enough
     typed("l")
     assert tab.popup.visible and any(i.label == "pluck" for i in tab.popup.items)
     shot(app, "completion_while_typing")
@@ -770,14 +786,14 @@ def test_a_blank_after_the_comma_stays_when_an_item_is_taken(app):
     tab.text.focus_force()
     tab.text.insert("1.0", "p1 >> pluck([0]")
     pump(app, 0.1)
-    for key in ("comma", "space"):
+    for key in ("comma", "space", "l"):
         tab.text.event_generate(f"<KeyPress-{key}>")
         tab.text.event_generate(f"<KeyRelease-{key}>")
         pump(app, 0.05)
-    assert tab.popup.visible  # the parameters, since the comma
+    assert tab.popup.visible  # the parameters, from the first letter
     press(app, "Tab")  # take the first
     text = tab.get_text()
-    assert text.startswith("p1 >> pluck([0], ") and not text.startswith("p1 >> pluck([0],l")
+    assert text.startswith("p1 >> pluck([0], l") and text.endswith("=")
 
 
 def test_insert_banner_above_the_line(app, monkeypatch):
@@ -886,3 +902,28 @@ def test_tab_and_shift_tab_move_selected_lines(app):
     assert app.tab.get_text().endswith("\n    c = 3")
     press(app, "Shift-Tab")
     assert app.tab.get_text().endswith("\nc = 3")
+
+
+def test_a_text_file_is_only_edited(app, tmp_path, monkeypatch):
+    from jamcoder import dialogs
+
+    type_text(app, "p1 >> pluck([0, 2])")
+    tab = app.tab
+    tab.highlight_now()
+    tab.lint_now()
+    assert tab.text.tag_ranges("synth") and tab.players and not tab.plain
+    monkeypatch.setattr(dialogs, "save_file", lambda *args, **kw: str(tmp_path / "news.txt"))
+    assert app.save_as()
+    assert tab.plain and not tab.players
+    assert not any(tab.text.tag_ranges(tag) for tag in ("synth", "number", "keyword"))
+    executed = []
+    monkeypatch.setattr(app.backend, "execute", lambda *a, **kw: executed.append(a))
+    press(app, "Control-Return")
+    pump(app, 0.1)
+    assert not executed and "nothing runs" in app.status_msg.get()
+    type_text(app, "\npl")
+    tab.complete()  # also asked for: no list
+    assert not tab.popup.visible
+    monkeypatch.setattr(dialogs, "save_file", lambda *args, **kw: str(tmp_path / "code.py"))
+    assert app.save_as()
+    assert not tab.plain and tab.text.tag_ranges("synth")  # code again

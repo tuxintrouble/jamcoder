@@ -39,9 +39,13 @@ def test_starters_for_windows_and_macos():
         "windows", PureWindowsPath("C:/my jam"), PureWindowsPath("C:/Users/x"), "C:/Users/x/Roam"
     )
     assert path == PureWindowsPath(
-        "C:/Users/x/Roam/Microsoft/Windows/Start Menu/Programs/JamCoder.cmd"
-    )
-    assert r'start "" "C:\my jam\.venv\Scripts\pythonw.exe" -m jamcoder %*' in text
+        "C:/Users/x/Roam/Microsoft/Windows/Start Menu/Programs/JamCoder.lnk"
+    )  # the start menu shows shortcuts, not .cmd files
+    assert "CreateShortcut('C:\\Users\\x\\Roam\\Microsoft" in text
+    assert r"$s.TargetPath = 'C:\my jam\.venv\Scripts\pythonw.exe'" in text
+    assert "$s.Arguments = '-m jamcoder'" in text and "icon.ico" in text
+    _, quoted = module.starter("windows", PureWindowsPath("C:/Bob's jam"), PureWindowsPath("C:/U"))
+    assert "'C:\\Bob''s jam\\.venv" in quoted  # a quote in a path is doubled
     path, _ = module.starter("windows", PureWindowsPath("C:/j"), PureWindowsPath("C:/Users/x"))
     assert "AppData" in path.parts and "Roaming" in path.parts  # without APPDATA
     path, text = module.starter(
@@ -62,7 +66,8 @@ def test_what_stops_the_installation_and_what_only_the_sound():
     assert "tcl/tk" in module.problems((3, 12), False, True, "windows")[0]
     assert module.advice("/usr/bin/renardo", "/usr/bin/sclang") == []
     lines = module.advice(None, None)
-    assert "https://renardo.org" in lines[0] and "sclang" in lines[1] and "--offline" in lines[2]
+    assert "https://renardo.org" in lines[0] and "Renardo path" in lines[1]
+    assert "sclang" in lines[2] and "--offline" in lines[3]
 
 
 def test_the_zip_holds_program_installer_starters_and_manual(tmp_path):

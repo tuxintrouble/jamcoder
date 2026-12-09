@@ -44,10 +44,13 @@ class Document:
     backed_up: bool = True  # False while there are changes newer than the backup
     encoding: str = "utf-8"  # as the file was read, so saving does not change it
     newline: str = "\n"
+    text: bool = False  # File > New text file: plain text until saved as code
 
     @property
     def name(self) -> str:
-        return self.path.name if self.path else f"untitled {self.number}"
+        if self.path:
+            return self.path.name
+        return f"untitled {self.number}" + (".txt" if self.text else "")
 
     @property
     def title(self) -> str:

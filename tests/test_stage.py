@@ -413,3 +413,27 @@ def test_sound_jumps_up_sinks_slowly_and_goes():
     assert max(sound.wave) < 0.05  # noise stays small
     assert not sound.step(3.0)  # no frames for a while: gone
     sound.add({"bands": "nonsense"}, 3.0)  # a broken frame changes nothing
+
+
+def test_a_code_area_follows_the_editor_scroll():
+    lines = stage.public_lines("\n".join(f"x{i}" for i in range(1, 41)))
+    shown, row = stage.scrolled(lines, 11, 30, None, 5)  # no cursor: from the top line
+    assert [line.number for line in shown] == [11, 12, 13, 14, 15] and row == -1
+    shown, row = stage.scrolled(lines, 11, 30, 13, 5)
+    assert shown[0].number == 11 and row == 2
+    shown, row = stage.scrolled(lines, 11, 30, 25, 5)  # the cursor stays in view
+    assert [line.number for line in shown] == [21, 22, 23, 24, 25] and row == 4
+    shown, row = stage.scrolled(lines, 11, 30, 3, 5)  # cursor scrolled away
+    assert shown[0].number == 11 and row == -1
+    shown, row = stage.scrolled(lines, 38, 40, None, 5)  # near the end: still full
+    assert [line.number for line in shown] == [36, 37, 38, 39, 40]
+    private = stage.public_lines("a\n#! secret\nb\nc")
+    shown, row = stage.scrolled(private, 2, 4, 2, 5)  # a hidden line on top
+    assert [line.number for line in shown] == [1, 3, 4] and row == 0
+
+
+def test_tab_names_per_code_area_are_kept():
+    look = stage.look_from({"code_tabs": ["", "news.md", 3, ""]})
+    assert look.code_tabs == ("", "news.md")
+    assert stage.look_from({"code_tabs": "x"}).code_tabs == ()
+    assert stage.look_from(look.as_dict()).code_tabs == ("", "news.md")

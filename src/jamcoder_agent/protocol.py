@@ -41,13 +41,15 @@ REQUESTS: dict[str, tuple[str, ...]] = {
     "keyboard_port": ("name",),
     "keyboard_note": ("note", "velocity", "on"),
     "keyboard_synth": ("synth",),
+    "keyboard_hold": ("hold",),
+    "record": ("path",),
     "keyboard_record": ("action", "click"),
 }
 EVENTS: dict[str, tuple[str, ...]] = {
     "notes": ("items", "latency"),
     "osc": ("items", "dropped"),
     "audio": ("level", "peak", "bands", "wave"),
-    "clock": ("bpm", "beat", "bar", "beats_per_bar", "latency"),
+    "clock": ("bpm", "beat", "bar", "beats_per_bar", "latency", "scale", "scale_steps", "root"),
     "players": ("players",),
     "server": ("avg_cpu", "peak_cpu", "synths", "ugens"),
     "log": ("level", "text"),

@@ -11,7 +11,8 @@ Player, so TimeVars (var, linvar, nanoKONTROL2 knobs) stay live.
     kb = LivePlay(pluck, amp=0.8, sus=1, lpf=2000, room=0.3)
     kb.synth(pads, sus=4, room=0.6)          # another sound, like >>
     kb.set(lpf=nkp[1].hz(200, 8000))         # change single parameters
-    kb.hold = True                           # key up ends the note (may click)
+    kb.hold = False                          # the synth's own length, not the key's
+    kb.release = 0.5                         # the fade after key up, in seconds
     kb.stats()                               # how long Python takes per note
 
 Runs inside the Renardo process. Needs mido (with python-rtmidi) only for the
@@ -21,9 +22,12 @@ MIDI input; `kb.note(60)` plays without any keyboard.
 from __future__ import annotations
 
 import math
+import socket
 import threading
 import time
 from typing import Any
+
+from ..audio import message
 
 LOG_LEVELS = {"quiet": 0, "normal": 1, "verbose": 2, "debug": 3}
 SKIP_PORTS = ("midi through", "nanokontrol")
@@ -31,6 +35,27 @@ PREFERRED_PORTS = ("keystation",)
 SAMPLE_SYNTHS = ("play", "play1", "play2", "loop")
 RECENT_NOTES = 8
 CLICK_HIGH, CLICK_LOW = 84, 79  # the count-in: C6 on the one, G5 on the other beats
+RELEASE_SECONDS = 0.2  # a key let go fades out in this time
+RELEASE_DEF = "jamcoder_release"
+# Renardo's synths have no gate: their length is fixed when they start. A key
+# let go puts this synth right after the note's own one in its group; it fades
+# the note's bus out, and Renardo's makeSound frees the group once it is
+# silent (effects such as reverb ring out). Compiled by sclang (SCgf 2) from:
+#   SynthDef(\jamcoder_release, { |bus = 0, rel = 0.2|
+#       var sig = In.ar(bus, 2);
+#       ReplaceOut.ar(bus, sig * EnvGen.kr(Env([1, 0], [rel], -4)));
+#   })
+RELEASE_BYTES = bytes.fromhex(
+    "53436766000000020001106A616D636F6465725F72656C65617365000000053F80000000000000C2C6000040"
+    "A00000C080000000000002000000003E4CCCCD0000000203627573000000000372656C000000010000000607"
+    "436F6E74726F6C0100000000000000020000010102496E020000000100000002000000000000000000000202"
+    "06456E7647656E010000000D000000010000FFFFFFFF00000000FFFFFFFF00000000FFFFFFFF00000001FFFF"
+    "FFFF00000000FFFFFFFF00000001FFFFFFFF00000000FFFFFFFF00000000FFFFFFFF00000002FFFFFFFF0000"
+    "0002FFFFFFFF000000010000000000000001FFFFFFFF00000003FFFFFFFF00000004010C42696E6172794F70"
+    "5547656E020000000200000001000200000001000000000000000200000000020C42696E6172794F70554765"
+    "6E020000000200000001000200000001000000010000000200000000020A5265706C6163654F757402000000"
+    "030000000000000000000000000000000000030000000000000004000000000000"
+)
 
 
 def _setting() -> str:
@@ -91,6 +116,26 @@ def _synth_name_and_params(synth: Any) -> tuple[str, dict[str, Any]]:
     return str(name), dict(kwargs or {})
 
 
+def note_nodes(decoded: Any, synth: str) -> tuple[int, int | None, int | None]:
+    """(group, the synth's node, its bus) of a note bundle as decodeOSC gives
+    it: ['#bundle', time, ['/g_new', tags, group, ...], ['/s_new', tags,
+    name, node, action, target, 'bus', bus, ...], ...]."""
+    group = int(decoded[2][2])
+    for msg in decoded[3:]:
+        if msg[0] == "/s_new" and msg[2] == synth:
+            args = msg[2:]
+            bus = args[args.index("bus") + 1] if "bus" in args else None
+            return group, int(msg[3]), None if bus is None else int(bus)
+    return group, None, None
+
+
+def release_packet(node: int, bus: int, seconds: float) -> bytes:
+    """/d_recv of the release synth that starts it right after `node` once
+    the server has the def (so it also works after a server restart)."""
+    start = message("/s_new", RELEASE_DEF, -1, 3, int(node), "bus", int(bus), "rel", float(seconds))
+    return message("/d_recv", RELEASE_BYTES, start)
+
+
 def counted(rec: dict[str, Any] | None) -> int:
     """Notes a recording has so far, without those of the count-in."""
     if rec is None:
@@ -137,6 +182,7 @@ class RenardoVoice:
         self.player.reset()
         self.server = self.player.metro.server
         self.synth_name = "pluck"
+        self._sock: socket.socket | None = None  # for the release synth (a blob)
 
     def beat(self) -> float:
         """The beat one hears now. Clock.now() is the block being planned, which
@@ -168,8 +214,8 @@ class RenardoVoice:
                 setattr(p, key, value)
             self.synth_name = synth
 
-    def play(self, note: float, gain: float, sus_beats: float | None = None) -> int | None:
-        """Send one note now; returns its group id (for release) or None."""
+    def play(self, note: float, gain: float, sus_beats: float | None = None) -> Any:
+        """Send one note now; returns what release() needs to end it, or None."""
         with self._lock:
             p = self.player
             p.event_n = 0  # parameters are constants or TimeVars: take element 0
@@ -187,16 +233,27 @@ class RenardoVoice:
                 return None
             message["freq"] = midi_to_freq(note)
             message["midinote"] = note
-            bundle = self.server.get_bundle(p.get_synth_name(), message, timestamp=0)
+            synth = p.get_synth_name()
+            bundle = self.server.get_bundle(synth, message, timestamp=0)
         self.server.sendOSC(bundle)
         try:
-            first = self._decode(bundle.getBinary())[2]  # ['/g_new', ',iii', group, 1, 1]
-            return int(first[2])
+            return note_nodes(self._decode(bundle.getBinary()), synth)
         except Exception as exc:  # the note plays, but key-up cannot end it
             print(f"[live] no group id, hold will not release: {exc!r}", flush=True)
             return None
 
-    def release(self, group: int) -> None:
+    def release(self, handle: Any, seconds: float = 0.0) -> None:
+        """End a note: fade it out in `seconds`, or free it at once (0)."""
+        group, node, bus = handle
+        if seconds > 0 and node is not None and bus is not None:
+            try:
+                if self._sock is None:
+                    self._sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                address = (str(self.server.addr), int(self.server.port))
+                self._sock.sendto(release_packet(node, bus, seconds), address)
+                return
+            except Exception as exc:  # then without a fade
+                print(f"[live] no fade, the note is cut: {exc!r}", flush=True)
         msg = self._OSCMessage("/n_free")
         msg.append(group)
         self.server.sendOSC(msg)
@@ -211,7 +268,7 @@ class LivePlay:
         self,
         synth: Any = "pluck",
         port_name: str | None = None,
-        hold: bool = False,
+        hold: bool = True,
         velocity: float = 1.0,
         transpose: int = 0,
         log: str | int = "normal",
@@ -223,7 +280,8 @@ class LivePlay:
             LivePlay._active.close()
         LivePlay._active = self
         self.log = log
-        self.hold = hold
+        self.hold = hold  # a note lasts as long as its key; False: the synth's own length
+        self.release = RELEASE_SECONDS  # the fade when a key is let go
         self.velocity = velocity
         self.transpose = int(transpose)
         self.max_hold_beats = 32.0
@@ -236,7 +294,7 @@ class LivePlay:
         self._pressed: set[int] = set()  # keys down now (MIDI or the IDE's keyboard)
         self._rec: dict[str, Any] | None = None  # a recording, armed or running
         self._click: Any = None  # the count-in's voice
-        self._held: dict[int, list[int]] = {}
+        self._held: dict[int, list[Any]] = {}  # key -> its notes still sounding
         self._times: list[float] = []
         self._lock = threading.Lock()
         self._midi_wanted = connect  # False: played from code only, no port is opened
@@ -298,13 +356,11 @@ class LivePlay:
         self._print(3, f"note {note} vel {velocity} {elapsed:.2f} ms")
 
     def note_off(self, note: int) -> None:
-        if not self.hold:
-            return
-        with self._lock:
+        with self._lock:  # empty unless hold was on when the key went down
             groups = self._held.pop(note, [])
         for group in groups:
             try:
-                self._voice.release(group)
+                self._voice.release(group, float(self.release))
             except Exception as exc:
                 self._print(1, f"release failed: {exc!r}")
 
@@ -316,7 +372,7 @@ class LivePlay:
             self._pressed.clear()
         for group in groups:
             try:
-                self._voice.release(group)
+                self._voice.release(group, 0.0)  # at once
             except Exception as exc:
                 self._print(3, f"panic release failed: {exc!r}")
 

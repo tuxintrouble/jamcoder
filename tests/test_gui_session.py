@@ -313,7 +313,7 @@ def test_projection_gives_everyone_in_a_session_a_panel(app, monkeypatch):
     pump(app, 0.3)
     projection = app.projection
     canvas = projection.canvas
-    (mine, _), (hers, _) = projection._blocks  # two panels side by side
+    (_, mine, _), (_, hers, _) = projection._blocks  # two panels side by side
     assert 5 in [line.number for line in mine] and 70 in [line.number for line in hers]
     tags = [
         canvas.itemcget(i, "text")

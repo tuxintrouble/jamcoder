@@ -18,10 +18,13 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from . import audio, controllers, executor, osc
+from . import audio, controllers, executor, osc, synthcheck
 
 ATTR_REPR_LIMIT = 80
 SAMPLE_SYNTHS = ("play", "play1", "play2", "loop")  # no pitch: their degree picks a sample
+# Not offered: hydra.scd defines \video, so `hydra` never reaches the server;
+# `video` drives visuals, it makes no sound (see renardo-internals.md).
+HIDDEN_SYNTHS = ("hydra", "video")
 MAX_CHORD = 8  # pitches reported per note at most
 
 
@@ -144,7 +147,27 @@ class RenardoRuntime:
             # Clock.next_bar() counts in meter[0] beats, so bars follow that too.
             "beats_per_bar": int(clock.meter[0]),
             "latency": float(clock.latency),
+            **self.default_scale(),
         }
+
+    def default_scale(self) -> dict[str, Any]:
+        """Scale.default and Root.default, for the keyboard window's numbers.
+        Empty where they cannot be read (a TimeVar, another tuning)."""
+        try:
+            scale = self.namespace["Scale"].default.scale
+            data = scale.data.now() if hasattr(scale.data, "now") else scale.data
+            steps = [float(step) for step in data]
+            root = self.namespace["Root"].default.num
+            root = float(root.now() if hasattr(root, "now") else root)
+            if int(getattr(scale, "steps", 12) or 12) != 12:
+                return {}
+            return {
+                "scale": str(scale.name or self._scale_name(steps)),
+                "scale_steps": [int(s) if s == int(s) else s for s in steps],
+                "root": int(root) if root == int(root) else root,
+            }
+        except Exception:
+            return {}
 
     def players(self) -> list[dict[str, Any]]:
         out = []
@@ -178,6 +201,8 @@ class RenardoRuntime:
             defs["play"] = defs["play1"]
         out = []
         for name in sorted(defs):
+            if name in HIDDEN_SYNTHS:
+                continue
             try:
                 defaults = dict(getattr(defs[name], "defaults", None) or {})
                 args = {str(k): v for k, v in defaults.items() if isinstance(v, (int, float, str))}
@@ -229,6 +254,16 @@ class RenardoRuntime:
             ]
             out[char] = {"description": str(description), "files": files}
         return out
+
+    def _scale_name(self, steps: list[float]) -> str:
+        """Scale.default = Scale.minor keeps the steps but not the name: the
+        name of a scale with the same steps; major and minor before their modes."""
+        library = self.namespace["Scale"].library()
+        names = [n for n, s in library.items() if [float(x) for x in s.data] == steps]
+        for name in ("major", "minor", *sorted(names)):
+            if name in names:
+                return str(name)
+        return ""
 
     def scales(self) -> dict[str, list]:
         """Scale name -> semitones."""
@@ -594,6 +629,33 @@ class RenardoRuntime:
         server = self.namespace.get("Server")
         return osc.query_status(str(server.addr), int(server.port))
 
+    def repair_synthdefs(self, log, running) -> None:
+        """Load the file SynthDefs again that the server missed at the start."""
+        server = self.namespace.get("Server")
+        synth_defs = self.namespace.get("SynthDefs") or {}
+        synths = {
+            str(name): (synth.add, str(getattr(synth, "filename", "")))
+            for name, synth in dict(synth_defs).items()
+            if hasattr(synth, "load_in_server_from_file")
+            and hasattr(synth, "add")
+            and name not in HIDDEN_SYNTHS
+        }
+        if server is None or not synths:
+            return
+        cache = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
+        probe = synthcheck.Probe(str(server.addr), int(server.port))
+        try:
+            synthcheck.repair(
+                probe,
+                synths,
+                log,
+                running,
+                load_file=server.loadSynthDef,
+                folder=Path(cache) / "jamcoder" / "synthdefs",
+            )
+        finally:
+            probe.close()
+
     def audio_tap(self) -> audio.AudioTap:
         """The analysis of what is heard; sclang loads its SynthDef from a
         file in the IDE's cache (sclang must run on this machine)."""
@@ -644,6 +706,24 @@ class RenardoRuntime:
 
     def keyboard_synth(self, synth: str) -> None:
         self._keyboard().synth(synth)
+
+    def record(self, path: str) -> dict[str, Any]:
+        """Record what is heard: SuperCollider writes it to `path` (a 32-bit
+        float WAV, whatever the name says); "" stops. `time`: when it was
+        asked for (the wall clock), to lay the sound under a video."""
+        server = self.namespace.get("Server")
+        if server is None or not hasattr(server, "record"):
+            raise RuntimeError("no sound server to record")
+        if path:
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+            server.record(path)  # sclang: s.record(path), from Renardo's Record.scd
+            return {"recording": True, "path": path, "time": time.time()}
+        server.stopRecording()
+        return {"recording": False, "time": time.time()}
+
+    def keyboard_hold(self, hold: bool) -> None:
+        """True: a note lasts as long as its key; False: the synth's own length."""
+        self._keyboard().hold = bool(hold)
 
     def keyboard_record(self, action: str, click: bool = True) -> dict[str, Any]:
         return self._keyboard().record(action, click=click)

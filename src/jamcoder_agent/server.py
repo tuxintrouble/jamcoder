@@ -32,7 +32,7 @@ import threading
 import time
 from typing import Any
 
-from . import protocol
+from . import protocol, sclang_pipe
 from .osc import describe_osc
 
 CLOCK_POLL_SECONDS = 0.02
@@ -64,6 +64,7 @@ SLOW_REQUESTS = frozenset(
         "controller_port",
         "keyboard_port",
         "keyboard_synth",
+        "keyboard_hold",
         "controller_button",
     }
 )
@@ -120,6 +121,11 @@ class AgentServer:
         self._sock.bind((self.host, self.port))
         self._sock.listen(2)
         self._running = True
+        try:  # first: a blocked sclang loads no SynthDef (see sclang_pipe)
+            if sclang_pipe.keep_draining(sclang_pipe.find_process() or object()):
+                print("[ide-agent] reading sclang's output", flush=True)
+        except Exception as exc:
+            print(f"[ide-agent] sclang output not read: {exc!r}", flush=True)
         try:
             self.runtime.install_note_hook(self.note)
         except Exception as exc:
@@ -142,8 +148,19 @@ class AgentServer:
             ("ide-agent-osc", self._osc_loop),
             ("ide-agent-audio", self._audio_loop),
             ("ide-agent-poll", self._poll_loop),
+            ("ide-agent-synthdefs", self._repair_synthdefs),
         ):
             threading.Thread(target=target, name=name, daemon=True).start()
+
+    def _repair_synthdefs(self) -> None:
+        """Once after the start: synths the server missed are loaded again."""
+        repair = getattr(self.runtime, "repair_synthdefs", None)
+        if repair is None or os.environ.get("JAMCODER_NO_SYNTHCHECK"):
+            return
+        try:
+            repair(self.log, lambda: self._running)
+        except Exception as exc:  # the sound goes on without them
+            print(f"[ide-agent] synthdefs not checked: {exc!r}", flush=True)
 
     def stop(self) -> None:
         self._running = False
@@ -399,6 +416,13 @@ class AgentServer:
 
     def on_keyboard_synth(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
         self.runtime.keyboard_synth(str(message.get("synth") or "pluck"))
+        return protocol.result_ok(msg_id)
+
+    def on_record(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
+        return protocol.result_ok(msg_id, **self.runtime.record(str(message.get("path") or "")))
+
+    def on_keyboard_hold(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
+        self.runtime.keyboard_hold(bool(message.get("hold")))
         return protocol.result_ok(msg_id)
 
     def on_controller_control(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
@@ -749,6 +773,7 @@ def clock_fields(state: dict[str, Any]) -> dict[str, Any]:
         "bar": total // per_bar + 1,
         "beats_per_bar": per_bar,
         "latency": state.get("latency", 0.0),
+        **{key: state[key] for key in ("scale", "scale_steps", "root") if key in state},
     }
 
 

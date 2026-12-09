@@ -485,10 +485,30 @@ def test_keyboard_window_plays_with_keys_and_shows_the_midi_keyboard(app):
     window.window.event_generate("<KeyPress-w>")  # C#5
     pump(app, 0.05)
     assert app.backend.keyboard["pressed"] == [60, 73]
+    degrees = sorted(
+        window.canvas.itemcget(i, "text") for i in window.canvas.find_withtag("degree")
+    )
+    assert degrees == ["0", "7.5"]  # held keys show what Renardo plays
     shot(app, "keyboard", window.window)
     window.window.event_generate("<KeyRelease-a>")
     window.window.event_generate("<KeyRelease-w>")
     until(app, lambda: app.backend.keyboard["pressed"] == [])
+    until(app, lambda: not window.remote)  # the keyboard events still queued
+    assert not window.canvas.find_withtag("degree")
+    for _ in range(4):  # down to octave 1: the keys drawn move along
+        window.window.event_generate("<KeyPress-Left>")
+    pump(app, 0.05)
+    assert min(window._items) == 0 and max(window._items) == 60
+    window.window.event_generate("<KeyPress-a>")  # C1
+    pump(app, 0.05)
+    assert window.canvas.itemcget(window.canvas.find_withtag("degree:24"), "text") == "-21"
+    shot(app, "keyboard_low", window.window)
+    window.window.event_generate("<KeyRelease-a>")
+    until(app, lambda: app.backend.keyboard["pressed"] == [])
+    for _ in range(3):
+        window.window.event_generate("<KeyPress-Right>")
+    pump(app, 0.05)
+    assert min(window._items) == 36  # back at C2 to C7
     # what the MIDI keyboard holds lights up here too
     app.post(
         "keyboard",
@@ -503,14 +523,56 @@ def test_keyboard_window_plays_with_keys_and_shows_the_midi_keyboard(app):
     until(app, lambda: window.remote == {48, 52})
     item = window._items[48]
     assert window.canvas.itemcget(item, "fill") == app.theme["knob"]
+    assert window.canvas.itemcget(window.canvas.find_withtag("degree:52"), "text") == "-5"
     assert app.status_keys.get() == "keys: pluck · Keystation 61 MK3"
     window.synth.set("blip")
     window._synth_chosen()
     assert app.backend.keyboard["synth"] == "blip"
+    assert window.length.get() == "key"  # the default: as long as the key is held
+    window.length.set("fixed")
+    window._length_chosen()
+    assert app.backend.keyboard["hold"] is False
+    until(app, lambda: window.length.get() == "fixed")
     window.window.event_generate("<KeyPress-s>")
     pump(app, 0.05)
     window.close()  # a key still down is let go
     assert app.keyboard_window is None and app.backend.keyboard["pressed"] == []
+
+
+def test_keyboard_counts_in_renardos_scale_until_one_is_chosen(app):
+    window = app.show_keyboard()
+    assert "minor" in window.scale_box.cget("values")
+    canvas = window.canvas
+    minor = {"scale": "minor", "scale_steps": [0, 2, 3, 5, 7, 8, 10], "root": 2}
+    app.post("clock", {"bpm": 120, "beat": 0, "bar": 1, "beats_per_bar": 4, **minor})
+    until(app, lambda: window.scale_name.get() == "minor")
+    assert window.root_text.get() == "D"
+    white = app.theme["fg"]
+    assert canvas.itemcget(window._items[65], "fill") == white  # F: in D minor
+    assert canvas.itemcget(window._items[64], "fill") == white  # E: in it, too
+    assert canvas.itemcget(window._items[71], "fill") != white  # B: not (Bb is)
+    black = app.theme["bg"]
+    assert canvas.itemcget(window._items[70], "fill") != black  # Bb: lighter
+    assert canvas.itemcget(window._items[66], "fill") == black
+    window._note(62, True)
+    assert canvas.itemcget(canvas.find_withtag("degree:62"), "text") == "0"  # D is the root
+    assert len(canvas.find_withtag("root")) == 5  # D in every octave shown
+    shot(app, "keyboard_scale", window.window)
+    window._note(62, False)
+    window.scale_name.set("major")  # chosen here: it holds while Renardo stays
+    window._scale_chosen()
+    window.root_text.set("C")
+    window._root_chosen()
+    app.post("clock", {"bpm": 120, "beat": 1, "bar": 1, "beats_per_bar": 4, **minor})
+    pump(app, 0.05)
+    assert window.scale_name.get() == "major" and window.key_root == 0
+    assert canvas.itemcget(window._items[71], "fill") == white  # B: in C major
+    assert canvas.itemcget(window._items[70], "fill") == black
+    app.backend.execute('Scale.default = Scale.minor\nRoot.default = "E"')
+    assert app.backend.root == 4
+    app.post("clock", {**minor, "root": 4, "bpm": 120, "beat": 2, "bar": 1, "beats_per_bar": 4})
+    until(app, lambda: window.root_text.get() == "E")  # Renardo changed: it wins again
+    window.close()
 
 
 def test_keyboard_recording_becomes_a_player(app, monkeypatch):

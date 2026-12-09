@@ -15,6 +15,7 @@ class FakeVoice:
         self.params = {}
         self.played = []
         self.released = []
+        self.fades = []
         self.next_group = 1000
         self.now = 0.0  # the beat one hears, set by the test
 
@@ -35,8 +36,9 @@ class FakeVoice:
         self.played.append((note, round(gain, 3), sus_beats))
         return self.next_group
 
-    def release(self, group):
+    def release(self, group, seconds=0.0):
         self.released.append(group)
+        self.fades.append(seconds)
 
 
 def msg(**kw):
@@ -76,6 +78,7 @@ def test_velocity_and_freq():
 
 
 def test_note_on_off_without_hold(kb):
+    kb.hold = False  # the synth's own length
     kb._on_midi(msg(type="note_on", note=60, velocity=127))
     kb._on_midi(msg(type="note_off", note=60, velocity=0))
     assert kb._voice.played == [(60, 1.0, None)]
@@ -83,19 +86,45 @@ def test_note_on_off_without_hold(kb):
 
 
 def test_hold_releases_each_note(kb):
-    kb.hold = True
+    assert kb.hold  # the default: a note lasts as long as its key
     kb.transpose = 12
     kb._on_midi(msg(type="note_on", note=60, velocity=127))
     kb._on_midi(msg(type="note_on", note=64, velocity=127))
     kb._on_midi(msg(type="note_on", note=60, velocity=0))  # running status note-off
     assert kb._voice.played[0] == (72, 1.0, kb.max_hold_beats)
-    assert kb._voice.released == [1001]
-    kb.panic()
+    assert kb._voice.released == [1001] and kb._voice.fades == [lp.RELEASE_SECONDS]
+    kb.hold = False  # switched off while a key is down: that note still ends
+    kb._on_midi(msg(type="note_off", note=64, velocity=0))
     assert kb._voice.released == [1001, 1002]
+    kb.hold = True
+    kb.note(67)
+    kb.panic()  # at once, no fade
+    assert kb._voice.released == [1001, 1002, 1003] and kb._voice.fades[-1] == 0.0
+
+
+def test_the_release_synth_follows_the_note():
+    from jamcoder_agent.audio import parse
+
+    decoded = [
+        "#bundle",
+        0.0,
+        ["/g_new", ",iii", 1005, 1, 1],
+        ["/s_new", ",siiisisf", "startSound", 1006, 0, 1005, "bus", 32, "sus", 8.0],
+        ["/s_new", ",siiisisf", "pads", 1007, 1, 1005, "bus", 32, "amp", 0.5],
+        ["/s_new", ",siiisisf", "makeSound", 1008, 1, 1005, "bus", 32, "sus", 1.0],
+    ]
+    assert lp.note_nodes(decoded, "pads") == (1005, 1007, 32)
+    assert lp.note_nodes(decoded, "pluck") == (1005, None, None)
+    packet = lp.release_packet(1007, 32, 0.2)
+    assert packet.startswith(b"/d_recv\0,bb\0")
+    assert lp.RELEASE_BYTES[:4] == b"SCgf" and lp.RELEASE_DEF.encode() in lp.RELEASE_BYTES
+    start = packet[packet.index(b"/s_new") :]
+    address, args = parse(start)
+    assert address == "/s_new" and args[:4] == [lp.RELEASE_DEF, -1, 3, 1007]  # 3: after the synth
+    assert args[4:7] == ["bus", 32, "rel"] and abs(args[7] - 0.2) < 1e-6
 
 
 def test_all_notes_off_cc(kb):
-    kb.hold = True
     kb.note(60)
     kb._on_midi(msg(type="control_change", control=123, value=0))
     assert kb._voice.released == [1001]

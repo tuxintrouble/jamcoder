@@ -115,7 +115,7 @@ class Language:
         return value
 
 
-AUTO_CHARS = 2  # letters typed before the completion list opens by itself
+AUTO_CHARS = 1  # letters typed before the completion list opens by itself
 AUTO_CHOICES = ("off", "1", "2", "3")
 
 
@@ -139,8 +139,11 @@ def in_string(before: str) -> bool:
 
 
 def opens_by_itself(typed: str, wanted: bool, min_chars: int) -> bool:
-    """The list opens without Ctrl+Space where the language wants it (a synth
-    after >>, …) or once `min_chars` letters of a name are typed (0: never)."""
+    """The list opens without Ctrl+Space once something is typed: at the
+    first character where the language wants it (a synth after >>, …), else
+    once `min_chars` letters of a name are typed (0: never)."""
+    if not typed:
+        return False
     if wanted:
         return True
     word = typed[:1].isalpha() or typed[:1] == "_"

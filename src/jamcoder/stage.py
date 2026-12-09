@@ -15,6 +15,7 @@ import zlib
 from dataclasses import asdict, dataclass
 from typing import NamedTuple
 
+from . import camera
 from .highlight import START, Token, tokenize_line
 
 PRIVATE = "#!"
@@ -28,7 +29,7 @@ VISUAL_MODES = ("colour", "mono", "off")
 PANEL_STYLES = ("smooth", "dots")  # dots: the pattern panels have over visuals, always
 AUDIO_FIGURES = ("spectrum", "scope", "meter")  # drawn from what is heard
 FIGURES = (*AUDIO_FIGURES, "rings", "flow left", "flow up", "flow down")
-AREA_KINDS = ("code", "empty", "log", "osc", "image", "markdown")  # what an area shows
+AREA_KINDS = ("code", "empty", "log", "osc", "image", "markdown", "camera")  # what an area shows
 # The layout of the projection is a nested list: a list puts its parts side by
 # side, a list in it stacks its parts, and so on, turn about. Leaves are kinds.
 LAYOUT_PRESETS = {
@@ -80,6 +81,18 @@ class Look:
     panel_radius: int = 18  # corner radius in pixels
     panel_blur: int = 0  # frosted glass: the picture blurred behind the panel (Pillow)
     panel_style: str = "smooth"  # or "dots", see PANEL_STYLES
+    # A camera (camera.py): as the wallpaper, or in the "camera" areas; never both
+    camera: str = "off"  # camera.MODES
+    camera_device: int = 0  # OpenCV's number of the camera
+    camera_rotate: int = 0  # degrees clockwise, camera.ROTATIONS
+    camera_mirror: bool = False
+    camera_fit: str = "cover"  # camera.FITS
+    camera_zoom: int = 100  # per cent
+    camera_tint: str = ""  # "#rrggbb": in shades of this colour; "" = its own colours
+    camera_dim: int = 0  # per cent towards black
+    camera_fps: int = 15  # pictures a second at most: fewer spare the CPU
+    # per code area, in layout order: the name of the tab it shows; "" = the current one
+    code_tabs: tuple[str, ...] = ()
 
     def as_dict(self) -> dict:
         return asdict(self)
@@ -137,7 +150,36 @@ def look_from(data) -> Look:
         note_colour=note if _COLOUR.match(note) else "",
         font=str(data.get("font") or "").strip(),
         font_size=int(number("font_size", 0, 400)),
+        camera=data.get("camera") if data.get("camera") in camera.MODES else "off",
+        camera_device=int(number("camera_device", 0, 63)),
+        camera_rotate=rotate
+        if (rotate := _int(data.get("camera_rotate"))) in camera.ROTATIONS
+        else 0,
+        camera_mirror=bool(data.get("camera_mirror", False)),
+        camera_fit=fit if (fit := data.get("camera_fit")) in camera.FITS else "cover",
+        camera_zoom=int(number("camera_zoom", camera.ZOOM_MIN, camera.ZOOM_MAX)),
+        camera_tint=tint if _COLOUR.match(tint := str(data.get("camera_tint") or "")) else "",
+        camera_dim=int(number("camera_dim", 0, 95)),
+        camera_fps=int(number("camera_fps", camera.FPS_MIN, camera.FPS_MAX)),
+        code_tabs=_names(data.get("code_tabs")),
     )
+
+
+def _names(value) -> tuple[str, ...]:
+    """Tab names per code area: strings, at most eight, no trailing "" ."""
+    if not isinstance(value, (list, tuple)):
+        return ()
+    names = [str(v).strip() if isinstance(v, str) else "" for v in list(value)[:8]]
+    while names and not names[-1]:
+        names.pop()
+    return tuple(names)
+
+
+def _int(value) -> int | None:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def cycle_colour(now: float, seconds: float) -> str:
@@ -204,6 +246,31 @@ def window(lines: list[PublicLine], cursor_line: int, rows: int) -> tuple[list[P
             current = i
     first = max(0, min(current - rows // 2, len(lines) - rows))
     return lines[first : first + rows], current - first
+
+
+def scrolled(
+    lines: list[PublicLine], top: int, bottom: int, cursor: int | None, rows: int
+) -> tuple[list[PublicLine], int]:
+    """`rows` lines as the editor is scrolled: from its top line (`top`, 1-based;
+    `bottom` its last visible line). The cursor, while it is in the editor's
+    view, stays in the panel even if that shows fewer lines. Returns the lines
+    and the cursor's row in them, -1 if it is not among them (scrolled away,
+    or `cursor` None). Near the end the panel stays full."""
+    if not lines or rows < 1:
+        return [], -1
+    first = next((i for i, line in enumerate(lines) if line.number >= top), len(lines) - 1)
+    row = -1
+    if cursor is not None and top <= cursor <= max(top, bottom):
+        row = 0  # the nearest public line at or above the cursor
+        for i, line in enumerate(lines):
+            if line.number <= cursor:
+                row = i
+        if row >= first + rows:
+            first = row - rows + 1
+        first = min(first, row)
+    first = max(0, min(first, len(lines) - rows))
+    shown = lines[first : first + rows]
+    return shown, (row - first if 0 <= row - first < len(shown) else -1)
 
 
 class Person(NamedTuple):

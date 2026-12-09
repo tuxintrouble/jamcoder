@@ -121,3 +121,21 @@ def test_a_player_on_a_controller_channel_is_muted_there(runtime, monkeypatch):
     assert runtime._is_muted("p2", p2) and toggled == [channel]
     monkeypatch.setattr(controllers, "active", lambda: 1 / 0)
     assert not runtime._channel_muted(p1)  # a broken controller hides nothing
+
+
+def test_recording_goes_to_the_sound_server(runtime, tmp_path):
+    calls = []
+
+    class Server:
+        def record(self, path):
+            calls.append(("record", path))
+
+        def stopRecording(self):  # noqa: N802  (Renardo's name)
+            calls.append(("stop",))
+
+    runtime.namespace["Server"] = Server()
+    path = tmp_path / "rec" / "take.wav"
+    started = runtime.record(str(path))
+    assert started["recording"] and started["time"] > 0 and path.parent.is_dir()
+    assert not runtime.record("")["recording"]
+    assert calls == [("record", str(path)), ("stop",)]

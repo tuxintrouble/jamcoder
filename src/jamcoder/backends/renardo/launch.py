@@ -36,12 +36,31 @@ def default_state_dir() -> Path:
     return paths.user_dir("cache")
 
 
+def renardo_places(home: Path, windows: bool, environ=None) -> list[Path]:
+    """Where Renardo's starter usually is, when it is not on the PATH (pipx
+    puts its folder there only for shells started after the installation)."""
+    environ = os.environ if environ is None else environ
+    if not windows:
+        return [home / ".local" / "bin" / "renardo"]
+    places = [home / ".local" / "bin" / "renardo.exe"]  # pipx
+    places.append(home / "pipx" / "venvs" / "renardo" / "Scripts" / "renardo.exe")  # older pipx
+    roaming = environ.get("APPDATA")
+    if roaming:  # pip install --user renardo
+        python = Path(roaming) / "Python"
+        if python.is_dir():
+            versions = sorted(python.glob("Python3*"), reverse=True)
+            places += [version / "Scripts" / "renardo.exe" for version in versions]
+    return places
+
+
 def find_renardo() -> str | None:
     found = shutil.which("renardo")
     if found:
         return found
-    candidate = Path.home() / ".local" / "bin" / "renardo"
-    return str(candidate) if candidate.exists() else None
+    for candidate in renardo_places(Path.home(), os.name == "nt"):
+        if candidate.exists():
+            return str(candidate)
+    return None
 
 
 def agent_path(src_dir: Path = SRC_DIR, cache: Path | None = None) -> Path:

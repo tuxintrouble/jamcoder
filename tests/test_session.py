@@ -185,14 +185,19 @@ def test_settings_values_are_cleaned():
         "session_port": 6000,
         "theme": "x",
         "console_side": "right",
-        "complete_after": 2,  # the default
+        "complete_after": 1,  # the default
         "comment_stops": True,  # Ctrl+/ stops the players of the lines
         "new_file_header": "",
+        "record_folder": "",
+        "record_format": "flac",
+        "record_fps": 25,
     }
+    assert cleaned({"record_format": "ogg", "record_fps": "7"})["record_format"] == "flac"
+    assert cleaned({"record_fps": "30"})["record_fps"] == 30
     assert cleaned({"comment_stops": False})["comment_stops"] is False
     assert cleaned({"complete_after": "off"})["complete_after"] == 0
     assert cleaned({"complete_after": "3"})["complete_after"] == 3
-    assert cleaned({"complete_after": "9"})["complete_after"] == 2
+    assert cleaned({"complete_after": "9"})["complete_after"] == 1
     assert cleaned({"session_port": "abc"})["session_port"] == session.DEFAULT_PORT
     assert cleaned({"session_port": "70000"})["session_port"] == session.DEFAULT_PORT
 

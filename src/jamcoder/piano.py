@@ -8,9 +8,13 @@ Z and Y both play G#, so QWERTZ and QWERTY keyboards work alike.
 
 from __future__ import annotations
 
+import math
+
 from .library import piano_keys
 
-FIRST, LAST = 36, 96  # C2 to C7: a 61-key keyboard
+FIRST, LAST = 36, 96  # C2 to C7: a 61-key keyboard, as shown at octave 4
+SPAN = LAST - FIRST  # the keys shown move along with the playing octave
+LOWEST, HIGHEST = 0, 7  # playing octaves: the computer keys stay inside MIDI 0–127
 NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 # keysym -> semitones above the C of the playing octave
 COMPUTER_KEYS = {
@@ -35,11 +39,67 @@ COMPUTER_KEYS = {
     "semicolon": 16,
 }
 OCTAVE_KEYS = {"Left": -1, "Right": 1}
+MAJOR = (0, 2, 4, 5, 7, 9, 11)
+CHROMATIC = tuple(range(12))
 
 
 def note_name(note: int) -> str:
     """60 -> "C4" (the octave as in Renardo and most programs: C4 is MIDI 60)."""
     return f"{NAMES[note % 12]}{note // 12 - 1}"
+
+
+def usable_steps(steps) -> tuple[float, ...]:
+    """A scale's semitones as Renardo reads them; chromatic where they are
+    not a rising list from 0 within one octave."""
+    try:
+        out = tuple(float(s) for s in steps)
+    except (TypeError, ValueError):
+        return CHROMATIC
+    ok = (
+        out
+        and out[0] == 0
+        and out[-1] < 12
+        and all(a < b for a, b in zip(out, out[1:], strict=False))
+    )
+    return out if ok else CHROMATIC
+
+
+def _place(note: int, steps, root: float) -> tuple[int, float]:
+    """(degree below the note, fraction of the way to the next degree), as
+    Renardo's ScalePattern.get_midi_note counts with oct=5."""
+    steps = usable_steps(steps)
+    octave = math.floor((note - 60 - root) / 12)
+    semitone = note - 60 - root - 12 * octave
+    index = max(i for i, s in enumerate(steps) if s <= semitone + 1e-9)
+    upper = steps[index + 1] if index + 1 < len(steps) else 12
+    fraction = (semitone - steps[index]) / (upper - steps[index])
+    if fraction < 1e-9:
+        fraction = 0.0
+    return len(steps) * octave + index, fraction
+
+
+def degree(note: int, steps=MAJOR, root: float = 0) -> str:
+    """What to write in Renardo for a MIDI note in a scale (oct=5): in C major
+    60 -> "0", 62 -> "1", 72 -> "7". A note between two degrees is a fraction,
+    as Renardo plays one: 61 -> "0.5"; in C minor E (64) is "2.5"."""
+    whole, fraction = _place(note, steps, root)
+    if not fraction:
+        return str(whole)
+    return f"{whole + fraction:.2f}".rstrip("0").rstrip(".")
+
+
+def in_scale(note: int, steps=MAJOR, root: float = 0) -> bool:
+    return not _place(note, steps, root)[1]
+
+
+def is_root(note: int, steps=MAJOR, root: float = 0) -> bool:
+    whole, fraction = _place(note, steps, root)
+    return not fraction and whole % len(usable_steps(steps)) == 0
+
+
+def root_name(root: float) -> str:
+    """2 -> "D"; a root between the keys stays a number."""
+    return NAMES[int(root) % 12] if root == int(root) else f"{root:g}"
 
 
 def note_for(keysym: str, octave: int) -> int | None:
@@ -49,8 +109,14 @@ def note_for(keysym: str, octave: int) -> int | None:
 
 
 def clamp_octave(octave: int) -> int:
-    """The playing octave stays inside the drawn keyboard."""
-    return max(FIRST // 12 - 1, min(LAST // 12 - 2, octave))
+    """The playing octave stays where MIDI has notes for every computer key."""
+    return max(LOWEST, min(HIGHEST, octave))
+
+
+def first_shown(octave: int) -> int:
+    """The lowest key drawn: two octaves below the C on the A key, so the
+    computer keys lie in the middle; never below MIDI 0 or past 127."""
+    return max(0, min(12 * (octave + 1) - 24, (127 - SPAN) // 12 * 12))
 
 
 def layout(first: int = FIRST, last: int = LAST) -> list[tuple[int, bool, float]]:

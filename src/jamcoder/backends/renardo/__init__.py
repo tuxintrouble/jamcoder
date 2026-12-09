@@ -140,6 +140,7 @@ class RenardoBackend(Backend):
             osc_stream=True,
             audio=True,
             keyboard=True,
+            record=True,
         )
 
     @property
@@ -335,6 +336,18 @@ class RenardoBackend(Backend):
 
     def keyboard_synth(self, synth: str) -> None:
         self._client.request("keyboard_synth", self._report, synth=synth)
+
+    def record(self, path: str, on_done: Callable[[dict], None] | None = None) -> None:
+        def reply(message: dict[str, Any]) -> None:
+            self._report(message)
+            if on_done is not None:
+                data = {k: message.get(k) for k in ("ok", "time", "error", "message")}
+                self.post("call", {"fn": on_done, "arg": data})
+
+        self._client.request("record", reply, path=path)
+
+    def keyboard_hold(self, hold: bool) -> None:
+        self._client.request("keyboard_hold", self._report, hold=bool(hold))
 
     def keyboard_record(
         self, action: str, on_done: Callable[[dict], None] | None = None, click: bool = True

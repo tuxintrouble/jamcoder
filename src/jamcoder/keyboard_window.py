@@ -1,7 +1,8 @@
 """Tools > Keyboard: a piano on screen, played with the mouse or the computer
 keys while it has the focus, at once (not on the clock).
 
-Keys pressed on a MIDI keyboard light up here too: the runtime reports them
+A held key shows its number as Renardo plays it (C4 = 0, see
+`piano.degree`). Keys pressed on a MIDI keyboard light up here too: the runtime reports them
 in its `keyboard` events. Which computer key plays which note is in `piano`.
 """
 
@@ -14,10 +15,12 @@ from tkinter import ttk
 from . import piano
 from .library import BLACK_KEYS
 from .recording import GRIDS
-from .theme import FONT_FAMILY
+from .theme import FONT_FAMILY, blend
 
 KEY_W, KEY_H = 22, 112  # a white key, in pixels
 RELEASE_MS = 30  # a key up this soon followed by a key down is the key repeat
+OUT_OF_SCALE = 0.55  # how far a white key outside the scale fades into the background
+IN_SCALE_BLACK = 0.35  # how much lighter a black key in the scale is
 
 
 class KeyboardWindow:
@@ -30,9 +33,12 @@ class KeyboardWindow:
         synths: list[str],
         on_close: Callable[[], None],
         record: Callable[[], None] | None = None,
+        scales: dict[str, list] | None = None,
+        set_hold: Callable[[bool], None] | None = None,
     ) -> None:
         self.theme, self.play, self.choose_synth = theme, play, choose_synth
-        self.on_close, self.record = on_close, record
+        self.on_close, self.record, self.set_hold = on_close, record, set_hold
+        self.length = tk.StringVar(value="key")  # key: as long as held; fixed: the synth's sus
         self.grid = tk.StringVar(value="1/4")
         self.click = tk.BooleanVar(value=True)
         self.rec_text = tk.StringVar(value="● rec")
@@ -51,6 +57,14 @@ class KeyboardWindow:
         self._keys_down: dict[str, int] = {}  # keysym -> the note it started
         self._releasing: dict[str, str] = {}  # keysym -> after job
         self._mouse_note: int | None = None
+        # The scale the numbers count in: Renardo's Scale.default and
+        # Root.default, until one is chosen here; a change in Renardo wins again.
+        self.scales: dict[str, list] = dict(scales or {"major": list(piano.MAJOR)})
+        self.steps: tuple[float, ...] = piano.MAJOR
+        self.key_root: float = 0
+        self.scale_name = tk.StringVar(value="major")
+        self.root_text = tk.StringVar(value="C")
+        self._renardo: tuple | None = None  # the scale Renardo reported last
 
         bar = ttk.Frame(window, style="Panel.TFrame", padding=(8, 6))
         bar.pack(side=tk.TOP, fill=tk.X)
@@ -60,13 +74,33 @@ class KeyboardWindow:
         )
         self.synth_box.pack(side=tk.LEFT, padx=(6, 14))
         self.synth_box.bind("<<ComboboxSelected>>", self._synth_chosen)
+        if set_hold is not None:
+            ttk.Label(bar, text="length").pack(side=tk.LEFT, padx=(0, 6))
+            self.length_box = ttk.Combobox(
+                bar, textvariable=self.length, values=("key", "fixed"), width=5, state="readonly"
+            )
+            self.length_box.pack(side=tk.LEFT, padx=(0, 14))
+            self.length_box.bind("<<ComboboxSelected>>", self._length_chosen)
         ttk.Label(bar, textvariable=self.octave_text).pack(side=tk.LEFT)
         ttk.Label(bar, text="velocity").pack(side=tk.LEFT, padx=(14, 6))
         ttk.Scale(bar, from_=1, to=127, variable=self.velocity, length=120).pack(side=tk.LEFT)
         ttk.Label(bar, textvariable=self.device).pack(side=tk.RIGHT)
+        rec = ttk.Frame(window, style="Panel.TFrame", padding=(8, 0, 8, 6))
+        rec.pack(side=tk.TOP, fill=tk.X)
+        self.root_box = ttk.Combobox(
+            rec, textvariable=self.root_text, values=piano.NAMES, width=3, state="readonly"
+        )
+        self.root_box.pack(side=tk.RIGHT)
+        self.root_box.bind("<<ComboboxSelected>>", self._root_chosen)
+        ttk.Label(rec, text="root").pack(side=tk.RIGHT, padx=(14, 6))
+        self.scale_box = ttk.Combobox(
+            rec, textvariable=self.scale_name, values=sorted(self.scales), width=16
+        )
+        self.scale_box.configure(state="readonly")
+        self.scale_box.pack(side=tk.RIGHT)
+        self.scale_box.bind("<<ComboboxSelected>>", self._scale_chosen)
+        ttk.Label(rec, text="scale").pack(side=tk.RIGHT, padx=(14, 6))
         if record is not None:
-            rec = ttk.Frame(window, style="Panel.TFrame", padding=(8, 0, 8, 6))
-            rec.pack(side=tk.TOP, fill=tk.X)
             self.rec_button = ttk.Button(
                 rec, textvariable=self.rec_text, style="Small.TButton", command=self._record
             )
@@ -86,8 +120,7 @@ class KeyboardWindow:
             ).pack(side=tk.LEFT, padx=(14, 0))
             ttk.Label(rec, textvariable=self.rec_state).pack(side=tk.LEFT, padx=(14, 0))
 
-        keys = piano.layout()
-        whites = sum(1 for _, black, _ in keys if not black)
+        whites = sum(1 for _, black, _ in piano.layout() if not black)
         self.canvas = canvas = tk.Canvas(
             window,
             width=whites * KEY_W + 2,
@@ -98,20 +131,7 @@ class KeyboardWindow:
         )
         canvas.pack(padx=8, pady=(0, 8))
         self._items: dict[int, int] = {}
-        for black_pass in (False, True):  # black keys on top
-            for note, black, x in keys:
-                if black != black_pass:
-                    continue
-                width, height = (KEY_W * 0.6, KEY_H * 0.62) if black else (KEY_W, KEY_H)
-                self._items[note] = canvas.create_rectangle(
-                    1 + x * KEY_W,
-                    1,
-                    1 + x * KEY_W + width,
-                    1 + height,
-                    fill=self._colour(note),
-                    outline=theme["scroll"],
-                    tags=("key", f"note:{note}"),
-                )
+        self._first: int | None = None  # the lowest key drawn
         canvas.tag_bind("key", "<ButtonPress-1>", self._mouse_down)
         canvas.bind("<ButtonRelease-1>", self._mouse_up)
         window.bind("<KeyPress-space>", lambda e: self._record() or "break")
@@ -124,17 +144,118 @@ class KeyboardWindow:
     # --- drawing -----------------------------------------------------------------
 
     def _colour(self, note: int) -> str:
+        theme = self.theme
         if note in self.mine or note in self.remote:
-            return self.theme["knob"]
-        return self.theme["bg"] if note % 12 in BLACK_KEYS else self.theme["fg"]
+            return theme["knob"]
+        inside = piano.in_scale(note, self.steps, self.key_root)
+        if note % 12 in BLACK_KEYS:  # dark on dark would not show a fade
+            return blend(theme["bg"], theme["fg"], IN_SCALE_BLACK) if inside else theme["bg"]
+        return theme["fg"] if inside else blend(theme["fg"], theme["panel"], OUT_OF_SCALE)
 
     def _paint(self, note: int) -> None:
+        """The key's colour, and while it is held its Renardo degree on it."""
         item = self._items.get(note)
-        if item is not None:
-            self.canvas.itemconfigure(item, fill=self._colour(note))
+        if item is None:
+            return
+        canvas = self.canvas
+        canvas.itemconfigure(item, fill=self._colour(note))
+        canvas.delete(f"degree:{note}")
+        if note in self.mine or note in self.remote:
+            x0, y0, x1, y1 = canvas.coords(item)
+            black = note % 12 in BLACK_KEYS
+            canvas.create_text(
+                (x0 + x1) / 2,
+                y0 + 12 if black else y1 - 28,  # clear of the computer-key letter
+                text=piano.degree(note, self.steps, self.key_root),
+                font=(FONT_FAMILY, 8, "bold"),
+                fill=self.theme["bg"],
+                tags=("degree", f"degree:{note}"),
+                state="disabled",  # clicks go through to the key
+            )
+
+    def _draw_keys(self) -> None:
+        """The keys around the playing octave; drawn again when it moves."""
+        first = piano.first_shown(self.octave)
+        if first == self._first:
+            return
+        self._first, canvas = first, self.canvas
+        canvas.delete("key", "degree")
+        self._items.clear()
+        keys = piano.layout(first, first + piano.SPAN)
+        for black_pass in (False, True):  # black keys on top
+            for note, black, x in keys:
+                if black != black_pass:
+                    continue
+                width, height = (KEY_W * 0.6, KEY_H * 0.62) if black else (KEY_W, KEY_H)
+                self._items[note] = canvas.create_rectangle(
+                    1 + x * KEY_W,
+                    1,
+                    1 + x * KEY_W + width,
+                    1 + height,
+                    outline=self.theme["scroll"],
+                    tags=("key", f"note:{note}"),
+                )
+        self._paint_all()
+
+    def _paint_all(self) -> None:
+        """Every key again, and a mark on the top of each root."""
+        canvas = self.canvas
+        canvas.delete("root")
+        for note, item in self._items.items():
+            self._paint(note)
+            if piano.is_root(note, self.steps, self.key_root):
+                x0, y0, x1, _ = canvas.coords(item)
+                middle = (x0 + x1) / 2
+                canvas.create_rectangle(
+                    middle - 4,
+                    y0 + 2,
+                    middle + 4,
+                    y0 + 5,
+                    fill=self.theme["knob"],
+                    outline="",
+                    tags="root",
+                    state="disabled",
+                )
+
+    def show_scale(self, clock: dict) -> None:
+        """A `clock` event: Renardo's Scale.default and Root.default. Shown
+        when they change; a choice made here holds until then."""
+        if "scale_steps" not in clock:
+            return
+        reported = (str(clock.get("scale") or ""), tuple(clock["scale_steps"]), clock.get("root"))
+        if reported == self._renardo:
+            return
+        self._renardo = reported
+        name, steps, root = reported
+        if name and name not in self.scales:
+            self.scales[name] = list(steps)
+            self.scale_box.configure(values=sorted(self.scales))
+        self.scale_name.set(name or "custom")
+        self.root_text.set(piano.root_name(float(root or 0)))
+        self._set_scale(steps, float(root or 0))
+
+    def set_scales(self, scales: dict[str, list]) -> None:
+        """All of Renardo's scales, for the list."""
+        self.scales.update(scales)
+        self.scale_box.configure(values=sorted(self.scales))
+
+    def _set_scale(self, steps, root: float) -> None:
+        self.steps, self.key_root = piano.usable_steps(steps), root
+        self._paint_all()
+
+    def _scale_chosen(self, event=None) -> None:
+        steps = self.scales.get(self.scale_name.get())
+        if steps is not None:
+            self._set_scale(steps, self.key_root)
+        self.canvas.focus_set()
+
+    def _root_chosen(self, event=None) -> None:
+        self._set_scale(self.steps, float(piano.NAMES.index(self.root_text.get())))
+        self.canvas.focus_set()
 
     def _show_octave(self) -> None:
         self.octave_text.set(f"keys at {piano.note_name(12 * (self.octave + 1))}  (← →)")
+        self._draw_keys()
         canvas, theme = self.canvas, self.theme
         canvas.delete("label")
         for note, letter in piano.labels(self.octave).items():
@@ -156,6 +277,8 @@ class KeyboardWindow:
         before, self.remote = self.remote, set(state.get("pressed") or ())
         for note in before ^ self.remote:
             self._paint(note)
+        if "hold" in state and self.window.focus_get() is not getattr(self, "length_box", None):
+            self.length.set("key" if state.get("hold") else "fixed")
         synth = str(state.get("synth") or "")
         if synth and self.window.focus_get() is not self.synth_box:
             self.synth.set(synth)
@@ -234,6 +357,11 @@ class KeyboardWindow:
         note, self._mouse_note = self._mouse_note, None
         if note is not None:
             self._note(note, False)
+
+    def _length_chosen(self, event=None) -> None:
+        if self.set_hold is not None:
+            self.set_hold(self.length.get() == "key")
+        self.canvas.focus_set()
 
     def _synth_chosen(self, event=None) -> None:
         self.choose_synth(self.synth.get())

@@ -24,7 +24,7 @@ from pathlib import Path
 
 PROJECT = Path(__file__).resolve().parent.parent
 MIN_PYTHON = (3, 11)
-EXTRAS = ("collab", "images", "banners")  # each is optional: JamCoder runs without
+EXTRAS = ("collab", "images", "banners", "camera")  # each is optional: JamCoder runs without
 
 
 def system() -> str:
@@ -46,14 +46,31 @@ def pip_command(python: Path, project: Path, extras: tuple[str, ...]) -> list[st
     return [str(python), "-m", "pip", "install", "--editable", target]
 
 
+def start_menu(home: Path, appdata: str = "") -> Path:
+    roaming = type(home)(appdata) if appdata else home / "AppData" / "Roaming"
+    return roaming / "Microsoft" / "Windows" / "Start Menu" / "Programs"
+
+
+def _quoted(path) -> str:
+    """A path in single quotes for PowerShell."""
+    return "'" + str(path).replace("'", "''") + "'"
+
+
 def starter(kind: str, project: Path, home: Path, appdata: str = "") -> tuple[Path, str] | None:
-    """Where the starter goes and what is in it. Linux has install_desktop.py."""
+    """Where the starter goes and what is in it. Linux has install_desktop.py.
+    Windows: a shortcut (the start menu shows nothing else), made by the
+    PowerShell script returned here."""
     if kind == "windows":
-        roaming = type(home)(appdata) if appdata else home / "AppData" / "Roaming"
-        menu = roaming / "Microsoft" / "Windows"
+        link = start_menu(home, appdata) / "JamCoder.lnk"
         python = venv_python(project, kind, windowed=True)
-        text = f'@echo off\r\nstart "" "{python}" -m jamcoder %*\r\n'
-        return menu / "Start Menu" / "Programs" / "JamCoder.cmd", text
+        icon = project / "src" / "jamcoder" / "assets" / "icon.ico"
+        script = (
+            "$s = (New-Object -ComObject WScript.Shell).CreateShortcut("
+            f"{_quoted(link)}); $s.TargetPath = {_quoted(python)}; "
+            f"$s.Arguments = '-m jamcoder'; $s.WorkingDirectory = {_quoted(project)}; "
+            f"$s.IconLocation = {_quoted(icon)}; $s.Description = 'JamCoder'; $s.Save()"
+        )
+        return link, script
     if kind == "macos":
         python = venv_python(project, kind)
         text = f'#!/bin/sh\ncd "{project}"\nexec "{python}" -m jamcoder "$@"\n'
@@ -84,11 +101,22 @@ def advice(renardo: str | None, sclang: str | None) -> list[str]:
     lines = []
     if renardo is None:
         lines.append("Renardo not found: https://renardo.org explains how to install it")
+        lines.append("installed already? Settings > Renardo path in JamCoder takes where it is")
     if sclang is None:
         lines.append("SuperCollider (sclang) not found: https://supercollider.github.io/downloads")
     if lines:
         lines.append("until then JamCoder runs with --offline")
     return lines
+
+
+def find_renardo(kind: str) -> str | None:
+    """On the PATH, or where pipx puts it (on the PATH only in new shells)."""
+    found = shutil.which("renardo")
+    if found:
+        return found
+    name = "renardo.exe" if kind == "windows" else "renardo"
+    candidate = Path.home() / ".local" / "bin" / name
+    return str(candidate) if candidate.exists() else None
 
 
 def _has(module: str) -> bool:
@@ -123,6 +151,14 @@ def install_starter(kind: str, python: Path) -> None:
         return
     path, text = starter(kind, PROJECT, Path.home(), os.environ.get("APPDATA", ""))
     path.parent.mkdir(parents=True, exist_ok=True)
+    if kind == "windows":
+        old = path.with_suffix(".cmd")  # earlier versions: never shown in the start menu
+        old.unlink(missing_ok=True)
+        if not _run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", text]):
+            print("no start menu entry: the shortcut could not be made (see above)")
+            return
+        print(f"wrote {path}")
+        return
     path.write_text(text, encoding="utf-8", newline="")
     if kind == "macos":
         path.chmod(0o755)
@@ -135,6 +171,7 @@ def remove_starter(kind: str, python: Path) -> None:
         return
     path, _ = starter(kind, PROJECT, Path.home(), os.environ.get("APPDATA", ""))
     path.unlink(missing_ok=True)
+    path.with_suffix(".cmd").unlink(missing_ok=True)  # from earlier versions
     print(f"removed {path}")
 
 
@@ -150,7 +187,7 @@ def main() -> None:
         remove_starter(kind, python if python.exists() else Path(sys.executable))
         return
     found = problems(sys.version_info[:2], _has("tkinter"), _has("venv"), kind)
-    notes = advice(shutil.which("renardo"), shutil.which("sclang"))
+    notes = advice(find_renardo(kind), shutil.which("sclang"))
     for line in found + notes:
         print(line)
     if found:
