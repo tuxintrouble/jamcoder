@@ -134,13 +134,12 @@ def test_the_agent_emits_only_events_and_fields_the_protocol_names():
 
 
 def test_what_the_agent_puts_into_events_is_what_the_protocol_names():
-    from jamcoder_agent import audio, server
+    from jamcoder_agent import server
 
-    assert set(audio.frame([0.0] * audio.COUNT)) == set(p.EVENTS["audio"])
     scale = {"scale": "major", "scale_steps": [0, 2, 4, 5, 7, 9, 11], "root": 0}
     clock = server.clock_fields({"now": 5.0, "bpm": 120, **scale})
     assert set(clock) == set(p.EVENTS["clock"])
-    assert p.EVENT_NAMES - {"notes", "osc", "audio"} == server.DEFAULT_EVENTS
+    assert p.EVENT_NAMES - {"notes", "osc"} == server.DEFAULT_EVENTS
 
 
 def doc_rows(heading: str) -> dict[str, str]:

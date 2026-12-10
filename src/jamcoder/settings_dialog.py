@@ -3,13 +3,14 @@ layer: they show the values and hand them back; the app applies and saves."""
 
 from __future__ import annotations
 
+import contextlib
 import tkinter as tk
 from collections.abc import Callable
 from pathlib import Path
 from tkinter import font as tkfont
 from tkinter import ttk
 
-from . import camera, capture, dialogs, glow, panels, prompts, stage
+from . import camera, capture, dialogs, panels, prompts, stage
 from .backends.base import Option, option_values
 from .controller_panel import Tooltip
 from .language import AUTO_CHARS, AUTO_CHOICES
@@ -27,7 +28,9 @@ DEFAULTS = {
     "record_folder": "",
     "record_format": "flac",
     "record_fps": capture.DEFAULT_FPS,
+    "keep_runtime": False,
 }
+REFRESH_MS = 700  # the runtime's answer about its MIDI ports is in by then
 
 
 SCREEN_MARGIN = 120  # pixels kept free above and below a tall form (panels, title bar)
@@ -54,6 +57,12 @@ def cleaned(values: dict) -> dict:
         if (fmt := values.get("record_format")) in capture.FORMATS
         else DEFAULTS["record_format"],
         "record_fps": record_fps(values.get("record_fps")),
+        "keep_runtime": bool(values.get("keep_runtime", False)),
+        "osc_side": panels.osc_side(values.get("osc_side")),
+        **{
+            f"auto_hide_{edge}": bool(values.get(f"auto_hide_{edge}", False))
+            for edge in panels.EDGES
+        },
     }
 
 
@@ -200,22 +209,49 @@ class _Form:
             view = (last - first) * content
             self._canvas.yview_moveto(max(0.0, (bottom + 20 - view) / content))
 
+    _into: list | None = None  # while a group is built: its widgets
+
+    @contextlib.contextmanager
+    def group(self, name: str):
+        """Rows built inside belong to the group `name`, shown and hidden together."""
+        groups = self.__dict__.setdefault("groups", {})
+        self._into = groups.setdefault(name, [])
+        try:
+            yield
+        finally:
+            self._into = None
+
+    def show_group(self, name: str, shown: bool) -> None:
+        for widget in getattr(self, "groups", {}).get(name, ()):
+            if shown:
+                widget.grid()
+            else:
+                widget.grid_remove()
+
+    def _keep(self, *widgets) -> None:
+        if self._into is not None:
+            self._into.extend(widgets)
+
     def heading(self, text: str) -> None:
         top = 0 if self._row == 0 else 14
-        ttk.Label(self.body, text=text, style="Heading.TLabel").grid(
-            row=self._row, column=0, columnspan=2, sticky="w", pady=(top, 4)
-        )
+        label = ttk.Label(self.body, text=text, style="Heading.TLabel")
+        label.grid(row=self._row, column=0, columnspan=2, sticky="w", pady=(top, 4))
+        self._keep(label)
         self._row += 1
 
     def row(self, label: str, widget: tk.Widget, hint: str = "") -> None:
-        ttk.Label(self.body, text=label).grid(row=self._row, column=0, sticky="nw", pady=5)
+        name = ttk.Label(self.body, text=label)
+        name.grid(row=self._row, column=0, sticky="nw", pady=5)
         widget.grid(row=self._row, column=1, sticky="w", padx=(16, 0), pady=3)
+        self._keep(name, widget)
         self._row += 1
         if hint:
             self.note(hint, column=1)
 
     def note(self, text: str, column: int = 0) -> None:
-        ttk.Label(self.body, text=text, style="Muted.TLabel").grid(
+        label = ttk.Label(self.body, text=text, style="Muted.TLabel")
+        self._keep(label)
+        label.grid(
             row=self._row,
             column=column,
             columnspan=2 - column,
@@ -243,8 +279,85 @@ class _Form:
     def close(self) -> None:
         self.window.destroy()
 
+    def _page(self, name: str) -> ttk.Frame:
+        """A page of the dialog; the rows that follow go onto it."""
+        page = ttk.Frame(self.pages, style="Panel.TFrame", padding=(6, 12, 6, 6))
+        self.pages.add(page, text=name)
+        self.body, self._row = page, 0
+        return page
+
+
+LIVE_KEYS = ("console_side", "osc_side", "auto_hide_right", "auto_hide_bottom")
+
+
+def port_state(value: str, ports) -> str:
+    """What the devices page says about a MIDI port setting."""
+    value = str(value or "").strip().lower()
+    ports = [str(p) for p in ports or ()]
+    if not ports:
+        return "no ports seen yet"
+    if not value:
+        return "default"
+    return "found" if any(value in port.lower() for port in ports) else "not connected"
+
+
+class FolderList:
+    """Folders in a list, with add and remove."""
+
+    def __init__(self, form: _Form, parent, folders, title: str = "Sample folder") -> None:
+        self.form, self.title = form, title
+        theme = form.theme
+        self.frame = ttk.Frame(parent, style="Panel.TFrame")
+        self.box = tk.Listbox(
+            self.frame,
+            width=44,
+            height=4,
+            activestyle="none",
+            bg=theme["bg"],
+            fg=theme["fg"],
+            selectbackground=theme["select"],
+            selectforeground=theme["fg"],
+            font=(FONT_FAMILY, UI_FONT_SIZE),
+            borderwidth=0,
+            highlightthickness=1,
+            highlightbackground=theme["scroll"],
+            highlightcolor=theme["knob"],
+            exportselection=False,
+        )
+        buttons = ttk.Frame(self.frame, style="Panel.TFrame")
+        ttk.Button(buttons, text="add", style="Small.TButton", command=self.choose).pack(fill=tk.X)
+        ttk.Button(buttons, text="remove", style="Small.TButton", command=self.remove).pack(
+            fill=tk.X, pady=(4, 0)
+        )
+        self.box.pack(side=tk.LEFT)
+        buttons.pack(side=tk.LEFT, padx=(6, 0), anchor="n")
+        self.box.bind("<Delete>", lambda e: self.remove())
+        for folder in folders:
+            self.add(folder)
+
+    def get(self) -> list[str]:
+        return list(self.box.get(0, "end"))
+
+    def add(self, folder: str) -> None:
+        folder = str(folder).strip()
+        if folder and folder not in self.get():
+            self.box.insert("end", folder)
+
+    def choose(self) -> None:
+        path = dialogs.open_directory(self.form.window, Path.home(), self.title)
+        if path:
+            self.add(str(path))
+
+    def remove(self) -> None:
+        for index in reversed(self.box.curselection()):
+            self.box.delete(index)
+
 
 class SettingsDialog(_Form):
+    """Pages by question: the editor, the engine, samples and recording,
+    devices, sessions. Console, OSC stream and auto-hide apply at once
+    (cancel puts them back); the rest when saved."""
+
     def __init__(
         self,
         parent: tk.Misc,
@@ -255,87 +368,134 @@ class SettingsDialog(_Form):
         theme: dict = DARK,
         backend_name: str = "",
         options: list[Option] | None = None,
+        on_live: Callable[[dict], None] | None = None,
+        on_restart: Callable[[], None] | None = None,
+        pack_folder: str = "",
+        refresh_options: Callable[[], list[Option]] | None = None,
     ) -> None:
         super().__init__(parent, "Settings – JamCoder", theme)
         self.on_save = on_save
+        self.on_live = on_live or (lambda values: None)
+        self.on_restart = on_restart
+        self.refresh_options = refresh_options
         self.backend_name, self.options = backend_name, list(options or [])
-        window = self.body  # the parent of every row's widgets
         current = {**DEFAULTS, **settings}
+        self._themes = list(themes)
+        self._header_text = str(current["new_file_header"])
+        hidden = panels.auto_hide_from(current)
         self.name = tk.StringVar(value=str(current.get("name") or default_name))
         self.token = tk.BooleanVar(value=bool(current["session_token"]))
         self.port = tk.StringVar(value=str(current["session_port"]))
         self.theme_name = tk.StringVar(value=str(current.get("theme") or themes[0]))
         self.console_side = tk.StringVar(value=panels.console_side(current.get("console_side")))
+        self.osc_side = tk.StringVar(value=panels.osc_side(current.get("osc_side")))
+        self.auto_hide = {edge: tk.BooleanVar(value=on) for edge, on in hidden.items()}
         after = complete_after(current.get("complete_after"))
         self.complete_after = tk.StringVar(value=str(after) if after else "off")
         self.comment_stops = tk.BooleanVar(value=bool(current["comment_stops"]))
+        self.keep_runtime = tk.BooleanVar(value=bool(current["keep_runtime"]))
         self.record_folder = tk.StringVar(value=str(current["record_folder"]))
         self.record_format = tk.StringVar(value=str(current["record_format"]))
         self.record_fps = tk.StringVar(value=str(current["record_fps"]))
+        self.fields: dict[str, tk.Variable | FolderList] = {}
+        self.port_labels: dict[str, tuple[ttk.Label, ttk.Combobox]] = {}
+        stored = option_values(self.options, settings.get(backend_name))
+        pages = {option.page for option in self.options}
 
-        self.heading("session")
-        first = ttk.Entry(window, textvariable=self.name, width=24)
-        self.row("name", first)
-        self.row("port", ttk.Entry(window, textvariable=self.port, width=8))
-        self.row(
-            "token",
-            ttk.Checkbutton(window, variable=self.token, text="ask for a token"),
-            "without a token anyone in the network can join and run code",
-        )
+        outer = self.body
+        self.pages = ttk.Notebook(outer, style="Plain.TNotebook")
+        self.pages.grid(row=0, column=0, columnspan=2, sticky="nsew")
+        self._editor_page(self._page("editor"))
+        self._engine_page(self._page("engine"), stored)
+        self._sounds_page(self._page("samples & recording"), stored, pack_folder)
+        if "devices" in pages:
+            self._devices_page(self._page("devices"), stored)
+        self._session_page(self._page("session"))
+        self.body, self._row = outer, 1
+        self._live_start = self.live_values()
+        self._start_values = self._at_start_values()
+        for variable in (self.console_side, self.osc_side, *self.auto_hide.values()):
+            variable.trace_add("write", lambda *a: self.on_live(self.live_values()))
+        self._show_restart()
+        if self.options and self.options[0].kind == "path" and "not found" in self.options[0].hint:
+            self.pages.select(1)  # the runtime is not found: where to say where it is
+        self.buttons(("save", self.save), ("cancel", self.cancel))
+        self.window.bind("<Return>", self._return)
+        self.window.bind("<Escape>", lambda e: self.cancel())
+        self.window.protocol("WM_DELETE_WINDOW", self.cancel)
+
+    # --- pages -------------------------------------------------------------------
+
+    def _editor_page(self, page) -> None:
         self.heading("look")
         self.row(
             "theme",
-            ttk.Combobox(
-                window, textvariable=self.theme_name, values=themes, state="readonly", width=14
-            ),
+            self._combo(page, self.theme_name, self._themes, 14),
+            "on save: the window is built again",
         )
+        self.row("console", self._combo(page, self.console_side, panels.SIDES, 14))
+        self.row("OSC stream", self._combo(page, self.osc_side, panels.OSC_SIDES, 14))
+        box = self.frame()
         self.row(
-            "console",
-            ttk.Combobox(
-                window,
-                textvariable=self.console_side,
-                values=list(panels.SIDES),
-                state="readonly",
-                width=14,
+            "auto-hide",
+            self.line(
+                ttk.Checkbutton(box, variable=self.auto_hide["right"], text="right"),
+                ttk.Checkbutton(box, variable=self.auto_hide["bottom"], text="bottom"),
             ),
+            "panels at that edge come up when the pointer rests there",
         )
-        self.heading("editor")
+        self.heading("writing")
         self.row(
             "complete after",
-            ttk.Combobox(
-                window,
-                textvariable=self.complete_after,
-                values=list(AUTO_CHOICES),
-                state="readonly",
-                width=6,
-            ),
+            self._combo(page, self.complete_after, AUTO_CHOICES, 6),
             "letters typed before the list opens by itself (Ctrl+Space always)",
         )
         self.row(
             "comment out",
-            ttk.Checkbutton(window, variable=self.comment_stops, text="stops the players"),
+            ttk.Checkbutton(page, variable=self.comment_stops, text="stops the players"),
             "Ctrl+/ on lines that play; off: only the text changes",
         )
-        self.header = tk.Text(
-            window,
-            width=44,
-            height=4,
-            wrap="none",
-            undo=True,
-            bg=self.theme["bg"],
-            fg=self.theme["fg"],
-            insertbackground=self.theme["fg"],
-            selectbackground=self.theme["select"],
-            font=(FONT_FAMILY, UI_FONT_SIZE),
-            borderwidth=0,
-            highlightthickness=1,
-            highlightbackground=self.theme["scroll"],
-            highlightcolor=self.theme["knob"],
-            padx=6,
-            pady=4,
-        )
-        self.header.insert("1.0", str(current["new_file_header"]))
+        self.header = self._text(page, 44, 4)
+        self.header.insert("1.0", self._header_text)
         self.row("new file", self.header, "starts every new file; {date} {time} {name} {title}")
+
+    def _engine_page(self, page, stored: dict) -> None:
+        if self.backend_name:
+            self.heading(self.backend_name)
+        for option in self.options:
+            if option.page == "engine":
+                self._option(option, stored[option.key])
+        self.row(
+            "on quit",
+            ttk.Checkbutton(page, variable=self.keep_runtime, text="keep it running"),
+            "the music goes on; the next start connects again",
+        )
+        advanced = [o for o in self.options if o.page == "advanced"]
+        if advanced:
+            self.heading("advanced")
+            for option in advanced:
+                self._option(option, stored[option.key])
+        if self.on_restart is not None and any(o.at_start for o in self.options):
+            self.note("* applies when it starts again")
+            with self.group("restart"):
+                self.row(
+                    "",
+                    ttk.Button(page, text="restart now", command=self.restart),
+                    "saves, then starts it again; the music stops",
+                )
+
+    def _sounds_page(self, page, stored: dict, pack_folder: str) -> None:
+        samples = [o for o in self.options if o.page == "samples"]
+        if samples or pack_folder:
+            self.heading("samples")
+        for option in samples:
+            self._option(option, stored[option.key])
+        if pack_folder:
+            self.row(
+                "JamCoder pack",
+                ttk.Label(page, text=pack_folder),
+                "bounce() saves here; JAMCODER_SAMPLES sets another",
+            )
         self.heading("recording")
         box = self.frame()
         self.row(
@@ -356,58 +516,77 @@ class SettingsDialog(_Form):
             ),
             "flac and mp3 need ffmpeg, as video does",
         )
-        self.fields: dict[str, tk.Variable | tk.Text] = {}
-        if self.options:
-            self.heading(backend_name)
-            stored = option_values(self.options, settings.get(backend_name))
-            for option in self.options:
+
+    def _devices_page(self, page, stored: dict) -> None:
+        self.heading("MIDI")
+        for option in self.options:
+            if option.page == "devices":
                 self._option(option, stored[option.key])
-            self.note("path, arguments and SuperCollider apply at the next start")
-        self.buttons(("save", self.save), ("cancel", self.close))
-        self.window.bind("<Return>", self._return)
-        self.window.bind("<Escape>", lambda e: self.close())
-        first.focus_set()
+        if self.refresh_options is not None:
+            self.row(
+                "",
+                ttk.Button(page, text="look again", style="Small.TButton", command=self.refresh),
+                "for a device plugged in now",
+            )
+
+    def _session_page(self, page) -> None:
+        self.heading("playing together")
+        self.row("name", ttk.Entry(page, textvariable=self.name, width=24))
+        self.row("port", ttk.Entry(page, textvariable=self.port, width=8))
+        self.row(
+            "token",
+            ttk.Checkbutton(page, variable=self.token, text="ask for a token"),
+            "without a token anyone in the network can join and run code",
+        )
+
+    # --- rows --------------------------------------------------------------------
+
+    def _text(self, parent, width: int, height: int) -> tk.Text:
+        return tk.Text(
+            parent,
+            width=width,
+            height=height,
+            wrap="none",
+            undo=True,
+            bg=self.theme["bg"],
+            fg=self.theme["fg"],
+            insertbackground=self.theme["fg"],
+            selectbackground=self.theme["select"],
+            font=(FONT_FAMILY, UI_FONT_SIZE),
+            borderwidth=0,
+            highlightthickness=1,
+            highlightbackground=self.theme["scroll"],
+            highlightcolor=self.theme["knob"],
+            padx=6,
+            pady=4,
+        )
 
     def _option(self, option: Option, value) -> None:
-        window = self.body  # the parent of every row's widgets
+        page = self.body
+        label = f"{option.label} *" if option.at_start and self.on_restart else option.label
         if option.kind == "bool":
             variable = tk.BooleanVar(value=bool(value))
             self.fields[option.key] = variable
-            self.row(option.label, ttk.Checkbutton(window, variable=variable, text=option.hint))
+            self.row(label, ttk.Checkbutton(page, variable=variable, text=option.hint))
         elif option.kind == "folders":
-            box = self.frame()
-            text = tk.Text(
-                box,
-                width=44,
-                height=3,
-                wrap="none",
-                bg=self.theme["bg"],
-                fg=self.theme["fg"],
-                insertbackground=self.theme["fg"],
-                selectbackground=self.theme["select"],
-                font=(FONT_FAMILY, UI_FONT_SIZE),
-                borderwidth=0,
-                highlightthickness=1,
-                highlightbackground=self.theme["scroll"],
-                highlightcolor=self.theme["knob"],
-                padx=6,
-                pady=4,
-            )
-            text.insert("1.0", "\n".join(value))
-            self.fields[option.key] = text
-            add = ttk.Button(
-                box, text="add", style="Small.TButton", command=lambda: self.add_folder(text)
-            )
-            text.pack(side=tk.LEFT)
-            add.pack(side=tk.LEFT, padx=(6, 0), anchor="n")
-            self.row(option.label, box, option.hint)
+            folders = FolderList(self, page, value)
+            self.fields[option.key] = folders
+            self.row(label, folders.frame, option.hint)
         else:
             variable = tk.StringVar(value=str(value))
             self.fields[option.key] = variable
             if option.kind == "choice":
-                widget = ttk.Combobox(
-                    window, textvariable=variable, values=["", *option.choices], width=34
-                )
+                box = self.frame()
+                combo = ttk.Combobox(box, textvariable=variable, values=["", *option.choices],
+                                     width=34)  # fmt: skip
+                state = ttk.Label(box, style="Muted.TLabel")
+                widget = self.line(combo, state)
+                if option.page == "devices":
+                    self.port_labels[option.key] = (state, combo)
+                    variable.trace_add("write", lambda *a, k=option.key: self._port_state(k))
+                    state.configure(text=port_state(value, option.choices))
+                else:
+                    state.destroy()
             elif option.kind == "path":
                 box = self.frame()
                 widget = self.line(
@@ -420,11 +599,61 @@ class SettingsDialog(_Form):
                     ),
                 )
             else:
-                widget = ttk.Entry(window, textvariable=variable, width=36)
-            self.row(option.label, widget, option.hint)
+                widget = ttk.Entry(page, textvariable=variable, width=36)
+            self.row(label, widget, option.hint)
+        if option.at_start and self.on_restart is not None:
+            variable = self.fields[option.key]
+            if isinstance(variable, tk.Variable):
+                variable.trace_add("write", lambda *a: self._show_restart())
+
+    def _port_state(self, key: str) -> None:
+        label, combo = self.port_labels[key]
+        ports = [p for p in combo.cget("values") if p]
+        label.configure(text=port_state(self.fields[key].get(), ports))
+
+    def refresh(self) -> None:
+        """Ask the runtime for its MIDI ports again; the answer comes a moment later."""
+        if self.refresh_options is None:
+            return
+        self.refresh_options()
+
+        def show() -> None:
+            try:
+                fresh = {o.key: o for o in self.refresh_options()}
+                for key, (_, combo) in self.port_labels.items():
+                    if key in fresh:
+                        combo.configure(values=["", *fresh[key].choices])
+                        self._port_state(key)
+            except tk.TclError:
+                pass  # closed meanwhile
+
+        self.window.after(REFRESH_MS, show)
+
+    # --- values ------------------------------------------------------------------
+
+    def live_values(self) -> dict:
+        return {
+            "console_side": self.console_side.get(),
+            "osc_side": self.osc_side.get(),
+            **{f"auto_hide_{edge}": var.get() for edge, var in self.auto_hide.items()},
+        }
+
+    def _at_start_values(self) -> dict:
+        return {
+            o.key: self.fields[o.key].get()
+            for o in self.options
+            if o.at_start and o.key in self.fields
+        }
+
+    def changed_at_start(self) -> bool:
+        return self._at_start_values() != getattr(self, "_start_values", None)
+
+    def _show_restart(self) -> None:
+        if self.on_restart is not None and hasattr(self, "_start_values"):
+            self.show_group("restart", self.changed_at_start())
 
     def _return(self, event) -> None:
-        if not isinstance(event.widget, tk.Text):  # Return in the folder list is a new line
+        if not isinstance(event.widget, (tk.Text, tk.Listbox)):  # a new line, a list
             self.save()
 
     def pick_path(self, variable: tk.StringVar) -> None:
@@ -433,13 +662,6 @@ class SettingsDialog(_Form):
         if path:
             variable.set(path)
 
-    def add_folder(self, text: tk.Text) -> None:
-        path = dialogs.open_directory(self.window, Path.home(), "Sample folder")
-        if path:
-            lines = folder_lines(text.get("1.0", "end") + "\n" + path)
-            text.delete("1.0", "end")
-            text.insert("1.0", "\n".join(lines))
-
     def values(self) -> dict:
         values = cleaned(
             {
@@ -447,22 +669,18 @@ class SettingsDialog(_Form):
                 "session_token": self.token.get(),
                 "session_port": self.port.get(),
                 "theme": self.theme_name.get(),
-                "console_side": self.console_side.get(),
                 "complete_after": self.complete_after.get(),
                 "comment_stops": self.comment_stops.get(),
+                "keep_runtime": self.keep_runtime.get(),
                 "new_file_header": self.header.get("1.0", "end-1c"),
                 "record_folder": self.record_folder.get(),
                 "record_format": self.record_format.get(),
                 "record_fps": self.record_fps.get(),
+                **self.live_values(),
             }
         )
         if self.options:
-            raw = {
-                key: folder_lines(field.get("1.0", "end"))
-                if isinstance(field, tk.Text)
-                else field.get()
-                for key, field in self.fields.items()
-            }
+            raw = {key: field.get() for key, field in self.fields.items()}
             values[self.backend_name] = option_values(self.options, raw)
         return values
 
@@ -481,8 +699,67 @@ class SettingsDialog(_Form):
         self.close()
         self.on_save(values)
 
+    def restart(self) -> None:
+        """Save, then start the runtime again."""
+        self.save()
+        if self.on_restart is not None:
+            self.on_restart()
 
-IMAGE_HINT = {True: "any size, JPEG too", False: "PNG or GIF (more with Pillow)"}
+    def cancel(self) -> None:
+        """Close without saving; what applied at once goes back."""
+        if self.live_values() != self._live_start:
+            self.on_live(self._live_start)
+        self.close()
+
+
+DEFAULT_PAPER, OWN_PICTURE, SLIDESHOW = "default", "own picture", "slideshow"
+CAMERA_VIDEO = "camera / video"
+PAPER_CHOICES = (
+    DEFAULT_PAPER, *stage.WALLPAPERS, OWN_PICTURE, SLIDESHOW, CAMERA_VIDEO, stage.NO_IMAGE,
+)  # fmt: skip
+
+
+SPLIT_CHOICES = ("even", "25", "33", "40", "60", "67", "75")
+
+
+def split_text(share: int) -> str:
+    return str(share) if share else "even"
+
+
+def split_value(text: str) -> int:
+    """What is in a share field: "even", "33", "33 %"; anything else: even."""
+    return stage.split_share(str(text).replace("%", "").strip() or 0)
+
+
+def paper_choice(image: str) -> str:
+    """What the wallpaper list shows for a Look.image."""
+    if not image:
+        return DEFAULT_PAPER
+    if image == stage.NO_IMAGE:
+        return stage.NO_IMAGE
+    if image.startswith(stage.SLIDES):
+        return SLIDESHOW
+    if image == stage.CAMERA:
+        return CAMERA_VIDEO
+    name = image[len(stage.OURS) :] if image.startswith(stage.OURS) else ""
+    return name if name in stage.WALLPAPERS else OWN_PICTURE
+
+
+def paper_value(choice: str) -> str:
+    """The Look.image for a choice in the list (not for an own picture)."""
+    if choice == DEFAULT_PAPER:
+        return ""
+    if choice == stage.NO_IMAGE:
+        return stage.NO_IMAGE
+    if choice == CAMERA_VIDEO:
+        return stage.CAMERA
+    return stage.OURS + choice
+
+
+IMAGE_HINT = {
+    True: "any size, JPEG too",
+    False: "PNG or GIF (more with Pillow)",
+}
 IMAGE_FILES = {True: "*.png *.jpg *.jpeg *.gif *.webp *.bmp", False: "*.png *.gif"}
 
 
@@ -490,8 +767,8 @@ CURRENT_TAB = "current tab"  # a code area that shows whatever tab is open
 
 
 class ProjectionDialog(_Form):
-    """How the projection looks, on four pages: layout, text, background and
-    visuals. Every change shows at once in an open projection window and is
+    """How the projection looks, on four pages: layout, background, camera /
+    video and text. Every change shows at once in an open projection window and is
     saved; there is nothing to confirm."""
 
     def __init__(
@@ -514,12 +791,6 @@ class ProjectionDialog(_Form):
         self.text = tk.StringVar(value=look.text)
         self.text_colour = tk.StringVar(value=look.text_colour)
         self.cycle_seconds = tk.StringVar(value=f"{look.cycle_seconds:g}")
-        self.visuals = tk.StringVar(value=look.visuals)
-        self.figure = tk.StringVar(value=look.figure)
-        self.band_seconds = tk.StringVar(value=f"{look.band_seconds:g}")
-        self.band_colour = tk.StringVar(value=look.band_colour)
-        self.band_glow = tk.IntVar(value=look.band_glow)
-        self.band_opacity = tk.IntVar(value=look.band_opacity)
         self.panels = tk.StringVar(value=stage.format_layout(look.panels))
         self.area_markdown = tk.StringVar(value=look.area_markdown)
         self._shape = look.panels  # the layout as it is set now
@@ -532,11 +803,11 @@ class ProjectionDialog(_Form):
         self.opacity = tk.IntVar(value=look.opacity)
         self.image_dim = tk.IntVar(value=look.image_dim)
         self.notes = tk.BooleanVar(value=look.notes)
+        self.cursor = tk.BooleanVar(value=look.cursor)
         self.clock = tk.BooleanVar(value=look.clock)
         self.note_colour = tk.StringVar(value=look.note_colour)
         self.font = tk.StringVar(value=look.font)
         self.font_size = tk.StringVar(value=str(look.font_size or ""))
-        self.camera = tk.StringVar(value=look.camera)
         self._cameras = camera.devices()
         self.camera_device = tk.StringVar(value=self._device_name(look.camera_device))
         self.camera_rotate = tk.StringVar(value=str(look.camera_rotate))
@@ -546,17 +817,32 @@ class ProjectionDialog(_Form):
         self.camera_tint = tk.StringVar(value=look.camera_tint)
         self.camera_dim = tk.IntVar(value=look.camera_dim)
         self.camera_fps = tk.StringVar(value=str(look.camera_fps))
+        self.logo = tk.StringVar(value=look.logo)
+        self.area_fit = tk.StringVar(value=look.area_fit)
+        self.split_across = tk.StringVar(value=split_text(look.split_across))
+        self.split_down = tk.StringVar(value=split_text(look.split_down))
+        self.logo_size = tk.IntVar(value=look.logo_size)
+        self.logo_front = tk.BooleanVar(value=look.logo_front)
+        self.slide_bars = tk.IntVar(value=look.slide_bars)
+        self.slide_fade = tk.StringVar(value=f"{look.slide_fade:g}")
+        self.camera_video = tk.StringVar(value=look.camera_video)
+        self.camera_loop = tk.BooleanVar(value=look.camera_loop)
 
         outer = self.body
         self.pages = ttk.Notebook(outer, style="Plain.TNotebook")  # tabs without a close button
         self.pages.grid(row=0, column=0, columnspan=2, sticky="nsew")
         self._layout_page(self._page("layout"))
-        self._text_page(self._page("text"))
         self._background_page(self._page("background"))
-        self._visuals_page(self._page("visuals"))
-        self._camera_page(self._page("camera"))
+        self._camera_page(self._page("camera / video"))
+        self._text_page(self._page("text"))
+        self._show_choices()
         self.body, self._row = outer, 1
-        self.note("in the projection window: m mode · f or F11 fullscreen · + - size")
+        self.row(
+            "window",
+            self.percent_scale(self.opacity, 20, 100),
+            "opacity of the projection window; needs a compositor",
+        )
+        self.note("in the projection window: m code / picture · f or F11 fullscreen · + - size")
         self.preset = tk.StringVar(value="")
         box = self.frame()
         self.preset_box = self._choice(box, self.preset, sorted(self.presets), width=20)
@@ -571,25 +857,20 @@ class ProjectionDialog(_Form):
             "pick one to load it; save keeps everything above under a name",
         )
         variables = [
-            self.text, self.text_colour, self.cycle_seconds, self.visuals, self.figure,
-            self.band_seconds, self.band_colour, self.band_glow, self.band_opacity,
+            self.text, self.text_colour, self.cycle_seconds,
             self.panels, self.area_markdown, self.area_image, self.panel_opacity,
             self.panel_radius, self.panel_blur, self.panel_style, self.image, self.opacity,
             self.image_dim, self.notes, self.clock, self.note_colour, self.font, self.font_size,
-            self.camera, self.camera_device, self.camera_rotate, self.camera_mirror,
+            self.camera_device, self.camera_rotate, self.camera_mirror,
             self.camera_fit, self.camera_zoom, self.camera_tint, self.camera_dim, self.camera_fps,
+            self.camera_video, self.camera_loop, self.slide_bars, self.slide_fade,
+            self.logo, self.area_fit, self.logo_size, self.logo_front, self.cursor,
+            self.split_across, self.split_down,
         ]  # fmt: skip
         for variable in variables:
             variable.trace_add("write", lambda *args: self._changed())
         self.panels.trace_add("write", lambda *args: self._layout_typed())
         self.window.bind("<Escape>", lambda e: self.close())
-
-    def _page(self, name: str) -> ttk.Frame:
-        """A page of the dialog; the rows that follow go onto it."""
-        page = ttk.Frame(self.pages, style="Panel.TFrame", padding=(6, 12, 6, 6))
-        self.pages.add(page, text=name)
-        self.body, self._row = page, 0
-        return page
 
     def _choice(self, parent, variable: tk.StringVar, values, width: int = 10) -> ttk.Combobox:
         return ttk.Combobox(
@@ -615,56 +896,55 @@ class ProjectionDialog(_Form):
         self._slots.grid(row=self._row, column=1, sticky="w", padx=(16, 0))
         self._row += 1
         self._slot_vars: list[tk.StringVar] = []
-        self.panels_entry = tk.Entry(
-            page,
-            textvariable=self.panels,
-            width=34,
-            bg=theme["bg"],
-            fg=theme["fg"],
-            insertbackground=theme["fg"],
-            relief="flat",
-            highlightthickness=1,
-            highlightbackground=theme["scroll"],
-            highlightcolor=theme["knob"],
+        self.note("what each area shows, and from where; in a session everyone gets a code area")
+        with self.group("split_across"):
+            self.row("first column", self._split_box(page, self.split_across), "% of the width")
+        with self.group("split_down"):
+            self.row("first row", self._split_box(page, self.split_down), "% of the height")
+        self.heading("panels")
+        self.row(
+            "style",
+            self._choice(page, self.panel_style, stage.PANEL_STYLES),
+            "dots: a dot pattern over the picture",
         )
         self.row(
-            "as a list",
-            self.panels_entry,
-            "a list: side by side; a list in it: stacked — [[code, log], osc]",
+            "opacity",
+            self.percent_scale(self.panel_opacity, 0, 100),
+            "how much the panels cover the wallpaper",
         )
-        box = self.frame()
+        self.row("corners", self.percent_scale(self.panel_radius, 0, 60, unit="px"))
+        blur = "frosted glass behind the panels" if pillow() is not None else "needs Pillow"
+        self.row("blur", self.percent_scale(self.panel_blur, 0, 30, unit="px"), blur)
         self.row(
-            "markdown",
-            self.line(
-                ttk.Entry(box, textvariable=self.area_markdown, width=24),
-                ttk.Button(
-                    box, text="open", style="Small.TButton",
-                    command=lambda: self.pick_file(self.area_markdown, "Markdown", "*.md *.txt"),
-                ),
-            ),
-            "the file a \"markdown\" area shows (headings, lists, pictures)",
-        )  # fmt: skip
-        box = self.frame()
-        self.row(
-            "image",
-            self.line(
-                ttk.Entry(box, textvariable=self.area_image, width=24),
-                ttk.Button(
-                    box, text="open", style="Small.TButton",
-                    command=lambda: self.pick_image(self.area_image, "Area image"),
-                ),
-            ),
-            "the picture an \"image\" area shows",
-        )  # fmt: skip
-        self.note("a code area shows the current tab or one you choose", column=0)
-        self.note("in a session everyone gets a code area of their own", column=0)
+            "pictures",
+            self._choice(page, self.area_fit, camera.FITS),
+            "image areas · cover: fills the panel · contain: the whole picture"
+            + ("" if pillow() is not None else " (cover needs Pillow)"),
+        )
         self._show_shape()
 
-    def _picture(self, parent, shape, width: int, height: int, numbers: bool) -> tk.Canvas:
+    def _split_box(self, parent, variable: tk.StringVar) -> ttk.Combobox:
+        """A share in per cent: picked or typed; "even" splits evenly."""
+        variable.trace_add("write", lambda *a: self._draw_preview())
+        return ttk.Combobox(parent, textvariable=variable, values=SPLIT_CHOICES, width=8)
+
+    def _draw_preview(self) -> None:
+        """The layout as set, its areas numbered, in the shares set."""
+        if not hasattr(self, "_preview"):
+            return
+        for child in self._preview.winfo_children():
+            child.destroy()
+        splits = (split_value(self.split_across.get()), split_value(self.split_down.get()))
+        self._picture(self._preview, self._shape, 220, 120, numbers=True, splits=splits).pack()
+
+    def _picture(
+        self, parent, shape, width: int, height: int, numbers: bool, splits=(0, 0)
+    ) -> tk.Canvas:
         """A small drawing of a layout; with `numbers` each area is numbered."""
         theme = self.theme
         canvas = tk.Canvas(parent, width=width, height=height, bg=theme["bg"], highlightthickness=0)
-        for n, (kind, (x, y, w, h)) in enumerate(stage.layout_boxes(shape, width, height), 1):
+        boxes = stage.layout_boxes(shape, width, height, *splits)
+        for n, (kind, (x, y, w, h)) in enumerate(boxes, 1):
             empty = numbers and kind == "empty"
             canvas.create_rectangle(
                 x, y, x + w, y + h, fill=theme["bg"] if empty else theme["scroll"],
@@ -683,19 +963,25 @@ class ProjectionDialog(_Form):
     def _layout_typed(self) -> None:
         """The list changed (typed, picked, or set from the area choices)."""
         layout = stage.parse_layout(self.panels.get())
-        self.panels_entry.configure(highlightbackground=self.theme["scroll" if layout else "error"])
         if layout is not None and layout != self._shape:
             self._shape = layout
             self._show_shape()
+        if hasattr(self, "paper"):
+            self._show_choices()
 
     def _show_shape(self) -> None:
-        """The layout drawn with its numbered areas, and a choice per area."""
-        for child in [*self._preview.winfo_children(), *self._slots.winfo_children()]:
+        """The layout drawn with its numbered areas; per area its kind and,
+        beside it, where its content comes from."""
+        for child in self._slots.winfo_children():
             child.destroy()
         self.code_tab_vars: list[tk.StringVar] = []
-        self._picture(self._preview, self._shape, 220, 120, numbers=True).pack()
+        self._draw_preview()
+        across, down = stage.split_directions(self._shape)
+        self.show_group("split_across", across)
+        self.show_group("split_down", down)
         self._slot_vars = []
         code = 0  # code areas so far
+        cameras = 0
         for n, kind in enumerate(stage.leaves(self._shape), 1):
             variable = tk.StringVar(value=kind)
             ttk.Label(self._slots, text=str(n), width=3).grid(row=n, column=0, sticky="w")
@@ -704,9 +990,55 @@ class ProjectionDialog(_Form):
             )
             variable.trace_add("write", lambda *args: self._slot_chosen())
             self._slot_vars.append(variable)
+            source = None
             if kind == "code":
-                self._tab_choice(code).grid(row=n, column=2, sticky="w", padx=(6, 0), pady=2)
+                source = self._tab_choice(code)
                 code += 1
+            elif kind in ("markdown", "image"):
+                source = self._file_choice(kind)
+            elif kind == "camera":
+                cameras += 1
+                source = ttk.Label(
+                    self._slots, style="Muted.TLabel", text=self._camera_note(cameras == 1)
+                )
+            if source is not None:
+                source.grid(row=n, column=2, sticky="w", padx=(6, 0), pady=2)
+
+    def _camera_note(self, first: bool) -> str:
+        if not first:
+            return "the camera shows in one area only"
+        if self.image.get() == stage.CAMERA:
+            return "is the wallpaper now (background page)"
+        return "set on the camera / video page"
+
+    def _file_choice(self, kind: str) -> ttk.Frame:
+        """The file a markdown or image area shows (one for all areas of the kind)."""
+        variable = self.area_markdown if kind == "markdown" else self.area_image
+        box = ttk.Frame(self._slots, style="Panel.TFrame")
+        entry = ttk.Entry(box, textvariable=variable, width=20)
+        if kind == "markdown":
+            command = lambda: self.pick_file(variable, "Markdown", "*.md *.txt")  # noqa: E731
+            return self.line(
+                entry, ttk.Button(box, text="open", style="Small.TButton", command=command)
+            )
+        Tooltip(entry, lambda: "a picture, or a folder: a slideshow", self.theme, (FONT_FAMILY, 9))
+        return self.line(
+            entry,
+            ttk.Button(
+                box, text="open", style="Small.TButton",
+                command=lambda: self.pick_image(variable, "Area image"),
+            ),
+            ttk.Button(
+                box, text="folder", style="Small.TButton",
+                command=lambda: self._pick_folder(variable, "Slide folder"),
+            ),
+        )  # fmt: skip
+
+    def _pick_folder(self, variable: tk.StringVar, title: str) -> None:
+        given = variable.get().strip()
+        folder = dialogs.open_directory(self.window, given if Path(given).is_dir() else None, title)
+        if folder:
+            variable.set(folder)
 
     def _tab_choice(self, index: int) -> ttk.Combobox:
         """Which tab a code area shows: the current one, or one by name."""
@@ -794,17 +1126,29 @@ class ProjectionDialog(_Form):
             ttk.Spinbox(page, textvariable=self.font_size, from_=0, to=400, increment=2, width=6),
             "empty: fits the lines (+ -)",
         )
-        self.row("colours", self._choice(page, self.text, stage.TEXT_MODES))
-        box = self.frame()
         self.row(
-            "colour",
-            self.line(
-                ttk.Entry(box, textvariable=self.text_colour, width=10),
-                ttk.Button(box, text="pick", style="Small.TButton", command=self.pick_colour),
-            ),
+            "colours",
+            self._choice(page, self.text, stage.TEXT_MODES),
+            "syntax: as in the editor · mono: one colour · cycle: round the colour wheel",
         )
-        self.row("cycle (s)", ttk.Entry(page, textvariable=self.cycle_seconds, width=6))
+        with self.group("mono"):
+            box = self.frame()
+            self.row(
+                "colour",
+                self.line(
+                    ttk.Entry(box, textvariable=self.text_colour, width=10),
+                    ttk.Button(box, text="pick", style="Small.TButton", command=self.pick_colour),
+                ),
+                "empty: the theme's",
+            )
+        with self.group("cycle"):
+            self.row(
+                "once round",
+                ttk.Entry(page, textvariable=self.cycle_seconds, width=6),
+                "seconds",
+            )
         self.row("notes", ttk.Checkbutton(page, variable=self.notes, text="light up"))
+        self.row("cursor", ttk.Checkbutton(page, variable=self.cursor, text="its line and caret"))
         box = self.frame()
         self.row(
             "note colour",
@@ -815,100 +1159,130 @@ class ProjectionDialog(_Form):
                     command=lambda: self.pick_into(self.note_colour),
                 ),
             ),
+            "empty: the theme's",
         )  # fmt: skip
         self.row("clock", ttk.Checkbutton(page, variable=self.clock, text="tempo and bar"))
+        self.text.trace_add("write", lambda *a: self._show_choices())
 
     def _background_page(self, page) -> None:
-        box = self.frame()
+        image = self.image.get()
+        self.paper = tk.StringVar(value=paper_choice(image))
+        self.own_path = tk.StringVar(value=image if paper_choice(image) == OWN_PICTURE else "")
+        folder = image[len(stage.SLIDES) :] if image.startswith(stage.SLIDES) else ""
+        self.slide_folder = tk.StringVar(value=folder)
+        papers = self._choice(page, self.paper, PAPER_CHOICES, width=16)
+        papers.bind("<<ComboboxSelected>>", lambda e: self._paper_chosen())
+        self.row("wallpaper", papers, "default: pressed, on dark themes")
         self.row(
-            "image",
-            self.line(
-                ttk.Entry(box, textvariable=self.image, width=26),
-                ttk.Button(
-                    box, text="open", style="Small.TButton",
-                    command=lambda: self.pick_image(self.image, "Background image"),
+            "logo",
+            self._choice(page, self.logo, stage.LOGO_CORNERS, width=12),
+            "name and mark · behind the panels on pressed and edge",
+        )
+        self.row(
+            "logo size", self.percent_scale(self.logo_size, *stage.LOGO_SIZES), "of the height"
+        )
+        self.row(
+            "logo in front",
+            ttk.Checkbutton(page, variable=self.logo_front, text="over everything"),
+            "on every background",
+        )
+        with self.group("own"):
+            box = self.frame()
+            self.row(
+                "picture",
+                self.line(
+                    ttk.Entry(box, textvariable=self.own_path, width=26),
+                    ttk.Button(
+                        box, text="open", style="Small.TButton",
+                        command=lambda: self.pick_image(self.own_path, "Background image"),
+                    ),
                 ),
-                ttk.Button(
-                    box, text="none", style="Small.TButton", command=lambda: self.image.set("")
+                IMAGE_HINT[pillow() is not None],
+            )  # fmt: skip
+        with self.group("slides"):
+            box = self.frame()
+            self.row(
+                "folder",
+                self.line(
+                    ttk.Entry(box, textvariable=self.slide_folder, width=26),
+                    ttk.Button(box, text="open", style="Small.TButton", command=self._pick_slides),
                 ),
-            ),
-            IMAGE_HINT[pillow() is not None],
-        )  # fmt: skip
-        self.row("dim image", self.percent_scale(self.image_dim, 0, 95), "the whole picture")
-        self.heading("panels")
-        self.row(
-            "style",
-            self._choice(page, self.panel_style, stage.PANEL_STYLES),
-            "dots: the pattern panels have over visuals, also without them",
-        )
-        self.row(
-            "opacity",
-            self.percent_scale(self.panel_opacity, 0, 100),
-            "how much the panels cover the picture",
-        )
-        self.row("corners", self.percent_scale(self.panel_radius, 0, 60), "radius in pixels")
-        blur = "frosted glass behind the panels" if pillow() is not None else "needs Pillow"
-        self.row("blur", self.percent_scale(self.panel_blur, 0, 30), blur)
-        self.heading("window")
-        self.row(
-            "opacity",
-            self.percent_scale(self.opacity, 20, 100),
-            "of the window; needs a compositor",
-        )
-
-    def _visuals_page(self, page) -> None:
-        self.row("visuals", self._choice(page, self.visuals, stage.VISUAL_MODES))
-        self.row(
-            "figure",
-            self._choice(page, self.figure, stage.FIGURES),
-            "spectrum, scope, meter: what is heard; rings, flow: the notes",
-        )
-        self.heading("note band and sound")
-        self.row(
-            "through (s)",
-            ttk.Spinbox(
-                page, textvariable=self.band_seconds, from_=0.5, to=30, increment=0.5, width=6
-            ),
-            "seconds a note takes through the picture",
-        )
-        box = self.frame()
-        self.row(
-            "colour",
-            self.line(
-                ttk.Entry(box, textvariable=self.band_colour, width=10),
-                ttk.Button(
-                    box, text="pick", style="Small.TButton",
-                    command=lambda: self.pick_into(self.band_colour),
+                "its pictures in turn, by name",
+            )
+        with self.group("timing"):
+            self.heading("slideshows")
+            self.row(
+                "change every",
+                ttk.Spinbox(
+                    page, textvariable=self.slide_bars, from_=1, to=64, increment=1, width=5
                 ),
-                ttk.Button(
-                    box, text="per player", style="Small.TButton",
-                    command=lambda: self.band_colour.set(""),
+                "bars",
+            )
+            self.row(
+                "fade",
+                ttk.Spinbox(
+                    page, textvariable=self.slide_fade, from_=0, to=16, increment=0.5, width=5
                 ),
-            ),
-        )  # fmt: skip
-        soft = "soft edges; costs CPU" if glow.pillow() is not None else "needs Pillow"
-        self.row("glow", self.percent_scale(self.band_glow, 0, 100), soft)
-        self.row("opacity", self.percent_scale(self.band_opacity, 10, 100), "below 100: costs CPU")
+                "beats · 0: a cut" + ("" if pillow() is not None else " (fades need Pillow)"),
+            )
+            self.note("for the wallpaper and for a folder in an image area", column=1)
+        with self.group("camera"):
+            self.note("camera or video file: set on the camera / video page", column=1)
+        with self.group("dim"):
+            self.row(
+                "dim",
+                self.percent_scale(self.image_dim, 0, 95),
+                "towards the background colour, so the code stays readable",
+            )
+        self.own_path.trace_add("write", lambda *a: self._own_typed())
+        self.slide_folder.trace_add("write", lambda *a: self._slides_typed())
+        self.image.trace_add("write", lambda *a: self._image_changed())
 
     def _camera_page(self, page) -> None:
         if camera.opencv() is None:
             self.note("needs OpenCV: install JamCoder again, or pip install opencv-python-headless")
-        self.row(
-            "show",
-            self._choice(page, self.camera, camera.MODES),
-            "wallpaper: behind the panels · panel: in the camera areas (layout page)",
-        )
+        self.note("shown as the wallpaper (background page) or in a camera area (layout page)")
+        self.heading("source")
         self.row(
             "camera",
             self._choice(page, self.camera_device, [self._device_name(i) for i, _ in self._cameras]
                          or [self._device_name(0)], width=28),
         )  # fmt: skip
-        self.row("turn", self._choice(page, self.camera_rotate, camera.ROTATIONS, width=5), "°")
+        box = self.frame()
+        self.row(
+            "video file",
+            self.line(
+                ttk.Entry(box, textvariable=self.camera_video, width=26),
+                ttk.Button(
+                    box, text="open", style="Small.TButton",
+                    command=lambda: self.pick_file(
+                        self.camera_video, "Video", camera.VIDEO_FILES
+                    ),
+                ),
+                ttk.Button(
+                    box, text="none", style="Small.TButton",
+                    command=lambda: self.camera_video.set(""),
+                ),
+            ),
+            "instead of the camera · no sound",
+        )  # fmt: skip
+        with self.group("video"):
+            self.row(
+                "loop",
+                ttk.Checkbutton(page, variable=self.camera_loop, text="again from the start"),
+                "else its last picture stays",
+            )
+        self.heading("picture")
+        self.row(
+            "turn",
+            self._choice(page, self.camera_rotate, camera.ROTATIONS, width=5),
+            "degrees clockwise",
+        )
         self.row("mirror", ttk.Checkbutton(page, variable=self.camera_mirror, text="left ↔ right"))
         self.row(
             "fit",
             self._choice(page, self.camera_fit, camera.FITS),
-            "cover: fills the place · contain: the whole picture",
+            "cover: fills the place (a panel to its round corners) · contain: the whole picture",
         )
         self.row("zoom", self.percent_scale(self.camera_zoom, camera.ZOOM_MIN, camera.ZOOM_MAX))
         box = self.frame()
@@ -934,8 +1308,76 @@ class ProjectionDialog(_Form):
                 page, textvariable=self.camera_fps, from_=camera.FPS_MIN, to=camera.FPS_MAX,
                 increment=1, width=5,
             ),
-            "fewer spare the CPU",
+            "at most · fewer spare the CPU",
         )  # fmt: skip
+        self.camera_video.trace_add("write", lambda *a: self._show_choices())
+        self.area_image.trace_add("write", lambda *a: self._show_choices())
+
+    def _show_choices(self) -> None:
+        """Only the fields that the choices made so far use."""
+        choice = self.paper.get()
+        self.show_group("own", choice == OWN_PICTURE)
+        self.show_group("slides", choice == SLIDESHOW)
+        folder_area = (
+            "image" in stage.leaves(self._shape)
+            and Path(self.area_image.get().strip() or "/nonexistent").is_dir()
+        )
+        self.show_group("timing", choice == SLIDESHOW or folder_area)
+        self.show_group("camera", choice == CAMERA_VIDEO)
+        self.show_group("dim", choice != stage.NO_IMAGE)
+        self.show_group("mono", self.text.get() == "mono")
+        self.show_group("cycle", self.text.get() == "cycle")
+        self.show_group("video", bool(self.camera_video.get().strip()))
+
+    # --- the wallpaper's source -------------------------------------------------------
+
+    def _image_changed(self) -> None:
+        """Look.image set (a choice, a saved look): the list and fields follow."""
+        image = self.image.get()
+        choice = paper_choice(image)
+        if self.paper.get() != choice:
+            self.paper.set(choice)
+        if choice == OWN_PICTURE and self.own_path.get() != image:
+            self.own_path.set(image)
+        if choice == SLIDESHOW and self.slide_folder.get() != image[len(stage.SLIDES) :]:
+            self.slide_folder.set(image[len(stage.SLIDES) :])
+        self._show_choices()
+        if hasattr(self, "_slots"):
+            self._show_shape()  # the camera area's note
+
+    def _own_typed(self) -> None:
+        path = self.own_path.get().strip()
+        if path and path != self.image.get():
+            self.image.set(path)
+
+    def _slides_typed(self) -> None:
+        folder = self.slide_folder.get().strip()
+        if folder and stage.SLIDES + folder != self.image.get():
+            self.image.set(stage.SLIDES + folder)
+
+    def _pick_slides(self) -> None:
+        folder = dialogs.open_directory(
+            self.window, self.slide_folder.get().strip() or None, "Slide folder"
+        )
+        if folder:
+            self.slide_folder.set(folder)
+
+    def _paper_chosen(self) -> None:
+        choice = self.paper.get()
+        if choice == OWN_PICTURE:
+            if not self.own_path.get().strip():
+                self.pick_image(self.own_path, "Background image")
+            if self.own_path.get().strip():
+                self.image.set(self.own_path.get().strip())
+        elif choice == SLIDESHOW:
+            if not self.slide_folder.get().strip():
+                self._pick_slides()
+            if self.slide_folder.get().strip():
+                self.image.set(stage.SLIDES + self.slide_folder.get().strip())
+        else:
+            self.image.set(paper_value(choice))
+        self.paper.set(paper_choice(self.image.get()))  # back, if nothing was picked
+        self._show_choices()
 
     def _device_name(self, index: int) -> str:
         names = dict(self._cameras)
@@ -948,14 +1390,14 @@ class ProjectionDialog(_Form):
         except ValueError:
             return 0
 
-    def percent_scale(self, variable: tk.IntVar, low: int, high: int) -> ttk.Frame:
-        """A slider with its value in per cent beside it."""
+    def percent_scale(self, variable: tk.IntVar, low: int, high: int, unit: str = "%") -> ttk.Frame:
+        """A slider with its value beside it, in per cent or another `unit`."""
         box = self.frame()
         shown = ttk.Label(box, width=5)
 
         def show(*args) -> None:
             try:
-                shown.configure(text=f"{variable.get()} %")
+                shown.configure(text=f"{variable.get()} {unit}")
             except tk.TclError:
                 pass
 
@@ -979,12 +1421,6 @@ class ProjectionDialog(_Form):
                 "text": self.text.get(),
                 "text_colour": self.text_colour.get().strip(),
                 "cycle_seconds": self.cycle_seconds.get(),
-                "visuals": self.visuals.get(),
-                "figure": self.figure.get(),
-                "band_seconds": self.band_seconds.get(),
-                "band_colour": self.band_colour.get().strip(),
-                "band_glow": self._number(self.band_glow, 0),
-                "band_opacity": self._number(self.band_opacity, 100),
                 "panels": stage.parse_layout(self.panels.get()) or self._shape,
                 "code_tabs": self._code_tabs,
                 "area_markdown": self.area_markdown.get().strip(),
@@ -997,11 +1433,11 @@ class ProjectionDialog(_Form):
                 "opacity": self._number(self.opacity, 100),
                 "image_dim": self._number(self.image_dim, 0),
                 "notes": self.notes.get(),
+                "cursor": self.cursor.get(),
                 "clock": self.clock.get(),
                 "note_colour": self.note_colour.get().strip(),
                 "font": self.font.get().strip(),
                 "font_size": self.font_size.get().strip() or 0,
-                "camera": self.camera.get(),
                 "camera_device": self._device_index(self.camera_device.get()),
                 "camera_rotate": self.camera_rotate.get(),
                 "camera_mirror": self.camera_mirror.get(),
@@ -1010,6 +1446,16 @@ class ProjectionDialog(_Form):
                 "camera_tint": self.camera_tint.get().strip(),
                 "camera_dim": self._number(self.camera_dim, 0),
                 "camera_fps": self.camera_fps.get().strip() or camera.FPS_DEFAULT,
+                "camera_video": self.camera_video.get().strip(),
+                "logo": self.logo.get(),
+                "area_fit": self.area_fit.get(),
+                "split_across": split_value(self.split_across.get()),
+                "split_down": split_value(self.split_down.get()),
+                "logo_size": self.logo_size.get(),
+                "logo_front": self.logo_front.get(),
+                "slide_bars": self._number(self.slide_bars, 4),
+                "slide_fade": self.slide_fade.get().strip() or 0,
+                "camera_loop": self.camera_loop.get(),
             }
         )
 

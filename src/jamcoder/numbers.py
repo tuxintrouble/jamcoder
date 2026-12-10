@@ -107,13 +107,56 @@ def parameter_at(line: str, col: int) -> tuple[str, int, int] | None:
             if after is not None and after[0] == start + value.end():
                 candidates.append(after)
     for start, end in candidates:
-        head = re.search(r"(?:^|[(,\s.])(\w+)\s*=\s*\Z", line[:start])
-        if head is None or head.group(1) in NOTE_LENGTHS:
-            continue
         rest = line[end:].lstrip()
-        if rest and rest[0] not in ",)#;":  # part of an expression: 800 * 2
+        head = re.search(r"(?:^|[(,\s.])(\w+)\s*=\s*\Z", line[:start])
+        if head is not None:
+            if head.group(1) in NOTE_LENGTHS:
+                continue
+            if rest and rest[0] not in ",)#;":  # part of an expression: 800 * 2
+                continue
+            return head.group(1), start, end
+        openers = _openers(line[:start])
+        if not openers:
             continue
-        return head.group(1), start, end
+        if rest[:1] not in (",", ")", "]") or not re.search(r"[\[(,]\s*\Z", line[:start]):
+            continue  # not an element of a list: an expression
+        name = _list_owner(line, openers)
+        if name is not None:
+            return name, start, end
+    return None
+
+
+def _openers(before: str) -> list[int]:
+    """Where the brackets still open before a place are, innermost first."""
+    stack: list[int] = []
+    quote = ""
+    for i, char in enumerate(before):
+        if quote:
+            quote = "" if char == quote else quote
+        elif char in "\"'":
+            quote = char
+        elif char in "[(":
+            stack.append(i)
+        elif char in "])" and stack:
+            stack.pop()
+    return stack[::-1] if not quote else []
+
+
+def _list_owner(line: str, openers: list[int]) -> str | None:
+    """The parameter a list (or tuple) belongs to, through patterns around
+    it: `lpf=[400, 800]`, `amp=var([0.5, 1], 4)`, `pan=P[-1, 1]`. A number
+    right inside a call is an argument (the 4 of var), not a list's value."""
+    first = openers[0]
+    if line[first] == "(" and re.search(r"\w\s*\Z", line[:first]):
+        return None  # var([…], 4): the 4
+    for at in openers:
+        before = line[:at]  # name= right before the bracket, or name=var( / name=P[
+        head = re.search(r"(?:^|[(,\s.])(\w+)\s*=\s*(?:[A-Za-z_]\w*\s*)?\Z", before)
+        if head is not None:
+            return None if head.group(1) in NOTE_LENGTHS else head.group(1)
+        if re.search(r"(?:\w\s*|[\[(,]\s*)\Z", before):
+            continue  # a pattern or a list around it: look further out
+        return None
     return None
 
 

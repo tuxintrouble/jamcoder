@@ -103,7 +103,7 @@ def test_hold_releases_each_note(kb):
 
 
 def test_the_release_synth_follows_the_note():
-    from jamcoder_agent.audio import parse
+    from jamcoder_agent.oscmsg import parse
 
     decoded = [
         "#bundle",

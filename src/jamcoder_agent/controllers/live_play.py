@@ -27,7 +27,7 @@ import threading
 import time
 from typing import Any
 
-from ..audio import message
+from ..oscmsg import message
 
 LOG_LEVELS = {"quiet": 0, "normal": 1, "verbose": 2, "debug": 3}
 SKIP_PORTS = ("midi through", "nanokontrol")

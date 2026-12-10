@@ -1,4 +1,6 @@
 """A camera picture for the projection (F5): in an area or as the wallpaper.
+A video file takes the camera's place the same way (`Feed` with a path):
+played at its own pace, in a loop or once, then its last picture stays.
 
 OpenCV (the extra "camera": opencv-python-headless) reads the camera in a
 thread of its own. That thread also does everything that costs: it turns the
@@ -29,7 +31,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-MODES = ("off", "wallpaper", "panel")  # where the picture goes: one place, never both
 FITS = ("cover", "contain")  # fill the place (cutting the edges), or show it whole
 ROTATIONS = (0, 90, 180, 270)  # clockwise
 CAPTURE_SIZES = ((320, 240), (640, 480), (1280, 720), (1920, 1080))
@@ -152,8 +153,21 @@ def render(cv2: Any, frame: Any, view: View, tables: tuple | None) -> tuple[tupl
     return out, part.tobytes()
 
 
+VIDEO_FILES = "*.mp4 *.mkv *.webm *.mov *.avi *.m4v *.gif"
+
+
+def frame_shown(at: float, next_show: float, fps: int) -> tuple[bool, float]:
+    """Is the frame at `at` seconds shown, and when is the next one due?
+    At most `fps` a second, spread evenly over the video's own frames."""
+    if at + 1e-6 < next_show:
+        return False, next_show
+    step = 1 / max(FPS_MIN, fps)
+    following = next_show + step
+    return True, following if following > at else at + step  # after a jump: from here
+
+
 class Feed:
-    """One camera, read in a thread while a picture is wanted.
+    """One camera or video file, read in a thread while a picture is wanted.
 
     `set_view()` says how the picture should look (any thread); `latest()`
     gives the newest picture as (serial, size, RGB bytes) or None; `stop()`
@@ -161,13 +175,18 @@ class Feed:
 
     def __init__(
         self,
-        device: int,
+        device: int | str,
         view: View,
         fps: int = FPS_DEFAULT,
-        opener: Callable[[int], Any] | None = None,
+        opener: Callable[[int | str], Any] | None = None,
         cv2: Any = None,
+        loop: bool = True,
     ) -> None:
-        self.device = int(device)
+        self.video = device if isinstance(device, str) else ""  # a file instead of a camera
+        self.device = 0 if self.video else int(device)
+        self.source: int | str = self.video or self.device
+        self.loop = loop
+        self.ended = False  # a video played once has reached its end
         self.cv2 = cv2 if cv2 is not None else opencv()
         self._opener = opener
         self._lock = threading.Lock()
@@ -207,8 +226,10 @@ class Feed:
 
     def _open(self):
         if self._opener is not None:
-            return self._opener(self.device)
+            return self._opener(self.source)
         cv2 = self.cv2
+        if self.video:
+            return cv2.VideoCapture(self.video)
         # DirectShow opens in a moment on Windows; the default (MSMF) takes seconds
         api = cv2.CAP_DSHOW if os.name == "nt" else cv2.CAP_ANY
         return cv2.VideoCapture(self.device, api)
@@ -228,13 +249,18 @@ class Feed:
             try:
                 capture = self._open()
                 if capture is None or not capture.isOpened():
-                    self.error = f"camera {self.device + 1}: not found"
+                    self.error = f"{self._name()}: not found"
                     self._sleep(RETRY_SECONDS)
                     continue
                 self.error = ""
-                self._read(capture)
+                if self.video:
+                    self._play(capture)
+                else:
+                    self._read(capture)
+                while self._running and self.ended:  # played once: the last picture stays
+                    self._sleep(RETRY_SECONDS)
             except Exception as exc:  # a camera pulled out: look for it again later
-                self.error = f"camera {self.device + 1}: {exc}"
+                self.error = f"{self._name()}: {exc}"
                 self._sleep(RETRY_SECONDS)
             finally:
                 if capture is not None:
@@ -264,6 +290,50 @@ class Feed:
             if not ok or frame is None:
                 continue
             size, rgb = render(self.cv2, frame, view, self._tint(view))
+            with self._lock:
+                self._serial += 1
+                self._latest = (self._serial, size, rgb)
+
+    def _name(self) -> str:
+        return f"video {Path(self.video).name}" if self.video else f"camera {self.device + 1}"
+
+    def _play(self, capture) -> None:
+        """A video at its own pace: every frame is read (that is the time
+        line), only those due under the `fps` limit are converted and shown."""
+        cv2 = self.cv2
+        native = capture.get(cv2.CAP_PROP_FPS) or 25.0
+        native = native if 1 <= native <= 240 else 25.0
+        start, index, shown, next_show = time.monotonic(), 0, False, 0.0
+        while self._running:
+            with self._lock:
+                view, fps = self._view, self._fps
+            due = start + index / native
+            wait = due - time.monotonic()
+            if wait > 0:
+                time.sleep(min(wait, 0.1))
+                continue
+            if not capture.grab():
+                if not shown:
+                    self.error = f"{self._name()}: no picture"
+                    self.ended = True
+                    return
+                if not self.loop:
+                    self.ended = True
+                    return
+                capture.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                start, index, next_show = time.monotonic(), 0, 0.0
+                continue
+            index += 1
+            show, next_show = frame_shown((index - 1) / native, next_show, fps)
+            if not show:
+                continue
+            if time.monotonic() - due > 0.5:  # far behind (a slow machine): skip ahead
+                continue
+            ok, frame = capture.retrieve()
+            if not ok or frame is None:
+                continue
+            shown = True
+            size, rgb = render(cv2, frame, view, self._tint(view))
             with self._lock:
                 self._serial += 1
                 self._latest = (self._serial, size, rgb)

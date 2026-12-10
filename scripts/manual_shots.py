@@ -62,6 +62,49 @@ def shot(app: App, name: str, widget: tk.Misc | None = None, around: tk.Misc | N
     print(f"wrote {path.relative_to(PROJECT)}")
 
 
+WALLPAPER = "neon"  # the README's picture of the projection
+SETLIST = """\
+# tonight
+
+1. **drums**: x-o-
+2. **bass**: four notes
+3. **chords**: pads
+4. *everyone joins in*
+"""
+
+
+def stage_shot(app: App, paper: str, name: str = "projection_2") -> None:
+    """The README's projection: one of our papers, the code in a wider
+    first column, the OSC stream over notes for the audience; something
+    selected."""
+    import dataclasses
+
+    from jamcoder import stage
+
+    projection = app.projection
+    projection.window.geometry("1280x720")
+    notes = Path(tempfile.mkdtemp(prefix="jamcoder-manual-")) / "tonight.md"
+    notes.write_text(SETLIST, encoding="utf-8")
+    look = dataclasses.replace(
+        app.look,
+        image=stage.OURS + paper,
+        panels=("code", ("osc", "markdown")),
+        area_markdown=str(notes),
+        split_across=62,
+        split_down=60,
+        logo="top right",
+    )
+    app.set_look(look)
+    tab = app.tab
+    tab.text.tag_remove("sel", "1.0", "end")
+    start = tab.text.search("[0, 0, 3, 4]", "1.0")
+    tab.text.tag_add("sel", start, f"{start}+12c")
+    tab.text.mark_set("insert", f"{start}+12c")
+    pump(app, 2.5)  # the OSC stream fills
+    shot(app, name, projection.window)
+    tab.text.tag_remove("sel", "1.0", "end")
+
+
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(prefix="jamcoder-manual-"))
@@ -113,6 +156,7 @@ def main() -> None:
     dialog = app.projection_settings()
     shot(app, "projection_settings", dialog.window)
     dialog.close()
+    stage_shot(app, WALLPAPER)
     app.toggle_projection()
 
     dialog = app.show_settings()

@@ -2,10 +2,11 @@
 
 import socket
 import threading
+import time
 from pathlib import Path
 
 from jamcoder_agent import synthcheck
-from jamcoder_agent.audio import message, parse
+from jamcoder_agent.oscmsg import message, parse
 
 
 class FakeScsynth:
@@ -103,10 +104,10 @@ def test_missing_synths_are_loaded_again_and_the_rest_named(tmp_path):
     finally:
         probe.close()
         server.close()
-    assert sorted(loaded) == ["ppad", "prayerbell", "radio", "tb303"]
+    assert sorted(loaded) == ["ppad", "prayerbell", "radio"]  # tb303: straight to the copy
     assert files == [str(tmp_path / "cache" / "tb303.scd")]  # only a file with a conflict
     assert still == ["radio"]
-    assert said[0].startswith("synthdefs: 3 synths were missing")
+    assert said[0].startswith("synthdefs: loaded 3 synths again")
     assert "mended a merge conflict in Renardo's tb303" in said[1]
     assert "radio" in said[2] and "sc3-plugins" in said[2]
     # asking makes no sound: amp 0 on a private bus
@@ -128,3 +129,48 @@ def test_no_server_no_waiting_forever():
     finally:
         probe.close()
     assert result is None and sum(slept) >= synthcheck.READY_SECONDS
+
+
+def test_the_probes_stay_out_of_the_log_while_it_asks(monkeypatch):
+    from jamcoder_agent import sclang_pipe
+
+    monkeypatch.setattr(synthcheck, "QUIET_AFTER_SECONDS", 0.05)
+    seen = []
+
+    class Silent:
+        def ready(self):
+            seen.append(set(sclang_pipe.QUIET_NAMES))
+            return False
+
+    synthcheck.repair(
+        Silent(), {"brass": (None, "")}, lambda text, level: None, running=lambda: False
+    )
+    assert "brass" in seen[0]
+    deadline = time.monotonic() + 2
+    while "brass" in sclang_pipe.QUIET_NAMES and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert "brass" not in sclang_pipe.QUIET_NAMES  # afterwards real errors show again
+
+
+def test_it_waits_while_renardo_still_loads():
+    class Loading:
+        """Renardo's own loading: two synths more arrive with each look."""
+
+        def __init__(self):
+            self.missing = ["a", "b", "c", "d", "e"]
+
+        def has(self, name):
+            return name not in self.missing
+
+        def look(self):
+            del self.missing[:2]
+
+    probe = Loading()
+    looks = []
+
+    def sleep(seconds):
+        looks.append(seconds)
+        probe.look()
+
+    assert synthcheck._settled(probe, list("abcdef"), lambda: True, sleep) == []
+    assert looks == [synthcheck.SETTLE_SECONDS] * 3

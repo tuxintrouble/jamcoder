@@ -1,0 +1,53 @@
+"""OSC messages to and from scsynth, by hand (stdlib only)."""
+
+from __future__ import annotations
+
+import struct
+from typing import Any
+
+
+def _pad(data: bytes) -> bytes:
+    return data + b"\0" * (4 - len(data) % 4)
+
+
+def message(address: str, *args: Any) -> bytes:
+    """An OSC message with int, float, string and blob (bytes) arguments."""
+    tags, data = ",", b""
+    for arg in args:
+        if isinstance(arg, bool) or not isinstance(arg, (int, float, str, bytes)):
+            raise TypeError(f"no OSC type for {arg!r}")
+        if isinstance(arg, bytes):
+            size = struct.pack(">i", len(arg))
+            tags, data = tags + "b", data + size + arg + b"\0" * (-len(arg) % 4)
+        elif isinstance(arg, int):
+            tags, data = tags + "i", data + struct.pack(">i", arg)
+        elif isinstance(arg, float):
+            tags, data = tags + "f", data + struct.pack(">f", arg)
+        else:
+            tags, data = tags + "s", data + _pad(arg.encode())
+    return _pad(address.encode()) + _pad(tags.encode()) + data
+
+
+def parse(data: bytes) -> tuple[str, list[Any]] | None:
+    """Address and arguments of an OSC message (i, f, s), or None."""
+    try:
+        end = data.index(b"\0")
+        address = data[:end].decode("ascii")
+        pos = end + 4 - end % 4
+        end = data.index(b"\0", pos)
+        tags = data[pos:end].decode("ascii")
+        pos = end + 4 - (end - pos) % 4
+        args: list[Any] = []
+        for tag in tags[1:]:
+            if tag in "if":
+                args.append(struct.unpack_from(">i" if tag == "i" else ">f", data, pos)[0])
+                pos += 4
+            elif tag == "s":
+                end = data.index(b"\0", pos)
+                args.append(data[pos:end].decode("utf-8", "replace"))
+                pos = end + 4 - (end - pos) % 4
+            else:
+                return None
+    except (ValueError, struct.error, UnicodeDecodeError):
+        return None
+    return address, args

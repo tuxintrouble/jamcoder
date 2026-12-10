@@ -11,7 +11,8 @@ from jamcoder.backends.fake import FakeBackend
 
 
 @pytest.fixture
-def app(tmp_path):
+def app(tmp_path, monkeypatch):
+    monkeypatch.setattr("jamcoder.videocopy.cache", lambda: tmp_path / "video")  # not the user's
     root = tk.Tk()
     app = App(root, FakeBackend, autosave_dir=tmp_path / "autosave", config_dir=tmp_path / "cfg")
     pump(app)

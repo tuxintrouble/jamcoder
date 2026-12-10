@@ -59,6 +59,7 @@ SLOW_REQUESTS = frozenset(
         "list_samples",
         "list_scales",
         "play_sample",
+        "play_file",
         "play_synth",
         "midi_ports",
         "controller_port",
@@ -69,7 +70,6 @@ SLOW_REQUESTS = frozenset(
     }
 )
 DEFAULT_EVENTS = protocol.DEFAULT_EVENTS
-AUDIO_SECONDS = 0.04  # the analysis buses are read 25 times a second
 
 
 class AgentServer:
@@ -137,6 +137,12 @@ class AgentServer:
             self.runtime.install_osc_tap(self.osc)
         except Exception as exc:
             print(f"[ide-agent] no osc events: {exc!r}", flush=True)
+        install = getattr(self.runtime, "install_bounce", None)
+        try:
+            if install is not None:
+                install(self.log)
+        except Exception as exc:
+            print(f"[ide-agent] no bounce: {exc!r}", flush=True)
         for name, target in (
             ("ide-agent", self._accept_loop),
             ("ide-agent-send", self._send_loop),
@@ -146,7 +152,6 @@ class AgentServer:
             ("ide-agent-controller", self._controller_loop),
             ("ide-agent-notes", self._notes_loop),
             ("ide-agent-osc", self._osc_loop),
-            ("ide-agent-audio", self._audio_loop),
             ("ide-agent-poll", self._poll_loop),
             ("ide-agent-synthdefs", self._repair_synthdefs),
         ):
@@ -343,6 +348,10 @@ class AgentServer:
 
     def on_play_sample(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
         self.runtime.play_sample(str(message.get("char")), int(message.get("index") or 0))
+        return protocol.result_ok(msg_id)
+
+    def on_play_file(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
+        self.runtime.play_file(str(message.get("path") or ""))
         return protocol.result_ok(msg_id)
 
     def on_play_synth(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
@@ -631,32 +640,6 @@ class AgentServer:
                 if not failed:
                     failed = True
                     self.log(f"osc: {exc!r}", level="verbose")
-
-    def _audio_loop(self) -> None:
-        """While the IDE wants `audio` events: keep the analysis synth on the
-        server and pass its numbers on (jamcoder_agent.audio)."""
-        tap = None
-        failures = 0
-        while self._running:
-            try:
-                if self._conn is None or "audio" not in self._events:
-                    if tap is not None:
-                        tap, old = None, tap
-                        old.close()  # the synth goes: no work for nobody
-                    time.sleep(IDLE_POLL_SECONDS)
-                    continue
-                if tap is None:
-                    tap = self.runtime.audio_tap()
-                started = time.monotonic()
-                data = tap.poll()
-                if data is not None:
-                    self.emit("audio", **data)
-                time.sleep(max(0.0, AUDIO_SECONDS - (time.monotonic() - started)))
-            except Exception as exc:  # the music goes on
-                failures += 1
-                if failures in (1, FAILURES_BEFORE_SLOW):
-                    self.log(f"audio: {exc!r}", level="verbose")
-                time.sleep(IDLE_POLL_SECONDS)
 
     def _poll_loop(self) -> None:
         sent: Any = None

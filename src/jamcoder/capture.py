@@ -23,6 +23,8 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+from jamcoder_agent import userdirs
+
 FORMATS = ("flac", "wav", "mp3")  # what the sound is kept as
 FPS_CHOICES = (15, 25, 30)
 DEFAULT_FPS = 25
@@ -34,11 +36,11 @@ def ffmpeg() -> str | None:
 
 
 def folder(setting: str = "") -> Path:
-    """Where recordings go: the setting, else ~/Music/JamCoder (or ~/JamCoder)."""
+    """Where recordings go: the setting, else JamCoder in the music folder
+    (~/Music, ~/Musik on a German desktop), or ~/JamCoder."""
     if setting.strip():
         return Path(setting.strip()).expanduser()
-    music = Path.home() / "Music"
-    return music / "JamCoder" if music.is_dir() else Path.home() / "JamCoder"
+    return userdirs.jamcoder_folder()
 
 
 def stamp(now: float | None = None) -> str:

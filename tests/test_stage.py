@@ -1,7 +1,5 @@
 import json
 
-import pytest
-
 from jamcoder import scenes, stage, theme
 from jamcoder.library import load_settings, save_settings
 
@@ -42,32 +40,13 @@ def test_window_cursor_on_a_private_line_marks_the_line_above():
     assert shown[current].number == 1
 
 
-def test_visuals_rings_grow_fade_and_vanish():
-    visuals = stage.Visuals()
-    visuals.add([{"player": "d1", "n": 0}, {"player": "b1", "n": 4}, {"n": 1}], now=10.0)
-    assert visuals.lanes == ["d1", "b1"]
-    fresh = visuals.rings(10.0)
-    assert [(r.x, r.colour) for r in fresh] == [(0.25, 0), (0.75, 1)]
-    assert all(0.25 <= r.y <= 0.75 and r.fade == 0 for r in fresh)
-    later = visuals.rings(10.3)
-    assert later[0].size > fresh[0].size and abs(later[0].fade - 0.5) < 1e-6
-    assert visuals.rings(10.7) == [] and not visuals.active
-    assert visuals.lanes == ["d1", "b1"]  # a player keeps its lane
-
-
-def test_visuals_keep_only_the_newest_notes():
-    visuals = stage.Visuals(max_notes=3)
-    visuals.add([{"player": "d1", "n": n} for n in range(10)], now=1.0)
-    assert len(visuals.rings(1.0)) == 3
-
-
 def test_builtin_themes_are_complete_and_readable():
     assert theme.names() == ["dark", "contrast", "light", "retro"]
     for name in theme.names():
         loaded = theme.load(name)
         assert set(loaded) == set(theme.DARK), name
         assert set(loaded["syntax"]) == set(theme.DARK["syntax"]), name
-        assert loaded["bg"] != loaded["fg"] and len(loaded["visuals"]) >= 4
+        assert loaded["bg"] != loaded["fg"] and "visuals" not in loaded
 
 
 def test_user_theme_fills_gaps_and_a_broken_one_falls_back(tmp_path):
@@ -170,7 +149,9 @@ def test_look_from_settings_falls_back_on_bad_values():
             "clock": 0,
         }
     )
-    assert look == stage.Look("cycle", "#33ff66", 4.0, "mono", "/tmp/x.png", 55, False, False)
+    assert look == stage.Look(
+        "cycle", "#33ff66", 4.0, "/tmp/x.png", 55, False, False
+    )  # visuals: gone
     assert stage.look_from(look.as_dict()) == look
     assert stage.look_from({"note_colour": "#804000"}).note_colour == "#804000"
     assert stage.look_from({"note_colour": "orange"}).note_colour == ""
@@ -240,8 +221,8 @@ def test_bad_theme_colours_fall_back_and_are_named(tmp_path):
     assert mine["bg"] == "#ffffff"  # the short form is fine
     assert mine["syntax"]["string"] == theme.DARK["syntax"]["string"]
     assert mine["syntax"]["number"] == "#abcdef"
-    assert mine["visuals"] == theme.DARK["visuals"] and mine["image"] == ""
-    assert rejected == ["fg", "knob", "syntax.string", "visuals"]
+    assert "visuals" not in mine and mine["image"] == ""  # an old theme's visuals: ignored
+    assert rejected == ["fg", "knob", "syntax.string"]
     theme.blend(mine["bg"], mine["fg"], 0.5)  # what the widgets do with them
     assert theme.colour("#Abc") == "#aabbcc" and theme.colour("blue") is None
 
@@ -254,63 +235,6 @@ def test_unreadable_theme_file_is_named(tmp_path):
     rejected = []
     theme.load("nothing", tmp_path, rejected)  # no such file: nothing to say
     assert rejected == []
-
-
-def test_visuals_give_lanes_of_silent_players_back():
-    visuals = stage.Visuals()
-    visuals.add([{"player": "d1"}, {"player": "b1"}], now=0.0)
-    visuals.add([{"player": "b1"}], now=20.0)
-    visuals.rings(31.0)
-    assert visuals.lanes == ["b1"]  # d1 was silent for 30 s
-    visuals.add([{"player": "d1"}], now=32.0)
-    assert visuals.lanes == ["b1", "d1"]
-
-
-def test_note_band_bars_run_through_with_length_and_pitch():
-    band = stage.NoteBand(seconds=4.0)
-    band.add([{"player": "p1", "pitch": [60.0], "sec": 1.0}], now=0.0)
-    band.add([{"player": "p1", "pitch": [72.0, 76.0], "sec": 0.4}], now=1.0)
-    band.add([{"player": "d1", "sec": 0.1}, {"player": "h1"}], now=1.0)  # no pitch
-    bars = band.bars(2.0, "flow left")
-    first = bars[0]  # started 2 s ago, sounds 1 s: from 1/2 to 3/4 of the way
-    gap = stage.BAND_GAP
-    assert (first.x0, first.player) == (0.5, "p1") and first.x1 == pytest.approx(0.75 - gap)
-    low = first.y0
-    chord = [b for b in bars[1:3]]
-    assert {b.x0 for b in chord} == {0.75} and all(b.y0 < low for b in chord)  # higher
-    assert chord[0].y0 > chord[1].y0  # 76 above 72
-    drums = [b for b in bars if b.player in ("d1", "h1")]
-    assert all(b.y0 > 1 - stage.BAND_UNPITCHED for b in drums)  # their strip at the bottom
-    assert drums[0].y0 != drums[1].y0  # each its own row
-    short = stage.BAND_DEFAULT_SEC / 4  # no length given; short ones keep 40 %
-    assert drums[1].x1 - drums[1].x0 == pytest.approx(max(short - gap, short * 0.4))
-
-    up = band.bars(2.0, "flow up")[0]
-    assert up.y0 == 0.5 and up.y1 == pytest.approx(0.75 - gap)
-    assert up.x0 == pytest.approx(1 - low)  # low left
-    down = band.bars(2.0, "flow down")[0]
-    assert down.y0 == 0.5 and down.y1 == pytest.approx(0.25 + gap)
-    entering = stage.NoteBand(seconds=4.0)
-    entering.add([{"player": "p1", "pitch": [60], "sec": 2.0}], now=0.0)
-    bar = entering.bars(1.0)[0]  # its end is still outside: the canvas cuts it
-    assert bar.x0 == 0.75 and bar.x1 == pytest.approx(1.25 - gap)
-    assert entering.bars(1.0, seconds=2.0)[0].x0 == 0.5  # faster: further in
-    assert band.bars(7.0) == []  # all out of the picture
-
-
-def test_note_band_figure_is_kept_in_the_look():
-    assert stage.look_from({"figure": "flow up"}).figure == "flow up"
-    assert stage.look_from({"figure": "spiral"}).figure == "spectrum"
-    look = stage.look_from(
-        {"band_seconds": 99, "band_colour": "#AbCdEf", "band_glow": -3, "band_opacity": 50}
-    )
-    assert (look.band_seconds, look.band_colour, look.band_glow, look.band_opacity) == (
-        30,
-        "#AbCdEf",
-        0,
-        50,
-    )
-    assert stage.look_from({"band_colour": "red"}).band_colour == ""
 
 
 def test_layouts_are_nested_lists():
@@ -394,27 +318,6 @@ def test_views_one_pane_while_everyone_fits_else_one_each():
     assert stage.views(lines, [], 5)[0][0].number == 1
 
 
-def test_sound_jumps_up_sinks_slowly_and_goes():
-    assert stage.loudness(1.0) == 1.0 and stage.loudness(0.0) == 0.0
-    assert abs(stage.loudness(0.001) - 0.0) < 1e-9 and 0.4 < stage.loudness(0.03) < 0.6
-    sound = stage.Sound()
-    assert not sound.step(0.0)  # nothing heard yet
-    frame = {"level": [0.5, 0.1], "bands": [0.1] * 16, "wave": [0.01 * i for i in range(64)]}
-    sound.add(frame, 0.0)
-    assert sound.step(0.0)
-    full = sound.bands[0]
-    assert full > 0.6 and len(sound.bands) == 16 and sound.level[0] > sound.level[1]
-    assert max(sound.wave) == 1.0  # the waveform fills the height
-    sound.add({**frame, "bands": [0.0] * 16}, 0.1)  # quiet now: it sinks, not drops
-    sound.step(0.1)
-    assert 0 < sound.bands[0] < full
-    sound.add({"level": [0, 0], "bands": [0] * 16, "wave": [0.001] * 64}, 0.2)
-    sound.step(0.2)
-    assert max(sound.wave) < 0.05  # noise stays small
-    assert not sound.step(3.0)  # no frames for a while: gone
-    sound.add({"bands": "nonsense"}, 3.0)  # a broken frame changes nothing
-
-
 def test_a_code_area_follows_the_editor_scroll():
     lines = stage.public_lines("\n".join(f"x{i}" for i in range(1, 41)))
     shown, row = stage.scrolled(lines, 11, 30, None, 5)  # no cursor: from the top line
@@ -437,3 +340,94 @@ def test_tab_names_per_code_area_are_kept():
     assert look.code_tabs == ("", "news.md")
     assert stage.look_from({"code_tabs": "x"}).code_tabs == ()
     assert stage.look_from(look.as_dict()).code_tabs == ("", "news.md")
+
+
+def test_our_paper_is_the_default_picture_on_dark_themes_only():
+    first = "/a/wallpaper_pressed.jpg"
+    assert stage.background_picture("", "#1e1f24", "/a") == (first, True)
+    assert stage.background_picture("", "#fafafa", "/a") == ("", False)  # light theme
+    assert stage.background_picture(stage.NO_IMAGE, "#000000", "/a") == ("", False)
+    assert stage.background_picture("/b/me.png", "#000000", "/a") == ("/b/me.png", False)
+
+
+def test_one_of_our_papers_by_name_on_any_theme():
+    neon = stage.background_picture("jamcoder:neon", "#fafafa", "/a")
+    assert neon == ("/a/wallpaper_neon.jpg", False)
+    edge = stage.background_picture("jamcoder:edge", "#000000", "/a")
+    assert edge == ("/a/wallpaper_edge.jpg", True)
+    unknown = stage.background_picture("jamcoder:gone", "#000000", "/a")
+    assert unknown == ("/a/wallpaper_pressed.jpg", True)
+
+
+def test_the_logo_goes_into_its_corner_under_the_panels():
+    from PIL import Image
+
+    from jamcoder import floating
+
+    picture = Image.new("RGB", (400, 300), (40, 40, 40))
+    logo = Image.new("RGBA", (200, 100), (255, 0, 0, 255))
+    red = (255, 0, 0)
+    margin = round(450 * floating.LOGO_MARGIN)
+    look = stage.Look(panel_opacity=100, image_dim=0)
+    assert look.logo == "top right"
+    out = floating.compose(picture, (800, 450), [(300, 200, 200, 100)], look, "#0000ff", "#000000",
+                           logo=logo)  # fmt: skip
+    assert out.getpixel((800 - margin - 2, margin + 2)) == red
+    assert out.getpixel((800 - margin + 2, margin - 2)) != red
+    assert out.getpixel((margin + 2, margin + 2)) != red
+    assert out.getpixel((400, 250)) == (0, 0, 255)  # the panel
+    for corner, (x, y) in {"top left": (margin + 2, margin + 2),
+                           "bottom left": (margin + 2, 450 - margin - 2)}.items():  # fmt: skip
+        look = stage.Look(logo=corner, panel_opacity=0)
+        assert floating.compose(picture, (800, 450), [], look, "#000000", "#000000",
+                                logo=logo).getpixel((x, y)) == red  # fmt: skip
+    plain = floating.compose(picture, (800, 450), [], stage.Look(logo="none"), "#0", "#000000",
+                             logo=logo)  # fmt: skip
+    assert red not in {plain.getpixel((800 - margin - 2, margin + 2))}
+    assert stage.look_from({"logo": "middle"}).logo == "top right"
+
+
+def test_the_wallpaper_files_are_there():
+    from jamcoder import icon
+
+    for name in stage.WALLPAPERS:
+        assert (icon.ASSETS / stage.wallpaper_file(name)).is_file()
+    assert (icon.ASSETS / "wallpaper_logo.png").is_file()
+
+
+def test_slides_change_every_few_bars_and_start_again(tmp_path):
+    for name in ("b.jpg", "a.png", "notes.txt"):
+        (tmp_path / name).write_text("")
+    assert [p.rsplit("/", 1)[1] for p in stage.slide_files(str(tmp_path))] == ["a.png", "b.jpg"]
+    assert stage.slide_files(str(tmp_path / "gone")) == []
+    assert [stage.slide_index(bar, 3, 4) for bar in (1, 4, 5, 9, 13)] == [0, 0, 1, 2, 0]
+    assert stage.slide_bar({"bar": 7}, 100.0) == 7
+    assert stage.slide_bar({}, 5.0) == 3  # no clock: a bar every 2 s
+    assert stage.fade_seconds(1, 120) == 0.5 and stage.fade_seconds(2, None) == 1.0
+    look = stage.look_from({"slide_bars": 0, "slide_fade": 99})
+    assert look.slide_bars == 1 and look.slide_fade == 16
+    assert stage.background_picture("slides:/x", "#000000", "/a") == ("", False)
+
+
+def test_the_first_column_and_row_take_their_share():
+    even = dict(stage.layout_boxes(("code", "log"), 1000, 600))
+    third = dict(stage.layout_boxes(("code", "log"), 1000, 600, across=33))
+    assert abs(even["code"][2] - even["log"][2]) <= 1  # 50:50 as before
+    inner = 1000 - 3 * 18  # margins and the gap (3 % of 600)
+    assert abs(third["code"][2] - inner * 0.33) <= 1 and abs(third["log"][2] - inner * 0.67) <= 1
+    assert third["log"][0] + third["log"][2] == even["log"][0] + even["log"][2]  # same right edge
+    rows = stage.layout_boxes(("code", ("log", "osc")), 1000, 600, across=60, down=25)
+    log, osc = rows[1][1], rows[2][1]
+    assert log[3] < osc[3] / 2 and log[0] == osc[0]  # stacked one level down: the rows
+    three = [b[2] for _, b in stage.layout_boxes(("a", "b", "c"), 1000, 600, across=50)]
+    assert abs(three[0] - 2 * three[1]) <= 2 and abs(three[1] - three[2]) <= 1  # the rest even
+    assert stage.shares(3, 0) == [1 / 3] * 3
+
+
+def test_split_shares_are_kept_within_bounds():
+    assert stage.look_from({"split_across": 33, "split_down": "70"}).split_down == 70
+    assert stage.look_from({"split_across": 5}).split_across == 10
+    assert stage.look_from({"split_across": 99}).split_across == 90
+    assert stage.look_from({"split_across": "x"}).split_across == 0
+    look = stage.look_from({"split_across": 33})
+    assert stage.look_from(look.as_dict()) == look

@@ -86,3 +86,13 @@ def test_a_form_is_no_taller_than_the_main_window():
     assert fitted_height(600, 2160, 120, window=700, fixed=50) == (600, False)
     assert fitted_height(900, 1080, 120, window=100, fixed=50) == (370, True)  # a tiny window
     assert fitted_height(900, 768, 120, window=1400, fixed=50) == (598, True)  # the screen wins
+
+
+def test_what_the_devices_page_says_about_a_port():
+    from jamcoder.settings_dialog import port_state
+
+    ports = ["nanoKONTROL2:nanoKONTROL2 _ CTRL 16:0", "Keystation Mini 32"]
+    assert port_state("", ports) == "default"
+    assert port_state("keystation", ports) == "found"
+    assert port_state("Launchpad", ports) == "not connected"
+    assert port_state("x", []) == "no ports seen yet"

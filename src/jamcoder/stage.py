@@ -1,34 +1,26 @@
 """What the projection window shows (no Tk, unit-tested).
 
 Private lines (a comment starting with `#!`, alone or behind code) never
-reach the audience. Visuals are made from note events only: every note is a
-ring in its player's lane that grows and fades, or a bar that runs through
-the picture (the note band: length = how long it sounds, across = pitch).
+reach the audience.
 """
 
 from __future__ import annotations
 
 import colorsys
-import math
 import re
-import zlib
 from dataclasses import asdict, dataclass
+from pathlib import Path
 from typing import NamedTuple
 
 from . import camera
 from .highlight import START, Token, tokenize_line
 
 PRIVATE = "#!"
-RING_SECONDS = 0.6
-LANE_SECONDS = 30.0  # a player silent this long gives its lane back
-MODES = ("code + visuals", "code", "visuals")
+MODES = ("code", "picture")  # m in the projection: the picture alone, without code
 
 
 TEXT_MODES = ("syntax", "mono", "cycle")
-VISUAL_MODES = ("colour", "mono", "off")
-PANEL_STYLES = ("smooth", "dots")  # dots: the pattern panels have over visuals, always
-AUDIO_FIGURES = ("spectrum", "scope", "meter")  # drawn from what is heard
-FIGURES = (*AUDIO_FIGURES, "rings", "flow left", "flow up", "flow down")
+PANEL_STYLES = ("smooth", "dots")  # dots: a dot pattern over the picture
 AREA_KINDS = ("code", "empty", "log", "osc", "image", "markdown", "camera")  # what an area shows
 # The layout of the projection is a nested list: a list puts its parts side by
 # side, a list in it stacks its parts, and so on, turn about. Leaves are kinds.
@@ -41,12 +33,11 @@ LAYOUT_PRESETS = {
     "two top, one bottom": ((("code", "empty"), "empty"),),
     "one top, two bottom": (("code", ("empty", "empty")),),
     "four": (("code", "empty"), ("empty", "empty")),
+    "three side by side": ("code", "empty", "empty"),
+    "three stacked": (("code", "empty", "empty"),),
+    "one left, three right": ("code", ("empty", "empty", "empty")),
+    "six": (("code", "empty"), ("empty", "empty"), ("empty", "empty")),
 }
-BAND_SECONDS = 4.0  # how long a note takes through the picture
-BAND_DEFAULT_SEC = 0.25  # a note without a length (older agent, offline)
-BAND_MIN_RANGE = 12.0  # semitones the pitch axis spans at least
-BAND_UNPITCHED = 0.15  # share of the width for players without pitch (drums)
-BAND_GAP = 0.02  # each bar ends this much (of the way through) before its note does
 _COLOUR = re.compile(r"#[0-9a-fA-F]{6}\Z")
 
 
@@ -57,32 +48,32 @@ class Look:
     text: str = "syntax"  # syntax colours, one colour, or one colour that keeps changing
     text_colour: str = ""  # for "mono"; "" = the theme's text colour
     cycle_seconds: float = 12.0  # for "cycle": once round the colour wheel
-    visuals: str = "colour"  # rings per player in colour, in the text colour, or none
-    image: str = ""  # background picture (PNG or GIF; with Pillow also JPEG and others)
+    # background picture (PNG or GIF; with Pillow also JPEG and others);
+    # "" = JamCoder's own wallpaper (on dark themes), NO_IMAGE = none
+    image: str = ""
     opacity: int = 100  # of the whole window, per cent
     notes: bool = True  # light up what plays, as in the editor
     clock: bool = True  # tempo and bar in the corner
+    cursor: bool = True  # the cursor's line and a caret, as in the editor
     note_colour: str = ""  # behind what plays; "" = the theme's
     font: str = ""  # family; "" = the editor's
     font_size: int = 0  # letter height in pixels; 0 = from the number of lines (+ -)
     image_dim: int = 0  # per cent of the background colour laid over the picture
-    figure: str = "spectrum"  # from the sound (AUDIO_FIGURES), rings, or the note band
-    band_seconds: float = BAND_SECONDS  # how long a note takes through the picture
-    band_colour: str = ""  # one colour for all notes; "" = a colour per player
-    # Soft edges and see-through bars need Pillow and cost: Tk mixes every such
-    # pixel itself (60 bars in full HD: about 13 ms a frame instead of 1.5 ms).
-    band_glow: int = 0  # soft edges, 0 = sharp
-    band_opacity: int = 100  # per cent; below 100 the picture behind shows through
     panels: tuple = ("code",)  # the layout as nested tuples of kinds, see LAYOUT_PRESETS
+    # the first column's share of the width, the first row's of the height,
+    # in per cent; the other parts share the rest. 0: all parts the same
+    split_across: int = 0
+    split_down: int = 0
     area_markdown: str = ""  # the file a "markdown" area shows
-    area_image: str = ""  # the picture an "image" area shows
+    area_image: str = ""  # the picture an "image" area shows; a folder: a slide show
+    area_fit: str = "cover"  # camera.FITS: fill the panel (cut, round corners) or whole
     # The areas float over the background picture as panels with round corners:
     panel_opacity: int = 60  # per cent of the panel colour over the picture
     panel_radius: int = 18  # corner radius in pixels
     panel_blur: int = 0  # frosted glass: the picture blurred behind the panel (Pillow)
     panel_style: str = "smooth"  # or "dots", see PANEL_STYLES
-    # A camera (camera.py): as the wallpaper, or in the "camera" areas; never both
-    camera: str = "off"  # camera.MODES
+    # A camera or video (camera.py): the wallpaper when image is CAMERA, else in
+    # the first "camera" area of the layout; never both
     camera_device: int = 0  # OpenCV's number of the camera
     camera_rotate: int = 0  # degrees clockwise, camera.ROTATIONS
     camera_mirror: bool = False
@@ -91,6 +82,14 @@ class Look:
     camera_tint: str = ""  # "#rrggbb": in shades of this colour; "" = its own colours
     camera_dim: int = 0  # per cent towards black
     camera_fps: int = 15  # pictures a second at most: fewer spare the CPU
+    camera_video: str = ""  # a video file in the camera's place; "" = the camera
+    camera_loop: bool = True  # the video again from the start; else its last picture stays
+    # Look.image "slides:<folder>": its pictures in turn, in time with the music
+    logo: str = "top right"  # where our papers carry name and mark, LOGO_CORNERS
+    logo_size: int = 12  # per cent of the window's height
+    logo_front: bool = False  # over the panels, on every background
+    slide_bars: int = 4  # a new picture every so many bars
+    slide_fade: float = 1.0  # beats the change takes; 0 = a cut
     # per code area, in layout order: the name of the tab it shows; "" = the current one
     code_tabs: tuple[str, ...] = ()
 
@@ -111,7 +110,6 @@ def look_from(data) -> Look:
 
     colour = str(data.get("text_colour") or "")
     note = str(data.get("note_colour") or "")
-    band = str(data.get("band_colour") or "")
     panels = clean_layout(data.get("panels"))
     if isinstance(panels, str):  # one kind alone: a layout of one area
         panels = (panels,)
@@ -125,32 +123,34 @@ def look_from(data) -> Look:
             panels = (tuple(areas[:2]), tuple(areas[2:]))
         elif data.get("log") in ("bottom", "right"):
             panels = ("code", "log")
+    image = str(data.get("image") or "")
+    if data.get("camera") == "wallpaper":  # settings of earlier versions
+        image = CAMERA
+    elif data.get("camera") == "off" and "camera" in leaves(panels):
+        panels = with_kinds(panels, [k if k != "camera" else "empty" for k in leaves(panels)])
     return Look(
         text=data.get("text") if data.get("text") in TEXT_MODES else default.text,
         text_colour=colour if _COLOUR.match(colour) else "",
         cycle_seconds=number("cycle_seconds", 1, 600),
-        visuals=data.get("visuals") if data.get("visuals") in VISUAL_MODES else default.visuals,
-        figure=data.get("figure") if data.get("figure") in FIGURES else default.figure,
-        band_seconds=number("band_seconds", 0.5, 30),
-        band_colour=band if _COLOUR.match(band) else "",
-        band_glow=int(number("band_glow", 0, 100)),
-        band_opacity=int(number("band_opacity", 10, 100)),
         panels=panels,
         area_markdown=str(data.get("area_markdown") or ""),
         area_image=str(data.get("area_image") or ""),
+        area_fit=fit if (fit := data.get("area_fit")) in camera.FITS else "cover",
         panel_opacity=int(number("panel_opacity", 0, 100)),
         panel_radius=int(number("panel_radius", 0, 60)),
+        split_across=split_share(data.get("split_across")),
+        split_down=split_share(data.get("split_down")),
         panel_blur=int(number("panel_blur", 0, 30)),
         panel_style=style if (style := data.get("panel_style")) in PANEL_STYLES else "smooth",
-        image=str(data.get("image") or ""),
+        image=image,
         image_dim=int(number("image_dim", 0, 95)),
         opacity=int(number("opacity", 20, 100)),
         notes=bool(data.get("notes", default.notes)),
+        cursor=bool(data.get("cursor", default.cursor)),
         clock=bool(data.get("clock", default.clock)),
         note_colour=note if _COLOUR.match(note) else "",
         font=str(data.get("font") or "").strip(),
         font_size=int(number("font_size", 0, 400)),
-        camera=data.get("camera") if data.get("camera") in camera.MODES else "off",
         camera_device=int(number("camera_device", 0, 63)),
         camera_rotate=rotate
         if (rotate := _int(data.get("camera_rotate"))) in camera.ROTATIONS
@@ -161,6 +161,13 @@ def look_from(data) -> Look:
         camera_tint=tint if _COLOUR.match(tint := str(data.get("camera_tint") or "")) else "",
         camera_dim=int(number("camera_dim", 0, 95)),
         camera_fps=int(number("camera_fps", camera.FPS_MIN, camera.FPS_MAX)),
+        camera_video=str(data.get("camera_video") or "").strip(),
+        camera_loop=bool(data.get("camera_loop", True)),
+        logo=data.get("logo") if data.get("logo") in LOGO_CORNERS else default.logo,
+        slide_bars=int(number("slide_bars", 1, 64)),
+        logo_size=int(number("logo_size", LOGO_SIZES[0], LOGO_SIZES[1])),
+        logo_front=bool(data.get("logo_front", default.logo_front)),
+        slide_fade=number("slide_fade", 0, 16),
         code_tabs=_names(data.get("code_tabs")),
     )
 
@@ -180,6 +187,87 @@ def _int(value) -> int | None:
         return int(value)
     except (TypeError, ValueError):
         return None
+
+
+NO_IMAGE = "none"  # Look.image: no picture, only the background colour
+OURS = "jamcoder:"  # Look.image "jamcoder:neon": one of our own papers
+WALLPAPERS = ("pressed", "printed", "pressed orange", "neon", "edge", "wave")
+WITH_LOGO = ("pressed", "edge")  # name and mark go into a corner (Look.logo)
+LOGO_CORNERS = ("top right", "top left", "bottom right", "bottom left", "none")
+LOGO_SIZES = (4, 40)  # per cent of the height, smallest and largest
+
+
+CAMERA = "camera:"  # Look.image: the camera or video is the wallpaper
+SLIDES = "slides:"  # Look.image "slides:/a/folder": a slide show of its pictures
+SLIDE_TYPES = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp")
+BAR_SECONDS_OFFLINE = 2.0  # without a clock: a bar at 120 bpm
+
+
+def slide_files(folder: str) -> list[str]:
+    """The pictures in `folder`, by name; [] if there is none or no folder."""
+    try:
+        files = [p for p in Path(folder).expanduser().iterdir() if p.is_file()]
+    except OSError:
+        return []
+    return sorted(str(p) for p in files if p.suffix.lower() in SLIDE_TYPES)
+
+
+def slide_index(bar: int, count: int, every: int) -> int:
+    """Which picture shows in `bar` (1-based): the next one every `every` bars."""
+    if count <= 0:
+        return 0
+    return (max(1, bar) - 1) // max(1, every) % count
+
+
+def slide_bar(clock: dict, now: float) -> int:
+    """The bar from Renardo's clock, or counted from the time without one."""
+    bar = clock.get("bar") if isinstance(clock, dict) else None
+    if isinstance(bar, int) and bar >= 1:
+        return bar
+    return int(now / BAR_SECONDS_OFFLINE) + 1
+
+
+def fade_seconds(beats: float, bpm) -> float:
+    try:
+        bpm = float(bpm)
+    except (TypeError, ValueError):
+        bpm = 120.0
+    return max(0.0, beats) * 60.0 / (bpm if bpm > 0 else 120.0)
+
+
+def wallpaper_file(name: str) -> str:
+    """The file of one of our papers in the assets (scripts/make_wallpaper.py)."""
+    return f"wallpaper_{name.replace(' ', '_')}.jpg"
+
+
+def background_picture(image: str, background: str, assets) -> tuple[str, bool]:
+    """The picture to show, and whether our logo goes into its corner.
+
+    "" is our first paper, but only on a dark theme: it is dark itself."""
+    if image in (NO_IMAGE, CAMERA) or image.startswith(SLIDES):  # the projection picks
+        return "", False
+    if image and not image.startswith(OURS):
+        return image, False
+    name = image[len(OURS) :] if image else WALLPAPERS[0]
+    if not image and not is_dark(background):
+        return "", False
+    name = name if name in WALLPAPERS else WALLPAPERS[0]
+    return str(Path(assets) / wallpaper_file(name)), name in WITH_LOGO
+
+
+def camera_place(look) -> str:
+    """Where the camera or video shows: "wallpaper", "panel" or "off"."""
+    if look.image == CAMERA:
+        return "wallpaper"
+    return "panel" if "camera" in leaves(look.panels) else "off"
+
+
+def is_dark(colour: str) -> bool:
+    try:
+        red, green, blue = (int(colour[i : i + 2], 16) for i in (1, 3, 5))
+    except (ValueError, TypeError, IndexError):
+        return True
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue < 110
 
 
 def cycle_colour(now: float, seconds: float) -> str:
@@ -285,9 +373,15 @@ class Person(NamedTuple):
 
 def selected_columns(person: Person, line: int, length: int) -> tuple[int, int] | None:
     """The part of a line (start, end column) that `person` has selected."""
-    if person.selection is None:
+    return columns_in(person.selection, line, length)
+
+
+def columns_in(selection, line: int, length: int) -> tuple[int, int] | None:
+    """The part of a line (start, end column) inside a selection
+    ((line, column), (line, column)), or None."""
+    if selection is None:
         return None
-    (first, start), (last, end) = person.selection
+    (first, start), (last, end) = selection
     if not first <= line <= last:
         return None
     start = start if line == first else 0
@@ -382,211 +476,6 @@ def rows_for(height: int, line_height: int) -> int:
     return max(1, height // max(1, line_height))
 
 
-class Ring(NamedTuple):
-    x: float  # 0..1 across the window
-    y: float  # 0..1 down the window
-    size: float  # 0..1, grows with age
-    fade: float  # 0 fresh .. 1 gone
-    colour: int  # index into the theme's visual colours
-
-
-class Visuals:
-    """Rings from note events. Times are seconds from any monotonic clock."""
-
-    def __init__(self, max_notes: int = 200) -> None:
-        self.max_notes = max_notes
-        self.lanes: list[str] = []
-        self._notes: list[tuple[float, str, int]] = []  # (time, player, n)
-        self._heard: dict[str, float] = {}  # player -> time of its last note
-
-    def add(self, items: list[dict], now: float) -> None:
-        for item in items:
-            player = str(item.get("player") or "")
-            if not player:
-                continue
-            if player not in self.lanes:
-                self.lanes.append(player)
-            self._heard[player] = now
-            self._notes.append((now, player, int(item.get("n") or 0)))
-        del self._notes[: -self.max_notes]
-
-    def rings(self, now: float) -> list[Ring]:
-        self._notes = [note for note in self._notes if now - note[0] < RING_SECONDS]
-        if any(now - t >= LANE_SECONDS for t in self._heard.values()):
-            self._heard = {p: t for p, t in self._heard.items() if now - t < LANE_SECONDS}
-            self.lanes = [p for p in self.lanes if p in self._heard]
-        out = []
-        for time, player, n in self._notes:
-            lane = self.lanes.index(player)
-            age = max(0.0, (now - time) / RING_SECONDS)
-            out.append(
-                Ring(
-                    x=(lane + 0.5) / len(self.lanes),
-                    y=0.25 + 0.5 * ((n * 5 + zlib.crc32(player.encode())) % 8) / 7,
-                    size=0.15 + 0.85 * age,
-                    fade=age,
-                    colour=lane,
-                )
-            )
-        return out
-
-    @property
-    def active(self) -> bool:
-        return bool(self._notes)
-
-
-class Bar(NamedTuple):
-    """A note of the band, from its start to its end, in 0..1 of the picture."""
-
-    x0: float
-    y0: float
-    x1: float
-    y1: float
-    player: str
-    key: tuple[int, int] = (0, 0)  # (note, tone of a chord): the same bar in every frame
-
-
-class NoteBand:
-    """Notes as bars that run through the picture. Times are seconds from any
-    monotonic clock. Across the flow: pitch (low left or at the bottom);
-    players without pitch get a strip of their own at the low edge."""
-
-    def __init__(self, seconds: float = BAND_SECONDS, max_notes: int = 600) -> None:
-        self.seconds = seconds
-        self.max_notes = max_notes
-        self._notes: list[tuple[float, str, tuple[float, ...], float, int]] = []
-        self._serial = 0
-        self._drums: list[str] = []  # players without pitch, in order of their first note
-
-    def add(self, items: list[dict], now: float) -> None:
-        for item in items:
-            player = str(item.get("player") or "")
-            if not player:
-                continue
-            pitch = tuple(float(p) for p in item.get("pitch") or ())
-            try:
-                sec = float(item.get("sec") or BAND_DEFAULT_SEC)
-            except (TypeError, ValueError):
-                sec = BAND_DEFAULT_SEC
-            if not pitch and player not in self._drums:
-                self._drums.append(player)
-            self._serial += 1
-            self._notes.append((now, player, pitch, max(sec, 0.02), self._serial))
-        del self._notes[: -self.max_notes]
-
-    def _pitch_range(self) -> tuple[float, float]:
-        pitches = [p for note in self._notes for p in note[2]]
-        if not pitches:
-            return 60.0 - BAND_MIN_RANGE / 2, 60.0 + BAND_MIN_RANGE / 2
-        low, high = min(pitches), max(pitches)
-        if high - low < BAND_MIN_RANGE:
-            middle = (low + high) / 2
-            low, high = middle - BAND_MIN_RANGE / 2, middle + BAND_MIN_RANGE / 2
-        return low - 1, high + 1
-
-    def bars(
-        self, now: float, figure: str = "flow left", seconds: float | None = None
-    ) -> list[Bar]:
-        """Each note from its start to its end. Bars reach past the edges while
-        they come in and go out (the canvas cuts them), so a note keeps its
-        length all the way through."""
-        if seconds is not None:
-            self.seconds = max(0.1, float(seconds))
-        # a note is gone once its end has left the picture
-        self._notes = [n for n in self._notes if (now - n[0] - n[3]) < self.seconds]
-        drums = [p for p in self._drums if any(n[1] == p and not n[2] for n in self._notes)]
-        self._drums = drums
-        low, high = self._pitch_range()
-        out = []
-        for start, player, pitch, sec, serial in self._notes:
-            head = (now - start) / self.seconds  # how far the start has come, 0..1
-            length = sec / self.seconds
-            # shorter by a gap, so that notes one after the other stand apart
-            tail = head - max(length - BAND_GAP, length * 0.4)
-            if pitch:
-                acrosses = [
-                    BAND_UNPITCHED + (1 - BAND_UNPITCHED) * (p - low) / (high - low) for p in pitch
-                ]
-            else:
-                acrosses = [BAND_UNPITCHED * (drums.index(player) + 0.5) / len(drums)]
-            out.extend(
-                _place(head, tail, across, figure, player)._replace(key=(serial, tone))
-                for tone, across in enumerate(acrosses)
-            )
-        return out
-
-
-def _place(head: float, tail: float, across: float, figure: str, player: str) -> Bar:
-    """From flow coordinates (along 0..1 from the entry edge, across 0..1 from
-    low to high) to the picture."""
-    if figure == "flow up":  # in at the bottom, low notes left
-        return Bar(across, 1 - head, across, 1 - tail, player)
-    if figure == "flow down":  # in at the top
-        return Bar(across, head, across, tail, player)
-    return Bar(1 - head, 1 - across, 1 - tail, 1 - across, player)  # in at the right, low below
-
-
-SOUND_FLOOR_DB = -60.0  # quieter than this is nothing
-SOUND_BAND_GAIN_DB = 12.0  # a band carries a part of the sound only
-SOUND_FALL = 1.5  # how fast a bar sinks, in its full height per second
-SOUND_STALE = 0.5  # seconds without a frame: all sinks to nothing
-
-
-def loudness(value: float, gain_db: float = 0.0) -> float:
-    """A level (linear, 1 = full scale) as 0..1 on a decibel scale."""
-    try:
-        db = 20 * math.log10(max(float(value), 1e-6)) + gain_db
-    except (TypeError, ValueError):
-        return 0.0
-    return min(1.0, max(0.0, (db - SOUND_FLOOR_DB) / -SOUND_FLOOR_DB))
-
-
-class Sound:
-    """The latest `audio` frames, ready to draw: bars jump up at once and
-    sink slowly; without frames everything sinks to nothing."""
-
-    def __init__(self) -> None:
-        self.bands: list[float] = []
-        self.level = [0.0, 0.0]
-        self.wave: list[float] = []
-        self._target: tuple[list[float], list[float]] = ([], [0.0, 0.0])
-        self._raw_wave: list[float] = []
-        self._frame_at: float | None = None
-        self._at: float | None = None
-
-    def add(self, frame: dict, now: float) -> None:
-        try:
-            bands = [loudness(v, SOUND_BAND_GAIN_DB) for v in frame.get("bands") or ()]
-            level = [loudness(v) for v in (frame.get("level") or [0.0, 0.0])[:2]]
-            wave = [float(v) for v in frame.get("wave") or ()]
-        except (TypeError, ValueError):
-            return
-        self._target = (bands, level + [0.0] * (2 - len(level)))
-        self._raw_wave = wave
-        self._frame_at = now
-
-    def step(self, now: float) -> bool:
-        """Move on to `now`; False once nothing is left to show."""
-        dt = 0.0 if self._at is None else max(0.0, now - self._at)
-        self._at = now
-        stale = self._frame_at is None or now - self._frame_at > SOUND_STALE
-        bands, level = ([], [0.0, 0.0]) if stale else self._target
-        fall = SOUND_FALL * dt
-        size = max(len(bands), len(self.bands))
-        old = self.bands + [0.0] * (size - len(self.bands))
-        new = bands + [0.0] * (size - len(bands))
-        self.bands = [max(n, o - fall) for n, o in zip(new, old, strict=True)]
-        self.level = [max(n, o - fall) for n, o in zip(level, self.level, strict=True)]
-        if stale:
-            self.wave = [w * max(0.0, 1 - 4 * dt) for w in self.wave]
-        else:  # as loud as the picture allows, but noise stays small
-            top = max((abs(w) for w in self._raw_wave), default=0.0)
-            self.wave = [w / max(top, 0.05) for w in self._raw_wave]
-        return any(v > 0.002 for v in [*self.bands, *self.level]) or any(
-            abs(w) > 0.002 for w in self.wave
-        )
-
-
 Box = tuple[int, int, int, int]  # left, top, width, height in pixels
 
 
@@ -652,29 +541,68 @@ def with_kinds(layout, kinds: list[str]):
     return fill(layout)
 
 
-def layout_boxes(layout, width: int, height: int) -> list[tuple[str, Box]]:
+SPLIT_RANGE = (10, 90)  # a first part's share in per cent, smallest and largest
+
+
+def split_share(value) -> int:
+    """A stored share: 0 (even) or a per cent within SPLIT_RANGE."""
+    try:
+        share = round(float(value))
+    except (TypeError, ValueError):
+        return 0
+    return 0 if share <= 0 else max(SPLIT_RANGE[0], min(SPLIT_RANGE[1], share))
+
+
+def split_directions(layout) -> tuple[bool, bool]:
+    """Whether a layout has parts side by side, and parts stacked."""
+    found = [False, False]
+
+    def walk(part, side_by_side: bool) -> None:
+        if isinstance(part, str):
+            return
+        if len(part) > 1:
+            found[0 if side_by_side else 1] = True
+        for child in part:
+            walk(child, not side_by_side)
+
+    walk(layout, True)
+    return found[0], found[1]
+
+
+def shares(count: int, first: int) -> list[float]:
+    """How `count` parts share a length: the first `first` per cent (0:
+    all the same), the others the rest in equal parts."""
+    if count < 2 or not first:
+        return [1 / max(1, count)] * max(1, count)
+    rest = (1 - first / 100) / (count - 1)
+    return [first / 100] + [rest] * (count - 1)
+
+
+def layout_boxes(
+    layout, width: int, height: int, across: int = 0, down: int = 0
+) -> list[tuple[str, Box]]:
     """(kind, box) of every leaf: a margin round the picture, a gap between
     the parts; side by side at the top level, stacked one level down, and so
-    on, turn about."""
+    on, turn about. `across` / `down`: the first column's / row's share in
+    per cent (0: even), at every split of that direction."""
     gap = max(8, round(min(width, height) * 0.03))
     out: list[tuple[str, Box]] = []
 
-    def split(part, box: Box, across: bool) -> None:
+    def split(part, box: Box, side_by_side: bool) -> None:
         if isinstance(part, str):
             out.append((part, box))
             return
         x, y, w, h = box
         count = len(part)
-        if across:
-            size = (w - gap * (count - 1)) / count
-            for i, child in enumerate(part):
-                left = round(x + i * (size + gap))
-                split(child, (left, y, round(x + (i + 1) * size + i * gap) - left, h), False)
-        else:
-            size = (h - gap * (count - 1)) / count
-            for i, child in enumerate(part):
-                top = round(y + i * (size + gap))
-                split(child, (x, top, w, round(y + (i + 1) * size + i * gap) - top), True)
+        start, length = (x, w) if side_by_side else (y, h)
+        free = length - gap * (count - 1)
+        edge = float(start)
+        for child, share in zip(part, shares(count, across if side_by_side else down), strict=True):
+            begin, edge = round(edge), edge + free * share
+            end = round(edge)
+            inner = (begin, y, end - begin, h) if side_by_side else (x, begin, w, end - begin)
+            split(child, inner, not side_by_side)
+            edge += gap
 
     split(layout, (gap, gap, width - 2 * gap, height - 2 * gap), True)
     return out
@@ -687,7 +615,7 @@ def arrangement(look: Look, people: list, width: int, height: int) -> list[Area]
     two side by side, three or four in quarters (four at most); an area left
     over shows the first other thing chosen in the layout."""
     if len(people) < 2:
-        placed = layout_boxes(look.panels, width, height)
+        placed = layout_boxes(look.panels, width, height, look.split_across, look.split_down)
         if not any(kind == "code" for kind, _ in placed):
             placed[0] = ("code", placed[0][1])
         return [Area(kind, box) for kind, box in placed if kind != "empty"]

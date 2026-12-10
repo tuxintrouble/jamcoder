@@ -64,6 +64,8 @@ class Browser:
         self.samples: dict = {}
         self.scales: dict = {}
         self.favorites = library.Favorites(host.config_dir / "favorites.json")
+        self.queries: dict[str, tk.StringVar] = {}  # per page: the search
+        self.only: dict[str, tk.BooleanVar] = {}  # per page: favourites only
         self.font = (FONT_FAMILY, UI_FONT_SIZE)
         style_trees(host.root, theme)
         self.window = window = tk.Toplevel(host.root, bg=theme["panel"])
@@ -145,39 +147,80 @@ class Browser:
     def _button(self, parent: tk.Misc, text: str, command) -> ttk.Button:
         return ttk.Button(parent, text=text, command=command, style="Small.TButton")
 
+    def _bar(self, frame: tk.Frame, kind: str, shown, play, insert, star, hint: str):
+        """The row over every list, the same on each page: search,
+        favourites only, star, play, insert, a hint. Returns the search's
+        and the favourites switch's variables."""
+        top = tk.Frame(frame, bg=self.theme["panel"])
+        top.pack(fill=tk.X, pady=(0, 6))
+        query = tk.StringVar()
+        query.trace_add("write", lambda *a: shown())
+        self._entry(top, query).pack(side=tk.LEFT)
+        only = tk.BooleanVar(value=False)
+        ttk.Checkbutton(top, text="favourites", variable=only, command=shown).pack(
+            side=tk.LEFT, padx=8
+        )
+        self._button(top, "★", star).pack(side=tk.LEFT)
+        button = self._button(top, "play", play or (lambda: None))
+        button.pack(side=tk.LEFT, padx=(8, 0))
+        if play is None:
+            button.state(["disabled"])  # kept in its place: insert stays where it is
+        self._button(top, "insert", insert).pack(side=tk.LEFT, padx=8)
+        self._label(top, hint).pack(side=tk.LEFT)
+        self.queries[kind], self.only[kind] = query, only
+        return query, only
+
+    def _star(self, kind: str, name: str) -> str:
+        return "★" if self.favorites.has_name(kind, name) else ""
+
+    def _favourite(self, kind: str, name: str | None, shown, tree: ttk.Treeview) -> None:
+        """Star a name or take its star away; the list stays where it was."""
+        if name is None:
+            return
+        self.favorites.toggle_name(kind, name)
+        if self.favorites.error:
+            self.host.say(f"favourite not kept: {self.favorites.error}", error=True)
+        row = self._selected(tree)
+        shown()
+        if row is not None and tree.exists(row):
+            tree.selection_set(row)
+            tree.see(row)
+
+    def _names(self, kind: str, rows: dict[str, str]) -> list[str]:
+        only = self.favorites.names(kind) if self.only[kind].get() else None
+        return library.filter_names(rows, self.queries[kind].get(), only)
+
     @staticmethod
     def _selected(tree: ttk.Treeview) -> str | None:
         rows = tree.selection()
         return rows[0] if rows else None
 
     @staticmethod
-    def _fill(tree: ttk.Treeview, rows: list[tuple[str, tuple]]) -> None:
+    def _fill(tree: ttk.Treeview, rows: list[tuple]) -> None:
+        """Rows of (iid, values) or (iid, values, tags)."""
         tree.delete(*tree.get_children())
-        for iid, values in rows:
-            tree.insert("", "end", iid=iid, values=values)
+        for iid, values, *tags in rows:
+            tree.insert("", "end", iid=iid, values=values, tags=tags[0] if tags else ())
 
     # --- samples ----------------------------------------------------------------------
 
     def _build_samples(self, frame: tk.Frame) -> None:
-        top = tk.Frame(frame, bg=self.theme["panel"])
-        top.pack(fill=tk.X, pady=(0, 6))
-        self.sample_query = tk.StringVar()
-        self.sample_query.trace_add("write", lambda *a: self._show_chars())
-        self._entry(top, self.sample_query).pack(side=tk.LEFT)
-        self.favorites_only = tk.BooleanVar(value=False)
-        ttk.Checkbutton(
-            top, text="favourites", variable=self.favorites_only, command=self._show_chars
-        ).pack(side=tk.LEFT, padx=8)
-        self._button(top, "★", self.toggle_favorite).pack(side=tk.LEFT)
-        self._button(top, "play", self.preview_sample).pack(side=tk.LEFT, padx=(8, 0))
-        self._button(top, "insert", self.insert_sample).pack(side=tk.LEFT, padx=8)
-        self._label(top, "space: hear it").pack(side=tk.LEFT)
+        self.sample_query, self.favorites_only = self._bar(
+            frame, "sample", self._show_chars, self.preview_sample, self.insert_sample,
+            self.toggle_favorite, "space: hear · own: coloured",
+        )  # fmt: skip
         lists = tk.Frame(frame, bg=self.theme["panel"])
         lists.pack(fill=tk.BOTH, expand=True)
-        self.chars = self._tree(lists, {"char": 50, "description": 220, "files": 50}, height=12)
+        self.chars = self._tree(lists, {"char": 90, "description": 190, "files": 44}, height=12)
         self.chars.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 6))
         self.files = self._tree(lists, {"★": 30, "n": 40, "file": 230}, height=12)
         self.files.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        # one's own samples (bounced, from one's own folders): accent colour, italic
+        for tree in (self.chars, self.files):
+            tree.tag_configure(
+                "own", foreground=self.theme["knob"], font=(FONT_FAMILY, UI_FONT_SIZE, "italic")
+            )
+        self._keys: list[str] = []  # the keys of the rows in self.chars
         self.chars.bind("<<TreeviewSelect>>", lambda e: self._show_files())
         self.files.bind("<<TreeviewSelect>>", lambda e: self.preview_sample())
         for tree in (self.chars, self.files):  # again, without choosing another one
@@ -198,12 +241,20 @@ class Browser:
     def _show_chars(self) -> None:
         only = self.favorites.chars() if self.favorites_only.get() else None
         rows = library.filter_samples(self.samples, self.sample_query.get(), only)
-        self._fill(self.chars, [(f"c{ord(c)}", (c, text, count)) for c, text, count in rows])
+        self._keys = [key for key, *_ in rows]
+        self._fill(
+            self.chars,
+            [
+                (f"c{n}", (key, text, count), ("own",) if own else ())
+                for n, (key, text, count, own) in enumerate(rows)
+            ],
+        )
         self._fill(self.files, [])
 
     def selected_char(self) -> str | None:
+        """The character (or loop folder, "name/") chosen on the left."""
         row = self._selected(self.chars)
-        return chr(int(row[1:])) if row else None
+        return self._keys[int(row[1:])] if row else None
 
     def _show_files(self) -> None:
         char = self.selected_char()
@@ -214,6 +265,7 @@ class Browser:
                 (
                     str(f["index"]),
                     ("★" if self.favorites.has(char, f["index"]) else "", f["index"], f["name"]),
+                    ("own",) if f.get("own") else (),
                 )
                 for f in files
             ],
@@ -231,10 +283,14 @@ class Browser:
         if found is None or self._quiet:
             return
         char, entry = found
-        self.backend.play_sample(char, entry["index"])
+        if "loop" in entry:  # a file of a loop folder
+            self.backend.play_file(entry.get("path") or "")
+            hint = f'loop("{entry["loop"]}")'
+        else:
+            self.backend.play_sample(char, entry["index"])
+            hint = f'play("{char}", sample={entry["index"]})'
         shape = library.peaks(entry.get("path") or "", WAVE_W // 2) if entry.get("path") else None
         self.wave.delete("all")
-        hint = f'play("{char}", sample={entry["index"]})'
         if shape is None:
             self.sample_info.configure(text=f"{entry['name']}   {hint}")
             return
@@ -266,22 +322,29 @@ class Browser:
 
     def insert_sample(self) -> None:
         found = self.selected_sample()
-        if found is not None:
+        if found is not None and "loop" in found[1]:
+            self.host.insert_loop(found[1]["loop"])
+        elif found is not None:
             self.host.insert_sample(found[0], found[1]["index"])
 
     # --- synths -----------------------------------------------------------------------
 
     def _build_synths(self, frame: tk.Frame) -> None:
-        self.synths = self._tree(frame, {"synth": 150, "parameters": 520}, height=12)
+        self._bar(
+            frame, "synth", self.show_synths, self.preview_synth, self.insert_synth,
+            lambda: self._favourite("synth", (self.selected_synth() or (None,))[0],
+                                    self.show_synths, self.synths),
+            "space: hear · double-click: insert",
+        )  # fmt: skip
+        self.synths = self._tree(frame, {"★": 30, "synth": 150, "parameters": 490}, height=12)
         self.synths.pack(fill=tk.BOTH, expand=True)
         self.synths.bind("<<TreeviewSelect>>", lambda e: self._show_synth())
         self.synths.bind("<Double-Button-1>", lambda e: self.insert_synth())
+        self.synths.bind("<space>", breaking(self.preview_synth))
         self.synth_info = self._label(frame, wraplength=720)
         self.synth_info.pack(fill=tk.X, pady=6)
         row = tk.Frame(frame, bg=self.theme["panel"])
         row.pack(fill=tk.X)
-        self._button(row, "play", self.preview_synth).pack(side=tk.LEFT)
-        self._button(row, "insert", self.insert_synth).pack(side=tk.LEFT, padx=8)
         self.preset_name = tk.StringVar(value="default")
         self._button(row, "save preset from cursor line", self.save_preset).pack(side=tk.RIGHT)
         self._entry(row, self.preset_name, 14).pack(side=tk.RIGHT, padx=8)
@@ -290,13 +353,18 @@ class Browser:
 
     def show_synths(self) -> None:
         """Synths with their presets below them (rows named synth/preset)."""
+        if "synth" not in self.queries:  # not built yet
+            return
         self.language.presets = library.load_presets(self.host.config_dir / "presets")
+        args = {
+            name: ", ".join(f"{k}={v}" for k, v in self.language.synths[name].items())
+            for name in sorted(self.language.synths)
+        }
         rows = []
-        for name in sorted(self.language.synths):
-            args = ", ".join(f"{k}={v}" for k, v in self.language.synths[name].items())
-            rows.append((name, (name, args)))
+        for name in self._names("synth", args):
+            rows.append((name, (self._star("synth", name), name, args[name])))
             for preset, body in self.language.presets.get(name, {}).items():
-                rows.append((f"{name}/{preset}", (f"  ↳ {preset}", body)))
+                rows.append((f"{name}/{preset}", ("", f"  ↳ {preset}", body)))
         self._fill(self.synths, rows)
 
     def selected_synth(self) -> tuple[str, str | None] | None:
@@ -336,7 +404,13 @@ class Browser:
     # --- effects ----------------------------------------------------------------------
 
     def _build_effects(self, frame: tk.Frame) -> None:
-        columns = {"effect": 110, "parameters": 240, "what it does": 370}
+        self._bar(
+            frame, "effect", self.show_effects, None, self.insert_effect,
+            lambda: self._favourite("effect", self._selected(self.effects),
+                                    self.show_effects, self.effects),
+            "insert: name=default",
+        )  # fmt: skip
+        columns = {"★": 30, "effect": 110, "parameters": 230, "what it does": 350}
         self.effects = self._tree(frame, columns, height=16)
         self.effects.pack(fill=tk.BOTH, expand=True)
         self.effects.bind("<<TreeviewSelect>>", lambda e: self._show_effect())
@@ -346,12 +420,17 @@ class Browser:
         self.show_effects()
 
     def show_effects(self) -> None:
-        rows = []
+        if "effect" not in self.queries:
+            return
+        texts, docs = {}, {}
         for name in sorted(self.language.effects):
             args = self.language.effects[name]
-            doc = self.language.params.get(name, {}).get("doc", "")
-            text = ", ".join(f"{k}={v}" for k, v in args.items() if k != "sus")
-            rows.append((name, (name, text, doc)))
+            docs[name] = self.language.params.get(name, {}).get("doc", "")
+            texts[name] = ", ".join(f"{k}={v}" for k, v in args.items() if k != "sus")
+        rows = [
+            (name, (self._star("effect", name), name, texts[name], docs[name]))
+            for name in self._names("effect", {n: f"{texts[n]} {docs[n]}" for n in texts})
+        ]
         self._fill(self.effects, rows)
 
     def _show_effect(self) -> None:
@@ -368,7 +447,13 @@ class Browser:
     # --- scales -----------------------------------------------------------------------
 
     def _build_scales(self, frame: tk.Frame) -> None:
-        self.scale_list = self._tree(frame, {"scale": 180, "semitones": 480}, height=12)
+        self._bar(
+            frame, "scale", self._show_scales, None, self.insert_scale,
+            lambda: self._favourite("scale", self._selected(self.scale_list),
+                                    self._show_scales, self.scale_list),
+            "insert: Scale.default = …",
+        )  # fmt: skip
+        self.scale_list = self._tree(frame, {"★": 30, "scale": 180, "semitones": 450}, height=12)
         self.scale_list.pack(fill=tk.BOTH, expand=True)
         self.scale_list.bind("<<TreeviewSelect>>", lambda e: self._show_scale())
         self.scale_list.bind("<Double-Button-1>", lambda e: self.insert_scale())
@@ -380,19 +465,22 @@ class Browser:
             highlightthickness=0,
         )
         self.keys.pack(anchor="w", pady=8)
-        self._button(frame, "set as default scale", self.insert_scale).pack(anchor="w")
         self._draw_keys(set())
 
     def _got_scales(self, scales: dict) -> None:
         if self.open:
             self.scales = scales
-            self._fill(
-                self.scale_list,
-                [
-                    (name, (name, " ".join(f"{s:g}" for s in steps)))
-                    for name, steps in scales.items()
-                ],
-            )
+            self._show_scales()
+
+    def _show_scales(self) -> None:
+        steps = {name: " ".join(f"{s:g}" for s in v) for name, v in self.scales.items()}
+        self._fill(
+            self.scale_list,
+            [
+                (name, (self._star("scale", name), name, steps[name]))
+                for name in self._names("scale", steps)
+            ],
+        )
 
     def _draw_keys(self, lit: set[int]) -> None:
         """One octave; the notes of the scale are filled."""

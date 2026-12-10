@@ -122,7 +122,6 @@ class RenardoBackend(Backend):
         self._greeted = False  # the agent of this Renardo has answered once
         self._hello_error = ""
         self._osc_wanted = False  # the OSC window is open
-        self._audio_wanted = False  # the projection shows what is heard
         self._reported: tuple[str, float] = ("", 0.0)
 
     @property
@@ -138,7 +137,6 @@ class RenardoBackend(Backend):
             synth_browser=True,
             controller=True,
             osc_stream=True,
-            audio=True,
             keyboard=True,
             record=True,
         )
@@ -152,11 +150,15 @@ class RenardoBackend(Backend):
     def options(self) -> list[Option]:
         found = find_renardo()
         return [
-            Option("executable", "Renardo path", "path", "", f"empty: {found or 'not found'}"),
-            Option("arguments", "arguments", "text", "--pipe", "-m renardo --pipe for a python"),
-            Option("boot", "SuperCollider", "bool", True, "boot it with Renardo"),
-            Option("sc3_plugins", "SC3 plugins", "bool", False, "use sc3-plugins synths"),
-            Option("sample_folders", "sample folders", "folders", [], "also searched for files"),
+            Option("executable", "Renardo", "path", "", f"empty: {found or 'not found'}",
+                   at_start=True),
+            Option("arguments", "arguments", "text", "--pipe", "-m renardo --pipe for a python",
+                   page="advanced", at_start=True),
+            Option("boot", "SuperCollider", "bool", True, "boot it with Renardo", at_start=True),
+            Option("sc3_plugins", "sc3-plugins", "bool", False, "use their synths",
+                   at_start=True),
+            Option("sample_folders", "sample folders", "folders", [], "also searched for files",
+                   page="samples"),
             Option(
                 "midi_port",
                 "MIDI controller",
@@ -164,6 +166,7 @@ class RenardoBackend(Backend):
                 "",
                 "empty: nanoKONTROL2 · part of a name is enough",
                 tuple(self._midi_ports()),
+                page="devices",
             ),
             Option(
                 "keyboard_port",
@@ -172,8 +175,14 @@ class RenardoBackend(Backend):
                 "",
                 "empty: a Keystation, else the first other input",
                 tuple(self.midi_ports),
+                page="devices",
             ),
-        ]
+        ]  # fmt: skip
+
+    def sample_pack(self) -> str:
+        from jamcoder_agent.bounce import pack_root
+
+        return str(pack_root())
 
     def _midi_ports(self) -> list[str]:
         """The ports seen last; asks again, so that the next look is fresh."""
@@ -330,7 +339,6 @@ class RenardoBackend(Backend):
     def _subscribe(self) -> None:
         events = protocol.DEFAULT_EVENTS | {"notes"}
         events |= {"osc"} if self._osc_wanted else set()
-        events |= {"audio"} if self._audio_wanted else set()
         self._client.request("subscribe", events=sorted(events))
 
     def keyboard_note(self, note: int, velocity: int = 100, on: bool = True) -> None:
@@ -364,11 +372,6 @@ class RenardoBackend(Backend):
 
     def watch_osc(self, on: bool) -> None:
         self._osc_wanted = bool(on)
-        if self.connected:
-            self._subscribe()
-
-    def watch_audio(self, on: bool) -> None:
-        self._audio_wanted = bool(on)
         if self.connected:
             self._subscribe()
 
@@ -560,6 +563,9 @@ class RenardoBackend(Backend):
 
     def play_sample(self, char: str, index: int) -> None:
         self._client.request("play_sample", self._report, char=char, index=index)
+
+    def play_file(self, path: str) -> None:
+        self._client.request("play_file", self._report, path=path)
 
     def play_synth(self, synth: str, args: dict | None = None) -> None:
         self._client.request("play_synth", self._report, synth=synth, args=args or {})

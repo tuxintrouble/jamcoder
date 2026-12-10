@@ -80,7 +80,8 @@ def test_a_slider_only_for_the_number_of_a_parameter():
     assert numbers.parameter_at(line, line.index("2, 4")) is None  # a pattern's notes
     assert numbers.parameter_at(line, line.index("1/2")) is None  # a note length
     assert numbers.parameter_at(line, line.index("sus=2") + 4) is None
-    assert numbers.parameter_at(line, line.index("[0, 1]") + 1) is None  # inside var(…)
+    zero = line.index("[0, 1]") + 1
+    assert numbers.parameter_at(line, zero) == ("room", zero, zero + 1)  # a list in var(…)
     assert numbers.parameter_at(line, line.index("room") + 1) is None  # its value is no number
     assert numbers.parameter_at("p1.lpf = 2000", 10)[0] == "lpf"
     assert numbers.parameter_at("pluck(lpf=800*2)", 11) is None  # an expression
@@ -94,3 +95,26 @@ def test_ints_stay_ints():
     assert (
         numbers.slider_step(0, 1, False) == 0.01 and numbers.slider_step(0, 1, False, True) == 0.001
     )
+
+
+def test_a_slider_for_numbers_in_a_parameters_list():
+    line = (
+        "p1 >> pluck([0, 2], lpf=[400, 1200], amp=var([0.5, 1], 4), pan=P[-1, (0, 1)], dur=[1, 2])"
+    )
+
+    def at(text, nth=0):
+        where = -1
+        for _ in range(nth + 1):
+            where = line.index(text, where + 1)
+        return numbers.parameter_at(line, where)
+
+    assert at("1200") == ("lpf", line.index("1200"), line.index("1200") + 4)
+    assert at("400")[0] == "lpf"
+    assert at("0.5")[0] == "amp"
+    assert at("4)") is None  # var's time
+    assert at("-1")[0] == "pan"
+    assert numbers.parameter_at(line, line.index("(0, 1)") + 1)[0] == "pan"  # a chord in it
+    assert at("2]") is None  # the notes: no parameter
+    assert numbers.parameter_at(line, line.index("[1, 2]") + 1) is None  # dur
+    assert numbers.parameter_at("lpf=[400*2, 800]", 6) is None  # an expression
+    assert numbers.parameter_at('x = ["4", 5]', 10) == ("x", 10, 11)  # a string before: skipped

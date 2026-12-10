@@ -5,6 +5,7 @@ scripts/headless.sh .venv/bin/python -m pytest -m gui
 """
 
 import tkinter as tk
+from tkinter import ttk
 
 import pytest
 from gui_helpers import gutter_click, gutter_texts, press, pump, shot, type_text, until
@@ -114,6 +115,7 @@ def test_browser_samples_synths_effects_scales(tmp_path):
             "-",
             "o",
             "x",
+            "loops/",  # the folders loop() plays from, after the characters
         ]
         browser.sample_query.set("bass")
         pump(app)
@@ -230,7 +232,7 @@ def test_hover_help_inspector_and_error_hint(app):
 
 def test_tutorials_examples_and_cheat_sheet(app):
     assert [t for t, _ in learn.files("tutorials")][:2] == ["1 · First sound", "2 · Drums"]
-    assert len(learn.files("examples")) == 3
+    assert len(learn.files("examples")) == 4
     app.lesson_palette("tutorials")
     pump(app)
     app.palette.entry.event_generate("<Return>")
@@ -621,3 +623,86 @@ def test_the_console_says_what_it_is_and_clears(app):
     until(app, lambda: "hello" in app.logbox.get("1.0", "end"))
     clear.invoke()
     assert app.logbox.get("1.0", "end").strip() == ""
+
+
+def test_own_samples_stand_out_in_the_browser_and_loops_go_in_as_loop(app, tmp_path):
+    from test_library import write_wav
+
+    write_wav(tmp_path / "p1-beat.wav")
+    files = app.backend.samples["x"]["files"]
+    files.append({"index": len(files), "name": "p1-beat.wav", "path": str(tmp_path / "p1-beat.wav"),
+                  "own": True})  # fmt: skip
+    app.show_browser("Samples")
+    pump(app, 0.2)
+    browser = app.browser
+    rows = {browser.chars.item(i, "values")[0]: i for i in browser.chars.get_children()}
+    assert "own" in browser.chars.item(rows["x"], "tags")
+    assert "own" in browser.chars.item(rows["loops/"], "tags")
+    assert "own" not in browser.chars.item(rows["o"], "tags")
+    browser.sample_query.set("beat")  # found by the file's name
+    pump(app)
+    assert [browser.chars.item(i, "values")[0] for i in browser.chars.get_children()] == [
+        "x", "loops/"
+    ]  # fmt: skip
+    browser.chars.selection_set(browser.chars.get_children()[0])
+    pump(app)
+    last = browser.files.get_children()[-1]
+    assert "own" in browser.files.item(last, "tags")
+    assert "own" not in browser.files.item(browser.files.get_children()[0], "tags")
+    browser.files.selection_set(last)
+    pump(app)
+    shot(app, "browser_own", browser.window)
+    browser.chars.selection_set(browser.chars.get_children()[1])
+    pump(app)
+    browser.files.selection_set("0")
+    pump(app)
+    assert app.backend.previews[-1] == ("file", "")
+    assert browser.sample_info.cget("text").endswith('loop("loops/beat")')
+    browser.insert_sample()
+    assert app.tab.get_text() == 'l1 >> loop("loops/beat", dur=4)'
+
+
+def test_synths_effects_and_scales_have_search_favourites_and_insert(app, tmp_path):
+    app.show_browser("Synths")
+    browser = app.browser
+    until(app, lambda: browser.synths.get_children() and browser.scale_list.get_children())
+    every = len(browser.synths.get_children())
+    browser.queries["synth"].set("pad")
+    assert set(browser.synths.get_children()) >= {"pads"} and (
+        len(browser.synths.get_children()) < every
+    )
+    browser.synths.selection_set("pads")
+    browser.window.update()
+    star = [w for w in browser.frames["Synths"].winfo_children()[0].winfo_children()
+            if isinstance(w, ttk.Button) and w.cget("text") == "★"][0]  # fmt: skip
+    star.invoke()
+    assert browser.synths.set("pads", "★") == "★"
+    browser.queries["synth"].set("")
+    browser.only["synth"].set(True)
+    browser.show_synths()
+    assert browser.synths.get_children() == ("pads",)
+    shot(app, "browser_synths", browser.window)
+
+    app.show_browser("Effects")
+    browser.queries["effect"].set("reverb")  # found by what it does, too
+    assert "room" in browser.effects.get_children()
+    browser.effects.selection_set("room")
+    browser._favourite("effect", "room", browser.show_effects, browser.effects)
+    browser.only["effect"].set(True)
+    browser.queries["effect"].set("")
+    assert browser.effects.get_children() == ("room",)
+    plays = [w for w in browser.frames["Effects"].winfo_children()[0].winfo_children()
+             if isinstance(w, ttk.Button) and w.cget("text") == "play"]  # fmt: skip
+    assert plays[0].instate(["disabled"])  # nothing to hear, but in its place
+
+    app.show_browser("Scales")
+    browser.queries["scale"].set("minorpent")
+    assert browser.scale_list.get_children() == ("minorPentatonic",)
+    browser.scale_list.selection_set("minorPentatonic")
+    browser.insert_scale()
+    assert "Scale.default = Scale.minorPentatonic" in app.tab.get_text()
+    from jamcoder import library
+
+    kept = library.Favorites(tmp_path / "cfg" / "favorites.json")
+    assert kept.names("synth") == {"pads"} and kept.names("effect") == {"room"}
+    browser.close()

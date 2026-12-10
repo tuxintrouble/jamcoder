@@ -1,0 +1,626 @@
+"""Bouncing players into samples (stdlib only).
+
+`bounce(p1, dur=4, filename="beat.wav", path="x")` records what p1 plays for
+`dur` beats, from the bar after next, into a WAV file of exactly that length.
+The audience hears everything as before: every note of a bounced player gets
+one more synth in its group, after Renardo's `makeSound`, that copies the
+note's private bus onto a bus of our own (the top pair of Renardo's range,
+taken away from it). A recording synth at the tail of the root group writes
+that bus into a buffer of exactly the right number of frames (`RecordBuf`,
+no loop) and frees itself; then the server writes the buffer to the file.
+
+Where the file goes (`path`) is relative to the JamCoder sample pack, the
+folder `samples` next to the recordings (JamCoder/samples in the music folder):
+
+- a single character of a play string ("x", "X", "-"): the folder Renardo
+  would use for it, below the pack (x/lower, x/upper, _/hyphen). `play("x")`
+  then finds the sample after Renardo's own: `sample=n` counts on.
+- anything else: a folder below the pack ("loops" -> pack/loops), which
+  `loop("loops/name")` finds; an absolute path stays as it is.
+"""
+
+from __future__ import annotations
+
+import math
+import os
+import socket
+import struct
+import time
+from collections.abc import Callable, Iterable
+from fractions import Fraction
+from pathlib import Path
+from typing import Any
+
+from . import userdirs
+from .oscmsg import message, parse
+
+TAP = "jamcoder_tap"
+RECORD = "jamcoder_record"
+RECORD_NODE = 1_999_997  # next to synthcheck.PROBE_NODE
+NTP_OFFSET = 2_208_988_800  # seconds from 1900 (OSC time) to 1970 (Unix time)
+EXTENSIONS = ("wav", "wave", "aif", "aiff", "flac")  # Renardo's BufferManager._ext
+
+SCD = f"""(
+SynthDef(\\{TAP}, {{ |bus = 0, out = 0|
+    Out.ar(out, In.ar(bus, 2));
+}}).add;
+SynthDef(\\{RECORD}, {{ |in = 0, buf = 0|
+    RecordBuf.ar(In.ar(in, 2), buf, loop: 0, doneAction: 2);
+}}).add;
+)
+"""
+
+
+# --- where samples go -------------------------------------------------------------
+
+
+def pack_root(environ: dict[str, str] | None = None, home: Path | None = None) -> Path:
+    """JAMCODER_SAMPLES, else `samples` in the recordings folder."""
+    environ = os.environ if environ is None else environ
+    if environ.get("JAMCODER_SAMPLES"):
+        return Path(environ["JAMCODER_SAMPLES"]).expanduser()
+    return userdirs.jamcoder_folder(environ, home) / "samples"
+
+
+def symbol_folder(char: str, root: Path, nonalpha: dict[str, str]) -> Path | None:
+    """The folder of a play-string character below `root`, as Renardo lays
+    out its own pack (renardo_gatherer.collections.sample_path_from_symbol)."""
+    if len(char) != 1:
+        return None
+    if char.isalpha():
+        return root / char.lower() / ("upper" if char.isupper() else "lower")
+    if char in nonalpha:
+        return root / "_" / nonalpha[char]
+    return None
+
+
+def folder_for(path: str | None, root: Path, nonalpha: dict[str, str]) -> Path:
+    """Where a bounce with `path` goes (see the module's text)."""
+    if not path:
+        return root
+    folder = symbol_folder(path, root, nonalpha)
+    if folder is not None:
+        return folder
+    given = Path(path).expanduser()
+    return given if given.is_absolute() else root / given
+
+
+def file_name(filename: str | None, names: Iterable[str], now: float | None = None) -> str:
+    """The name given (".wav" added if it has none), else the players and the time."""
+    if filename:
+        name = os.path.basename(str(filename))
+        return name if os.path.splitext(name)[1] else name + ".wav"
+    stamp = time.strftime("%H%M%S", time.localtime(now))
+    return "-".join([*names, stamp]) + ".wav"
+
+
+def sound_files(folder: Path | None) -> list[str]:
+    """The samples of a folder in Renardo's order (`_getFileInDir`)."""
+    if folder is None:
+        return []
+    try:
+        names = sorted(os.listdir(folder))
+    except OSError:
+        return []
+    return [
+        os.path.join(str(folder), name)
+        for name in names
+        if os.path.splitext(name)[1].lower()[1:] in EXTENSIONS
+        and "Placeholder" not in os.path.splitext(name)[0]
+    ]
+
+
+# --- timing -------------------------------------------------------------------------
+
+
+def frames_for(beats: float, bpm: float, rate: float) -> int:
+    """Frames of `beats` at `bpm`: the sample's exact length."""
+    return max(1, round(float(beats) * 60.0 / float(bpm) * float(rate)))
+
+
+def bundle(at: float, *messages: bytes) -> bytes:
+    """An OSC bundle to run at Unix time `at` (seconds)."""
+    seconds = at + NTP_OFFSET
+    whole = int(seconds)
+    fraction = int((seconds - whole) * (1 << 32)) & 0xFFFFFFFF
+    out = b"#bundle\0" + struct.pack(">II", whole, fraction)
+    for part in messages:
+        out += struct.pack(">i", len(part)) + part
+    return out
+
+
+def tap_args(values: list[list[Any]], out: int) -> list[Any] | None:
+    """For the messages of a note's bundle (each a list: address, then its
+    arguments): the `/s_new` of the tap, at the tail of the note's group."""
+    if not values or values[0][:1] != ["/g_new"] or len(values[0]) < 2:
+        return None
+    group = values[0][1]
+    for parts in reversed(values):
+        if parts[:2] == ["/s_new", "makeSound"] and "bus" in parts:
+            bus = parts[parts.index("bus") + 1]
+            return [TAP, -1, 1, group, "bus", bus, "out", out]
+    return None
+
+
+# --- the server ----------------------------------------------------------------------
+
+
+class Server:
+    """What a bounce asks scsynth: its own socket, so answers come back to it."""
+
+    def __init__(self, host: str, port: int) -> None:
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sock.connect((host, int(port)))
+
+    def send(self, data: bytes) -> None:
+        self.sock.send(data)
+
+    def ask(self, data: bytes, wanted: Callable[[str, list[Any]], bool], wait: float) -> list:
+        """Send, then the first answer `wanted` takes, or [] after `wait` seconds."""
+        self.send(data)
+        deadline = time.monotonic() + wait
+        while (left := deadline - time.monotonic()) > 0:
+            self.sock.settimeout(left)
+            try:
+                data = self.sock.recv(65536)
+            except OSError:
+                return []
+            parsed = parse(data) or (_status(data), [])
+            if parsed[0] and wanted(*parsed):
+                return [parsed[0], *parsed[1]]
+        return []
+
+    def sample_rate(self) -> float | None:
+        answer = self.ask(message("/status"), lambda a, _: a.startswith("/status.reply"), 1.0)
+        return float(answer[0].split(" ", 1)[1]) if answer else None
+
+    def synced(self, wait: float = 2.0) -> bool:
+        return bool(self.ask(message("/sync", 7041), lambda a, args: a == "/synced", wait))
+
+    def close(self) -> None:
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+
+
+def _about(command: str) -> Callable[[str, list[Any]], bool]:
+    """The server's answer to `command`: its /done or /fail, not another's."""
+    return lambda address, args: address in ("/done", "/fail") and args[:1] == [command]
+
+
+def _status(data: bytes) -> str:
+    """A `/status.reply` as "/status.reply <nominal sample rate>", else ""."""
+    if not data.startswith(b"/status.reply\0"):
+        return ""
+    tags = ",iiiiiffdd"
+    pos = 16 + (len(tags) + 4 - len(tags) % 4)
+    try:
+        if data[16 : 16 + len(tags)] != tags.encode():
+            return ""
+        rate = struct.unpack_from(">d", data, pos + 28)[0]
+    except struct.error:
+        return ""
+    return f"/status.reply {rate}"
+
+
+# --- does the pattern fit into dur? --------------------------------------------------
+
+MAX_EVENTS = 4096  # longer cycles are not worth a hint
+
+
+def _fraction(value: Any) -> Fraction | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float, Fraction)):
+        return None
+    return Fraction(value).limit_denominator(960)
+
+
+def lcm_beats(*values: Fraction) -> Fraction:
+    """The least common multiple of lengths in beats (fractions)."""
+    out = values[0]
+    for value in values[1:]:
+        out = Fraction(
+            math.lcm(out.numerator * value.denominator, value.numerator * out.denominator),
+            out.denominator * value.denominator,
+        )
+    return out
+
+
+def _is_var(value: Any) -> bool:
+    return hasattr(value, "values") and hasattr(value, "dur") and not hasattr(value, "data")
+
+
+def _is_random(value: Any) -> bool:
+    return hasattr(value, "func") and hasattr(value, "cache")  # a GeneratorPattern
+
+
+def _cycle_of_var(var: Any) -> Fraction | None:
+    """How long a var() takes to come round, in beats."""
+    try:
+        steps = math.lcm(len(var.values), len(var.dur))
+    except TypeError:
+        return None
+    if steps > MAX_EVENTS:
+        return None
+    total = Fraction(0)
+    for i in range(steps):
+        beat = _fraction(var.dur[i])
+        if beat is None:
+            return None
+        total += beat
+    return total or None
+
+
+def _scan(value: Any, vars_: list, depth: int = 0) -> bool:
+    """Collect the var()s in a value; False if it is random (no cycle)."""
+    if depth > 6:
+        return True
+    if _is_random(value):
+        return False
+    if _is_var(value):
+        vars_.append(value)
+        inner = getattr(value.values, "data", value.values)  # never iterate a pattern:
+        inner = inner if isinstance(inner, (list, tuple)) else []  # it may cycle for ever
+        return all(_scan(v, vars_, depth + 1) for v in inner)
+    data = getattr(value, "data", None)
+    if isinstance(data, (list, tuple)):
+        return all(_scan(item, vars_, depth + 1) for item in data)
+    return True
+
+
+def player_cycle(attrs: dict[str, Any]) -> Fraction | None:
+    """After how many beats a player's attributes all come round again:
+    the events of the longest pattern combination, their durations added
+    up, and every var() inside. None if it cannot be said (random
+    patterns, a dur that changes in time, a very long cycle)."""
+    count, vars_ = 1, []
+    for value in attrs.values():
+        if not _scan(value, vars_):
+            return None
+        if hasattr(value, "data") and not _is_var(value):
+            try:
+                count = math.lcm(count, max(1, len(value)))
+            except TypeError:
+                return None
+    if count > MAX_EVENTS:
+        return None
+    dur = attrs.get("dur", 1)
+    total = Fraction(0)
+    for i in range(count):
+        try:
+            step = dur[i] if hasattr(dur, "data") else dur
+        except (TypeError, IndexError):
+            return None
+        beat = _fraction(step)
+        if beat is None or beat <= 0:
+            return None
+        total += beat
+    cycles = [total]
+    for var in vars_:
+        cycle = _cycle_of_var(var)
+        if cycle is None:
+            return None
+        cycles.append(cycle)
+    return lcm_beats(*cycles)
+
+
+def _beats(value: Fraction) -> str:
+    return f"{float(value):g}" if value.denominator in (1, 2, 4, 5, 8) else str(value)
+
+
+def cycle_hint(names: str, cycle: Fraction | None, dur: float, bar: float) -> str:
+    """A word in the log when what is bounced does not come round in `dur`
+    beats: the loop would jump at its seam."""
+    beats = _fraction(dur)
+    if cycle is None or beats is None or (beats / cycle).denominator == 1:
+        return ""
+    with_bar = lcm_beats(cycle, _fraction(bar) or Fraction(4))
+    text = f"bounce: {names} repeats every {_beats(cycle)} beats, not in {_beats(beats)}"
+    if cycle > 64:
+        return text + ": the loop will jump at its seam"
+    whole = lcm_beats(cycle, Fraction(1))  # in whole beats
+    text += f": dur={_beats(whole)} loops seamlessly"
+    if with_bar != whole and with_bar <= 64:
+        text += f", dur={_beats(with_bar)} with the bar too"
+    return text
+
+
+# --- in Renardo ------------------------------------------------------------------------
+
+LOAD_SECONDS = 5.0  # sclang compiles the defs, then the server has them
+LOAD_POLL_SECONDS = 0.2
+AFTER_SECONDS = 0.2  # after the last frame, before the buffer is written
+
+
+def players_in(items: Iterable[Any]) -> list[Any]:
+    """Players, also out of Groups (`.players`) and lists."""
+    out: list[Any] = []
+    for item in items:
+        inner = getattr(item, "players", None)
+        if isinstance(item, (list, tuple)) or isinstance(inner, list):
+            out.extend(p for p in players_in(item if inner is None else inner) if p not in out)
+        elif item not in out:
+            out.append(item)
+    return out
+
+
+class Bouncer:
+    """`bounce()` in live code. Hooks Renardo once (`install`): a note of a
+    player being bounced gets the tap synth; a play-string character finds
+    the pack's samples after Renardo's own."""
+
+    def __init__(
+        self,
+        namespace: dict[str, Any],
+        log: Callable[[str, str], None],
+        cache: Path,
+        root: Path | None = None,
+        report: Callable[[BaseException], None] = lambda exc: None,
+    ) -> None:
+        self.namespace, self.log, self.cache, self.report = namespace, log, cache, report
+        self.root = pack_root() if root is None else root
+        self.tapping: set[int] = set()  # id() of the players being bounced
+        self.busy = False
+        self.bus: int | None = None
+        self._marked = False  # a bounced player's note is being made (clock thread)
+        self.nonalpha: dict[str, str] = {}
+
+    @property
+    def server(self) -> Any:
+        return self.namespace["Clock"].server
+
+    def install(self, load: bool = True) -> None:
+        """`load`: give the server the defs now (else at the first bounce)."""
+        try:
+            from renardo_gatherer.collections import nonalpha
+
+            self.nonalpha = dict(nonalpha)
+        except Exception as exc:
+            self.report(exc)
+        self._hook_notes()
+        self._hook_samples()
+        if load:  # early, and sclang may still drop it: each bounce asks the server again
+            self.load_defs()
+
+    def load_defs(self) -> None:
+        path = self.cache / "jamcoder_bounce.scd"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(SCD, encoding="utf-8")
+        self.server.loadSynthDef(str(path))
+
+    def defs_ready(self, probe: Any, sleep: Callable[[float], None] = time.sleep) -> bool:
+        """The server has both defs; loads them if not and waits a little."""
+        from . import synthcheck
+
+        # only the tap is asked about: a probe starts the synth for a moment,
+        # and the recorder would write into buffer 0. One file holds both.
+        names = (TAP,)
+        lost = synthcheck.missing(probe, names)
+        if lost == []:
+            return True
+        if lost is None:
+            return False
+        self.load_defs()
+        waited = 0.0
+        while waited < LOAD_SECONDS:
+            sleep(LOAD_POLL_SECONDS)
+            waited += LOAD_POLL_SECONDS
+            if synthcheck.missing(probe, names) == []:
+                return True
+        return False
+
+    def _hook_notes(self) -> None:
+        player_class, server = self.namespace["Player"], self.server
+        push, make = player_class.push_osc_to_server, server.get_bundle
+
+        def push_osc_to_server(player, *args, **kwargs):
+            if id(player) not in self.tapping:
+                return push(player, *args, **kwargs)
+            self._marked = True
+            try:
+                return push(player, *args, **kwargs)
+            finally:
+                self._marked = False
+
+        def get_bundle(*args, **kwargs):
+            result = make(*args, **kwargs)
+            if self._marked and self.bus is not None:
+                try:
+                    self._add_tap(result)
+                except Exception as exc:  # the note sounds anyway
+                    self.report(exc)
+            return result
+
+        player_class.push_osc_to_server = push_osc_to_server
+        server.get_bundle = get_bundle
+
+    def _add_tap(self, note: Any) -> None:
+        from renardo_lib.OSC3 import OSCMessage
+
+        values = [[str(m.address), *m.values()] for m in note.values() if hasattr(m, "address")]
+        args = tap_args(values, self.bus)
+        if args is not None:
+            tap = OSCMessage("/s_new")
+            tap.append(args)
+            note.append(tap)
+
+    def _hook_samples(self) -> None:
+        samples = self.namespace["Samples"]
+        original = samples.getBufferFromSymbol
+
+        def getBufferFromSymbol(symbol, spack=0, index=0):  # noqa: N802 - Renardo's name
+            try:
+                ours = sound_files(symbol_folder(str(symbol), self.root, self.nonalpha))
+                if ours:
+                    files = self.renardo_files(str(symbol)) + ours
+                    return samples._allocateAndLoad(files[int(index) % len(files)])
+            except Exception as exc:
+                self.report(exc)
+            return original(symbol, spack, index)
+
+        samples.getBufferFromSymbol = getBufferFromSymbol
+        try:
+            if os.path.abspath(self.root) not in samples._paths:
+                samples.addAPath(str(self.root))  # loop("loops/name") finds the pack
+        except Exception as exc:
+            self.report(exc)
+
+    def renardo_files(self, char: str) -> list[str]:
+        from renardo_lib.SynthDefManagement.BufferManagement import sample_path_from_symbol
+
+        folder = sample_path_from_symbol(char)
+        return sound_files(Path(folder) if folder is not None else None)
+
+    def files(self, char: str) -> list[str]:
+        """All samples of a character in the order `sample=n` counts them."""
+        ours = sound_files(symbol_folder(char, self.root, self.nonalpha))
+        return self.renardo_files(char) + ours
+
+    # --- bounce() ---
+
+    def __call__(self, *players: Any, dur: float = 4, filename: str | None = None,
+                 path: str | None = None) -> str:  # fmt: skip
+        targets = players_in(players)
+        if not targets:
+            raise ValueError("bounce: which players?")
+        if self.busy:
+            raise RuntimeError("bounce: one at a time")
+        if not float(dur) > 0:
+            raise ValueError("bounce: dur in beats, more than 0")
+        names = [str(getattr(p, "id", None) or "player") for p in targets]
+        target = folder_for(path, self.root, self.nonalpha) / file_name(filename, names)
+        server = self.server
+        if self.bus is None:  # the top pair of Renardo's buses is ours from now on
+            server.max_busses -= 2
+            self.bus = int(server.max_busses)
+        self._cycle_hint(targets, ", ".join(names), float(dur))
+        self.busy = True
+        args = (float(dur), targets, target, ", ".join(names))
+        import threading
+
+        threading.Thread(target=self._run, args=args, name="ide-agent-bounce", daemon=True).start()
+        return str(target)
+
+    def _cycle_hint(self, targets: list[Any], names: str, beats: float) -> None:
+        try:
+            cycles = [player_cycle(dict(getattr(p, "attr", {}) or {})) for p in targets]
+            known = [c for c in cycles if c is not None]
+            if len(known) == len(cycles) and known:
+                bar = float(self.namespace["Clock"].bar_length())
+                hint = cycle_hint(names, lcm_beats(*known), beats, bar)
+                if hint:
+                    self.log(hint, "normal")
+        except Exception as exc:  # only a hint: the bounce goes on
+            self.report(exc)
+
+    def _start(self, targets: list[Any], names: str, beats: float) -> tuple[float, float]:
+        """Tap the players from a bar later than the next (tails of the bar
+        before are in); returns the bpm and the start as OSC time."""
+        clock = self.namespace["Clock"]
+        bpm = clock.get_bpm()
+        start = clock.next_bar() + clock.bar_length()
+        at = clock.osc_message_time() - clock.beat_dur(clock.now() - start)
+        self.tapping = {id(p) for p in targets}
+        self.log(f"bounce: {names}, {beats:g} beats from beat {start:g}", "normal")
+        return bpm, at
+
+    def _run(self, beats: float, targets: list[Any], target: Path, names: str) -> None:
+        from . import sclang_pipe, synthcheck
+
+        server = self.server
+        scsynth = Server(str(server.addr), int(server.port))
+        samples = self.namespace["Samples"]
+        buf = None
+        probe = None
+        try:
+            sclang_pipe.QUIET_NAMES.add(TAP)  # its questions stay out of the log
+            probe = synthcheck.Probe(str(server.addr), int(server.port))
+            if not self.defs_ready(probe):
+                self.log("bounce: its synths are not on the server, try again", "normal")
+                return
+            rate = scsynth.sample_rate()
+            if rate is None:
+                self.log("bounce: SuperCollider does not answer", "normal")
+                return
+            bpm, at = self._start(targets, names, beats)
+            frames = frames_for(beats, bpm, rate)
+            buf = samples._getNextBufnum()
+            samples._buffers[buf] = object()  # Renardo leaves it alone
+            scsynth.send(message("/b_alloc", buf, frames, 2))
+            if not scsynth.synced() or time.time() > at - 0.02:
+                self.log("bounce: too late for the bar, try again", "normal")
+                return
+            record = message("/s_new", RECORD, RECORD_NODE, 1, 0, "in", self.bus, "buf", buf)
+            scsynth.send(bundle(at, record))
+            time.sleep(max(0.0, at + frames / rate + AFTER_SECONDS - time.time()))
+            target.parent.mkdir(parents=True, exist_ok=True)
+            write = message("/b_write", buf, str(target), "wav", "int24", frames, 0, 0)
+            answer = scsynth.ask(write, _about("/b_write"), 10.0)
+            if answer[:2] != ["/done", "/b_write"] or not target.is_file():
+                self.log(f"bounce: not written ({' '.join(map(str, answer)) or 'no answer'})")
+                return
+            if str(target) in samples._fn_to_buf:  # played before: the new one from now on
+                samples._allocateAndLoad(str(target), force=True)
+            self.log(f"bounce: {names} -> {target} ({frames / rate:.3f} s)", "normal")
+        except Exception as exc:
+            self.log(f"bounce: failed: {exc!r}", "normal")
+        finally:
+            self.tapping = set()
+            if buf is not None:
+                try:
+                    scsynth.send(message("/b_free", buf))
+                finally:
+                    samples._buffers[buf] = None
+            scsynth.close()
+            if probe is not None:
+                probe.close()
+            self.busy = False
+
+
+# --- the browser's view ------------------------------------------------------------------
+
+MAX_FOLDERS = 200  # folders listed at most (a huge sample folder must not stall the agent)
+MAX_FILES = 500  # files of one folder at most
+
+
+def loop_folders(roots: Iterable[tuple[Path, bool]], skip: Path | None = None) -> dict:
+    """The folders `loop()` searches, each with its samples: key "name/" (the
+    path below its root, or the root's own name), `own` (not Renardo's), and
+    per file the `loop` name that plays it. The play-string folders of the
+    pack (`skip`: single characters and `_`) are left out: they are listed
+    under their characters."""
+    out: dict[str, Any] = {}
+    for root, own in roots:
+        root = Path(root)
+        if not root.is_dir():
+            continue
+        for folder, dirs, _ in os.walk(root):
+            dirs.sort()
+            here = Path(folder)
+            if skip is not None and here == skip:
+                dirs[:] = [d for d in dirs if len(d) > 1 and d != "_"]
+            files = sound_files(here)[:MAX_FILES]
+            if not files:
+                continue
+            below = here.relative_to(root).as_posix()
+            key = (root.name if below == "." else below) + "/"
+            while key in out:  # the same name in two roots
+                key = "~" + key
+            out[key] = {
+                "description": str(here),
+                "own": own,
+                "folder": True,
+                "files": [
+                    {
+                        "index": index,
+                        "name": os.path.basename(path),
+                        "path": path,
+                        "own": own,
+                        "loop": os.path.splitext(Path(path).relative_to(root).as_posix())[0],
+                    }
+                    for index, path in enumerate(files)
+                ],
+            }
+            if len(out) >= MAX_FOLDERS:
+                return out
+    return out

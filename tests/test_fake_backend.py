@@ -104,12 +104,11 @@ def test_the_fake_speaks_the_agents_protocol():
     fake.keyboard_record("stop")
     posted += fake.beat_events(3)
     fake.stop_all()  # says so in the log
-    posted.append(("audio", fake_audio()))
     events = [(name, payload) for name, payload in posted if name in protocol.EVENT_NAMES]
     seen = {name for name, _ in events}
     assert seen == protocol.EVENT_NAMES - {"server"}  # the fake has no scsynth
     assert {name for name, _ in posted} - seen <= {"call", "status"}  # the IDE's own
-    full = {"audio", "clock", "notes", "osc", "players", "recorded", "controller", "keyboard"}
+    full = {"clock", "notes", "osc", "players", "recorded", "controller", "keyboard"}
     for name, payload in events:
         fields = set(protocol.EVENTS[name])
         assert set(payload) <= fields, name
@@ -120,9 +119,3 @@ def test_the_fake_speaks_the_agents_protocol():
         for strip in payload.get("strips", []):
             assert set(strip) == set(protocol.ITEMS["strips"])
             assert set(strip["knob"]) == set(strip["fader"]) == set(protocol.ITEMS["control"])
-
-
-def fake_audio() -> dict:
-    from jamcoder.backends.fake import audio_frame
-
-    return audio_frame(0.25, ["pluck"])

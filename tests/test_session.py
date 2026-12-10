@@ -191,6 +191,10 @@ def test_settings_values_are_cleaned():
         "record_folder": "",
         "record_format": "flac",
         "record_fps": 25,
+        "keep_runtime": False,
+        "osc_side": "bottom",
+        "auto_hide_bottom": False,
+        "auto_hide_right": False,
     }
     assert cleaned({"record_format": "ogg", "record_fps": "7"})["record_format"] == "flac"
     assert cleaned({"record_fps": "30"})["record_fps"] == 30

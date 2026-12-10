@@ -8,7 +8,6 @@ Renardo or SuperCollider.
 
 from __future__ import annotations
 
-import math
 import re
 import threading
 import time
@@ -39,6 +38,12 @@ FAKE_SAMPLES = {
     "o": {"description": "Snare drum", "files": [{"index": 0, "name": "snare.wav", "path": ""}]},
     "-": {"description": "Hi hat closed", "files": [{"index": 0, "name": "hat.wav", "path": ""}]},
     "*": {"description": "Clap", "files": []},
+    "loops/": {  # a folder of the JamCoder pack: loop() plays its files
+        "description": "~/Music/JamCoder/samples/loops",
+        "own": True,
+        "folder": True,
+        "files": [{"index": 0, "name": "beat.wav", "path": "", "own": True, "loop": "loops/beat"}],
+    },
 }
 FAKE_SCALES = {
     "major": [0, 2, 4, 5, 7, 9, 11],
@@ -197,35 +202,6 @@ def players_in(code: str, players: dict[str, str]) -> dict[str, str]:
     return players
 
 
-def audio_frame(beats: float, synths: list[str]) -> dict:
-    """What the analysis would say a moment into a beat: every player hits on
-    the beat and fades; drums are low and broad, the others a tone of the
-    C major the fake plays."""
-    if not synths:
-        return {"level": [0.0, 0.0], "peak": 0.0, "bands": [0.0] * 16, "wave": [0.0] * 64}
-    beat, phase = int(beats), beats % 1
-    env = math.exp(-phase * 5) * min(1.0, 0.25 * len(synths) + 0.25)
-    bands = [0.0] * 16
-    tone = 0.0
-    for k, synth in enumerate(synths):
-        if synth in SAMPLE_SYNTHS:
-            centre, width = 1.5, 2.0
-        else:
-            centre, width = 6 + (MAJOR[(beat + k) % 5] / 2), 1.2
-            tone = 261.6 * 2 ** (MAJOR[(beat + k) % 5] / 12)
-        for i in range(16):
-            bands[i] += env * 0.5 * math.exp(-(((i - centre) / width) ** 2))
-    freq = tone or 80.0
-    wave = [env * 0.6 * math.sin(2 * math.pi * freq * (i * 8 / 48000)) for i in range(64)]
-    level = round(min(1.0, env * 0.7), 4)
-    return {
-        "level": [level, round(level * 0.9, 4)],
-        "peak": round(min(1.0, env), 4),
-        "bands": [round(min(1.0, b), 4) for b in bands],
-        "wave": [round(w, 4) for w in wave],
-    }
-
-
 def silence(path: str, seconds: float, rate: int = 44100) -> None:
     """A stereo WAV of silence, as the fake's recording."""
     target = Path(path)
@@ -260,8 +236,6 @@ class FakeBackend(Backend):
         self.scale, self.root = "major", 0  # Scale.default and Root.default
         self.panics = 0
         self.osc_wanted = False
-        self.audio_wanted = False
-        self._audio_thread: threading.Thread | None = None
         self._started = time.monotonic()
         self._rec: dict | None = None
         self.keyboard = {
@@ -292,29 +266,12 @@ class FakeBackend(Backend):
             synth_browser=True,
             controller=True,
             osc_stream=True,
-            audio=True,
             keyboard=True,
             record=True,
         )
 
     def watch_osc(self, on: bool) -> None:
         self.osc_wanted = bool(on)
-
-    def watch_audio(self, on: bool) -> None:
-        """Pretend analysis frames (audio_frame) about 25 times a second."""
-        self.audio_wanted = bool(on)
-        if on and (self._audio_thread is None or not self._audio_thread.is_alive()):
-            self._audio_thread = threading.Thread(
-                target=self._audio_tick, name="fake-audio", daemon=True
-            )
-            self._audio_thread.start()
-
-    def _audio_tick(self) -> None:
-        # off and on again in a moment: the thread that sleeps just goes on
-        while self.audio_wanted and self._running:
-            beats = (time.monotonic() - self._started) * self.bpm / 60
-            self.post("audio", audio_frame(beats, list(self.players.values())))
-            time.sleep(0.04)
 
     def keyboard_note(self, note: int, velocity: int = 100, on: bool = True) -> None:
         """As the agent's LivePlay: keys down, the last notes, then an event."""
@@ -442,6 +399,9 @@ class FakeBackend(Backend):
 
     def play_sample(self, char: str, index: int) -> None:
         self.previews.append(("sample", char, index))
+
+    def play_file(self, path: str) -> None:
+        self.previews.append(("file", path))
 
     def play_synth(self, synth: str, args: dict | None = None) -> None:
         self.previews.append(("synth", synth, args or {}))

@@ -8,7 +8,10 @@ Opt-in, because it starts Renardo with the user's startup file:
 import os
 import secrets
 import subprocess
+import tempfile
 import time
+import wave
+from pathlib import Path
 
 import pytest
 from test_agent_server import Client
@@ -16,6 +19,21 @@ from test_agent_server import Client
 from jamcoder.backends.renardo import bootstrap_line, find_renardo, free_port
 
 pytestmark = pytest.mark.renardo
+
+
+PACK = tempfile.mkdtemp(prefix="jamcoder-pack-")  # bounce's sample pack, not the user's
+
+
+@pytest.fixture(scope="module", autouse=True)
+def no_supercollider_of_someone_else():
+    """Renardo talks to whatever scsynth listens on 57110: a running one
+    (a live session) would get the tests' notes and freeAllNodes."""
+    from jamcoder_agent import osc
+
+    if osc.query_status("127.0.0.1", 57110) is not None and not os.environ.get(
+        "JAMCODER_TEST_WITH_SC"
+    ):
+        pytest.skip("a SuperCollider runs on 57110: the tests would play into it")
 
 
 @pytest.fixture(scope="module")
@@ -31,7 +49,7 @@ def renardo():
         stderr=subprocess.STDOUT,
         text=True,
         # no SuperCollider of its own: leave a running one (the user's) alone
-        env={**os.environ, "JAMCODER_NO_SYNTHCHECK": "1"},
+        env={**os.environ, "JAMCODER_NO_SYNTHCHECK": "1", "JAMCODER_SAMPLES": PACK},
     )
     # No need to wait for Renardo: the line sits in the pipe until it reads stdin.
     proc.stdin.write(bootstrap_line(port, token) + "\n\n")
@@ -626,3 +644,23 @@ def test_previews_one_after_another_sound_at_once(renardo):
     finally:
         renardo.request("subscribe", events=[])
         renardo.request("stop_all")
+
+
+def test_the_packs_samples_join_a_character_after_renardos(renardo):
+    folder = Path(PACK) / "x" / "lower"
+    folder.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(folder / "zz_bounced.wav"), "wb") as out:
+        out.setnchannels(2)
+        out.setsampwidth(3)
+        out.setframerate(48000)
+        out.writeframes(b"\0" * 600)
+    files = renardo.request("list_samples")["samples"]["x"]["files"]
+    assert files[-1]["path"] == str(folder / "zz_bounced.wav")
+    assert files[-1]["index"] == len(files) - 1 and files[-1]["own"]
+    assert not files[0]["own"]  # Renardo's own
+    # (no getBufferFromSymbol here: it would load into a SuperCollider not ours)
+    code = "Samples.getBufferFromSymbol.__module__ == 'jamcoder_agent.bounce'"
+    assert renardo.request("inspect", code=code)["values"] == [True]
+    reply = renardo.request("inspect", code=f"Samples._paths.count({PACK!r})")
+    assert reply["values"] == [1]  # loop() looks in the pack
+    assert renardo.request("inspect", code="callable(bounce)")["values"] == [True]

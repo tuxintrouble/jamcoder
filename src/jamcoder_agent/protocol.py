@@ -24,6 +24,7 @@ REQUESTS: dict[str, tuple[str, ...]] = {
     "list_scales": (),
     "inspect": ("code", "count"),
     "play_sample": ("char", "index"),
+    "play_file": ("path",),
     "play_synth": ("synth", "args"),
     "players": (),
     "set_value": ("target", "value"),
@@ -48,7 +49,6 @@ REQUESTS: dict[str, tuple[str, ...]] = {
 EVENTS: dict[str, tuple[str, ...]] = {
     "notes": ("items", "latency"),
     "osc": ("items", "dropped"),
-    "audio": ("level", "peak", "bands", "wave"),
     "clock": ("bpm", "beat", "bar", "beats_per_bar", "latency", "scale", "scale_steps", "root"),
     "players": ("players",),
     "server": ("avg_cpu", "peak_cpu", "synths", "ugens"),
@@ -92,7 +92,7 @@ ITEMS: dict[str, tuple[str, ...]] = {
 }
 REQUEST_TYPES = frozenset(REQUESTS)
 EVENT_NAMES = frozenset(EVENTS)
-ON_REQUEST_EVENTS = frozenset({"notes", "osc", "audio"})  # sent only when subscribed
+ON_REQUEST_EVENTS = frozenset({"notes", "osc"})  # sent only when subscribed
 DEFAULT_EVENTS = EVENT_NAMES - ON_REQUEST_EVENTS
 
 

@@ -58,7 +58,7 @@ Built-in tutorials lead in short lessons from the first sound onwards; finished 
 
 ![The projection window](docs/images/projection_2.png)
 
-A second window for a projector or a stream shows the code in large letters, with themes and visuals that follow the sound and the notes.
+A second window for a projector or a stream shows the code in large letters, in panels over a wallpaper, a slideshow, the camera or a video.
 
 ### Play together
 
@@ -96,7 +96,25 @@ The script creates a private Python environment inside the folder, downloads wha
 | macOS | `~/Applications/JamCoder.command` (double-click) |
 | Windows | "JamCoder" in the start menu |
 
-From a clone of this repository (`git clone https://github.com/tuxintrouble/jamcoder.git`), the same script is `python3 scripts/install.py` (Windows: `py scripts\install.py`). `--check` only looks and changes nothing, `--no-starter` leaves the starter out, `--remove` takes it out again.
+### The newest version, straight from git
+
+A release comes now and then; fixes and new features are in this repository first. To have them right away, install from a clone instead of the zip file. You need [git](https://git-scm.com/) besides Renardo:
+
+```bash
+git clone https://github.com/tuxintrouble/jamcoder.git
+cd jamcoder
+python3 scripts/install.py        # Windows: py scripts\install.py
+```
+
+This is the same script the zip file starts, with the same private environment and starter. JamCoder runs from the clone itself, so updating is one command in the folder:
+
+```bash
+git pull
+```
+
+Restart JamCoder afterwards; for changes to the part that runs inside Renardo, start Renardo again too (Engine › Start again). If an update needs a new library, run `python3 scripts/install.py` once more: it only adds what is missing. The newest version may have rough edges a release has not; `git checkout v<version>` (the tags of the releases) goes back to a tested one.
+
+The script's options: `--check` only looks and changes nothing, `--no-starter` leaves the starter out, `--remove` takes it out again.
 
 The installation is tested on Linux. The ways for macOS and Windows are written, but not yet tried on those systems: reports are welcome.
 

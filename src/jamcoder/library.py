@@ -78,25 +78,52 @@ def duration_text(seconds: float | None) -> str:
 
 
 def filter_samples(samples: dict, query: str, only: set[str] | None = None) -> list[tuple]:
-    """[(char, description, number of files)] matching the search, sorted.
+    """[(key, description, number of files, own)] matching the search: the
+    characters first, then the loop folders (keys ending in "/").
 
-    The query matches the character itself or part of its description.
-    `only` limits the result to characters that have a favourite.
+    The query matches the character itself, part of the description or of a
+    file name (a bounced sample is found by its name). `only` limits the
+    result to characters that have a favourite. `own`: there are samples of
+    one's own in it (bounced, or from one's own folders).
     """
     query = query.strip()
+    low = query.lower()
     out = []
     for char, entry in samples.items():
         description = entry.get("description", "")
+        files = entry.get("files") or []
         if only is not None and char not in only:
             continue
-        if query and query != char and query.lower() not in description.lower():
+        folder = char.endswith("/")
+        if (
+            query
+            and query != char
+            and low not in description.lower()
+            and not (folder and low in char.lower())
+            # a file's name: from two letters on (one letter is a character)
+            and not (len(low) > 1 and any(low in str(f.get("name", "")).lower() for f in files))
+        ):
             continue
-        out.append((char, description, len(entry.get("files") or [])))
-    return sorted(out, key=lambda row: (row[0].lower(), row[0].isupper()))
+        own = bool(entry.get("own")) or any(f.get("own") for f in files)
+        out.append((char, description, len(files), own))
+    return sorted(out, key=lambda row: (row[0].endswith("/"), row[0].lower(), row[0].isupper()))
+
+
+def filter_names(rows: dict[str, str], query: str, only: set[str] | None = None) -> list[str]:
+    """The names of `rows` (name -> text to search too) that match the
+    search, case ignored; `only` limits them to these names (favourites)."""
+    low = query.strip().lower()
+    return [
+        name
+        for name, text in rows.items()
+        if (only is None or name in only)
+        and (not low or low in name.lower() or low in str(text).lower())
+    ]
 
 
 class Favorites:
-    """Favourite samples as "char:index", kept in a small JSON file."""
+    """Favourite samples as "char:index", and synths, effects and scales as
+    "kind/name", kept in a small JSON file."""
 
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
@@ -110,16 +137,31 @@ class Favorites:
         return f"{char}:{index}" in self.items
 
     def chars(self) -> set[str]:
-        return {item.split(":")[0] for item in self.items}
+        return {item.rsplit(":", 1)[0] for item in self.items if ":" in item}
+
+    def names(self, kind: str) -> set[str]:
+        """The favourite names of a kind ("synth", "effect", "scale")."""
+        start = f"{kind}/"
+        return {item[len(start) :] for item in self.items if item.startswith(start)}
+
+    def has_name(self, kind: str, name: str) -> bool:
+        return f"{kind}/{name}" in self.items
+
+    def toggle_name(self, kind: str, name: str) -> bool:
+        self._toggle(f"{kind}/{name}")
+        return self.has_name(kind, name)
 
     def toggle(self, char: str, index: int) -> bool:
-        self.items ^= {f"{char}:{index}"}
+        self._toggle(f"{char}:{index}")
+        return self.has(char, index)
+
+    def _toggle(self, item: str) -> None:
+        self.items ^= {item}
         try:
             documents.write_file(self.path, json.dumps(sorted(self.items)))
             self.error = ""
         except OSError as exc:
             self.error = str(exc.strerror or exc)  # the star shows, but is not kept
-        return self.has(char, index)
 
 
 def preset_from_statement(statement: str) -> tuple[str, str] | None:
@@ -175,6 +217,23 @@ def insert_sample(line: str, col: int, char: str, index: int) -> tuple[str, int]
         if close > col:
             line = f"{line[:close]}, sample={index}{line[close:]}"
     return line, col + 1
+
+
+def insert_loop(line: str, col: int, name: str, text: str = "") -> tuple[str, int]:
+    """A loop sample at `col`: in an open loop("…") only its name, on an
+    empty line a whole player (the first free of l1, l2 … in `text`), else
+    the loop() call. And the new column."""
+    if not line.strip():
+        used = set(re.findall(r"^\s*(l\d+)\s*>>", text, re.MULTILINE))
+        player = next(f"l{n}" for n in range(1, 1000) if f"l{n}" not in used)
+        new = f'{player} >> loop("{name}", dur=4)'
+        return new, len(new)
+    call = re.search(r'loop\(\s*(["\'])([^"\']*)\1', line)
+    if call is not None:  # the name in place of the one there
+        start, end = call.span(2)
+        return line[:start] + name + line[end:], start + len(name)
+    text = f'loop("{name}", dur=4)'
+    return line[:col] + text + line[col:], col + len(text)
 
 
 def load_settings(directory: Path) -> dict:

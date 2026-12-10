@@ -18,13 +18,23 @@ NOTICE = (
 )
 URL = "https://www.gnu.org/licenses/gpl-3.0.html"
 HOME = "https://github.com/tuxintrouble/jamcoder"  # source, releases, questions
-# what JamCoder runs or uses without containing it
-THIRD_PARTY = (
+# What JamCoder runs or uses without containing it. Programs it starts:
+PROGRAMS = (
     ("Renardo", "CC BY-SA 4.0"),
-    ("psutil", "BSD-3-Clause"),
-    ("pycrdt", "MIT"),
-    ("Pillow", "MIT-CMU"),
+    ("SuperCollider", "GPL-3.0-or-later"),
+    ("ffmpeg", "LGPL-2.1-or-later"),  # recordings, light copies of videos; optional
 )
+# Python libraries, by their name on PyPI (pyproject.toml lists them, a test
+# keeps both in step): shown name, licence
+LIBRARIES = {
+    "psutil": ("psutil", "BSD-3-Clause"),
+    "pycrdt": ("pycrdt", "MIT"),
+    "pycrdt-websocket": ("pycrdt-websocket", "MIT"),
+    "pillow": ("Pillow", "MIT-CMU"),
+    "opencv-python-headless": ("OpenCV", "Apache-2.0"),
+    "pyfiglet": ("pyfiglet", "MIT"),
+}
+THIRD_PARTY = PROGRAMS + tuple(LIBRARIES.values())
 TITLE_FONT = "DejaVu Sans"
 
 
@@ -39,7 +49,8 @@ def facts() -> list[tuple[str, str]]:
         ("author", __author__),
         ("licence", __license__),
         ("home", HOME.removeprefix("https://")),
-        ("uses", ", ".join(f"{name} ({licence})" for name, licence in THIRD_PARTY)),
+        ("runs", ", ".join(f"{name} ({licence})" for name, licence in PROGRAMS)),
+        ("uses", ", ".join(f"{name} ({licence})" for name, licence in LIBRARIES.values())),
     ]
 
 

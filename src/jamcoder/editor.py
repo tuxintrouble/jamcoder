@@ -100,7 +100,6 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
         self.host = host or Host()
         self.find: FindBar | None = None  # made with the first Ctrl+F
         self.auto_complete = AUTO_CHARS  # letters before the list opens by itself; 0: never
-        self._chosen = False  # the open list was asked for, or an item picked: Return takes it
         self._failures: set[tuple[str, str]] = set()  # reported once each
         self.serial = next(_serial)
         self.players: list[PlayerLine] = []
@@ -565,11 +564,6 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
         elif len(found.items) == 1 and found.items[0].insert == typed:
             self.popup.hide()  # nothing left to complete
         else:
-            if not self.popup.visible:
-                # Return takes the item if it was asked for, or where the language
-                # offers the list (a synth after >>, a parameter); not for a plain
-                # word list that opened only because letters were typed
-                self._chosen = not auto or found.auto
             self.popup.show(at(line, found.start), found.items)
 
     def accept_completion(self) -> str:
@@ -593,7 +587,6 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
         if not self.popup.visible:
             return None  # the normal cursor movement
         self.popup.move(step)
-        self._chosen = True  # picked with the arrows: Return takes it
         return "break"
 
     def _tab(self, event=None) -> str:
@@ -634,9 +627,11 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
 
     def _return(self, event=None) -> str | None:
         if self.popup.visible:
-            if self._chosen:
-                return self.accept_completion()
-            self.popup.hide()  # it opened by itself: Return is a new line; Tab takes the item
+            item = self.popup.selected
+            typed = re.search(r"\w*\Z", self._line_text()[: self._cursor()[1]]).group()
+            if item is not None and item.insert != typed:
+                return self.accept_completion()  # Return takes the item, as Tab does
+            self.popup.hide()  # the word is complete already: a new line
         if self._stops:
             self.end_snippet(to_end=True)
             return "break"

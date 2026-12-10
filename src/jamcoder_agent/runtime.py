@@ -18,7 +18,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from . import audio, controllers, executor, osc, synthcheck
+from . import bounce, controllers, executor, osc, synthcheck
 
 ATTR_REPR_LIMIT = 80
 SAMPLE_SYNTHS = ("play", "play1", "play2", "loop")  # no pitch: their degree picks a sample
@@ -99,6 +99,7 @@ class RenardoRuntime:
         self._previews = 0
         self._slider_class: Any = None
         self._freq_and_midi: Any = None  # renardo_lib.Scale.get_freq_and_midi, once needed
+        self._bouncer: bounce.Bouncer | None = None
         self.namespace["slider"] = self.slider
 
     # --- helpers --------------------------------------------------------------
@@ -241,19 +242,51 @@ class RenardoRuntime:
         )
         out: dict[str, Any] = {}
         for char, description in sorted(buffers.DESCRIPTIONS.items()):
-            try:
-                directory = buffers.sample_path_from_symbol(char)
-                names = sorted(os.listdir(directory)) if directory is not None else []
-            except OSError:
-                names = []
+            if self._bouncer is not None:  # with the JamCoder pack's, after Renardo's
+                paths = self._bouncer.files(char)
+            else:
+                try:
+                    directory = buffers.sample_path_from_symbol(char)
+                    names = sorted(os.listdir(directory)) if directory is not None else []
+                except OSError:
+                    names = []
+                paths = [
+                    os.path.join(str(directory), n)
+                    for n in names
+                    if n.lower().endswith(extensions) and "Placeholder" not in n
+                ]
+            own_root = str(self._bouncer.root) + os.sep if self._bouncer is not None else None
             files = [
-                {"index": index, "name": name, "path": os.path.join(str(directory), name)}
-                for index, name in enumerate(
-                    n for n in names if n.lower().endswith(extensions) and "Placeholder" not in n
-                )
+                {
+                    "index": index,
+                    "name": os.path.basename(path),
+                    "path": path,
+                    "own": bool(own_root) and path.startswith(own_root),
+                }
+                for index, path in enumerate(paths)
             ]
-            out[char] = {"description": str(description), "files": files}
+            out[char] = {
+                "description": str(description),
+                "files": files,
+                "own": any(f["own"] for f in files),
+            }
+        out.update(self._loop_folders())
         return out
+
+    def _loop_folders(self) -> dict[str, Any]:
+        """The folders loop() searches (Renardo's loops, the sample folders
+        set in the IDE, the JamCoder pack) for the browser."""
+        try:
+            from renardo_lib.runtime import default_loop_path
+
+            renardo = os.path.abspath(str(default_loop_path()))
+            paths = list(dict.fromkeys(getattr(self.namespace.get("Samples"), "_paths", [])))
+            roots = [(Path(p), os.path.abspath(str(p)) != renardo) for p in paths]
+            skip = self._bouncer.root if self._bouncer is not None else None
+            return bounce.loop_folders(roots, skip)
+        except Exception as exc:
+            _report(exc)
+            return {}
 
     def _scale_name(self, steps: list[float]) -> str:
         """Scale.default = Scale.minor keeps the steps but not the name: the
@@ -374,6 +407,20 @@ class RenardoRuntime:
             SAMPLE_LOAD_SECONDS if self._load_sample(char, int(index)) else 0.0,
         )
 
+    def play_file(self, path: str) -> None:
+        """A sample file of a loop folder, as loop() plays it."""
+        samples = self.namespace.get("Samples")
+        if not os.path.isfile(path):
+            raise LookupError(f"no file {path!r}")
+        fresh = path not in samples._fn_to_buf
+        if fresh:
+            samples._allocateAndLoad(path)
+        self._preview(
+            "_player >> loop(_path, dur=_now, sus=8, quantise=False)",
+            {"_path": path},
+            SAMPLE_LOAD_SECONDS if fresh else 0.0,
+        )
+
     def _load_sample(self, char: str, index: int) -> bool:
         """Start loading a sample SuperCollider does not have yet; True if
         it was not there (Renardo loads on first use and plays at once,
@@ -382,8 +429,12 @@ class RenardoRuntime:
         try:
             from renardo_lib.SynthDefManagement.BufferManagement import sample_path_from_symbol
 
-            folder = sample_path_from_symbol(char)
-            path = samples._findSample(folder, index) if folder is not None else None
+            if self._bouncer is not None:
+                files = self._bouncer.files(char)
+                path = files[index % len(files)] if files else None
+            else:
+                folder = sample_path_from_symbol(char)
+                path = samples._findSample(folder, index) if folder is not None else None
             if path is None or path in samples._fn_to_buf:
                 return False
             samples._allocateAndLoad(path)
@@ -656,13 +707,17 @@ class RenardoRuntime:
         finally:
             probe.close()
 
-    def audio_tap(self) -> audio.AudioTap:
-        """The analysis of what is heard; sclang loads its SynthDef from a
-        file in the IDE's cache (sclang must run on this machine)."""
-        server = self.namespace.get("Server")
+    def install_bounce(self, log: Callable[[str, str], None]) -> None:
+        """`bounce(p1, dur=4, filename=..., path=...)` in live code, and the
+        JamCoder sample pack in play strings and loop()."""
+        if self._bouncer is not None:
+            return
         cache = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
-        folder = Path(cache) / "jamcoder"
-        return audio.AudioTap(str(server.addr), int(server.port), server.loadSynthDef, folder)
+        bouncer = bounce.Bouncer(self.namespace, log, Path(cache) / "jamcoder", report=_report)
+        # the tests leave a SuperCollider that is not theirs alone
+        bouncer.install(load=not os.environ.get("JAMCODER_NO_SYNTHCHECK"))
+        self._bouncer = bouncer
+        self.namespace["bounce"] = bouncer
 
     # --- controller -------------------------------------------------------------
 

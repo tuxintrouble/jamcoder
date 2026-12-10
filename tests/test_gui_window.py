@@ -237,9 +237,13 @@ def test_settings_show_the_backends_options(app, tmp_path, monkeypatch):
     dialog.fields["executable"].set("/opt/renardo")
     dialog.fields["boot"].set(False)
     monkeypatch.setattr(dialogs, "open_directory", lambda *args: "/home/x/loops")
-    dialog.add_folder(dialog.fields["sample_folders"])
-    dialog.add_folder(dialog.fields["sample_folders"])  # the same again: once is enough
-    dialog.fields["sample_folders"].insert("end", "\n/home/x/more")
+    folders = dialog.fields["sample_folders"]
+    folders.choose()
+    folders.choose()  # the same again: once is enough
+    folders.add("/home/x/gone")
+    folders.add("/home/x/more")
+    folders.box.selection_set(1)
+    folders.remove()
     pump(app)
     shot(app, "settings_backend", dialog.window)
     dialog.save()
@@ -561,3 +565,72 @@ def test_open_menus_close_when_the_program_loses_the_focus(app):
     if menu_guard.has_focus(app.root):
         assert menu_guard.open_menus(app.root)
     menu_guard.close_open_menus(app.root)
+
+
+def test_tab_keys(app):
+    first = app.tab
+    second, third = app.new_file(), app.new_file()
+    pump(app)
+
+    def key(sequence):
+        app.tab.text.focus_force()
+        pump(app)
+        app.tab.text.event_generate(sequence)
+        pump(app)
+
+    assert app.tab is third
+    key("<Control-Tab>")
+    assert app.tab is first  # round again
+    key("<Control-Shift-Tab>")
+    assert app.tab is third
+    key("<Alt-Key-2>")
+    assert app.tab is second
+    key("<Alt-Key-9>")
+    assert app.tab is third  # the last one
+    key("<Alt-Key-5>")
+    assert app.tab is third  # no fifth: the last
+    assert "\t" not in app.tab.text.get("1.0", "end")  # no tab typed
+
+
+def test_settings_pages_apply_panel_places_at_once_and_restart_on_demand(app, monkeypatch):
+    from jamcoder.backends.base import Option
+
+    options = [
+        Option("executable", "Renardo", "path", "", "empty: not found", at_start=True),
+        Option("midi_port", "MIDI controller", "choice", "", "", ("nanoKONTROL2:0",),
+               page="devices"),
+    ]  # fmt: skip
+    monkeypatch.setattr(app.backend, "options", lambda: options)
+    monkeypatch.setattr(app.backend, "sample_pack", lambda: "/home/x/Musik/JamCoder/samples")
+    dialog = app.show_settings()
+    pump(app)
+    names = [dialog.pages.tab(i, "text") for i in range(dialog.pages.index("end"))]
+    assert names == ["editor", "engine", "samples & recording", "devices", "session"]
+    assert dialog.pages.index("current") == 1  # Renardo not found: the engine page first
+    restart = dialog.groups["restart"]
+    assert not any(w.winfo_ismapped() for w in restart)
+    shot(app, "settings_engine", dialog.window)
+    dialog.fields["executable"].set("/opt/renardo")
+    pump(app)
+    assert all(w.winfo_manager() == "grid" for w in restart)
+    dialog.console_side.set("bottom")  # at once ...
+    until(app, lambda: app.console_side == "bottom")
+    dialog.cancel()  # ... and back
+    until(app, lambda: app.console_side == "right")
+    assert app.backend.configured.get("executable") != "/opt/renardo"  # not saved
+    dialog = app.show_settings()
+    pump(app)
+    dialog.pages.select(3)
+    label, _ = dialog.port_labels["midi_port"]
+    dialog.fields["midi_port"].set("nano")
+    assert label.cget("text") == "found"
+    dialog.fields["midi_port"].set("launch")
+    assert label.cget("text") == "not connected"
+    shot(app, "settings_devices", dialog.window)
+    stopped = []
+    monkeypatch.setattr(app.backend, "stop", lambda keep_runtime=False: stopped.append(1))
+    monkeypatch.setattr(app.backend, "restart", lambda: True)
+    dialog.fields["executable"].set("/opt/renardo")
+    dialog.restart()
+    until(app, lambda: app.status_msg.get() == "starting…")
+    assert stopped and app.settings[app.backend.name]["executable"] == "/opt/renardo"

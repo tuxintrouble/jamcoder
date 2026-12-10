@@ -29,15 +29,5 @@
     "synth": "#ffaa33",
     "param": "#2bd95a"
   },
-  "visuals": [
-    "#33ff66",
-    "#ffcc33",
-    "#66ffcc",
-    "#ffaa33",
-    "#aaff66",
-    "#33ddaa",
-    "#ffe066",
-    "#99ff33"
-  ],
   "image": ""
 }

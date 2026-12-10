@@ -142,3 +142,72 @@ def test_the_feed_decodes_only_what_it_shows_and_lets_go_of_the_camera():
     assert last <= 6  # about 10 a second, though the camera gave far more
     assert capture.grabs > 3 * last
     assert (cv2.CAP_PROP_FRAME_WIDTH, 320) in capture.sizes  # the smallest that covers 32x24
+
+
+def video(path, frames: int, fps: int = 20):
+    """A small video whose frames get brighter: frame i has grey 10 * i."""
+    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"MJPG"), fps, (64, 48))
+    for i in range(frames):
+        writer.write(numpy.full((48, 64, 3), 10 * i, dtype=numpy.uint8))
+    writer.release()
+    return path
+
+
+def wait(condition, seconds=3.0):
+    deadline = time.monotonic() + seconds
+    while not condition() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    return condition()
+
+
+def grey(feed) -> int:
+    return feed.latest()[2][0]
+
+
+def test_frames_are_shown_evenly_under_the_limit():
+    def shown(native, fps, seconds=2):
+        count, due = 0, 0.0
+        for i in range(int(native * seconds)):
+            show, due = camera.frame_shown(i / native, due, fps)
+            count += show
+        return count / seconds
+
+    assert shown(30, 25) == 25 and shown(30, 30) == 30 and shown(25, 30) == 25
+    assert shown(60, 10) == 10 and shown(29.97, 15) == 15
+
+
+def test_a_video_plays_once_and_keeps_its_last_picture(tmp_path):
+    path = video(tmp_path / "once.avi", 10)
+    feed = camera.Feed(str(path), camera.View((16, 12)), fps=30, loop=False)
+    assert feed.source == str(path) and feed.video
+    feed.start()
+    try:
+        assert wait(lambda: feed.ended)  # 10 frames at 20 a second: half a second
+        assert grey(feed) > 70  # the last frames are the brightest
+        serial = feed.latest()[0]
+        time.sleep(0.3)
+        assert feed.latest()[0] == serial and not feed.error  # nothing new, no error
+    finally:
+        feed.stop()
+
+
+def test_a_looped_video_starts_again(tmp_path):
+    path = video(tmp_path / "loop.avi", 6)
+    feed = camera.Feed(str(path), camera.View((16, 12)), fps=30, loop=True)
+    feed.start()
+    try:
+        assert wait(lambda: feed.latest() is not None and grey(feed) > 40)
+        assert wait(lambda: grey(feed) < 20)  # back at the dark start
+        assert not feed.ended
+    finally:
+        feed.stop()
+
+
+def test_a_missing_video_says_so(tmp_path):
+    feed = camera.Feed(str(tmp_path / "gone.mp4"), camera.View((16, 12)))
+    feed.start()
+    try:
+        assert wait(lambda: "not found" in feed.error or "no picture" in feed.error)
+        assert "gone.mp4" in feed.error
+    finally:
+        feed.stop()

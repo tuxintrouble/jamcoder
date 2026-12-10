@@ -700,8 +700,14 @@ def test_completion_opens_while_typing(app):
     typed("l")
     assert tab.popup.visible and any(i.label == "pluck" for i in tab.popup.items)
     shot(app, "completion_while_typing")
-    press(app, "Return")  # it opened by itself: Return is a new line
-    assert not tab.popup.visible and tab.get_text() == "x = pl\n"
+    chosen = tab.popup.selected.insert
+    press(app, "Return")  # Return takes the item, as Tab does
+    assert not tab.popup.visible and tab.get_text() == f"x = {chosen}"
+    tab.text.delete("1.0", "end")
+    typed("x = pluck")  # nothing left to complete: Return is a new line
+    tab.popup.show("1.4", tab.popup.items or [])  # even if a list were open
+    press(app, "Return")
+    assert not tab.popup.visible and tab.get_text() == "x = pluck\n"
     typed('d1 >> play("xo')
     assert not tab.popup.visible  # inside a string: a pattern, not a name
     tab.text.delete("2.0", "end")  # that takes the line break, too
@@ -862,16 +868,14 @@ def test_new_files_start_with_the_header(app):
     assert tab.get_text().startswith("# untitled 2")
 
 
-def test_settings_menu_switches_what_commenting_does(app):
+def test_the_settings_menu_only_opens_the_settings(app):
     menubar = app.root.nametowidget(app.root.cget("menu"))
     titles = {menubar.entrycget(i, "label"): i for i in range(menubar.index("end") + 1)
               if menubar.type(i) == "cascade"}  # fmt: skip
     menu = app.root.nametowidget(menubar.entrycget(titles["Settings"], "menu"))
     labels = [menu.entrycget(i, "label") for i in range(menu.index("end") + 1)
               if menu.type(i) != "separator"]  # fmt: skip
-    assert labels == ["Settings…", "Projection settings…", "Commenting out stops players", "Theme"]
-    menu.invoke(labels.index("Commenting out stops players") + 1)  # after the separator
-    assert app.settings["comment_stops"] is False
+    assert labels == ["Settings…", "Projection settings…"]  # theme, commenting: in the dialog
 
 
 def test_an_empty_editor_says_how_to_go_on(app):
@@ -927,3 +931,23 @@ def test_a_text_file_is_only_edited(app, tmp_path, monkeypatch):
     monkeypatch.setattr(dialogs, "save_file", lambda *args, **kw: str(tmp_path / "code.py"))
     assert app.save_as()
     assert not tab.plain and tab.text.tag_ranges("synth")  # code again
+
+
+def test_value_slider_in_a_parameters_list(app):
+    tab = app.tab
+    type_text(app, "p1 >> pluck([0, 2], lpf=[400, 1200])\n")
+    tab.highlight_now()
+    pump(app)
+    line = tab.get_text().split("\n")[0]
+    where = line.index("1200") + 1
+    x, y, *_ = tab.text.bbox(f"1.{where}")
+    tab.text.event_generate("<Control-ButtonPress-1>", x=x + 2, y=y + 2)
+    pump(app)
+    canvas = tab._slider["canvas"]
+    canvas.event_generate("<Down>")
+    canvas.event_generate("<Return>")
+    pump(app)
+    assert "lpf=[400, 1" in tab.get_text() and "1200" not in tab.get_text()
+    tab.text.mark_set("insert", f"1.{line.index('2]')}")  # the notes: none
+    press(app, "Control-e")
+    assert tab._slider is None

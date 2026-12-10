@@ -58,7 +58,7 @@ from .osc_window import OscView, OscWindow, format_payload
 from .popups import Palette
 from .projection import Projection
 from .recorder import Recorder
-from .settings_dialog import ProjectionDialog, SettingsDialog, complete_after
+from .settings_dialog import LIVE_KEYS, ProjectionDialog, SettingsDialog, complete_after
 from .theme import FONT_FAMILY, UI_FONT_SIZE
 from .tkindex import at, position
 
@@ -133,7 +133,9 @@ class App(SessionPart, PanelPart):
         self._conn_good = False
         self._conn_text = ""
         self.font_size = documents.FONT_DEFAULT
-        self.keep_runtime = tk.BooleanVar(value=keep_runtime)
+        self.keep_runtime = tk.BooleanVar(
+            value=keep_runtime or bool(self.settings.get("keep_runtime", False))
+        )
         self.tabs: list[EditorTab] = []
         self.recorder = Recorder(self)
         self.show_controller = tk.BooleanVar(value=False)
@@ -147,8 +149,6 @@ class App(SessionPart, PanelPart):
         self._clock_state: dict = {}  # the last `clock` event (Renardo's scale)
         self._osc_watchers: set[int] = set()  # what shows the OSC stream now
         self._osc_watched = False
-        self._audio_watchers: set[int] = set()  # what draws the sound now
-        self._audio_watched = False
         self._osc_lines: deque[str] = deque(maxlen=OSC_KEPT)  # for the projection
         self.osc_serial = 0  # counts OSC packets, for the projection
         self._keyboard_state: dict | None = None  # the runtime's keyboard, last seen
@@ -289,9 +289,6 @@ class App(SessionPart, PanelPart):
         elif name == "monitor":
             self._system = payload
             self._show_load()
-        elif name == "audio":
-            if self.projection is not None:
-                self.projection.audio(payload)
         elif name == "osc":
             self._osc_lines.extend(format_payload(payload))
             self.osc_serial += 1
@@ -738,8 +735,18 @@ class App(SessionPart, PanelPart):
                         lambda: self.set_font_size(documents.FONT_DEFAULT),
                     ),
                     None,
-                    ("Next tab", "Ctrl+PgDn", ["<Control-Next>"], lambda: self.cycle_tab(1)),
-                    ("Previous tab", "Ctrl+PgUp", ["<Control-Prior>"], lambda: self.cycle_tab(-1)),
+                    (
+                        "Next tab",
+                        "Ctrl+Tab",
+                        ["<Control-Tab>", "<Control-Next>"],
+                        lambda: self.cycle_tab(1),
+                    ),
+                    (
+                        "Previous tab",
+                        "Ctrl+Shift+Tab",
+                        ["<Control-Shift-Tab>", *self._iso_left_tab(), "<Control-Prior>"],
+                        lambda: self.cycle_tab(-1),
+                    ),
                 ],
             ),
             (
@@ -870,28 +877,13 @@ class App(SessionPart, PanelPart):
             )
         view.add_cascade(label="Arrange", menu=arrange)
         view.add_command(label="Clear log", command=self.clear_log)
-        looks = tk.Menu(menus["Settings"], tearoff=False, **colors)
-        for name in themes.names(self.theme_dir):
-            looks.add_radiobutton(
-                label=name,
-                variable=self.theme_name,
-                value=name,
-                command=lambda name=name: self.set_theme(name),
-                **check,
-            )
-        settings = menus["Settings"]
-        settings.add_separator()
-        settings.add_checkbutton(
-            label="Commenting out stops players",
-            variable=self.comment_stops,
-            command=self._comment_stops_toggled,
-            **check,
-        )
-        settings.add_cascade(label="Theme", menu=looks)
         self._bindings += self._panel_keys()
         runtime = tk.Menu(menubar, tearoff=False, **colors)
         runtime.add_checkbutton(
-            label="Keep running on quit", variable=self.keep_runtime, selectcolor=theme["fg"]
+            label="Keep running on quit",
+            variable=self.keep_runtime,
+            selectcolor=theme["fg"],
+            command=self._keep_runtime_toggled,
         )
         runtime.add_command(label="Start again", command=self.restart_backend)
         menubar.add_cascade(label="Engine", menu=runtime)  # its state is in the status line
@@ -988,7 +980,15 @@ class App(SessionPart, PanelPart):
             ("<F4>", self.toggle_console),
             ("<Shift-F4>", self.toggle_osc),
             ("<F6>", self.toggle_controller),
-        ]
+        ] + [(f"<Alt-Key-{n}>", lambda n=n: self.select_tab(n)) for n in range(1, 10)]
+
+    def _iso_left_tab(self) -> list[str]:
+        """Shift+Tab is a key of its own on X11 (and XWayland)."""
+        return (
+            ["<Control-ISO_Left_Tab>"]
+            if self.root.tk.call("tk", "windowingsystem") == "x11"
+            else []
+        )
 
     def _untitled(self) -> Document:
         used = [t.document.number for t in self.tabs if t.document.path is None]
@@ -1052,6 +1052,13 @@ class App(SessionPart, PanelPart):
         if tab is not None:
             self.root.title(f"{tab.document.name} – JamCoder")
             tab.text.focus_set()
+
+    def select_tab(self, number: int) -> None:
+        """Alt+1 … Alt+9: that tab (1-based); 9 is the last, as in browsers."""
+        if self.tabs:
+            self.notebook.select(
+                len(self.tabs) - 1 if number == 9 else min(number, len(self.tabs)) - 1
+            )
 
     def cycle_tab(self, step: int) -> None:
         if self.tabs:
@@ -1310,21 +1317,6 @@ class App(SessionPart, PanelPart):
             return
         if tab is not None:
             tab.show_notes(items)
-        if self.projection is not None:
-            self.projection.notes(items)
-
-    def watch_audio(self, watcher: object, on: bool) -> None:
-        """The sound is analysed while anything draws it (the projection)."""
-        if not self.backend.capabilities.audio:
-            return
-        if on:
-            self._audio_watchers.add(id(watcher))
-        else:
-            self._audio_watchers.discard(id(watcher))
-        wanted = bool(self._audio_watchers)
-        if wanted != self._audio_watched:
-            self._audio_watched = wanted
-            self.backend.watch_audio(wanted)
 
     def _show_load(self) -> None:
         text, overload = monitor_text(self._system, self._server)
@@ -1473,6 +1465,19 @@ class App(SessionPart, PanelPart):
     def insert_text(self, text: str) -> None:
         if self.tab is not None:
             self.tab.insert_text(text)
+
+    def insert_loop(self, name: str) -> None:
+        """A file of a loop folder at the cursor: loop("name")."""
+        tab = self.tab
+        if tab is None:
+            return
+        line, col = position(tab.text, "insert")
+        old = tab.text.get(f"{line}.0", f"{line}.end")
+        new, cursor = library.insert_loop(old, col, name, tab.get_text())
+        tab.text.delete(f"{line}.0", f"{line}.end")
+        tab.text.insert(f"{line}.0", new)
+        tab.text.mark_set("insert", at(line, cursor))
+        tab.text.focus_set()
 
     def insert_sample(self, char: str, index: int) -> None:
         """Put a sample character at the cursor, with `sample=` where it fits."""
@@ -2146,6 +2151,9 @@ class App(SessionPart, PanelPart):
             **self.settings,
             "theme": self.theme_name.get(),
             "console_side": self.console_side,
+            "osc_side": self.osc_side,
+            "keep_runtime": self.keep_runtime.get(),
+            **{f"auto_hide_{edge}": var.get() for edge, var in self.auto_hide.items()},
         }
         self.settings_dialog = SettingsDialog(
             self.root,
@@ -2156,25 +2164,52 @@ class App(SessionPart, PanelPart):
             self.theme,
             self.backend.name,
             self.backend.options(),
+            on_live=self.apply_live,
+            on_restart=self.restart_engine,
+            pack_folder=self.backend.sample_pack(),
+            refresh_options=self.backend.options,
         )
         return self.settings_dialog
 
-    def _comment_stops_toggled(self) -> None:
-        self.settings["comment_stops"] = self.comment_stops.get()
+    def apply_live(self, values: dict) -> None:
+        """What the settings window applies at once: places of the panels."""
+        if "console_side" in values:
+            self.set_console_side(values["console_side"])
+        if "osc_side" in values:
+            self.set_osc_side(values["osc_side"])
+        for edge, var in self.auto_hide.items():
+            key = f"auto_hide_{edge}"
+            if key in values and bool(values[key]) != var.get():
+                var.set(bool(values[key]))
+                self._auto_hide_toggled(edge)
+
+    def _keep_runtime_toggled(self) -> None:
+        self.settings["keep_runtime"] = self.keep_runtime.get()
         self._save_settings()
-        self.say(
-            "commenting out stops players"
-            if self.comment_stops.get()
-            else "commenting out: text only"
-        )
+
+    def restart_engine(self, tries: int = 50) -> None:
+        """Stop the runtime and start it again (the music stops)."""
+        self.backend.stop()
+        self.say("restarting…")
+
+        def again(left: int) -> None:
+            if self.backend.restart():
+                self.say("starting…")
+            elif left > 0:
+                self.root.after(100, again, left - 1)
+            else:
+                self.say("could not start again: Engine › Start again", error=True)
+
+        self.root.after(100, again, tries)
 
     def apply_settings(self, values: dict) -> None:
         """Name, session port and token apply to the next session."""
         theme = values.pop("theme", "")
-        side = values.pop("console_side", self.console_side)
+        live = {key: values.pop(key) for key in LIVE_KEYS if key in values}
         self.settings.update(values)
         self.comment_stops.set(bool(self.settings.get("comment_stops", True)))
-        self.set_console_side(side)
+        self.keep_runtime.set(bool(self.settings.get("keep_runtime", self.keep_runtime.get())))
+        self.apply_live(live)
         for tab in self.tabs:
             tab.auto_complete = self._complete_after()
         self.backend.configure(self.settings.get(self.backend.name) or {})

@@ -59,6 +59,8 @@ To update, unpack the new version over the folder and run the script again. `pyt
 
 On start JamCoder looks for a Renardo still running from the last session and connects to it again. If there is none, it starts Renardo itself. The state is at the bottom right of the status line.
 
+For the newest fixes and features before they are released: `git clone https://github.com/tuxintrouble/jamcoder.git`, then `python3 scripts/install.py` in that folder (Windows: `py scripts\install.py`). `git pull` updates it; restart JamCoder, and Renardo too (Engine › Start again). If an update needs a new library, run the script again.
+
 ## 2. The window
 
 ![The main window](images/window.png)
@@ -106,13 +108,13 @@ Every line that starts a player gets three switches at the left:
 
 The dot in front shows whether the player runs. The number is its channel on the controller.
 
-`Ctrl+/` comments the lines out or back in. Players of these lines stop when you do. To work on the text only, turn that off with Settings > "Commenting out stops players".
+`Ctrl+/` comments the lines out or back in. Players of these lines stop when you do. To work on the text only, turn that off in the settings (editor page, "comment out").
 
 ## 5. Help while writing
 
 ![Completion](images/completion.png)
 
-- **Completion:** The list opens by itself at the first letter you type (Settings: after 1–3 letters, or off). `Ctrl+Space` opens it any time, a blank closes it. It knows synths, parameters, effects, scales and free player names. `Tab` or `Enter` takes an entry, `Esc` closes the list.
+- **Completion:** The list opens by itself at the first letter you type (Settings: after 1–3 letters, or off). `Ctrl+Space` opens it any time, a blank closes it. It knows synths, parameters, effects, scales and free player names. `Tab` or `Enter` takes the highlighted entry (`Enter` on a word that is already complete starts a new line), `Esc` closes the list.
 - **Help for a word:** `F1` explains the word under the cursor. Resting the mouse on it does the same.
 - **Inspect a pattern:** `Alt+I` shows the first values of a pattern without playing anything.
 - **Snippets:** `Ctrl+K` inserts building blocks. `Tab` jumps through their gaps. Code > Snippets > New snippet makes your own.
@@ -128,14 +130,30 @@ The status line warns when something is wrong, for example an unknown synth.
 ![A slider at a number](images/slider.png)
 
 - **In steps:** Put the cursor on a number and press `Alt+↑` or `Alt+↓`. If the player runs, you hear the change at once.
-- **Slider:** `Ctrl+E` opens a slider at a parameter such as `lpf=800`. Drag it with the mouse or use the arrow keys.
+- **Slider:** `Ctrl+E` or `Ctrl`+click opens a slider at a parameter such as `lpf=800`, also on a number in its list or pattern: `lpf=[400, 1200]`, `amp=var([0.5, 1], 4)`, `pan=P[-1, 1]`. Drag it with the mouse or use the arrow keys.
 - **MIDI learn:** Press `Ctrl+L`, then move a knob or fader on the controller. That control replaces the number in the code.
 
 ## 7. Browser for samples, synths, effects, scales
 
 ![The sample browser](images/browser.png)
 
-`F2` opens the browser at the tab it showed last: samples, synths, effects or scales. The Tools menu opens each one directly. In the browser you can listen first (`play` or the space bar) and insert the choice at the cursor (`insert`). The star marks favourites.
+`F2` opens the browser at the tab it showed last: samples, synths, effects or scales. The Tools menu opens each one directly. Every tab has the same row at the top: a search, `favourites` (show only those), `★` (mark or unmark the one chosen), `play` (listen first; also the space bar) and `insert` (at the cursor). Effects and scales have nothing to play. Synths are found by name or parameter, effects also by what they do, scales by name or semitones. A synth goes in as a new player, an effect as `name=default`, a scale as `Scale.default = Scale.name`.
+
+The samples tab lists the characters of a play string first, then the folders `loop()` plays from: Renardo's loops, the sample folders set in the settings, and the JamCoder sample pack with its subfolders. Your own samples (bounced ones, those of your own folders) stand out in the accent colour and in italics, under their character too. The search finds characters, descriptions, folders and, from two letters on, file names. `insert` puts in `play("x", sample=n)` for a character and `loop("folder/name")` for a file of a folder; on an empty line a new player `l1 >> loop(…)`.
+
+### Bouncing players into samples
+
+`bounce(p1, dur=4, filename="loop.wav", path="x")` records what `p1` plays into a sample of exactly `dur` beats. Several players or a `Group` work too: `bounce(d1, d2, dur=8)`. The recording starts at the bar after next, so the tails of the bar before ring in. It runs inaudibly beside the music: the audience hears everything as before, and the file holds only the players named. The log says when it starts and when the file is written.
+
+A loop only joins up if what is bounced comes round in `dur` beats. A bass of three sixteenths (`[0, 2, 4]`, `dur=1/4`) repeats every 0.75 beats; four beats of it end in the middle and the loop jumps at its seam. The log then says so and which `dur` fits: `bounce: p1 repeats every 0.75 beats, not in 4: dur=3 loops seamlessly, dur=12 with the bar too`. Random patterns have no such cycle and get no hint.
+
+The file goes to the JamCoder sample pack, `JamCoder/samples` in your music folder (`~/Music`, or as your desktop names it, such as `~/Musik`; without one `~/JamCoder/samples`; the variable `JAMCODER_SAMPLES` sets another folder). `path` says where inside it:
+
+- A single character of a play string, such as `"x"` or `"-"`: the sample joins that character, after Renardo's own. `play("x", sample=n)` and the browser count on into the pack's samples.
+- A folder name such as `"loops"`: `loop("loops/loop")` plays it.
+- An absolute folder: the file goes there.
+
+Without `filename` the file is named after the players and the time. The snippet `bounce` and the completion inside `bounce(` help with the arguments.
 
 ## 8. Controller and keyboard
 
@@ -155,12 +173,12 @@ You play with the letter keys, the mouse or a MIDI keyboard. A key you hold show
 
 ![The projection window](images/projection.png)
 
-`F5` opens a second window for a projector or a stream. It shows the code in large letters and, if you want, visuals, tempo and bar.
+`F5` opens a second window for a projector or a stream. It shows the code in large letters over a wallpaper, a camera or a video, with tempo and bar.
 
 | Key in the projection window | What it does |
 | --- | --- |
 | `f` or `F11` | fullscreen |
-| `m` | next mode |
+| `m` | code / the picture alone |
 | `+` `-` | larger, smaller letters |
 
 Lines with a comment that starts with `#!` stay private and do not appear in the projection.
@@ -169,13 +187,14 @@ Settings > Projection settings sets the look:
 
 ![Projection settings](images/projection_settings.png)
 
-- **layout:** The window can be split into areas. Each area shows code, the log, the OSC stream, a picture, a Markdown file, the camera or nothing. A code area shows the current tab or a tab you choose next to it: code in one tab, messages to the audience in another. Every code area follows its tab as it is scrolled in the editor; the cursor stays in view while it is on screen.
-- **text:** Font, size and colours.
-- **background:** Background picture, dimming and the look of the panels. The style `dots` lays a dot pattern over the picture.
-- **visuals:** What moves. `spectrum`, `scope` and `meter` show the sound, `rings` and `flow` the notes played.
-- **camera:** A webcam, either as the wallpaper behind the panels or in the `camera` areas of the layout, never both. Turn it (some cameras are mounted on their side), mirror it, let it fill its place (`cover`) or show it whole (`contain`), zoom into the middle, tint it in shades of one colour and dim it so the code stays readable. Fewer pictures per second spare the computer. The camera is only on while the projection shows it. It needs OpenCV, which the install script adds; on macOS the system asks once for permission to use the camera.
+The dialog shows only the fields that the choices made so far use.
 
-Changes apply at once. **Saved looks** at the bottom keep the whole look under a name (`save…`); picking a name loads it again, `delete` forgets it.
+- **layout:** The window can be split into areas. Each area shows code, the log, the OSC stream, a picture, a Markdown file, the camera or nothing, and next to its kind where the content comes from: a code area shows the current tab or a tab you choose (code in one tab, messages to the audience in another), a picture or Markdown area its file. A folder in a picture area is a slideshow, timed like the wallpaper's (background page). Every code area follows its tab as it is scrolled in the editor; the cursor stays in view while it is on screen. `first column` and `first row` say how much of the width and height the first part takes, in per cent (pick a value or type one, 10–90); the other parts share the rest, `even` splits evenly. They apply to every split of their direction. Below are the panels' style (`dots` lays a dot pattern over the picture), opacity, corners, frosted-glass blur, and how pictures fill their panels: `cover` fills the whole panel, cut to its round corners, `contain` shows the whole picture with a margin. The camera's `fit` does the same for a camera area.
+- **background:** The wallpaper. JamCoder brings six of its own: dark sandpaper with the JamCoder mark (`pressed`, `printed`, `pressed orange`, `neon`, `edge`, `wave`). `default` is `pressed` on dark themes; light themes stay plain. `pressed` and `edge` carry name and mark in a corner, behind the panels (`logo`: the corner, top right unless chosen otherwise; `logo size` in per cent of the height). `logo in front` puts the logo over everything, panels included, on any background. `own picture` takes any picture (JPEG and others need Pillow). `slideshow` shows the pictures of a folder in turn, in time with the music: a new one every few bars, fading over a number of beats (0 is a cut; fades need Pillow). Without Renardo's clock a bar counts as two seconds. A slideshow costs far less than a video: only the fade itself mixes pictures. `camera / video` puts the camera or a video behind the panels. `none` shows only the background colour. `dim` darkens the wallpaper so the code stays readable.
+- **camera / video:** The webcam, or a **video file** in its place. It shows in one place only: as the wallpaper (background page) or in the first `camera` area of the layout. A video plays at its own pace, without sound, in a loop or once (then its last picture stays). For both: turn (some cameras are mounted on their side), mirror, fill the place (`cover`) or show it whole (`contain`), zoom into the middle, tint in shades of one colour, dim. Fewer pictures per second spare the computer. The camera is only on while the projection shows it. It needs OpenCV, which the install script adds; on macOS the system asks once for permission to use the camera. Decoding a video costs more than the camera: every frame of a video must be decoded at its full size, a Full HD video at 30 frames a second takes about half of one processor core for that alone. So JamCoder makes a light copy with ffmpeg in the background, at the size the video is shown in and at the pictures per second set here, and plays that once it is ready (in a 640×360 panel at 15 pictures a second: about a tenth of the cost). The copies are kept in `~/.cache/jamcoder/video`. Without ffmpeg the original plays.
+- **text:** Font, size and colours (`syntax` as in the editor, `mono` one colour, `cycle` round the colour wheel), the notes that light up, the cursor (its line, a caret and what is selected, as in the editor; on by default), the clock.
+
+Changes apply at once. At the bottom, on every page: the window's opacity (needs a compositor), and **saved looks**, which keep the whole look under a name (`save…`); picking a name loads it again, `delete` forgets it.
 
 ## 10. Files, scenes and versions
 
@@ -187,7 +206,7 @@ Changes apply at once. **Saved looks** at the bottom keep the whole look under a
 - **Versions of a block:** Every version of a block you ran is kept until you quit. `Alt+PgUp` brings back the older one, `Alt+PgDn` the newer one.
 - **Text files:** File > New text file (`Ctrl+Shift+N`) opens one; a tab saved as `.txt` or `.md` is one too. It is plain text: no colours, no completion, and nothing runs. Use one for messages to the audience in a projection panel.
 - **Header for new files:** In the settings you set a text that every new file starts with.
-- **Recording:** File > Record sound (`F12`) records what is heard, File > Record video (`Shift+F12`) records the projection window with the sound (it opens the projection if needed). While it records, a red **■ stop** button with the time sits at the bottom left of the main window; click it, or press the same key again (in the main window or the projection), to stop. While a video records, its picture and sound are written to a hidden folder `.parts`; when it stops they become one `.mp4`, and only that is kept. SuperCollider writes the sound itself, without any loss; with ffmpeg installed it is then kept as FLAC (or MP3, or WAV: Settings > recording). Video needs ffmpeg and works on Linux (also under Wayland) and Windows, not yet on macOS. Set the projection's size or fullscreen before you start; the video keeps the size it started with. Files go to `~/Music/JamCoder` unless you choose another folder; the log says where each one went.
+- **Recording:** File > Record sound (`F12`) records what is heard, File > Record video (`Shift+F12`) records the projection window with the sound (it opens the projection if needed). While it records, a red **■ stop** button with the time sits at the bottom left of the main window; click it, or press the same key again (in the main window or the projection), to stop. While a video records, its picture and sound are written to a hidden folder `.parts`; when it stops they become one `.mp4`, and only that is kept. SuperCollider writes the sound itself, without any loss; with ffmpeg installed it is then kept as FLAC (or MP3, or WAV: Settings > recording). Video needs ffmpeg and works on Linux (also under Wayland) and Windows, not yet on macOS. Set the projection's size or fullscreen before you start; the video keeps the size it started with. Files go to `JamCoder` in your music folder (`~/Music`, or `~/Musik` and the like, as your desktop names it) unless you choose another folder; the log says where each one went.
 
 ## 11. Playing together
 
@@ -205,7 +224,15 @@ Everyone sees the cursors of the others. In the projection everyone gets an area
 
 ![Settings](images/settings.png)
 
-`Ctrl+,` opens the settings: name and port for sessions, theme, place of the console, how the editor behaves and the options for Renardo (path, arguments, SuperCollider, more sample folders, MIDI ports). The Settings menu also has the themes and the projection.
+`Ctrl+,` opens the settings. Their pages:
+
+- **editor:** theme, where the console and the OSC stream are, which edges hide their panels, when completion opens, what commenting out does, and the text every new file starts with.
+- **engine:** where Renardo is (shown when it is not found), whether it boots SuperCollider, sc3-plugins, and whether Renardo keeps running when JamCoder quits. Under *advanced* are its start arguments. What is marked `*` applies when Renardo starts again; once you change one, **restart now** saves and starts it again (the music stops).
+- **samples & recording:** more sample folders (add, remove), the JamCoder pack that `bounce()` fills, and where and how recordings are saved.
+- **devices:** the MIDI controller and keyboard, each with whether it is connected; *look again* finds a device plugged in later.
+- **session:** your name, the port and the token for playing together.
+
+Console, OSC stream and auto-hide change at once, *cancel* (or `Esc`) puts them back. Everything else applies when you save; the theme then builds the window again. The menus View › Arrange and Engine › Keep running on quit change the same settings.
 
 Themes of your own are JSON files in the folder `themes` of the configuration folder. On Linux that is `~/.config/jamcoder/themes`.
 
@@ -252,7 +279,8 @@ Renardo's full output is in `~/.cache/jamcoder/renardo.log`.
 | | `F6` | controller |
 | | `F9` | keyboard |
 | | `Ctrl+P` | all commands |
-| | `Ctrl+PgDn` / `Ctrl+PgUp` | next / previous tab |
+| | `Ctrl+Tab` / `Ctrl+Shift+Tab` (or `Ctrl+PgDn` / `Ctrl+PgUp`) | next / previous tab |
+| | `Alt+1` … `Alt+9` | tab 1 to 8, `Alt+9` the last |
 | Files | `Ctrl+N` / `Ctrl+O` / `Ctrl+S` | new / open / save |
 | | `Ctrl+Shift+N` | new text file |
 | | `Ctrl+Shift+S` | save as |

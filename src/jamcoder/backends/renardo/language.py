@@ -53,6 +53,13 @@ NAME_HELP = {
     "[] plays faster, () alternates, {} picks at random",
     "P": "P[0, 1, 2]: a pattern; P(0, 2) is a chord",
     "rest": "rest(1): a pause of 1 beat in a dur pattern",
+    "bounce": 'bounce(p1, dur=4, filename="loop.wav", path="x"): records players '
+    "into a sample of exactly dur beats (inaudibly, from the bar after next)",
+}
+BOUNCE_KEYWORDS = {
+    "dur": "beats, the sample's exact length",
+    "filename": 'the file, e.g. "loop.wav"',
+    "path": '"x": play("x") finds it · "loops": loop("loops/…") · or an absolute folder',
 }
 _METHODS = [
     "stop",
@@ -237,6 +244,8 @@ class RenardoLanguage(Language):
             if player:
                 block = "\n".join(lines[first:last])
                 return self._params(player[0].group(2), block, prefix, start)
+            if re.search(r"\bbounce\s*\(\Z", opened):
+                return self._bounce(context[call[0] + 1 :], "\n".join(lines), prefix, start)
             return None
 
         controller = _NK_DOT.search(head)
@@ -276,6 +285,23 @@ class RenardoLanguage(Language):
         words.discard(prefix)
         items = [Item(n, n) for n in _rank(prefix, sorted(words))[:50]]
         return Completion(start, items) if items else None
+
+    def _bounce(self, inside: str, text: str, prefix: str, start: int) -> Completion | None:
+        """In bounce(...): the players of the set, then its keywords."""
+        used = set(re.findall(r"(\w+)\s*=(?!=)", inside))
+        given = set(re.findall(r"\b([a-zA-Z]\w)\b", inside))
+        low = prefix.lower()
+        items = [
+            Item(name, f"{name}=", detail)
+            for name, detail in BOUNCE_KEYWORDS.items()
+            if name not in used and name.startswith(low)
+        ]
+        if not used:  # players come first
+            players = dict.fromkeys(_PLAYER_DEF.findall(text))
+            items[:0] = [
+                Item(p, p, "player") for p in players if p not in given and p.startswith(prefix)
+            ]
+        return Completion(start, items, auto=True) if items else None
 
     def _synth_detail(self, name: str) -> str:
         args = [a for a in self.synths.get(name, {}) if a not in ("amp", "sus", "pan", "freq")]

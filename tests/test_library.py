@@ -44,13 +44,44 @@ def test_filter_samples():
         "o": {"description": "Snare drum", "files": []},
     }
     assert library.filter_samples(samples, "") == [
-        ("o", "Snare drum", 0),
-        ("x", "Bass drum", 2),
-        ("X", "Heavy kick", 1),
+        ("o", "Snare drum", 0, False),
+        ("x", "Bass drum", 2, False),
+        ("X", "Heavy kick", 1, False),
     ]
     assert [row[0] for row in library.filter_samples(samples, "drum")] == ["o", "x"]
     assert [row[0] for row in library.filter_samples(samples, "X")] == ["X"]  # the character
     assert [row[0] for row in library.filter_samples(samples, "", {"x"})] == ["x"]
+
+
+def test_own_samples_and_loop_folders_are_found_quickly():
+    samples = {
+        "x": {"description": "Bass drum", "files": [{"name": "0_kick.wav"},
+                                                    {"name": "p1-beat.wav", "own": True}]},
+        "o": {"description": "Snare drum", "files": [{"name": "snare.wav"}]},
+        "loops/": {"description": "/pack/loops", "own": True, "folder": True,
+                   "files": [{"name": "groove.wav", "own": True, "loop": "loops/groove"}]},
+        "_loop_/": {"description": "/renardo/_loop_", "files": [{"name": "amen.wav"}]},
+    }  # fmt: skip
+    rows = library.filter_samples(samples, "")
+    assert [(r[0], r[3]) for r in rows] == [
+        ("o", False), ("x", True), ("_loop_/", False), ("loops/", True)
+    ]  # characters first, then the folders; own ones marked  # fmt: skip
+    assert [r[0] for r in library.filter_samples(samples, "beat")] == ["x"]  # by a file's name
+    assert [r[0] for r in library.filter_samples(samples, "groo")] == ["loops/"]
+    assert [r[0] for r in library.filter_samples(samples, "loops")] == ["loops/"]
+    assert [r[0] for r in library.filter_samples(samples, "g")] == []  # one letter: no names
+
+
+def test_inserting_a_loop():
+    assert library.insert_loop("", 0, "loops/groove", "l1 >> loop('x')\n") == (
+        'l2 >> loop("loops/groove", dur=4)',
+        33,
+    )
+    assert (
+        library.insert_loop('l1 >> loop("old", dur=4)', 3, "new")[0] == 'l1 >> loop("new", dur=4)'
+    )
+    line, col = library.insert_loop("p1 >> ", 6, "a/b")
+    assert line == 'p1 >> loop("a/b", dur=4)' and col == len(line)
 
 
 def test_favorites_are_kept(tmp_path):
@@ -107,3 +138,24 @@ def test_settings_are_written_whole_and_a_broken_file_is_kept(tmp_path):
     assert (tmp_path / "settings.json.bad").read_text() == '{"theme": "li'
     assert not (tmp_path / "settings.json").exists()
     assert library.load_settings(tmp_path / "nowhere") == {}
+
+
+def test_favourite_names_live_beside_the_samples(tmp_path):
+    favorites = Favorites(tmp_path / "favorites.json")
+    favorites.toggle("x", 2)
+    favorites.toggle("loops/", 0)
+    assert favorites.toggle_name("synth", "pads") and favorites.toggle_name("scale", "minor")
+    assert favorites.names("synth") == {"pads"} and favorites.names("effect") == set()
+    assert favorites.chars() == {"x", "loops/"}  # the names are no characters
+    assert not favorites.toggle_name("synth", "pads")
+    assert Favorites(tmp_path / "favorites.json").names("scale") == {"minor"}
+
+
+def test_names_are_found_by_name_or_text():
+    from jamcoder.library import filter_names
+
+    rows = {"pads": "amp=1, sus=4", "pluck": "amp=1", "bass": "a low saw"}
+    assert filter_names(rows, "") == ["pads", "pluck", "bass"]
+    assert filter_names(rows, "P") == ["pads", "pluck"]
+    assert filter_names(rows, "saw") == ["bass"]  # the description too
+    assert filter_names(rows, "", only={"bass"}) == ["bass"]

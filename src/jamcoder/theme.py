@@ -61,13 +61,7 @@ def merged(theme: dict, rejected: list[str] | None = None) -> dict:
         syntax if isinstance(syntax, dict) else {}, DARK["syntax"], "syntax.", rejected
     )
     out["syntax"] = {**DARK["syntax"], **syntax}
-    visuals = [c for c in map(colour, out["visuals"] if isinstance(out["visuals"], list) else [])]
-    if not visuals or None in visuals:
-        if "visuals" in theme:
-            rejected.append("visuals")
-        out["visuals"] = list(DARK["visuals"])
-    else:
-        out["visuals"] = visuals
+    out.pop("visuals", None)  # colours of the projection's visuals, which are gone
     if not isinstance(out.get("image"), str):
         out["image"] = ""
     return out

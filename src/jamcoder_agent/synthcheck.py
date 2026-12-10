@@ -13,13 +13,15 @@ is freed in the same breath; a missing def answers `/fail … not found`.
 from __future__ import annotations
 
 import socket
+import threading
 import time
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
-from .audio import message, parse
+from . import sclang_pipe
+from .oscmsg import message, parse
 
-PROBE_NODE = 1_999_998  # far above the node ids Renardo uses (audio.NODE is next to it)
+PROBE_NODE = 1_999_998  # far above the node ids Renardo uses
 PRIVATE_BUS = 1000  # an audio and a control bus nothing reads
 ANSWER_SECONDS = 0.5  # one synth's answer; scsynth answers in well under a millisecond
 READY_SECONDS = 60.0  # how long to wait for the server after Renardo starts
@@ -27,7 +29,10 @@ READY_POLL_SECONDS = 1.0
 # One at a time, each until the server has it: a row of requests at once
 # overruns sclang, as at Renardo's start.
 LOAD_SECONDS = 3.0  # sclang compiles, then the server has it
-LOAD_POLL_SECONDS = 0.05
+LOAD_POLL_SECONDS = 0.1
+SETTLE_SECONDS = 2.0  # asked again after this while Renardo still loads
+SETTLE_ROUNDS = 10
+QUIET_AFTER_SECONDS = 2.0  # late lines of the last questions still stay out of the log
 
 
 class Probe:
@@ -124,6 +129,38 @@ def resolve_conflicts(text: str) -> str | None:
     return "".join(out)
 
 
+def _settled(probe, names, running, sleep) -> list[str] | None:
+    """What is missing once Renardo's own loading has come to rest: while
+    the number still falls, sclang is still at it and asked again later."""
+    lost = missing(probe, names)
+    for _ in range(SETTLE_ROUNDS):
+        if not lost or not running():
+            return lost
+        sleep(SETTLE_SECONDS)
+        again = missing(probe, lost)
+        if again is None or len(again) >= len(lost):
+            return again
+        lost = again
+    return lost
+
+
+def _report(found: int, mended: list[str], still: list[str], folder, log) -> None:
+    if found:
+        log(f"synthdefs: loaded {found} synths again that Renardo's start left out", "normal")
+    if mended:
+        log(
+            f"synthdefs: mended a merge conflict in Renardo's {', '.join(mended)} "
+            f"(copy in {folder})",
+            "normal",
+        )
+    if still:
+        log(
+            f"synthdefs: still missing: {', '.join(still)} "
+            "(a UGen the server lacks, e.g. sc3-plugins, or a broken .scd file)",
+            "normal",
+        )
+
+
 def _wait_for(
     probe: Probe, name: str, sleep: Callable[[float], None], clock: Callable[[], float]
 ) -> bool:
@@ -152,13 +189,26 @@ def repair(
     with merge conflicts (a copy in `folder`, loaded with `load_file`), and
     say what is still missing. Returns that list, or None if the server
     never answered."""
+    sclang_pipe.QUIET_NAMES.update(synths)
+    try:
+        return _repair(probe, synths, log, running, sleep, load_file, folder, clock)
+    finally:
+        names = set(synths)
+        timer = threading.Timer(
+            QUIET_AFTER_SECONDS, lambda: sclang_pipe.QUIET_NAMES.difference_update(names)
+        )
+        timer.daemon = True
+        timer.start()
+
+
+def _repair(probe, synths, log, running, sleep, load_file, folder, clock) -> list[str] | None:
     waited = 0.0
     while not probe.ready():
         if not running() or waited >= READY_SECONDS:
             return None
         sleep(READY_POLL_SECONDS)
         waited += READY_POLL_SECONDS
-    lost = missing(probe, sorted(synths))
+    lost = _settled(probe, sorted(synths), running, sleep)
     if not lost:
         return lost
     still, mended = [], []
@@ -166,18 +216,19 @@ def repair(
         if not running():
             return None
         load, path = synths[name]
-        try:
-            load()  # Renardo's own way: sclang loads the file
-        except Exception as exc:
-            log(f"synthdefs: {name} not loaded: {exc!r}", "verbose")
-        if _wait_for(probe, name, sleep, clock):
-            continue
         fixed = None
         if load_file is not None and folder is not None:
             try:
                 fixed = resolve_conflicts(Path(path).read_text(encoding="utf-8"))
             except OSError:
                 fixed = None
+        if fixed is None:  # a sound file: Renardo's own way, sclang loads it
+            try:
+                load()
+            except Exception as exc:
+                log(f"synthdefs: {name} not loaded: {exc!r}", "verbose")
+            if _wait_for(probe, name, sleep, clock):
+                continue
         if fixed is not None:
             copy = folder / f"{name}.scd"
             copy.parent.mkdir(parents=True, exist_ok=True)
@@ -187,19 +238,5 @@ def repair(
                 mended.append(name)
                 continue
         still.append(name)
-    found = len(lost) - len(still)
-    if found:
-        log(f"synthdefs: {found} synths were missing on the server, loaded again", "normal")
-    if mended:
-        log(
-            f"synthdefs: mended a merge conflict in Renardo's {', '.join(mended)} "
-            f"(copy in {folder})",
-            "normal",
-        )
-    if still:
-        log(
-            f"synthdefs: still missing: {', '.join(still)} "
-            "(a UGen the server lacks, e.g. sc3-plugins, or a broken .scd file)",
-            "normal",
-        )
+    _report(len(lost) - len(still), mended, still, folder, log)
     return still

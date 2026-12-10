@@ -1,5 +1,5 @@
 """Projection window for the audience (F5): the code around the cursor in a
-large font on a canvas, visuals from note events behind it, tempo and bar.
+large font on a canvas over a picture, a camera or a video, tempo and bar.
 
 Thin Tk layer over `stage`. It polls the active tab instead of being told
 about every edit, so the editor does not know it exists. How it looks comes
@@ -15,10 +15,12 @@ from dataclasses import replace
 from pathlib import Path
 from tkinter import font as tkfont
 
-from . import camera, floating, glow, markdown_view, stage
+from . import camera, floating, icon, markdown_view, stage, videocopy
 from .theme import DARK, FONT_FAMILY, blend
+from .tkindex import position
 
 TICK_MS = 33
+WALLPAPER_LOGO = icon.ASSETS / "wallpaper_logo.png"
 RESIZE_REST = 0.2  # seconds without a new size before the picture is scaled again
 LINE_FILL = 0.72  # letter height as a part of the line height
 
@@ -49,10 +51,6 @@ class Projection:
         self.fullscreen = False
         self.pixels = 0
         self.mode = 0
-        self.visuals = stage.Visuals()
-        self.band = stage.NoteBand()
-        self._bars: glow.BarImages | None = None  # images of soft bars, made once each
-        self._band_items: dict[tuple[int, int], tuple[int, tuple]] = {}  # bar -> (item, look)
         self.lines: list[stage.PublicLine] = []
         self._seen: tuple | None = None  # what the text layer shows
         self._seen_lit: tuple = ()
@@ -62,30 +60,41 @@ class Projection:
         self._line_fonts: dict[str, tkfont.Font] = {}  # kept: Tk drops a font nobody holds
         self._blocks: list[tuple] = []  # (tab key, lines, layout) of every code area drawn
         self._osc_wanted = False  # an area shows the OSC stream
-        self._audio_wanted = False  # a figure drawn from the sound is up
-        self.sound = stage.Sound()
-        self._sound_items: dict[str, list[int]] = {}  # what draws the sound, per kind
-        self._sound_look: tuple | None = None
         self._area_path = ""  # the picture of an "image" area
         self._area_source = None
         self._area_image = None
         self._area_for: tuple | None = None
+        self._area_slides: list[str] = []  # a folder in the "image" area: its pictures
+        self._area_file = ""  # the one shown
+        self._area_at: int | None = None
+        self._area_frame = None  # Pillow: what the area shows now, for a fade
+        self._area_fade: tuple | None = None
         self._md_images: dict[tuple, object] = {}  # pictures of the Markdown area
         self._layout: tuple | None = None  # (left, top, line height, font) of the text
         self._size = (0, 0)
         self._resized = 0.0  # when the window last changed its size
         self._image_late = False  # the picture still has the old size
         self._flash: tuple[int, int] | None = None
-        self._had_rings = False
         self._closed = False
         self._failed = False  # an error in a frame was reported
         self._source: tk.PhotoImage | None = None  # the picture as loaded
+        self._picture: str | None = None  # its path; "" = none
+        self._logo = None  # Pillow: name and mark for the corner of our own paper
+        self._ours = False  # the picture is one of our papers with the logo
+        self._front_logo = None  # (key, PhotoImage) of the logo over everything
+        self._slides: list[str] = []  # the slide show's pictures
+        self._slide_at: int | None = None  # the one shown
+        self._fade: tuple | None = None  # (old picture, start, seconds) while fading
         self._image: tk.PhotoImage | None = None  # scaled for the window
         self._image_for: tuple | None = None
         self._fitted = None
         self._family_for = ("", FONT_FAMILY)
         self._feed: camera.Feed | None = None  # reads the camera while it is shown
         self._camera_photo = None  # the Tk image the camera's pictures go into
+        self._camera_round = False  # cut to the panel's round corners
+        self._copies: videocopy.Copies | None = None  # light copies of videos
+        self._video_for: tuple | None = None  # (asked, the file to play, ask again after)
+        self._camera_mask = None  # ((size, radius), mask)
         self._camera_serial = 0
         self._camera_note = ""  # what the camera area says instead of a picture
         self.window = window = tk.Toplevel(host.root, bg=theme["bg"])
@@ -116,25 +125,128 @@ class Projection:
 
     def set_look(self, look: stage.Look) -> None:
         """Take new settings; works while the window is open."""
-        if look.image != self.look.image or self._source is None:
-            self._source, self._image, self._image_for = None, None, None
-            if look.image:
-                self._source = self._load(look.image)
+        path, ours = stage.background_picture(look.image, self.theme["bg"], icon.ASSETS)
+        slides = look.image.startswith(stage.SLIDES)
+        if look.image != self.look.image or not slides:
+            self._slides = stage.slide_files(look.image[len(stage.SLIDES) :]) if slides else []
+            self._slide_at, self._fade = None, None
+        if look.area_image != self.look.area_image or not self._area_slides:
+            folder = look.area_image
+            self._area_slides = stage.slide_files(folder) if os.path.isdir(folder) else []
+            self._area_at, self._area_fade = None, None
         self.look = look
+        if not slides:
+            self._show_picture(path, ours)
+        else:
+            self._want_logo()
         try:  # needs a compositor; without one the window simply stays opaque
             self.window.attributes("-alpha", look.opacity / 100)
         except tk.TclError:
             pass
         self._seen = None
 
-    def _load(self, path: str):
+    def _show_picture(self, path: str, ours: bool = False) -> None:
+        if path != self._picture or (path and self._source is None):
+            self._source, self._image, self._image_for = None, None, None
+            self._picture = path
+            if path:
+                self._source = self._load(path)
+        self._ours = ours
+        self._want_logo()
+
+    def _want_logo(self) -> None:
+        """Our name and mark: in our paper's corner (put in by Pillow, wherever
+        the cut falls), or in front of everything on any background."""
+        look = self.look
+        wanted = look.logo != "none" and (look.logo_front or self._ours)
+        if wanted and self._logo is None:
+            logo = self._load(str(WALLPAPER_LOGO), alpha=True)
+            self._logo = logo if not isinstance(logo, tk.PhotoImage) else None
+        elif not wanted:
+            self._logo = None
+
+    # --- slide show ---------------------------------------------------------------
+
+    def _next_slide(self, now: float) -> None:
+        """A new picture when its bar has come; the old one kept for the fade."""
+        self._next_area_slide(now)
+        if not self._slides:
+            if self.look.image.startswith(stage.SLIDES) and self._picture:
+                self._show_picture("")  # the folder is empty or gone
+            return
+        clock = getattr(self.host, "_clock_state", None) or {}
+        bar = stage.slide_bar(clock, now)
+        index = stage.slide_index(bar, len(self._slides), self.look.slide_bars)
+        if index == self._slide_at:
+            return
+        first = self._slide_at is None
+        self._slide_at = index
+        old = self._fitted if self._image is not None else None
+        seconds = stage.fade_seconds(self.look.slide_fade, clock.get("bpm"))
+        self._show_picture(self._slides[index])
+        self._seen = None  # drawn anew with the new picture
+        if not first and old is not None and seconds > 0 and pillow() is not None:
+            self._fade = (old, now, seconds)
+
+    def _next_area_slide(self, now: float) -> None:
+        if not self._area_slides:
+            return
+        clock = getattr(self.host, "_clock_state", None) or {}
+        bar = stage.slide_bar(clock, now)
+        index = stage.slide_index(bar, len(self._area_slides), self.look.slide_bars)
+        if index == self._area_at:
+            return
+        first = self._area_at is None
+        self._area_at = index
+        old = self._area_frame
+        self._area_file = self._area_slides[index]
+        self._area_image = None  # made again for the new picture
+        self._seen = None
+        seconds = stage.fade_seconds(self.look.slide_fade, clock.get("bpm"))
+        if not first and old is not None and seconds > 0:
+            self._area_fade = (old, now, seconds)
+
+    def _area_fade_step(self, now: float) -> None:
+        if self._area_fade is None:
+            return
+        old, start, seconds = self._area_fade
+        new, image = self._area_frame, self._area_image
+        if new is None or image is None or new is old or new.size != old.size:
+            if new is not None and new is not old:
+                self._area_fade = None
+            return
+        amount = (now - start) / seconds
+        if amount >= 1:
+            self._area_fade = None
+            image.paste(new)
+            return
+        image.paste(pillow()[0].blend(old, new, max(0.0, amount)))
+
+    def _fade_step(self, now: float) -> None:
+        """Mix the old picture into the new one, a step every frame of the fade."""
+        if self._fade is None:
+            return
+        old, start, seconds = self._fade
+        new, image = self._fitted, self._image
+        if new is None or image is None or new is old or new.size != old.size:
+            if new is not None and new is not old:
+                self._fade = None  # another size: no fade, the new one stands
+            return
+        amount = (now - start) / seconds
+        if amount >= 1:
+            self._fade = None
+            image.paste(new)
+            return
+        image.paste(pillow()[0].blend(old, new, max(0.0, amount)))
+
+    def _load(self, path: str, alpha: bool = False):
         """A Pillow image, a Tk image, or None: a broken picture is no picture."""
         pil = pillow()
         try:
             if pil is not None:
                 picture = pil[0].open(path)
                 picture.load()
-                return picture.convert("RGB")
+                return picture.convert("RGBA" if alpha else "RGB")
             return tk.PhotoImage(master=self.window, file=path)
         except (OSError, ValueError, SyntaxError, tk.TclError):
             return None
@@ -186,12 +298,11 @@ class Projection:
             return
         self._closed = True
         self._want_osc(False)
-        self._want_audio(False)
         self._camera_off()
         # Let go of the pictures here, in the GUI thread: left to the garbage
         # collector they could be freed in another thread, which aborts Tcl.
-        self._image = self._source = self._fitted = None
-        self._area_source = self._area_image = None
+        self._image = self._source = self._fitted = self._logo = self._fade = None
+        self._area_source = self._area_image = self._area_frame = self._area_fade = None
         self._camera_photo = None
         self.window.destroy()
         if self.on_close is not None:
@@ -204,14 +315,6 @@ class Projection:
         recorder = getattr(self.host, "recorder", None)
         if recorder is not None:
             getattr(recorder, what)()
-
-    def notes(self, items: list[dict]) -> None:
-        now = time.monotonic()
-        self.visuals.add(items, now)  # also keeps the player colours for the band
-        self.band.add(items, now)
-
-    def audio(self, frame: dict) -> None:
-        self.sound.add(frame, time.monotonic())
 
     def flash(self, first: int, last: int, ms: int = 250) -> None:
         self._flash = (first, last)
@@ -229,6 +332,7 @@ class Projection:
             return
         try:
             self.refresh()
+            self.canvas.tag_raise("logo")  # whatever was drawn last: a logo in front stays on top
         except Exception as exc:  # one bad frame must not freeze the picture
             if self._closed:
                 return
@@ -243,8 +347,14 @@ class Projection:
     def refresh(self) -> None:
         tab = self.host.tab
         now = time.monotonic()
+        self._next_slide(now)
         text = tab.get_text() if tab is not None else ""
         cursor = tab.follow_line if tab is not None else 1
+        # the caret: (line, column) of the current tab's cursor, when nobody else's show
+        caret = tab._cursor() if tab is not None and self.look.cursor else None
+        selection = None  # what is selected in the editor, shown as there
+        if tab is not None and tab.text.tag_ranges("sel"):
+            selection = (position(tab.text, "sel.first"), position(tab.text, "sel.last"))
         edits = tab.edits if tab is not None and tab.show_authors else None
         clock = self.host.status_clock.get() if self.look.clock else ""
         size = (self.canvas.winfo_width(), self.canvas.winfo_height())
@@ -267,8 +377,19 @@ class Projection:
         markdown = self._markdown_key() if any(a.kind == "markdown" for a in areas) else None
         # layers, each drawn again only when its own part changed: notes and
         # the clock change all the time, the text only when someone types
-        seen = (text, cursor, size, self.mode, self.rows, self._flash, edits, self.look)
-        seen += (everyone, markdown, self._visuals_on(), tabs_seen)
+        seen = (
+            text,
+            cursor,
+            caret,
+            selection,
+            size,
+            self.mode,
+            self.rows,
+            self._flash,
+            edits,
+            self.look,
+        )
+        seen += (everyone, markdown, tabs_seen)
         if seen != self._seen:
             self._seen, self._seen_lit, self._seen_clock = seen, lit, clock
             publics = {
@@ -278,7 +399,7 @@ class Projection:
             for t in shown:  # a text file: in the text colour, no syntax colours
                 if getattr(t, "plain", False):
                     publics[id(t)] = [line._replace(tokens=[]) for line in publics[id(t)]]
-            self._draw_areas(areas, sources, publics, cursor, colour, everyone)
+            self._draw_areas(areas, sources, publics, cursor, colour, everyone, caret, selection)
             self._draw_clock(clock, *size)
             self._draw_people(everyone, people, *size)
             self._draw_lit(lit)
@@ -294,8 +415,9 @@ class Projection:
             if clock != self._seen_clock:
                 self._seen_clock = clock
                 self.canvas.itemconfigure("clock", text=clock)
-        self._draw_visuals(now, colour, size)
         self._draw_camera(self._camera_place(areas, size))
+        self._fade_step(now)
+        self._area_fade_step(now)
         logs = [a.box for a in areas if a.kind == "log"]
         log_seen = (getattr(self.host, "log_serial", 0), tuple(logs), self.theme["fg"])
         if log_seen != self._seen_log:
@@ -306,40 +428,6 @@ class Projection:
         if osc_seen != self._seen_osc:
             self._seen_osc = osc_seen
             self._draw_lines("osc", oscs, self._osc_lines)
-
-    def _draw_visuals(self, now: float, colour, size: tuple[int, int]) -> None:
-        """What is heard, rings or the note band, between the picture and the text."""
-        shown = "visuals" in self.mode_name and self.look.visuals != "off"
-        from_sound = shown and self.look.figure in stage.AUDIO_FIGURES
-        self._want_audio(from_sound)
-        if not from_sound and self._sound_items:
-            self._forget_sound()
-        if from_sound:
-            if self._band_items:
-                self._forget_band()
-            if self._had_rings:
-                self.canvas.delete("ring")
-                self._had_rings = False
-            self._draw_sound(now, colour, *size)
-        elif shown:
-            rings = self.visuals.rings(now)
-            if self.look.figure != "rings":
-                if self._had_rings and not self._band_items:  # rings were up: away
-                    self.canvas.delete("ring")
-                bars = self.band.bars(now, self.look.figure, self.look.band_seconds)
-                if bars or self._had_rings:
-                    self._draw_bars(bars, colour, *size)
-                self._had_rings = bool(bars)
-            else:
-                if self._band_items:
-                    self._forget_band()
-                if rings or self._had_rings:
-                    self._draw_rings(rings, colour, *size)
-                self._had_rings = bool(rings)
-        elif self._had_rings:
-            self.canvas.delete("ring")
-            self._forget_band()
-            self._had_rings = False
 
     # --- areas -------------------------------------------------------------------
 
@@ -357,7 +445,15 @@ class Projection:
         return out
 
     def _draw_areas(
-        self, areas, sources: list, publics: dict, cursor: int, colour, everyone: tuple
+        self,
+        areas,
+        sources: list,
+        publics: dict,
+        cursor: int,
+        colour,
+        everyone: tuple,
+        caret: tuple[int, int] | None = None,
+        selection=None,
     ) -> None:
         """The picture with its panels, then what each area shows: a code
         area its tab (`sources`, one per code area; `publics` their lines)."""
@@ -381,6 +477,8 @@ class Projection:
                 self._draw_code(
                     area.box, public, focuses, colour, everyone if own else (), main,
                     scroll=scroll, own=own, key=id(source),
+                    caret=caret if own and person is None and not everyone else None,
+                    selection=selection if own and person is None and not everyone else None,
                 )  # fmt: skip
                 if person is not None:
                     self._draw_owner(area.box, person)
@@ -392,6 +490,7 @@ class Projection:
         canvas.tag_raise("code")
         canvas.tag_raise("text")  # above every bar and box, also those of later lines
         canvas.tag_raise("cursor")  # the tags at the cursors over the text
+        canvas.tag_raise("logo")  # a logo in front: over everything
 
     def _draw_owner(self, box: stage.Box, person: stage.Person) -> None:
         """Whose area it is: their short tag at the top right of the panel."""
@@ -512,14 +611,6 @@ class Projection:
         self.canvas.create_image(left, y, image=image, anchor="nw", tags="code")
         return y + image.height()
 
-    def _want_audio(self, wanted: bool) -> None:
-        """The analysis runs on the sound server only while it is drawn."""
-        if wanted != self._audio_wanted:
-            self._audio_wanted = wanted
-            watch = getattr(self.host, "watch_audio", None)
-            if watch is not None:
-                watch(self, wanted)
-
     def _want_osc(self, wanted: bool) -> None:
         """The OSC stream is sent only while something shows it."""
         if wanted != self._osc_wanted:
@@ -573,34 +664,32 @@ class Projection:
                 tags=("code", "clock"),
             )
 
-    def _visuals_on(self) -> bool:
-        return "visuals" in self.mode_name and self.look.visuals != "off"
-
     def _draw_background(self, areas) -> None:
         """The picture over the whole window and the areas as panels floating
         on it: rounded, tinted with the panel colour, the picture blurred
         behind them if asked.
 
-        Without visuals the panels are drawn into the picture with Pillow
-        (smooth, and cheap: nothing see-through is mixed again per frame).
-        With visuals they run behind the panels: then a panel is a dot
-        pattern over them (a Tk stipple, cheap too); true see-through over
-        what moves would cost a mix per pixel per frame. The panel style
-        "dots" asks for that pattern without visuals too."""
+        The panels are drawn into the picture with Pillow (smooth, and cheap:
+        nothing see-through is mixed again per frame). Over a camera
+        wallpaper, which moves, a panel is a dot pattern (a Tk stipple, cheap
+        too); true see-through over what moves would cost a mix per pixel per
+        frame. The panel style "dots" asks for that pattern always."""
         canvas, look, theme = self.canvas, self.look, self.theme
         canvas.delete("image", "panel")
+        self._draw_front_logo()
         width, height = self._size
         boxes = [area.box for area in areas]
         panel = theme["panel"]
-        # a camera wallpaper moves: panels over it are dotted, as over visuals
-        wallpaper = look.camera == "wallpaper"
-        over_visuals = self._visuals_on() or look.panel_style == "dots" or wallpaper
+        # a camera wallpaper moves: panels over it are dotted
+        wallpaper = stage.camera_place(look) == "wallpaper"
+        dots = look.panel_style == "dots" or wallpaper
         source = None if wallpaper else self._source  # the camera takes the picture's place
         pil = pillow() if not isinstance(source, tk.PhotoImage) else None
         if source is not None and pil is not None and min(width, height) > 1:
-            tint = 0 if over_visuals else look.panel_opacity  # blur stays in the picture
+            tint = 0 if dots else look.panel_opacity  # blur stays in the picture
             wanted = ((width, height), look.image_dim, tuple(boxes), tint, look.panel_radius,
-                      look.panel_blur, panel)  # fmt: skip
+                      look.panel_blur, panel, self._picture, look.logo,
+                      look.logo_size, look.logo_front, self._logo is not None)  # fmt: skip
             # scaling is slow: while the window is dragged the old picture stays
             self._image_late = (
                 self._image_for != wanted
@@ -610,17 +699,24 @@ class Projection:
             if self._image_for != wanted and not self._image_late:
                 self._image_for = wanted
                 self._fitted = floating.compose(
-                    self._source, (width, height), boxes, look, panel, theme["bg"], tint
+                    self._source,
+                    (width, height),
+                    boxes,
+                    look,
+                    panel,
+                    theme["bg"],
+                    tint,
+                    logo=self._logo,
                 )
                 self._image = pil[2].PhotoImage(self._fitted, master=self.window)
             if self._image is not None:
                 canvas.create_image(0, 0, image=self._image, anchor="nw", tags="image")
-            if not over_visuals:
+            if not dots:
                 self._stack()
                 return
         elif isinstance(source, tk.PhotoImage):  # Tk alone: the picture in whole steps
             self._draw_plain_picture(width, height)
-        dotted = over_visuals or source is not None
+        dotted = dots or source is not None
         fill = panel if dotted else blend(panel, theme["bg"], 1 - look.panel_opacity / 100)
         for box in boxes:
             canvas.create_polygon(
@@ -638,12 +734,15 @@ class Projection:
     def _camera_place(self, areas, size: tuple[int, int]) -> stage.Box | None:
         """Where the camera's picture goes: the window, the first camera area, or nowhere."""
         look = self.look
-        if look.camera == "wallpaper":
+        place = stage.camera_place(look)
+        if place == "wallpaper":
             return (0, 0, size[0], size[1])
-        if look.camera == "panel":
+        if place == "panel":
             for area in areas:
                 if area.kind == "camera":
                     x, y, w, h = area.box
+                    if look.camera_fit == "cover" and pillow() is not None:
+                        return area.box  # the whole panel, its corners cut round
                     pad = max(8, int(min(w, h) * 0.03))
                     return (x + pad, y + pad, max(1, w - 2 * pad), max(1, h - 2 * pad))
         return None
@@ -668,13 +767,25 @@ class Projection:
             (w, h), look.camera_rotate, look.camera_mirror, look.camera_fit,
             look.camera_zoom, look.camera_tint, look.camera_dim,
         )  # fmt: skip
-        if self._feed is None or self._feed.device != look.camera_device:
+        source = look.camera_device
+        if look.camera_video:  # a light copy once ffmpeg has made it
+            if self._copies is None:
+                self._copies = videocopy.Copies()
+            need = videocopy.needed_height((w, h), look.camera_rotate)
+            key = (look.camera_video, need, look.camera_fps)
+            now = time.monotonic()
+            if self._video_for is None or self._video_for[0] != key or now > self._video_for[2]:
+                path = self._copies.path(*key)
+                self._video_for = (key, path, now + 1.0)  # the cache is asked once a second
+            source = self._video_for[1]
+        if self._feed is None or (self._feed.source, self._feed.loop) != (source, look.camera_loop):
             self._camera_off()
-            self._feed = camera.Feed(look.camera_device, view, look.camera_fps)
+            self._feed = camera.Feed(source, view, look.camera_fps, loop=look.camera_loop)
             self._feed.start()
         else:
             self._feed.set_view(view, look.camera_fps)
-        wallpaper = look.camera == "wallpaper"
+        wallpaper = stage.camera_place(look) == "wallpaper"
+        self._camera_round = not wallpaper and look.camera_fit == "cover"
         latest = self._feed.latest()
         note = self._feed.error if latest is None or self._feed.error else ""
         canvas = self.canvas
@@ -695,7 +806,7 @@ class Projection:
                     font=(FONT_FAMILY, 14), tags=("camera", "camera_note", "code"),
                 )  # fmt: skip
         if wallpaper:
-            canvas.tag_lower("camera_picture")  # under the visuals and the panels
+            canvas.tag_lower("camera_picture")  # under the panels
         elif canvas.find_withtag("panel"):
             canvas.tag_raise("camera_picture", "panel")  # on its panel, under the text
 
@@ -706,11 +817,17 @@ class Projection:
         photo = self._camera_photo
         if pil is not None:
             picture = pil[0].frombuffer("RGB", size, rgb, "raw", "RGB", 0, 1)
-            if photo is not None and getattr(photo, "_jam_size", None) == size:
+            if self._camera_round:  # in a panel it fills: the panel's round corners
+                key = (size, self.look.panel_radius)
+                if self._camera_mask is None or self._camera_mask[0] != key:
+                    self._camera_mask = (key, floating.round_mask(size, self.look.panel_radius))
+                picture = picture.convert("RGBA")
+                picture.putalpha(self._camera_mask[1])
+            if photo is not None and getattr(photo, "_jam_size", None) == (size, picture.mode):
                 photo.paste(picture)
                 return
             photo = pil[2].PhotoImage(picture, master=self.window)
-            photo._jam_size = size
+            photo._jam_size = (size, picture.mode)
         else:
             if photo is None:
                 photo = tk.PhotoImage(master=self.window)
@@ -720,11 +837,27 @@ class Projection:
             self.canvas.itemconfigure("camera_picture", image=photo)
 
     def _stack(self) -> None:
-        """From the bottom: the picture, the visuals, the panels, the rest."""
+        """From the bottom: the picture, the panels, the rest; a logo in
+        front over all."""
         canvas = self.canvas
         canvas.tag_lower("panel")
-        canvas.tag_lower("fx")
         canvas.tag_lower("image")
+        canvas.tag_raise("logo")
+
+    def _draw_front_logo(self) -> None:
+        canvas, look = self.canvas, self.look
+        canvas.delete("logo")
+        pil = pillow()
+        if not look.logo_front or self._logo is None or pil is None:
+            self._front_logo = None
+            return
+        key = (self._size, look.logo, look.logo_size)
+        if self._front_logo is None or self._front_logo[0] != key:
+            small, place = floating.sized_logo(self._logo, self._size, look.logo, look.logo_size)
+            photo = pil[2].PhotoImage(small, master=self.window)
+            self._front_logo = (key, photo, place)
+        _, photo, (x, y) = self._front_logo
+        canvas.create_image(x, y, image=photo, anchor="nw", tags="logo")
 
     def _draw_plain_picture(self, width: int, height: int) -> None:
         """Without Pillow Tk scales a PNG or GIF in whole steps only."""
@@ -741,8 +874,9 @@ class Projection:
         self.canvas.create_image(width // 2, height // 2, image=self._image, tags="image")
 
     def _draw_area_image(self, box: stage.Box) -> None:
-        """An "image" area: its own picture, whole, in the middle of the panel."""
-        path = self.look.area_image
+        """An "image" area: its own picture, whole, in the middle of the panel;
+        a folder there is a slide show like the wallpaper's."""
+        path = self._area_file if self._area_slides else self.look.area_image
         if path != self._area_path:
             self._area_path, self._area_source, self._area_image = path, None, None
             if path:
@@ -750,15 +884,29 @@ class Projection:
         if self._area_source is None:
             return
         x, y, w, h = box
-        pad = max(12, int(min(w, h) * 0.05))
+        pil = pillow() if not isinstance(self._area_source, tk.PhotoImage) else None
+        cover = pil is not None and self.look.area_fit == "cover"
+        pad = 0 if cover else max(12, int(min(w, h) * 0.05))
         size = (max(1, w - 2 * pad), max(1, h - 2 * pad))
-        pil = pillow()
-        if self._area_for != size or self._area_image is None:
-            self._area_for = size
-            if pil is not None and not isinstance(self._area_source, tk.PhotoImage):
-                picture = pil[1].contain(self._area_source, size, pil[0].Resampling.LANCZOS)
-                self._area_image = pil[2].PhotoImage(picture, master=self.window)
+        wanted = (size, cover, self.look.panel_radius)
+        if self._area_for != wanted or self._area_image is None:
+            self._area_for = wanted
+            if pil is not None:
+                if cover:  # the whole panel, cut to fit, in the panel's shape
+                    frame = pil[1].fit(self._area_source, size, pil[0].Resampling.LANCZOS)
+                    frame = frame.convert("RGBA")
+                    frame.putalpha(floating.round_mask(size, self.look.panel_radius))
+                else:
+                    picture = pil[1].contain(self._area_source, size, pil[0].Resampling.LANCZOS)
+                    # the whole place, see-through around the picture: two of
+                    # them can be mixed for a fade whatever their shapes
+                    frame = pil[0].new("RGBA", size, (0, 0, 0, 0))
+                    frame.paste(picture, ((size[0] - picture.width) // 2,
+                                          (size[1] - picture.height) // 2))  # fmt: skip
+                self._area_frame = frame
+                self._area_image = pil[2].PhotoImage(frame, master=self.window)
             else:
+                self._area_frame = None
                 self._area_image = self._area_source
         self.canvas.create_image(x + w // 2, y + h // 2, image=self._area_image, tags="code")
 
@@ -773,6 +921,8 @@ class Projection:
         scroll: tuple[int, int] | None = None,
         own: bool = True,
         key: object = None,
+        caret: tuple[int, int] | None = None,
+        selection=None,
     ) -> None:
         """Code in an area: the lines around the focuses (a cursor, or in a
         session one person's), everyone's caret, tag and selection on them.
@@ -828,7 +978,7 @@ class Projection:
             flashing = (
                 own and self._flash is not None and self._flash[0] <= line.number <= self._flash[1]
             )
-            if flashing or (row == current and self._source is None):
+            if flashing or (row == current and self.look.cursor):
                 canvas.create_rectangle(
                     x0 + pad // 3,
                     y,
@@ -838,20 +988,46 @@ class Projection:
                     width=0,
                     tags="code",
                 )
-            for person in everyone:  # what someone has selected: pale, behind
-                part = stage.selected_columns(person, line.number, len(line.text))
-                if part is not None:
-                    canvas.create_rectangle(
-                        left + font.measure(line.text[: part[0]]),
-                        y + 1,
-                        left + font.measure(line.text[: part[1]]),
-                        y + line_height - 1,
-                        fill=blend(person.colour, theme["bg"], 0.7),
-                        width=0,
-                        tags="code",
-                    )
+            self._draw_selections(line, y, (left, line_height, font), selection, everyone)
             self._draw_line(line, left, left + usable_w, y + line_height / 2, font, colour)
         self._draw_cursors(everyone, lines, layout)
+        self._draw_caret(caret, lines, layout)
+
+    def _draw_selections(self, line, y: float, layout: tuple, selection, everyone) -> None:
+        """Behind a line: one's own selection as in the editor, and what
+        others in a session have selected, pale in their colour."""
+        left, line_height, font = layout
+        marks = [(selection, self.theme["select"])]
+        marks += [(p.selection, blend(p.colour, self.theme["bg"], 0.7)) for p in everyone]
+        for chosen, fill in marks:
+            part = stage.columns_in(chosen, line.number, len(line.text))
+            if part is not None:
+                self.canvas.create_rectangle(
+                    left + font.measure(line.text[: part[0]]),
+                    y + 1,
+                    left + font.measure(line.text[: part[1]]),
+                    y + line_height - 1,
+                    fill=fill,
+                    width=0,
+                    tags=("code", "selection") if chosen is selection else "code",
+                )
+
+    def _draw_caret(self, caret, lines: list, layout: tuple) -> None:
+        """One's own cursor, a bar as in the editor (in a session everyone's
+        come with their tags instead)."""
+        if caret is None:
+            return
+        left, top, line_height, font = layout
+        for row, line in enumerate(lines):
+            if line.number == caret[0]:
+                x = left + font.measure(line.text[: min(caret[1], len(line.text))])
+                y = top + row * line_height
+                width = max(2, int(line_height / 14))
+                self.canvas.create_line(
+                    x, y + 2, x, y + line_height - 2,
+                    fill=self.theme["fg"], width=width, tags=("code", "cursor", "caret"),
+                )  # fmt: skip
+                return
 
     def _draw_line(self, line, left: float, right: float, middle: float, font, colour) -> None:
         """One line of code in its colours; nothing reaches past `right` (the
@@ -992,174 +1168,6 @@ class Projection:
         if pos < len(line.text):
             out.append((pos, len(line.text), plain))
         return [s for s in out if line.text[s[0] : s[1]].strip()]
-
-    def _visual_colours(self, colour: str | None) -> list[str]:
-        theme = self.theme
-        if self.look.visuals == "mono":  # everything in the colour of the text
-            return [colour or self.look.text_colour or theme["fg"]]
-        return theme.get("visuals") or [theme["knob"]]
-
-    def _bar_images(self) -> glow.BarImages | None:
-        """Soft see-through bars need Pillow; without it plain lines are drawn."""
-        if self._bars is None:
-            modules = pillow()
-            if modules is None or glow.pillow() is None:
-                return None
-            image_tk = modules[2]
-            self._bars = glow.BarImages(
-                lambda picture: image_tk.PhotoImage(picture, master=self.canvas)
-            )
-        return self._bars
-
-    def _draw_bars(
-        self, bars: list[stage.Bar], colour: str | None, width: int, height: int
-    ) -> None:
-        """Each bar keeps its canvas item from frame to frame and is only moved;
-        an item is made when its note comes, or when the look of it changed."""
-        canvas, lanes, look = self.canvas, self.visuals.lanes, self.look
-        colours = [look.band_colour] if look.band_colour else self._visual_colours(colour)
-        thick = max(3, int(min(width, height) * 0.012))
-        images = self._bar_images()
-        room = glow.margin(thick, look.band_glow)
-        vertical = look.figure != "flow left"
-        kept, seen, made = self._band_items, set(), False
-        for bar in bars:
-            lane = lanes.index(bar.player) if bar.player in lanes else 0
-            fill = colours[lane % len(colours)]
-            x0, y0, x1, y1 = bar.x0 * width, bar.y0 * height, bar.x1 * width, bar.y1 * height
-            length = round(abs(y1 - y0) if vertical else abs(x1 - x0))
-            look_of = (fill, length, thick, look.band_glow, look.band_opacity, vertical)
-            if images is not None:  # soft and see-through; the canvas cuts the edges
-                where = (
-                    (x0 - thick / 2 if vertical else min(x0, x1)) - room,
-                    (min(y0, y1) if vertical else y0 - thick / 2) - room,
-                )
-            else:
-                where = (x0, y0, x1, y1)
-            seen.add(bar.key)
-            item, shown = kept.get(bar.key, (None, None))
-            if item is not None and shown == look_of:
-                canvas.coords(item, *where)
-                continue
-            if item is not None:
-                canvas.delete(item)
-            image = images.get(*look_of) if images is not None else None
-            if image is not None:
-                item = canvas.create_image(*where, image=image, anchor="nw", tags="fx")
-            else:  # without Pillow: sharp, and see-through only towards the background
-                item = canvas.create_line(
-                    *where,
-                    fill=blend(fill, self.theme["bg"], 1 - look.band_opacity / 100),
-                    width=thick,
-                    capstyle="round",
-                    tags="fx",
-                )
-            kept[bar.key] = (item, look_of)
-            made = True
-        for key in [k for k in kept if k not in seen]:
-            canvas.delete(kept.pop(key)[0])
-        if made:  # new items start on top: back under the code, over the picture
-            self._stack()
-
-    def _draw_sound(self, now: float, colour: str | None, width: int, height: int) -> None:
-        """Spectrum (a bar per band), scope (the waveform) or meter (left and
-        right). The items stay and are only moved; colours as the rings."""
-        canvas, look = self.canvas, self.look
-        alive = self.sound.step(now)
-        colours = [look.band_colour] if look.band_colour else self._visual_colours(colour)
-        fills = [blend(c, self.theme["bg"], 1 - look.band_opacity / 100) for c in colours]
-        figure = look.figure
-        this_look = (figure, tuple(fills), width, height)
-        if this_look != self._sound_look:
-            self._forget_sound()
-            self._sound_look = this_look
-        if not alive:  # silence: nothing stays on the picture
-            if self._sound_items:
-                self._forget_sound()
-            return
-        made = False
-        if figure == "spectrum":
-            bands = self.sound.bands or [0.0] * 16
-            room, base, tall = width * 0.8, height * 0.88, height * 0.62
-            step = room / len(bands)
-            items = self._sound_items.get("bars", [])
-            if len(items) != len(bands):
-                for item in items:
-                    canvas.delete(item)
-                items = [
-                    canvas.create_rectangle(0, 0, 0, 0, width=0, fill=fills[i % len(fills)],
-                                            tags=("fx", "sound"))
-                    for i in range(len(bands))
-                ]  # fmt: skip
-                self._sound_items["bars"], made = items, True
-            left = (width - room) / 2
-            for i, (item, value) in enumerate(zip(items, bands, strict=True)):
-                x = left + i * step
-                top = base - max(2.0, value * tall)
-                canvas.coords(item, x + step * 0.12, top, x + step * 0.88, base)
-        elif figure == "scope":
-            wave = self.sound.wave or [0.0] * 64
-            points = []
-            for i, w in enumerate(wave):
-                points += [
-                    width * 0.06 + width * 0.88 * i / (len(wave) - 1),
-                    height * (0.5 - 0.3 * w),
-                ]
-            items = self._sound_items.get("line")
-            if items is None:
-                thick = max(3, int(min(width, height) * 0.008))
-                item = canvas.create_line(*points, fill=fills[0], width=thick, smooth=True,
-                                          capstyle="round", tags=("fx", "sound"))  # fmt: skip
-                self._sound_items["line"], made = [item], True
-            else:
-                canvas.coords(items[0], *points)
-        else:  # meter: left and right side by side, from the bottom
-            items = self._sound_items.get("meter")
-            if items is None:
-                items = [
-                    canvas.create_rectangle(0, 0, 0, 0, width=0, fill=fills[i % len(fills)],
-                                            tags=("fx", "sound"))
-                    for i in range(2)
-                ]  # fmt: skip
-                self._sound_items["meter"], made = items, True
-            wide, base, tall = width * 0.08, height * 0.9, height * 0.8
-            for i, (item, value) in enumerate(zip(items, self.sound.level, strict=True)):
-                x = width / 2 + (i - 1) * (wide * 1.25) + wide * 0.125
-                canvas.coords(item, x, base - max(2.0, value * tall), x + wide, base)
-        if made:  # new items start on top: back under the panels and the code
-            self._stack()
-
-    def _forget_sound(self) -> None:
-        self.canvas.delete("sound")
-        self._sound_items.clear()
-        self._sound_look = None
-
-    def _forget_band(self) -> None:
-        """The band's items are gone (rings or nothing are shown now)."""
-        for item, _ in self._band_items.values():
-            self.canvas.delete(item)
-        self._band_items.clear()
-
-    def _draw_rings(
-        self, rings: list[stage.Ring], colour: str | None, width: int, height: int
-    ) -> None:
-        canvas, theme = self.canvas, self.theme
-        canvas.delete("ring")
-        colours = self._visual_colours(colour)
-        largest = min(width, height) * 0.2
-        for ring in rings:
-            radius = largest * ring.size
-            x, y = ring.x * width, ring.y * height
-            canvas.create_oval(
-                x - radius,
-                y - radius,
-                x + radius,
-                y + radius,
-                outline=blend(colours[ring.colour % len(colours)], theme["bg"], ring.fade),
-                width=max(2, int(largest * 0.06 * (1 - ring.fade))),
-                tags=("fx", "ring"),
-            )
-        self._stack()
 
     def shown_text(self) -> list[str]:
         return [line.text for line in self.lines] if "code" in self.mode_name else []

@@ -442,3 +442,16 @@ def test_notes_light_up_in_the_line_that_was_run():
     assert sounding_lines(players, {"p1": 7})["p1"].line == 7
     assert sounding_lines(players, {"p1": 5})["p1"].line == 7  # that line is gone
     assert sounding_lines(players, {"p1": 2})["d1"].line == 3
+
+
+def test_bounce_offers_the_players_then_its_keywords(lang):
+    lines = ["p1 >> pluck([0])", "d1 >> play('x-o-')", "bounce("]
+    done = lang.complete(lines, 3, 7)
+    assert [i.label for i in done.items] == ["p1", "d1", "dur", "filename", "path"]
+    lines[2] = "bounce(p1, "
+    assert [i.label for i in lang.complete(lines, 3, 11).items] == ["d1", "dur", "filename", "path"]
+    lines[2] = "bounce(p1, dur=4, p"
+    done = lang.complete(lines, 3, 19)
+    assert [(i.label, i.insert) for i in done.items] == [("path", "path=")]
+    assert "play(" in done.items[0].detail
+    assert "bounce" in lang.complete(["boun"], 1, 4).items[0].label

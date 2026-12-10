@@ -29,15 +29,5 @@
     "synth": "#ff7070",
     "param": "#e0e0e0"
   },
-  "visuals": [
-    "#ffb000",
-    "#6ab0ff",
-    "#7dff7d",
-    "#ff7070",
-    "#ff7dff",
-    "#4de8ff",
-    "#ffe14d",
-    "#ffffff"
-  ],
   "image": ""
 }
