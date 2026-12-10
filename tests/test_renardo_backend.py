@@ -318,6 +318,8 @@ def test_backend_takes_settings_and_the_command_line_wins():
     assert backend.boot is False and backend.sample_folders == ["/a"]
     backend.configure({})
     assert backend.arguments == ["--pipe"] and backend.sample_folders == []
+    backend.configure({"executable": ' "C:\\Py\\renardo.exe" '})  # Explorer's "Copy as path"
+    assert backend.executable == "C:\\Py\\renardo.exe"
     values = option_values(backend.options(), {"boot": 0, "sample_folders": [" /a ", ""], "x": 1})
     assert values["boot"] is False and values["sample_folders"] == ["/a"] and "x" not in values
 

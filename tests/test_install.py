@@ -110,3 +110,13 @@ def test_the_zip_holds_program_installer_starters_and_manual(tmp_path):
         project = archive.read(f"{folder}/pyproject.toml").decode()
     assert "README" not in project and 'name = "jamcoder"' in project
     assert "https://renardo.org" in notes
+
+
+def test_the_installer_looks_where_jamcoder_looks(tmp_path, monkeypatch):
+    module = load()
+    monkeypatch.setattr("shutil.which", lambda name: None)
+    monkeypatch.setattr("pathlib.Path.home", lambda: tmp_path)
+    starter = tmp_path / ".local" / "share" / "pipx" / "venvs" / "renardo" / "bin" / "renardo"
+    starter.parent.mkdir(parents=True)
+    starter.write_text("")
+    assert module.find_renardo("linux") == str(starter)

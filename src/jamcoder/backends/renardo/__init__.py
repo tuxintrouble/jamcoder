@@ -187,7 +187,9 @@ class RenardoBackend(Backend):
 
     def configure(self, values: dict[str, Any]) -> None:
         values = {**option_values(self.options(), values), **self.forced}
-        self.executable = os.path.expanduser(values["executable"]) or find_renardo()
+        # "Copy as path" in Windows' Explorer adds quotes
+        path = str(values["executable"]).strip().strip('"').strip()
+        self.executable = os.path.expanduser(path) or find_renardo()
         self.arguments = split_arguments(values["arguments"])
         self.boot = bool(values["boot"])
         self.sc3_plugins = bool(values["sc3_plugins"])
@@ -416,7 +418,10 @@ class RenardoBackend(Backend):
         command = self.command
         if command is None:
             if self.executable is None:
-                self._log("renardo: not found (install: https://renardo.org)")
+                self._log(
+                    "renardo: not found · installed? Settings > Renardo path"
+                    " · else https://renardo.org"
+                )
                 return False
             boot = self.boot
             if boot and sclang_running():

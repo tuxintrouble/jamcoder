@@ -110,13 +110,14 @@ def advice(renardo: str | None, sclang: str | None) -> list[str]:
 
 
 def find_renardo(kind: str) -> str | None:
-    """On the PATH, or where pipx puts it (on the PATH only in new shells)."""
-    found = shutil.which("renardo")
-    if found:
-        return found
-    name = "renardo.exe" if kind == "windows" else "renardo"
-    candidate = Path.home() / ".local" / "bin" / name
-    return str(candidate) if candidate.exists() else None
+    """On the PATH, or where pipx, pip or uv usually put it (src/.../places.py)."""
+    import importlib.util
+
+    places = PROJECT / "src" / "jamcoder" / "backends" / "renardo" / "places.py"
+    spec = importlib.util.spec_from_file_location("jamcoder_places", places)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.find_renardo(kind == "windows")
 
 
 def _has(module: str) -> bool:

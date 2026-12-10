@@ -37,11 +37,13 @@ The pictures show offline mode. `scripts/headless.sh .venv/bin/python scripts/ma
 
 The script creates a private Python environment inside the folder, downloads what JamCoder needs (this takes an internet connection once), says what is still missing, and adds JamCoder to the start menu. After that, start JamCoder from the start menu or, on Linux, with `jamcoder` in a terminal.
 
-**If JamCoder does not find Renardo.** JamCoder looks for the program `renardo` on the PATH and in the folder where pipx puts it. If it is somewhere else, or was installed only after the terminal was opened, enter its full path under Settings > Renardo path and choose Engine > Start. To find it, type `where renardo` (Windows) or `which renardo` (macOS, Linux) in a new terminal. Usual places:
+**If JamCoder does not find Renardo.** JamCoder looks for the program `renardo` on the PATH and in the folders where pipx, pip and uv usually put it. If it is somewhere else, or was installed only after the terminal was opened, enter its full path under Settings > Renardo path and choose Engine > Start. To find it, type `where renardo` (Windows) or `which renardo` (macOS, Linux) in a new terminal. If that finds nothing on Windows, `dir /s /b %USERPROFILE%\renardo.exe` searches all your folders (it takes a while). Usual places:
 
-| System | Renardo installed with pipx |
+| System, installed with | Renardo is in |
 | --- | --- |
-| Windows | `C:\Users\<you>\.local\bin\renardo.exe` |
+| Windows, pipx | `C:\Users\<you>\.local\bin\renardo.exe` |
+| Windows, pip | `C:\Users\<you>\AppData\Local\Programs\Python\Python313\Scripts\renardo.exe` |
+| Windows, pip --user | `C:\Users\<you>\AppData\Roaming\Python\Python313\Scripts\renardo.exe` |
 | macOS, Linux | `~/.local/bin/renardo` |
 
 On Windows, pipx adds its folder to the PATH only for windows opened after `pipx ensurepath`; logging out and in again helps too.

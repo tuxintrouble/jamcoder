@@ -72,9 +72,14 @@ says what is missing, and changes nothing.
 JamCoder does not find Renardo ("offline, no sound")? Open a new terminal
 and type  where renardo  (Windows) or  which renardo  (macOS, Linux).
 Enter the path it shows under Settings > Renardo path in JamCoder, then
-Engine > Start. With pipx it is usually
+Engine > Start. If  where renardo  finds nothing on Windows,
 
-    Windows   C:\Users\<you>\.local\bin\renardo.exe
-    macOS, Linux   ~/.local/bin/renardo
+    dir /s /b %USERPROFILE%\renardo.exe
+
+searches all your folders (takes a while). Usual places:
+
+    Windows, pipx       C:\Users\<you>\.local\bin\renardo.exe
+    Windows, pip        C:\Users\<you>\AppData\Local\Programs\Python\Python3xx\Scripts\renardo.exe
+    macOS, Linux        ~/.local/bin/renardo
 
 JamCoder is free software (GPL-3.0-or-later). (c) 2026 Sebastian Stetter
