@@ -57,6 +57,8 @@ def _windows_places(home: Path, environ) -> list[Path]:
     if local:
         # pip install renardo, into Python from python.org
         pythons += _versions(local / "Programs" / "Python", "Python3*")
+        # the Python install manager (py install): Python\pythoncore-3.15-64
+        pythons += _versions(local / "Python", "pythoncore-3*")
         # Python from the Microsoft Store
         for package in _versions(local / "Packages", "PythonSoftwareFoundation.Python.3*"):
             pythons += _versions(package / "LocalCache" / "local-packages", "Python3*")

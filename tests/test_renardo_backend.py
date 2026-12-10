@@ -296,6 +296,8 @@ def test_launch_arguments_and_sample_folders():
         "--pipe",
     ]
     assert build_command("renardo", True, ["-N"]) == ["renardo", "-N", "--pipe", "--boot"]
+    starter = r"C:\Users\x\AppData\Local\Python\pythoncore-3.15-64\Scripts\renardo.exe"
+    assert build_command(starter, False, ["-m", "renardo", "--pipe"]) == [starter, "--pipe"]
     assert sample_path_code([]) == ""
     code = sample_path_code(["/a/loops", ""])
     assert code == "[Samples.addAPath(_p) for _p in ['/a/loops'] if _p not in Samples._paths]"

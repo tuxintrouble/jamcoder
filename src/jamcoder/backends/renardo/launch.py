@@ -95,10 +95,18 @@ def split_arguments(text: str) -> list[str]:
     return parts or ["--pipe"]
 
 
+def is_starter(executable: str) -> bool:
+    """renardo, renardo.exe, a path to one: the starter, not a python."""
+    name = executable.replace("\\", "/").rsplit("/", 1)[-1].lower()
+    return name.removesuffix(".exe") == "renardo"
+
+
 def build_command(executable: str, boot: bool, arguments: list[str] | None = None) -> list[str]:
     """The program with its arguments. Pipe mode is always on, because the
     agent arrives over stdin; `boot` alone decides about --boot."""
     arguments = [a for a in (arguments or ["--pipe"]) if a not in ("--boot", "-b")]
+    if arguments[:2] == ["-m", "renardo"] and is_starter(executable):
+        arguments = arguments[2:]  # for a python; renardo itself does not know -m
     if "--pipe" not in arguments and "-p" not in arguments:
         arguments.append("--pipe")
     return [executable, *arguments] + (["--boot"] if boot else [])

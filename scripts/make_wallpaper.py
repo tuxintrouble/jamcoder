@@ -71,9 +71,13 @@ def mark(size: int, brackets=(230, 230, 230), speaker=AMBER) -> Image.Image:
         draw.ellipse((x - width / 2, y - width / 2, x + width / 2, y + width / 2), fill=colour)
 
     w = int(7 * s)
-    for points in () if brackets is None else (
-        ((38, 34), (25, 34), (25, 96), (38, 96)),
-        ((92, 34), (105, 34), (105, 96), (92, 96)),
+    for points in (
+        ()
+        if brackets is None
+        else (
+            ((38, 34), (25, 34), (25, 96), (38, 96)),
+            ((92, 34), (105, 34), (105, 96), (92, 96)),
+        )
     ):
         draw.line([at(*p) for p in points], fill=brackets, width=w, joint="curve")
         dot(at(*points[0]), w, brackets)

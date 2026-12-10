@@ -96,17 +96,43 @@ def problems(version: tuple[int, int], has_tk: bool, has_venv: bool, kind: str) 
     return found
 
 
-def advice(renardo: str | None, sclang: str | None) -> list[str]:
-    """What is not needed to install, but to make sound."""
+FFMPEG_HINT = {
+    "windows": "winget install ffmpeg",
+    "macos": "brew install ffmpeg",
+    "linux": "e.g. sudo apt install ffmpeg",
+}
+
+
+def advice(
+    renardo: str | None, sclang: str | None, ffmpeg: str = "", kind: str = "linux"
+) -> list[str]:
+    """What is not needed to install, but to make sound (and to record it)."""
     lines = []
+    if ffmpeg is None:
+        lines.append(
+            f"ffmpeg not found ({FFMPEG_HINT[kind]}): recordings stay WAV, no video;"
+            " the rest works without it"
+        )
     if renardo is None:
         lines.append("Renardo not found: https://renardo.org explains how to install it")
         lines.append("installed already? Settings > Renardo path in JamCoder takes where it is")
     if sclang is None:
         lines.append("SuperCollider (sclang) not found: https://supercollider.github.io/downloads")
-    if lines:
+    if renardo is None or sclang is None:
         lines.append("until then JamCoder runs with --offline")
     return lines
+
+
+def find_ffmpeg(kind: str) -> str | None:
+    """On the PATH, or where winget, scoop, Homebrew … put it (src/.../programs.py)."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "jamcoder_programs", PROJECT / "src" / "jamcoder" / "programs.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.find_ffmpeg(kind)
 
 
 def find_renardo(kind: str) -> str | None:
@@ -188,7 +214,7 @@ def main() -> None:
         remove_starter(kind, python if python.exists() else Path(sys.executable))
         return
     found = problems(sys.version_info[:2], _has("tkinter"), _has("venv"), kind)
-    notes = advice(find_renardo(kind), shutil.which("sclang"))
+    notes = advice(find_renardo(kind), shutil.which("sclang"), find_ffmpeg(kind), kind)
     for line in found + notes:
         print(line)
     if found:
@@ -204,7 +230,8 @@ def main() -> None:
     if not args.no_starter:
         install_starter(kind, python)
     print("\ndone. Start JamCoder from the start menu, or:")
-    print(f"  {python} -m jamcoder" + ("" if not notes else " --offline"))
+    offline = any("--offline" in line for line in notes)
+    print(f"  {python} -m jamcoder" + (" --offline" if offline else ""))
 
 
 if __name__ == "__main__":

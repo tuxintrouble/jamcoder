@@ -26,13 +26,15 @@ def test_renardo_is_found_where_windows_pythons_put_it(tmp_path):
         / "Python313"
         / "Scripts"
     )
-    for folder in (user, org, store):
+    manager = local / "Python" / "pythoncore-3.15-64" / "Scripts"  # py install
+    for folder in (user, org, store, manager):
         folder.mkdir(parents=True)
     environ = {"APPDATA": str(roaming), "LOCALAPPDATA": str(local)}
     places = renardo_places(tmp_path, True, environ)
     assert places[0] == tmp_path / ".local" / "bin" / "renardo.exe"
     pipx = local / "pipx" / "pipx" / "venvs" / "renardo" / "Scripts" / "renardo.exe"
-    for place in (pipx, user / "renardo.exe", org / "renardo.exe", store / "renardo.exe"):
+    for place in (pipx, user, org, store, manager):
+        place = place if place == pipx else place / "renardo.exe"
         assert place in places
 
 

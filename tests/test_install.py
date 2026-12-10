@@ -1,4 +1,5 @@
 import importlib.util
+import shutil
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
@@ -68,6 +69,30 @@ def test_what_stops_the_installation_and_what_only_the_sound():
     lines = module.advice(None, None)
     assert "https://renardo.org" in lines[0] and "Renardo path" in lines[1]
     assert "sclang" in lines[2] and "--offline" in lines[3]
+    without = module.advice("/r", "/s", None, "windows")  # sound, but nothing to record with
+    assert len(without) == 1 and "winget install ffmpeg" in without[0]
+    assert "--offline" not in without[0]
+    assert module.find_ffmpeg("linux") in (None, shutil.which("ffmpeg"))
+
+
+def test_ffmpeg_is_found_where_windows_and_macos_put_it(tmp_path):
+    from pathlib import Path
+
+    from jamcoder import programs
+
+    local = tmp_path / "Local"
+    winget = local / "Microsoft" / "WinGet" / "Packages" / "Gyan.FFmpeg_x" / "ffmpeg-8.0" / "bin"
+    winget.mkdir(parents=True)
+    (winget / "ffmpeg.exe").write_text("")
+    environ = {"LOCALAPPDATA": str(local), "ProgramData": str(tmp_path / "PD")}
+    places = programs.ffmpeg_places(tmp_path, "windows", environ)
+    assert places[0] == local / "Microsoft" / "WinGet" / "Links" / "ffmpeg.exe"
+    assert winget / "ffmpeg.exe" in places
+    assert tmp_path / "scoop" / "shims" / "ffmpeg.exe" in places
+    assert tmp_path / "PD" / "chocolatey" / "bin" / "ffmpeg.exe" in places
+    assert Path("/opt/homebrew/bin/ffmpeg") in programs.ffmpeg_places(tmp_path, "macos", {})
+    assert programs.beside(r"C:\f\bin\ffmpeg.exe", "ffprobe").endswith("ffprobe.exe")
+    assert programs.beside("/usr/bin/ffmpeg", "ffprobe") == "/usr/bin/ffprobe"
 
 
 def test_the_zip_holds_program_installer_starters_and_manual(tmp_path):

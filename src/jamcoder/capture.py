@@ -25,6 +25,8 @@ from pathlib import Path
 
 from jamcoder_agent import userdirs
 
+from . import programs
+
 FORMATS = ("flac", "wav", "mp3")  # what the sound is kept as
 FPS_CHOICES = (15, 25, 30)
 DEFAULT_FPS = 25
@@ -32,7 +34,7 @@ STOP_SECONDS = 8  # ffmpeg gets this long to finish the file after "q"
 
 
 def ffmpeg() -> str | None:
-    return shutil.which("ffmpeg")
+    return programs.find_ffmpeg()
 
 
 def folder(setting: str = "") -> Path:
@@ -102,7 +104,7 @@ def grab_command(
 
 def first_frame_time(program: str, video: Path) -> float | None:
     """The wall-clock time of the first frame (from -copyts)."""
-    probe = shutil.which("ffprobe") or str(Path(program).with_name("ffprobe"))
+    probe = shutil.which("ffprobe") or programs.beside(program, "ffprobe")
     try:
         out = subprocess.run(
             [probe, "-v", "error", "-select_streams", "v", "-show_entries", "packet=pts_time",

@@ -69,6 +69,10 @@ If something does not work
 
 says what is missing, and changes nothing.
 
+For recordings as FLAC or MP3, and for video: ffmpeg
+(Windows: winget install ffmpeg, macOS: brew install ffmpeg).
+Everything else works without it.
+
 JamCoder does not find Renardo ("offline, no sound")? Open a new terminal
 and type  where renardo  (Windows) or  which renardo  (macOS, Linux).
 Enter the path it shows under Settings > Renardo path in JamCoder, then
@@ -76,10 +80,13 @@ Engine > Start. If  where renardo  finds nothing on Windows,
 
     dir /s /b %USERPROFILE%\renardo.exe
 
-searches all your folders (takes a while). Usual places:
+searches all your folders (takes a while). Enter the renardo.exe itself,
+not its folder, and leave the arguments at --pipe (-m renardo is only
+for a python.exe). Usual places:
 
     Windows, pipx       C:\Users\<you>\.local\bin\renardo.exe
     Windows, pip        C:\Users\<you>\AppData\Local\Programs\Python\Python3xx\Scripts\renardo.exe
+    Windows, py install C:\Users\<you>\AppData\Local\Python\pythoncore-3.xx-64\Scripts\renardo.exe
     macOS, Linux        ~/.local/bin/renardo
 
 JamCoder is free software (GPL-3.0-or-later). (c) 2026 Sebastian Stetter
