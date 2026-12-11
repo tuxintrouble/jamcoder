@@ -1,7 +1,7 @@
 # 6 · MIDI controller
 #
 # For a nanoKONTROL2 (or any controller that sends the same messages).
-# Without the hardware the panel on the screen does the same: F6 shows it.
+# F6 shows it on the screen; without the hardware that panel does the same.
 # The status line says "midi: ..." once a controller is connected.
 
 # Switch the controller on. Nothing listens to MIDI before this card ran.

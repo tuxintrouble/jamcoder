@@ -141,6 +141,7 @@ class App(SessionPart, PanelPart):
         )
         self.tabs: list[EditorTab] = []
         self.recorder = Recorder(self)
+        # shown only when the user asks (F6, View menu), never because code made one
         self.show_controller = tk.BooleanVar(value=False)
         self.detach_controller = tk.BooleanVar(value=False)
         self.controller: ControllerPanel | None = None
@@ -176,8 +177,11 @@ class App(SessionPart, PanelPart):
         self._mouse: tuple | None = None  # (x, y, widget) on screen, from Tk's events
         self._mouse_events = False
         self._hover_failed = False
-        # show the panel when a controller appears, unless panels hide themselves
-        self._controller_auto = not self.auto_hide["bottom"].get()
+        self.show_controller.set(
+            bool(self.settings.get("controller", False))
+            and self.backend.capabilities.controller
+            and not self.auto_hide["bottom"].get()
+        )
         self._run_id = 0
         self._info_shown = False
         self.palette: Palette | None = None
@@ -190,6 +194,7 @@ class App(SessionPart, PanelPart):
         self._closed = False
         self._load_presets()
         self._build()
+        self._place_controller()  # if the user had it open last time
         self._report_theme(self._theme_rejected)
         self._recover_untitled()
         if not self.tabs:
@@ -889,7 +894,7 @@ class App(SessionPart, PanelPart):
             selectcolor=theme["fg"],
             command=self._keep_runtime_toggled,
         )
-        runtime.add_command(label="Start again", command=self.restart_backend)
+        runtime.add_command(label="Restart", command=self.restart_engine)  # stops the music
         menubar.add_cascade(label="Engine", menu=runtime)  # its state is in the status line
         together = tk.Menu(menubar, tearoff=False, **colors)
         together.add_command(label="Host session", command=self.host_dialog)
@@ -1831,9 +1836,6 @@ class App(SessionPart, PanelPart):
         if hint:
             self.log(f"hint: {hint}")
 
-    def restart_backend(self) -> None:
-        self.say("starting…" if self.backend.restart() else "already running")
-
     def stop_all(self) -> None:
         if not self._guest():
             self.backend.stop_all()
@@ -2217,7 +2219,7 @@ class App(SessionPart, PanelPart):
             elif left > 0:
                 self.root.after(100, again, left - 1)
             else:
-                self.say("could not start again: Engine › Start again", error=True)
+                self.say("could not start again: Engine › Restart", error=True)
 
         self.root.after(100, again, tries)
 

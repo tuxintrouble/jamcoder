@@ -344,6 +344,26 @@ def players_in(items: Iterable[Any]) -> list[Any]:
     return out
 
 
+ALIGN_MAX_BEATS = 32  # a longer pattern cycle is not waited for
+
+
+def start_beat(
+    earliest: float, beats: float, bar: float | None = None, cycle: Fraction | None = None
+) -> float:
+    """The first beat from `earliest` on that `beats` divides: Renardo counts
+    a player's events from beat 0, so `loop(name, dur=beats)` starts its file
+    on those beats, and the recording lines up with what it was taken from.
+    With `bar`, also the first beat of a bar; with the players' `cycle`, also
+    where their patterns begin, unless that takes more than ALIGN_MAX_BEATS."""
+    step = _fraction(beats) or Fraction(1)
+    if bar is not None and (whole_bar := _fraction(bar)):
+        step = lcm_beats(step, whole_bar)
+    if cycle is not None and (longer := lcm_beats(step, cycle)) <= ALIGN_MAX_BEATS:
+        step = longer
+    first = _fraction(earliest) or Fraction(0)
+    return float(math.ceil(first / step) * step)
+
+
 class Bouncer:
     """`bounce()` in live code. Hooks Renardo once (`install`): a note of a
     player being bounced gets the tap synth; a play-string character finds
@@ -363,6 +383,7 @@ class Bouncer:
         self.busy = False
         self.bus: int | None = None
         self._marked = False  # a bounced player's note is being made (clock thread)
+        self.taps = 0  # notes tapped in this bounce: none, and no file is written
         self.nonalpha: dict[str, str] = {}
 
     @property
@@ -440,6 +461,7 @@ class Bouncer:
         values = [[str(m.address), *m.values()] for m in note.values() if hasattr(m, "address")]
         args = tap_args(values, self.bus)
         if args is not None:
+            self.taps += 1
             tap = OSCMessage("/s_new")
             tap.append(args)
             note.append(tap)
@@ -488,43 +510,61 @@ class Bouncer:
         if not float(dur) > 0:
             raise ValueError("bounce: dur in beats, more than 0")
         names = [str(getattr(p, "id", None) or "player") for p in targets]
+        pairs = zip(targets, names, strict=True)
+        stopped = [name for p, name in pairs if getattr(p, "isplaying", True) is False]
+        if stopped:  # it would be silence, written over a good file
+            raise ValueError(f"bounce: {', '.join(stopped)} not playing")
         target = folder_for(path, self.root, self.nonalpha) / file_name(filename, names)
         server = self.server
         if self.bus is None:  # the top pair of Renardo's buses is ours from now on
             server.max_busses -= 2
             self.bus = int(server.max_busses)
-        self._cycle_hint(targets, ", ".join(names), float(dur))
+        cycle = self._cycle_hint(targets, ", ".join(names), float(dur))
         self.busy = True
-        args = (float(dur), targets, target, ", ".join(names))
+        args = (float(dur), targets, target, ", ".join(names), cycle)
         import threading
 
         threading.Thread(target=self._run, args=args, name="ide-agent-bounce", daemon=True).start()
         return str(target)
 
-    def _cycle_hint(self, targets: list[Any], names: str, beats: float) -> None:
+    def _cycle_hint(self, targets: list[Any], names: str, beats: float) -> Fraction | None:
+        """Logs a hint if the players do not come round in `beats`; returns
+        their common cycle, None if it cannot be said."""
         try:
             cycles = [player_cycle(dict(getattr(p, "attr", {}) or {})) for p in targets]
             known = [c for c in cycles if c is not None]
             if len(known) == len(cycles) and known:
+                cycle = lcm_beats(*known)
                 bar = float(self.namespace["Clock"].bar_length())
-                hint = cycle_hint(names, lcm_beats(*known), beats, bar)
+                hint = cycle_hint(names, cycle, beats, bar)
                 if hint:
                     self.log(hint, "normal")
+                return cycle
         except Exception as exc:  # only a hint: the bounce goes on
             self.report(exc)
+        return None
 
-    def _start(self, targets: list[Any], names: str, beats: float) -> tuple[float, float]:
+    def _start(
+        self, targets: list[Any], names: str, beats: float, cycle: Fraction | None = None
+    ) -> tuple[float, float]:
         """Tap the players from a bar later than the next (tails of the bar
-        before are in); returns the bpm and the start as OSC time."""
+        before are in), on the first beat of a bar that `beats` divides and,
+        if it is known, where the patterns begin; returns the bpm and the
+        start as OSC time."""
         clock = self.namespace["Clock"]
         bpm = clock.get_bpm()
-        start = clock.next_bar() + clock.bar_length()
+        bar = float(clock.bar_length())
+        start = start_beat(clock.next_bar() + bar, beats, bar, cycle)
         at = clock.osc_message_time() - clock.beat_dur(clock.now() - start)
+        self.taps = 0
         self.tapping = {id(p) for p in targets}
         self.log(f"bounce: {names}, {beats:g} beats from beat {start:g}", "normal")
         return bpm, at
 
-    def _run(self, beats: float, targets: list[Any], target: Path, names: str) -> None:
+    def _run(
+        self, beats: float, targets: list[Any], target: Path, names: str,
+        cycle: Fraction | None = None,
+    ) -> None:  # fmt: skip
         from . import sclang_pipe, synthcheck
 
         server = self.server
@@ -542,7 +582,7 @@ class Bouncer:
             if rate is None:
                 self.log("bounce: SuperCollider does not answer", "normal")
                 return
-            bpm, at = self._start(targets, names, beats)
+            bpm, at = self._start(targets, names, beats, cycle)
             frames = frames_for(beats, bpm, rate)
             buf = samples._getNextBufnum()
             samples._buffers[buf] = object()  # Renardo leaves it alone
@@ -553,6 +593,9 @@ class Bouncer:
             record = message("/s_new", RECORD, RECORD_NODE, 1, 0, "in", self.bus, "buf", buf)
             scsynth.send(bundle(at, record))
             time.sleep(max(0.0, at + frames / rate + AFTER_SECONDS - time.time()))
+            if self.taps == 0:  # silence: a file there stays as it is
+                self.log(f"bounce: {names} played nothing, {target.name} not written", "normal")
+                return
             target.parent.mkdir(parents=True, exist_ok=True)
             write = message("/b_write", buf, str(target), "wav", "int24", frames, 0, 0)
             answer = scsynth.ask(write, _about("/b_write"), 10.0)

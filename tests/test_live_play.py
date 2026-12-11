@@ -302,3 +302,34 @@ def test_count_in_clicks_each_beat_up_to_the_start():
         assert len(click.played) == 3  # no click when asked for none
     finally:
         k.close()
+
+
+def test_the_fade_synth_counts_as_loaded_once_the_server_says_done():
+    """A def sent while scsynth still boots is lost: it is sent again."""
+    import socket
+    import threading
+
+    from jamcoder_agent.oscmsg import message
+
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.bind(("127.0.0.1", 0))
+    sock.settimeout(3.0)
+    got = []
+
+    def serve():
+        while len(got) < 2:
+            data, sender = sock.recvfrom(65536)
+            got.append(data.split(b"\0", 1)[0].decode())
+            if len(got) == 2:  # the first one is lost
+                sock.sendto(message("/done", "/d_recv"), sender)
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    voice = object.__new__(lp.RenardoVoice)
+    voice.server = types.SimpleNamespace(addr="127.0.0.1", port=sock.getsockname()[1])
+    voice._release_def = False
+    voice._load_release()
+    thread.join(2.0)
+    sock.close()
+    assert got == ["/d_recv", "/d_recv"]
+    assert voice._release_def

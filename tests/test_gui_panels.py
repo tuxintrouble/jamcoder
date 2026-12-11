@@ -46,6 +46,28 @@ def test_controller_panel_mirrors_and_sends_input(app):
     assert panel.strips[0]["knob_text"].cget("text") == "nkp[1]\n–"
 
 
+def test_controller_panel_opens_only_when_asked_and_is_remembered(app, tmp_path):
+    # code that imports or creates a controller, a device plugged in: no panel
+    app._controller_event({"device": "nanoKONTROL2", "connected": True, "strips": []})
+    pump(app)
+    assert not app.show_controller.get() and app.controller is None
+    assert app.status_midi.get().startswith("midi")
+    app.toggle_controller()  # F6
+    until(app, lambda: app.controller is not None)
+    assert app.settings["controller"] is True
+    app._controller_event({"device": "nanoKONTROL2", "connected": False, "strips": []})
+    pump(app)
+    assert app.controller is not None  # the user's choice stays
+    app.close(force=True)
+    again = App(tk.Tk(), FakeBackend, autosave_dir=tmp_path / "a2", config_dir=tmp_path / "cfg")
+    pump(again)
+    assert again.show_controller.get() and again.controller is not None
+    again.toggle_controller()
+    pump(again)
+    assert again.controller is None and again.settings["controller"] is False
+    again.close(force=True)
+
+
 def test_any_other_controller_shows_its_groups(app):
     app.toggle_controller()
     until(app, lambda: app.controller is not None and app.controller.winfo_ismapped())
@@ -343,8 +365,11 @@ def test_console_and_controller_show_hide_and_auto_hide(app, tmp_path):
     pump(app, 0.2)
     assert app.controller is None  # on screen only: it does not take the room by itself
     app.post("controller", {**app.backend.controller.snapshot([]), "connected": True})
-    until(app, lambda: app.controller is not None)  # a device appeared
+    pump(app, 0.2)
+    assert app.controller is None  # nor when a device appears: F6 shows it
     app.toggle_controller()  # F6
+    until(app, lambda: app.controller is not None)
+    app.toggle_controller()
     until(app, lambda: app.controller is None)
     assert app._console_shown()
     app.toggle_controller()

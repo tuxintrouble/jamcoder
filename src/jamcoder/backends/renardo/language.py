@@ -795,12 +795,21 @@ class RenardoLanguage(Language):
                     add(node.left, f"{name} is already used in line {{}}\0{players[name]}")
                 players.setdefault(name, node.lineno)
             call = _synth_call(node.right)
+            if call is not None and call.func.id == "play" and call.args:
+                first = call.args[0]
+                if (
+                    isinstance(first, ast.Constant)
+                    and isinstance(first.value, str)
+                    and _SOUND_FILE.search(first.value)
+                ):
+                    add(first, "play() plays one sample per character; a file: loop()")
             if call is not None and self.synths:
                 synth = call.func.id
                 if synth not in self.synths and synth not in defined:
                     add(call.func, f"unknown synth {synth}")
 
 
+_SOUND_FILE = re.compile(r"\.(wav|wave|aiff?|flac)$", re.IGNORECASE)
 CACHE_MAX = 2000  # blocks kept per cache; a long set has a few hundred
 _trees: dict[str, ast.Module | None] = {}
 

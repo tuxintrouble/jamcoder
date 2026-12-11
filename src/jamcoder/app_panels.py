@@ -40,11 +40,8 @@ class PanelPart:
         present = bool(state.get("present", True))
         self._controller_state = state if present else None
         self._show_midi()
-        # by itself it comes with a device; without one F6 shows the on-screen controller
-        wanted = present and bool(state.get("connected"))
-        if self._controller_auto and wanted != self.show_controller.get():
-            self.show_controller.set(wanted)
-            self._place_controller()
+        # never shown from here: importing or creating a controller in code, or
+        # plugging the device in, leaves the panel as the user set it (F6)
         if self.controller is not None and present:
             self.controller.show(state)
 
@@ -58,8 +55,10 @@ class PanelPart:
         self.midi_label.configure(fg=self.theme["ok" if connected else "muted"])
 
     def _controller_toggled(self) -> None:
-        self._controller_auto = False  # from now on the user decides
+        """The user showed or hid the panel: remembered for the next start."""
+        self.settings["controller"] = self.show_controller.get()
         self._place_controller()
+        self._save_settings_soon()
 
     def toggle_controller(self) -> None:
         if self.backend.capabilities.controller:
@@ -296,8 +295,8 @@ class PanelPart:
             self.show_console.set(not hide)
             self.settings["console"] = not hide
         if edge == "bottom":
-            self._controller_auto = False
-            self.show_controller.set(not hide and self._controller_state is not None)
+            # hiding takes it away; back, it is as the user left it
+            self.show_controller.set(not hide and bool(self.settings.get("controller", False)))
         self.autohide[edge].reset()
         self._revealed[edge] = False
         self.settings.pop("auto_hide", None)  # the one switch of earlier versions

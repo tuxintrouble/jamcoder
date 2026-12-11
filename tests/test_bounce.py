@@ -5,7 +5,10 @@ import socket
 import struct
 import threading
 import types
+from fractions import Fraction
 from pathlib import Path
+
+import pytest
 
 from jamcoder_agent import bounce
 from jamcoder_agent.oscmsg import message, parse
@@ -288,3 +291,41 @@ def test_the_log_says_when_a_bounce_will_jump_at_its_seam():
         == "bounce: p1 repeats every 3 beats, not in 4: dur=3 loops seamlessly"
     )
     assert hint("p1", Fraction(97), 4, 4).endswith("the loop will jump at its seam")
+
+
+def test_a_stopped_player_is_not_bounced(tmp_path, monkeypatch):
+    """It would record silence over a good file."""
+    bouncer, namespace, _ = fake_renardo(tmp_path, monkeypatch)
+    p1, p2 = namespace["Player"]("p1"), namespace["Player"]("p2")
+    p2.isplaying = False
+    with pytest.raises(ValueError, match="p2 not playing"):
+        bouncer(p1, p2, dur=4)
+    assert not bouncer.busy
+
+
+def test_tapped_notes_are_counted(tmp_path, monkeypatch):
+    bouncer, namespace, _ = fake_renardo(tmp_path, monkeypatch)
+    bouncer.install(load=False)
+    p1 = namespace["Player"]("p1")
+    bouncer.bus = 1022
+    bouncer.tapping = {id(p1)}
+    p1.push_osc_to_server({}, 0)
+    p1.push_osc_to_server({}, 0)
+    assert bouncer.taps == 2
+
+
+def test_a_bounce_starts_where_its_loop_will_start():
+    """loop(name, dur=8) plays on beats 8 divides: the bounce of p1 at beat
+    1676 was a bar off."""
+    assert bounce.start_beat(1676, 8) == 1680
+    assert bounce.start_beat(1676, 4) == 1676
+    assert bounce.start_beat(1677, 3) == 1677
+    assert bounce.start_beat(1676, 1.5) == 1677
+    assert bounce.start_beat(1676.5, 0.5) == 1676.5
+
+
+def test_a_bounce_starts_on_a_bar_and_where_the_patterns_begin():
+    assert bounce.start_beat(1677, 3, bar=4) == 1680  # 3 and the bar: every 12
+    assert bounce.start_beat(1676, 4, bar=4, cycle=Fraction(8)) == 1680  # chord 1, not 3
+    assert bounce.start_beat(1676, 4, bar=4, cycle=Fraction(3, 4)) == 1680  # 12 beats
+    assert bounce.start_beat(1676, 4, bar=4, cycle=Fraction(64)) == 1676  # too long a wait

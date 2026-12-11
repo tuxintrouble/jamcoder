@@ -471,3 +471,11 @@ def test_bounce_offers_the_players_then_its_keywords(lang):
     assert [(i.label, i.insert) for i in done.items] == [("path", "path=")]
     assert "play(" in done.items[0].detail
     assert "bounce" in lang.complete(["boun"], 1, 4).items[0].label
+
+
+def test_a_file_name_in_play_is_a_slip():
+    """play("loop.wav") plays l, o, o, p, ... one sample each."""
+    lang = RenardoLanguage()
+    text = 'k1 >> play("liveset3loop.wav")\nk2 >> play("x-o-")\nk3 >> loop("liveset3loop")\n'
+    found = [(p.line, p.start, p.message) for p in lang.lint(text)]
+    assert found == [(1, 11, "play() plays one sample per character; a file: loop()")]

@@ -243,10 +243,30 @@ class RenardoVoice:
         names = [GATE_PREFIX + name for name in GATE_SYNTHS]
         sclang_pipe.QUIET_NAMES.update(names)  # the questions stay out of the log
         self.server.loadSynthDef(str(GATE_FILE))
-        self._send(message("/d_recv", RELEASE_BYTES))  # the fade for any other synth
-        self._release_def = True
+        threading.Thread(target=self._load_release, daemon=True,
+                         name="live-release").start()  # fmt: skip
         threading.Thread(target=self._ask_gates, args=(names,), daemon=True,
                          name="live-gates").start()  # fmt: skip
+
+    def _load_release(self) -> None:
+        """Give the server the fade for any other synth, until it says /done:
+        a def sent while scsynth still boots is lost. Until then each fade
+        sends the def along (release_packet's `with_def`)."""
+        from ..bounce import Server, _about
+
+        server = Server(str(self.server.addr), int(self.server.port))
+        try:
+            deadline = time.monotonic() + GATE_WAIT_SECONDS
+            while time.monotonic() < deadline and not self._release_def:
+                answer = server.ask(message("/d_recv", RELEASE_BYTES), _about("/d_recv"), 1.0)
+                if answer[:1] == ["/done"]:
+                    self._release_def = True
+            if not self._release_def:
+                print("[live] the fade synth is not on the server yet", flush=True)
+        except Exception as exc:
+            print(f"[live] fade synth not sent: {exc!r}", flush=True)
+        finally:
+            server.close()
 
     def _ask_gates(self, names: list[str]) -> None:
         from ..synthcheck import Probe
@@ -359,7 +379,6 @@ class RenardoVoice:
         if seconds > 0 and node is not None and bus is not None:
             try:
                 self._send(release_packet(node, bus, seconds, not self._release_def))
-                self._release_def = True
                 return
             except Exception as exc:  # then without a fade
                 print(f"[live] no fade, the note is cut: {exc!r}", flush=True)

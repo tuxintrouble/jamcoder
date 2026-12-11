@@ -37,7 +37,7 @@ The pictures show offline mode. `scripts/headless.sh .venv/bin/python scripts/ma
 
 The script creates a private Python environment inside the folder, downloads what JamCoder needs (this takes an internet connection once), says what is still missing, and adds JamCoder to the start menu. After that, start JamCoder from the start menu or, on Linux, with `jamcoder` in a terminal.
 
-**If JamCoder does not find Renardo.** JamCoder looks for the program `renardo` on the PATH and in the folders where pipx, pip and uv usually put it. If it is somewhere else, or was installed only after the terminal was opened, enter its full path in the settings (`Ctrl+,`, page *engine*, field *Renardo*) and choose Engine > Start. To find it, type `where renardo` (Windows) or `which renardo` (macOS, Linux) in a new terminal. If that finds nothing on Windows, `dir /s /b %USERPROFILE%\renardo.exe` searches all your folders (it takes a while). Usual places:
+**If JamCoder does not find Renardo.** JamCoder looks for the program `renardo` on the PATH and in the folders where pipx, pip and uv usually put it. If it is somewhere else, or was installed only after the terminal was opened, enter its full path in the settings (`Ctrl+,`, page *engine*, field *Renardo*) and choose Engine > Restart. To find it, type `where renardo` (Windows) or `which renardo` (macOS, Linux) in a new terminal. If that finds nothing on Windows, `dir /s /b %USERPROFILE%\renardo.exe` searches all your folders (it takes a while). Usual places:
 
 | System, installed with | Renardo is in |
 | --- | --- |
@@ -62,7 +62,7 @@ To update, unpack the new version over the folder and run the script again. `pyt
 
 On start JamCoder looks for a Renardo still running from the last session and connects to it again. If there is none, it starts Renardo itself. The state is at the bottom right of the status line.
 
-For the newest fixes and features before they are released: `git clone https://github.com/tuxintrouble/jamcoder.git`, then `python3 scripts/install.py` in that folder (Windows: `py scripts\install.py`). `git pull` updates it; restart JamCoder, and Renardo too (Engine › Start again). If an update needs a new library, run the script again.
+For the newest fixes and features before they are released: `git clone https://github.com/tuxintrouble/jamcoder.git`, then `python3 scripts/install.py` in that folder (Windows: `py scripts\install.py`). `git pull` updates it; restart JamCoder, and Renardo too (Engine › Restart). If an update needs a new library, run the script again.
 
 ## 2. The window
 
@@ -72,7 +72,7 @@ For the newest fixes and features before they are released: `git clone https://g
 - **Left of the text** is the player strip: channel number, state and the switches `S`, `M`, `B` for each player (section 4).
 - **In the middle** is the editor. What is sounding is highlighted in the text.
 - **At the bottom** (or at the right, View > Arrange) is the console with Renardo's messages (`F4` shows and hides it; in the picture it is hidden), with a `clear` button, and, if you want it, the OSC stream (`Shift+F4`), at first at the right.
-- **Below**, when it is shown, is the controller: the nanoKONTROL2 or your own controller, mirrored on screen (section 8). It appears by itself when the device is connected; `F6` shows it without one.
+- **Below**, when it is shown, is the controller: the nanoKONTROL2 or your own controller, mirrored on screen (section 8). `F6` (or View > Controller) shows and hides it; it does not appear by itself when your code imports or creates a controller, and JamCoder remembers your choice for the next start.
 - **At the very bottom** is the status line: the last message, CPU and RAM, MIDI, tempo, bar, the `panic` switch and the state of the connection.
 
 View > Arrange sets where the console, the OSC stream and the controller sit: at the bottom, at the right or in a window of their own.
@@ -146,9 +146,9 @@ The samples tab lists the characters of a play string first, then the folders `l
 
 ### Bouncing players into samples
 
-`bounce(p1, dur=4, filename="loop.wav", path="x")` records what `p1` plays into a sample of exactly `dur` beats. Several players or a `Group` work too: `bounce(d1, d2, dur=8)`. The recording starts at the bar after next, so the tails of the bar before ring in. It runs inaudibly beside the music: the audience hears everything as before, and the file holds only the players named. The log says when it starts and when the file is written.
+`bounce(p1, dur=4, filename="loop.wav", path="x")` records what `p1` plays into a sample of exactly `dur` beats. Several players or a `Group` work too: `bounce(d1, d2, dur=8)`. The recording starts at the bar after next, so the tails of the bar before ring in. It always starts on the first beat of a bar, on a beat `dur` divides (`loop(name, dur=…)` starts its file on exactly those beats, so the loop lines up with what it was taken from), and, if the patterns come round within 32 beats, where they begin: a pad of four chords is recorded from its first chord. A player that is not playing is not bounced, and a bounce in which nothing played writes no file: a good file is never replaced by silence. It runs inaudibly beside the music: the audience hears everything as before, and the file holds only the players named. The log says when it starts and when the file is written.
 
-A loop only joins up if what is bounced comes round in `dur` beats. A bass of three sixteenths (`[0, 2, 4]`, `dur=1/4`) repeats every 0.75 beats; four beats of it end in the middle and the loop jumps at its seam. The log then says so and which `dur` fits: `bounce: p1 repeats every 0.75 beats, not in 4: dur=3 loops seamlessly, dur=12 with the bar too`. Random patterns have no such cycle and get no hint.
+A loop only joins up if what is bounced comes round in `dur` beats. A bass of three sixteenths (`[0, 2, 4]`, `dur=1/4`) repeats every 0.75 beats; four beats of it end in the middle and the loop jumps at its seam. The log then says so and which `dur` fits: `bounce: p1 repeats every 0.75 beats, not in 4: dur=3 loops seamlessly, dur=12 with the bar too`. Random patterns have no such cycle and get no hint. If a loop stumbles at its seam all the same, give `loop` a larger `dur` than the file, such as `loop("loops/beat", dur=32)` for 8 beats: the loop synth repeats the file by itself without a gap, and Renardo starts it again only every 32 beats (each start is a little off in time, see docs/renardo-internals.md).
 
 The file goes to the JamCoder sample pack, `JamCoder/samples` in your music folder (`~/Music`, or as your desktop names it, such as `~/Musik`; without one `~/JamCoder/samples`; the variable `JAMCODER_SAMPLES` sets another folder). `path` says where inside it:
 
@@ -162,7 +162,7 @@ Without `filename` the file is named after the players and the time. The snippet
 
 ![The controller below the editor](images/controller.png)
 
-**nanoKONTROL2.** With the device connected, the controller appears at the bottom of the window. Without one, `F6` shows it and you work it with the mouse. In mixer mode every player has a channel with volume, pan and the buttons S, M, R. In parameter mode there are freely assignable controls on several pages. The MIDI port is chosen in the settings. Lesson 6 of the tutorials shows the setup in code.
+**nanoKONTROL2.** `F6` shows the controller at the bottom of the window, with or without the device; without one you work it with the mouse. Importing or creating the controller in code does not open it. In mixer mode every player has a channel with volume, pan and the buttons S, M, R. In parameter mode there are freely assignable controls on several pages. The MIDI port is chosen in the settings. Lesson 6 of the tutorials shows the setup in code.
 
 **Any other controller.** For a controller with knobs, faders, buttons or pads, say in your code which number each control sends:
 
