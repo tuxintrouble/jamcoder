@@ -183,6 +183,7 @@ class FakeController:
             "pages": PAGES,
             "strips": strips,
             "buttons": dict(BUTTON_HELP),
+            "groups": [],
         }
 
 

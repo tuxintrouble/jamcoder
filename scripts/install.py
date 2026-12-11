@@ -115,7 +115,7 @@ def advice(
         )
     if renardo is None:
         lines.append("Renardo not found: https://renardo.org explains how to install it")
-        lines.append("installed already? Settings > Renardo path in JamCoder takes where it is")
+        lines.append("installed already? JamCoder's settings (engine > Renardo) take where it is")
     if sclang is None:
         lines.append("SuperCollider (sclang) not found: https://supercollider.github.io/downloads")
     if renardo is None or sclang is None:

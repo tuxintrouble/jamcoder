@@ -41,6 +41,7 @@ RENARDO_NAMES = frozenset(
         "linvar",
         "expvar",
         "bounce",
+        "Controller",
         "sinvar",
         "Pvar",
         "PRand",

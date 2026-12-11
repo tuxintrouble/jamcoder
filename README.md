@@ -2,7 +2,7 @@
 
 <p align="center">
   <a href="#install"><b>Install</b></a> ·
-  <a href="#a-tour">A tour</a> ·
+  <a href="#what-it-does">What it does</a> ·
   <a href="#documentation">Documentation</a> ·
   <a href="#development">Development</a> ·
   <a href="#licence">Licence</a>
@@ -10,77 +10,87 @@
 
 # JamCoder
 
-A live coding editor for [Renardo](https://renardo.org/), the Python environment for making music with code (successor of FoxDot). JamCoder is built to make Renardo easy to learn, quick to play on stage, and fun to jam with others.
+**A live coding editor for [Renardo](https://renardo.org/)**, the Python library for making music with code (the successor of FoxDot). JamCoder helps you learn Renardo, play it on stage and jam with friends.
 
-> **New to live coding?** The book *Live Coding Music with Renardo and JamCoder* takes you from the first line of code to the stage: [Learn-Live-Coding.pdf](docs/pdf/Learn-Live-Coding.pdf) (English) · [Lerne-Live-Coding.pdf](docs/pdf/Lerne-Live-Coding.pdf) (Deutsch)
+> **New to live coding?** The free book *Live Coding Music with Renardo and JamCoder* takes you from your first line of code to the stage: [Learn-Live-Coding.pdf](docs/pdf/Learn-Live-Coding.pdf) (English) · [Lerne-Live-Coding.pdf](docs/pdf/Lerne-Live-Coding.pdf) (Deutsch)
 
 ![The JamCoder window](docs/images/window.png)
 
-## A tour
+<table>
+<tr>
+<td width="33%" valign="top"><b>Learn</b><br>Short lessons, ready-made building blocks, and a browser where you can hear every sound before you use it.</td>
+<td width="33%" valign="top"><b>Perform</b><br>Every action is a single key, and any MIDI controller can take over. The notes that are playing light up in your code.</td>
+<td width="33%" valign="top"><b>Share</b><br>Put your code, camera and video on the projector, record the jam, or write a piece together with others.</td>
+</tr>
+</table>
 
-### Play code, see what sounds
+## What it does
 
-Write a line, press `Ctrl+Enter`, and it plays. Change it, press again, and the music changes on the next beat. A block, a single line, or a block that waits for the next bar: each is one key.
+### Write code, hear it
 
-The notes that sound light up in the code. Beside every line that starts a player are three switches: stop or start, mute, and restart on the bar.
+Type a line and press `Ctrl+Enter`: it plays. Change it, press again, and the music changes on the next beat. The notes light up in the code as they sound, and next to each player are switches to stop, mute or restart it.
 
-### Help while you write
+### Learn as you go
 
-![Completion](docs/images/completion.png)
+Help > Tutorials walks you through eight short lessons, from the first sound to your own MIDI controller. Examples and a cheat sheet are in the same menu.
 
-Completion knows Renardo: synths, parameters with their ranges, effects, samples and scales. `F1` explains the word under the cursor, errors are marked in their line and explained, and `Ctrl+P` finds every command by name.
+![Snippets](docs/images/snippets.png)
 
-![The command list](docs/images/commands.png)
-
-### Change numbers while they play
-
-![A slider on a number](docs/images/slider.png)
-
-Nudge the number under the cursor with `Alt+Up` and `Alt+Down`, or put a slider on it, right in the code. What you hear follows at once.
-
-### Browse and listen
+`Ctrl+K` offers ready-made building blocks: a drum beat, a bassline, a value that changes over time. You see the code before it goes in, then fill in the gaps with `Tab`. You can add your own.
 
 ![The browser](docs/images/browser.png)
 
-A browser for samples, synths, effects and scales: listen first, then insert.
+`F2` opens a browser for samples, synths, effects and scales. Click a sample to hear it, press `Space` to try a synth, double-click to put it into your code. On stage you will know your favourite sounds by heart; while you prepare a set, the browser is the quickest way to discover new ones.
 
-### Learn
+### Help while you type
 
-Built-in tutorials lead in short lessons from the first sound onwards; finished examples and a cheat sheet are one menu away (Help).
+![Completion](docs/images/completion.png)
 
-### Scenes
+Completion knows Renardo's synths, parameters, effects, samples and scales. `F1` explains the word under the cursor, and mistakes are marked and explained right in their line.
 
-![Scenes](docs/images/scenes.png)
+### Tweak numbers while they play
 
-`Ctrl+Alt+S` saves the whole tab as a scene, without asking. Come back to it later, on stage or while trying things out.
+![A slider on a number](docs/images/slider.png)
 
-### Show it
+`Alt+Up` and `Alt+Down` change the number under the cursor, or you put a slider on it. You hear the change at once.
+
+### On stage
+
+`Ctrl+Alt+S` saves the whole tab as a scene that you can go back to later. `Ctrl+P` finds any command by name, panic (`Ctrl+Shift+.`) silences everything at once, and `F12` records what you play.
+
+### Show your code, record the jam
 
 ![The projection window](docs/images/projection_2.png)
 
-A second window for a projector or a stream shows the code in large letters, in panels over a wallpaper, a slideshow, the camera or a video.
+`F5` opens a second window for the projector on stage or for a stream. You decide what it shows: split it into panels with your code, a second tab with messages for the audience, a set list, pictures, the camera or a video, over a wallpaper or a slideshow that changes in time with the music. Save a look under a name and bring it back with one click.
 
-### Play together
+`Shift+F12` records this window together with the sound as a video, ready to share your session (Linux and Windows for now).
+
+### Jam together
 
 ![Two JamCoders in one session](docs/images/session.png)
 
-Share a tab over the network: everyone writes in the same text and hears the same music. You see what the others have selected, each in their colour, with a name tag at their cursor.
+One person hosts a session, the others join over the network. Everyone edits the same code at the same time, and each person's cursor shows up in their own colour. The music plays on the host's computer, so sessions are made for one room or one stage. To play from different places, the host can send the sound to the others with a tool like [SonoBus](https://sonobus.net/) (see the [manual](docs/manual.md#11-playing-together)).
 
-### Hardware, if you have it
+### MIDI controllers and keyboards
 
 ![The controller view](docs/images/controller.png)
 
-A Korg nanoKONTROL2 becomes mixer and parameter control; `F6` shows it on screen, where it also works with the mouse and without the hardware. What you play on a MIDI keyboard (or on the piano window, `F9`) can be recorded and arrives in the editor as a new player.
+A Korg nanoKONTROL2 works out of the box: as a mixer for your players, and its knobs and faders can control any parameter. `F6` shows it on screen, where it also works with the mouse.
 
-### Without sound, too
+**Bring your own controller.** Any other MIDI controller with knobs, faders, buttons or pads works too: JamCoder learns which numbers it sends, you say what they control, and it appears on screen as well. Lesson 8 of the tutorials shows how.
 
-JamCoder starts without Renardo and SuperCollider (offline mode), to look around or to work on the editor.
+Play a MIDI keyboard (or the on-screen piano, `F9`) and record what you play straight into your code.
+
+### Try it without sound
+
+JamCoder also starts without Renardo and SuperCollider (offline mode), so you can look around first.
 
 ## Install
 
-**Renardo first.** JamCoder makes no sound by itself: it needs Renardo and SuperCollider. [renardo.org](https://renardo.org/) explains their installation step by step for every system. With Renardo you also have the Python that JamCoder needs (3.11 or newer, with tkinter).
+**Renardo first.** JamCoder does not make sound on its own: it needs Renardo and SuperCollider. [renardo.org](https://renardo.org/) explains step by step how to install them on every system. Python comes with it (JamCoder needs 3.11 or newer, with tkinter).
 
-**Then JamCoder.** Download the zip file `jamcoder-<version>.zip` from the [latest release](https://github.com/tuxintrouble/jamcoder/releases/latest) (under "Assets"; not "Source code", which lacks the starters below), unpack it where the folder can stay, and start the install script in it:
+**Then JamCoder.** Download `jamcoder-<version>.zip` from the [latest release](https://github.com/tuxintrouble/jamcoder/releases/latest) (under "Assets", not "Source code", which lacks the install starters). Unzip it somewhere it can stay and run the install script:
 
 | System | Start |
 | --- | --- |
@@ -88,7 +98,7 @@ JamCoder starts without Renardo and SuperCollider (offline mode), to look around
 | macOS | double-click `install.command` |
 | Linux | `./install.sh` |
 
-The script creates a private Python environment inside the folder, downloads what JamCoder needs (an internet connection is required once), says what is still missing, and adds JamCoder to the start menu:
+The script sets up its own Python environment in the folder, downloads what JamCoder needs (you need to be online once), tells you if anything is still missing, and adds JamCoder to your start menu:
 
 | System | Starter |
 | --- | --- |
@@ -98,7 +108,7 @@ The script creates a private Python environment inside the folder, downloads wha
 
 ### The newest version, straight from git
 
-A release comes now and then; fixes and new features are in this repository first. To have them right away, install from a clone instead of the zip file. You need [git](https://git-scm.com/) besides Renardo:
+Fixes and new features land in this repository before they make it into a release. To get them right away, install from a clone instead of the zip file. Besides Renardo you need [git](https://git-scm.com/):
 
 ```bash
 git clone https://github.com/tuxintrouble/jamcoder.git
@@ -106,28 +116,28 @@ cd jamcoder
 python3 scripts/install.py        # Windows: py scripts\install.py
 ```
 
-This is the same script the zip file starts, with the same private environment and starter. JamCoder runs from the clone itself, so updating is one command in the folder:
+It is the same install script as in the zip file. JamCoder runs straight from the clone, so updating takes one command in that folder:
 
 ```bash
 git pull
 ```
 
-Restart JamCoder afterwards; for changes to the part that runs inside Renardo, start Renardo again too (Engine › Start again). If an update needs a new library, run `python3 scripts/install.py` once more: it only adds what is missing. The newest version may have rough edges a release has not; `git checkout v<version>` (the tags of the releases) goes back to a tested one.
+Then restart JamCoder, and Renardo too (Engine › Start again). If an update needs a new library, run `python3 scripts/install.py` again; it only adds what is missing. The newest version can have rough edges; `git checkout v<version>` takes you back to a release.
 
-The script's options: `--check` only looks and changes nothing, `--no-starter` leaves the starter out, `--remove` takes it out again.
+Options of the install script: `--check` only checks and changes nothing, `--no-starter` skips the start menu entry, `--remove` removes it again.
 
-The installation is tested on Linux. The ways for macOS and Windows are written, but not yet tried on those systems: reports are welcome.
+JamCoder is developed on Linux and runs on Windows. macOS has not been tried yet: reports are welcome.
 
 ## Documentation
 
 | | |
 | --- | --- |
-| [Learn-Live-Coding.pdf](docs/pdf/Learn-Live-Coding.pdf) | **the book**: *Live Coding Music with Renardo and JamCoder*, from the first line of code to the stage, for beginners from about 15. Concepts, sound synthesis, recipes for techno, ambient, trance, jungle and synthwave, practising and performing |
-| [Lerne-Live-Coding.pdf](docs/pdf/Lerne-Live-Coding.pdf) | the same book in German, the original |
-| [User manual](docs/manual.md) ([PDF](docs/pdf/JamCoder-Manual.pdf)) | every part of the program, with all keys |
-| [Short tutorial](docs/tutorial.md) | the ideas on a few pages, from the concepts to a shared session |
+| [Learn-Live-Coding.pdf](docs/pdf/Learn-Live-Coding.pdf) | **the book** *Live Coding Music with Renardo and JamCoder*, for beginners from about 15: the basics, sound design, recipes for techno, ambient, trance, jungle and synthwave, practising and performing |
+| [Lerne-Live-Coding.pdf](docs/pdf/Lerne-Live-Coding.pdf) | the same book in German (the original) |
+| [User manual](docs/manual.md) ([PDF](docs/pdf/JamCoder-Manual.pdf)) | every part of the program and all its keys |
+| [Short tutorial](docs/tutorial.md) | the main ideas on a few pages |
 
-In the program: Help > Tutorials, and `F1` on any word.
+Inside the program: Help > Tutorials, and `F1` on any word.
 
 ## Development
 
@@ -143,7 +153,7 @@ python3 scripts/make_release.py                                # dist/jamcoder-<
 
 The GUI tests open windows and run on a virtual screen: `scripts/headless.sh .venv/bin/python -m pytest -m gui`.
 
-How the editor and the agent inside Renardo talk to each other is written down in [`docs/agent-protocol.md`](docs/agent-protocol.md) (in German).
+The protocol between the editor and the agent is described in [`docs/agent-protocol.md`](docs/agent-protocol.md) (in German).
 
 ## Licence
 

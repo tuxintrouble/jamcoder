@@ -67,7 +67,7 @@ def test_what_stops_the_installation_and_what_only_the_sound():
     assert "tcl/tk" in module.problems((3, 12), False, True, "windows")[0]
     assert module.advice("/usr/bin/renardo", "/usr/bin/sclang") == []
     lines = module.advice(None, None)
-    assert "https://renardo.org" in lines[0] and "Renardo path" in lines[1]
+    assert "https://renardo.org" in lines[0] and "engine > Renardo" in lines[1]
     assert "sclang" in lines[2] and "--offline" in lines[3]
     without = module.advice("/r", "/s", None, "windows")  # sound, but nothing to record with
     assert len(without) == 1 and "winget install ffmpeg" in without[0]

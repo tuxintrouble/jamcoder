@@ -66,6 +66,7 @@ EVENTS: dict[str, tuple[str, ...]] = {
         "buttons",
         "recording",
         "bindings",
+        "groups",
     ),
     "keyboard": (
         "present",
@@ -89,6 +90,8 @@ ITEMS: dict[str, tuple[str, ...]] = {
     "players": ("name", "synth", "stopping", "muted", "solo"),
     "strips": ("channel", "player", "knob", "fader", "s", "m", "r"),
     "control": ("value", "untouched", "text", "linked"),
+    "groups": ("name", "type", "controls"),
+    "widget": ("label", "value", "untouched", "text", "linked", "lit"),
 }
 REQUEST_TYPES = frozenset(REQUESTS)
 EVENT_NAMES = frozenset(EVENTS)

@@ -329,6 +329,22 @@ def test_completion_for_the_midi_controller():
     assert "stop" in labels("p1.")  # a player still gets its own
 
 
+def test_completion_for_any_other_controller():
+    language = RenardoLanguage()
+    head = ['mc = Controller("MiniLab")', "knobs = mc.knobs([74, 71])", "pads = mc.pads([36])"]
+
+    def labels(text):
+        found = language.complete([*head, text], len(head) + 1, len(text))
+        return [item.label for item in found.items] if found else []
+
+    assert labels("mc.")[:4] == ["knobs", "faders", "buttons", "pads"]
+    assert "learn" in labels("mc.") and labels("mc.sa") == ["save"]
+    assert labels("l1 >> saw(lpf=knobs[1].")[:3] == ["f", "i", "hz"]
+    assert labels("pads[1].")[:3] == ["press", "release", "mute"]
+    assert labels("other.") == []  # not a controller
+    assert "Controller" in language.complete(["Contr"], 1, 5).items[0].label
+
+
 def test_fix_suggestions_for_the_midi_controller():
     fix = RenardoLanguage().fix
     missing = fix("NameError", "name 'NanoKontrol2' is not defined", "nk = NanoKontrol2()")

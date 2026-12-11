@@ -101,6 +101,7 @@ class RenardoRuntime:
         self._freq_and_midi: Any = None  # renardo_lib.Scale.get_freq_and_midi, once needed
         self._bouncer: bounce.Bouncer | None = None
         self.namespace["slider"] = self.slider
+        self.namespace.setdefault("Controller", controllers.Controller)
 
     # --- helpers --------------------------------------------------------------
 
@@ -722,9 +723,9 @@ class RenardoRuntime:
     # --- controller -------------------------------------------------------------
 
     def controller(self) -> dict[str, Any] | None:
-        """State of the controller live code created, or None if there is none."""
-        nk = controllers.active()
-        return None if nk is None else nk.snapshot()
+        """State of the controller live code created last, or None if there is none."""
+        shown = controllers.shown()
+        return None if shown is None else shown.snapshot()
 
     def midi_ports(self) -> dict[str, Any]:
         return {"ports": controllers.midi_ports(), "port": controllers.preferred_port()}
@@ -796,7 +797,7 @@ class RenardoRuntime:
         self._controller().learn(func)
 
     def _controller(self) -> Any:
-        nk = controllers.active()
+        nk = controllers.shown()
         if nk is None:
             raise LookupError("no controller")
         return nk

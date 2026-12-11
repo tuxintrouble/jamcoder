@@ -57,7 +57,7 @@ import mido
 from renardo_lib.runtime import Clock, Player
 from renardo_lib.TimeVar import TimeVar
 
-from . import find_port, hosted_default, preferred_port, recording, toggle_recording
+from . import find_port, hosted_default, preferred_port, recording, show, toggle_recording
 
 # ============================================================================
 # Logging
@@ -728,6 +728,7 @@ class NanoKontrol2:
             except Exception as exc:
                 _log(0, f"[nk] could not close the previous controller: {exc}")
         NanoKontrol2._active = self
+        show(self)  # the IDE's panel shows the controller created last
 
         self.channels = [NanoChannel(i, start_vol) for i in range(8 * self.PAGES)]
         self._knobs = [Control("nkp", i + 1) for i in range(8 * self.PAGES)]
@@ -1253,6 +1254,7 @@ class NanoKontrol2:
                 "strips": strips,
                 "buttons": dict(self._button_help),
                 "recording": recording(),
+                "groups": [],
                 "bindings": {
                     _player_name(ch.player): ch.number
                     for ch in self.channels

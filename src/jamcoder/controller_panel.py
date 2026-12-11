@@ -41,6 +41,7 @@ FIXED_HELP = {
     "r": "stop / start at bar",
 }
 STATEFUL = ("s", "m", "r")  # LEDs follow the controller, not the mouse
+CUSTOM_COLUMNS = 12  # controls of a group in one row; more go on in the next
 
 
 # --- pure helpers (unit-tested) -------------------------------------------------
@@ -262,6 +263,9 @@ class ControllerPanel(tk.Frame):
         self.strips: list[dict] = []
         self._lit: dict[str, bool] = {}
         self._labels: dict[str, dict] = {}  # options last given to each label
+        self.custom: tk.Frame | None = None  # any other controller, see _show_custom
+        self._shape: tuple | None = None
+        self._widgets: dict[tuple[str, int], dict] = {}
         self._build()
 
     # --- setup --------------------------------------------------------------------
@@ -295,7 +299,9 @@ class ControllerPanel(tk.Frame):
 
     def _build(self) -> None:
         theme = self.theme
-        left = tk.Frame(self, bg=theme["panel"])
+        self.nano = tk.Frame(self, bg=theme["panel"])
+        self.nano.grid(row=0, column=0, sticky="nw")
+        left = tk.Frame(self.nano, bg=theme["panel"])
         left.grid(row=0, column=0, sticky="nw", padx=(0, 12))
         self.device = self._label(left, anchor="w", width=28)
         self.device.pack(anchor="w")
@@ -310,7 +316,7 @@ class ControllerPanel(tk.Frame):
 
         for i in range(STRIPS):
             n = i + 1
-            frame = tk.Frame(self, bg=theme["panel"], padx=2)
+            frame = tk.Frame(self.nano, bg=theme["panel"], padx=2)
             frame.grid(row=0, column=n, sticky="n")
             head = self._label(frame, f"Ch{n}", font=self.bold, fg=theme["fg"], width=11)
             head.pack()
@@ -338,11 +344,20 @@ class ControllerPanel(tk.Frame):
     def _help(self, name: str) -> str:
         if name in FIXED_HELP:
             return FIXED_HELP[name]
+        if ":" in name:
+            group, _, n = name.rpartition(":")
+            for g in self.state.get("groups") or []:
+                if g.get("name") == group and n.isdigit():
+                    controls = g.get("controls") or []
+                    return controls[int(n) - 1].get("text", "") if int(n) <= len(controls) else ""
+            return ""
         if name[0] in STATEFUL and name[1:].isdigit():
             return FIXED_HELP[name[0]]
         return (self.state.get("buttons") or {}).get(name, "")
 
     def _stateful(self, name: str) -> bool:
+        if ":" in name:  # a button of another controller: its LED says what it does
+            return True
         return name == "cycle" or (name[0] in STATEFUL and name[1:].isdigit())
 
     def _press(self, name: str, pressed: bool) -> None:
@@ -366,6 +381,13 @@ class ControllerPanel(tk.Frame):
 
     def show(self, state: dict) -> None:
         """Draw a `controller` event."""
+        if state.get("groups"):
+            self._show_custom(state)
+            return
+        if self.custom is not None:
+            self.custom.destroy()
+            self.custom, self._shape = None, None
+            self.nano.grid()
         theme = self.theme
         self.state = state
         param = state.get("mode") == "param"
@@ -388,3 +410,74 @@ class ControllerPanel(tk.Frame):
                 )
             for letter in STATEFUL:
                 self._led(f"{letter}{i + 1}", bool(strip.get(letter)))
+
+    # --- any other controller (`groups`) -----------------------------------------------
+
+    def _show_custom(self, state: dict) -> None:
+        """A controller made in live code: a row for each group of knobs,
+        faders or buttons, with what each one drives below it."""
+        shape = custom_shape(state)
+        if shape != self._shape:
+            self._build_custom(state)
+            self._shape = shape
+        self.state = state
+        self._set_label(self.custom_device, text=device_text(state))
+        theme = self.theme
+        for group in state.get("groups") or []:
+            for n, control in enumerate(group.get("controls") or [], start=1):
+                widgets = self._widgets.get((group["name"], n))
+                if widgets is None:
+                    continue
+                text = control.get("text", "")
+                fg = theme["fg"] if control.get("linked") else theme["muted"]
+                if group.get("type") == "button":
+                    name = f"{group['name']}:{n}"
+                    self._led(name, bool(control.get("lit")))
+                else:
+                    widgets["control"].show(control.get("value"), bool(control.get("untouched")))
+                self._set_label(widgets["text"], text=text, fg=fg)
+
+    def _build_custom(self, state: dict) -> None:
+        theme = self.theme
+        self.nano.grid_remove()
+        if self.custom is not None:
+            self.custom.destroy()
+        for name in [b for b in self.buttons if ":" in b]:
+            del self.buttons[name]
+            self._lit.pop(name, None)
+        self._widgets = {}
+        self.custom = frame = tk.Frame(self, bg=theme["panel"])
+        frame.grid(row=0, column=0, sticky="nw")
+        self.custom_device = self._label(frame, anchor="w")
+        self.custom_device.grid(row=0, column=0, columnspan=CUSTOM_COLUMNS + 1, sticky="w")
+        row = 1
+        for group in state.get("groups") or []:
+            name, kind = group["name"], group.get("type")
+            self._label(frame, name, font=self.bold, fg=theme["fg"], anchor="nw").grid(
+                row=row, column=0, sticky="nw", padx=(0, 10), pady=(6, 0)
+            )
+            for n, control in enumerate(group.get("controls") or [], start=1):
+                r, c = divmod(n - 1, CUSTOM_COLUMNS)
+                cell = tk.Frame(frame, bg=theme["panel"], padx=2)
+                cell.grid(row=row + r, column=c + 1, sticky="n", pady=(6, 0))
+                label = control.get("label") or str(n)
+                if kind == "button":
+                    self._button(cell, label, f"{name}:{n}", 4).pack()
+                    widget = None
+                else:
+                    self._label(cell, label).pack()
+                    make = Knob if kind == "knob" else Fader
+                    widget = make(cell, lambda v, g=name, n=n: self.on_control(g, n, v), theme)
+                    widget.canvas.pack()
+                text = self._label(cell, width=11, height=2, wraplength=84)
+                text.pack()
+                self._widgets[(name, n)] = {"control": widget, "text": text}
+            row += 1 + (len(group.get("controls") or []) - 1) // CUSTOM_COLUMNS
+
+
+def custom_shape(state: dict) -> tuple:
+    """What the custom view is built from: names, kinds and sizes of the groups."""
+    return tuple(
+        (g.get("name"), g.get("type"), len(g.get("controls") or []))
+        for g in state.get("groups") or []
+    )

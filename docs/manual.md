@@ -37,7 +37,7 @@ The pictures show offline mode. `scripts/headless.sh .venv/bin/python scripts/ma
 
 The script creates a private Python environment inside the folder, downloads what JamCoder needs (this takes an internet connection once), says what is still missing, and adds JamCoder to the start menu. After that, start JamCoder from the start menu or, on Linux, with `jamcoder` in a terminal.
 
-**If JamCoder does not find Renardo.** JamCoder looks for the program `renardo` on the PATH and in the folders where pipx, pip and uv usually put it. If it is somewhere else, or was installed only after the terminal was opened, enter its full path under Settings > Renardo path and choose Engine > Start. To find it, type `where renardo` (Windows) or `which renardo` (macOS, Linux) in a new terminal. If that finds nothing on Windows, `dir /s /b %USERPROFILE%\renardo.exe` searches all your folders (it takes a while). Usual places:
+**If JamCoder does not find Renardo.** JamCoder looks for the program `renardo` on the PATH and in the folders where pipx, pip and uv usually put it. If it is somewhere else, or was installed only after the terminal was opened, enter its full path in the settings (`Ctrl+,`, page *engine*, field *Renardo*) and choose Engine > Start. To find it, type `where renardo` (Windows) or `which renardo` (macOS, Linux) in a new terminal. If that finds nothing on Windows, `dir /s /b %USERPROFILE%\renardo.exe` searches all your folders (it takes a while). Usual places:
 
 | System, installed with | Renardo is in |
 | --- | --- |
@@ -47,7 +47,7 @@ The script creates a private Python environment inside the folder, downloads wha
 | Windows, Python install manager (`py install`) | `C:\Users\<you>\AppData\Local\Python\pythoncore-3.15-64\Scripts\renardo.exe` |
 | macOS, Linux | `~/.local/bin/renardo` |
 
-Enter the program itself, not its folder. The arguments (Settings > engine > advanced) stay `--pipe`: `-m renardo --pipe` is only for when the path is a `python.exe`.
+Enter the program itself, not its folder. The arguments (settings, page *engine*, *advanced*) stay `--pipe`: `-m renardo --pipe` is only for when the path is a `python.exe`.
 
 On Windows, pipx adds its folder to the PATH only for windows opened after `pipx ensurepath`; logging out and in again helps too.
 
@@ -71,8 +71,8 @@ For the newest fixes and features before they are released: `git clone https://g
 - **At the top** are the menus and the tabs with the open files.
 - **Left of the text** is the player strip: channel number, state and the switches `S`, `M`, `B` for each player (section 4).
 - **In the middle** is the editor. What is sounding is highlighted in the text.
-- **At the right or the bottom** is the console with Renardo's messages (`F4`, with a `clear` button) and, if you want it, the OSC stream (`Shift+F4`).
-- **Below**, when it is shown, is the controller: the nanoKONTROL2 mirrored on screen (section 8). It appears by itself when the device is connected; `F6` shows it without one.
+- **At the right or the bottom** is the console with Renardo's messages (`F4` shows and hides it; in the picture it is hidden), with a `clear` button, and, if you want it, the OSC stream (`Shift+F4`).
+- **Below**, when it is shown, is the controller: the nanoKONTROL2 or your own controller, mirrored on screen (section 8). It appears by itself when the device is connected; `F6` shows it without one.
 - **At the very bottom** is the status line: the last message, CPU and RAM, MIDI, tempo, bar, the `panic` switch and the state of the connection.
 
 View > Arrange sets where the console, the OSC stream and the controller sit: at the bottom, at the right or in a window of their own.
@@ -96,7 +96,7 @@ The block flashes when it runs. On an error its line is marked, and the message 
 
 While a player runs, the step that is sounding lights up in the text. That shows where the music is, even in long patterns.
 
-New to Renardo? The [tutorial](tutorial.md) explains the ideas, from players and patterns to a jam with others. Help > Tutorials leads in seven short lessons from the first sound to the keyboard. Help > Examples has finished pieces, Help > Cheat sheet an overview. Help > JamCoder on GitHub opens the project's page in your browser: new versions, the source and a place for questions.
+New to Renardo? The [tutorial](tutorial.md) explains the ideas, from players and patterns to a jam with others. Help > Tutorials leads in eight short lessons from the first sound to your own MIDI controller. Help > Examples has finished pieces, Help > Cheat sheet an overview. Help > JamCoder on GitHub opens the project's page in your browser: new versions, the source and a place for questions.
 
 ## 4. Controlling players
 
@@ -120,7 +120,7 @@ The dot in front shows whether the player runs. The number is its channel on the
 - **Completion:** The list opens by itself at the first letter you type (Settings: after 1–3 letters, or off). `Ctrl+Space` opens it any time, a blank closes it. It knows synths, parameters, effects, scales and free player names. `Tab` or `Enter` takes the highlighted entry (`Enter` on a word that is already complete starts a new line), `Esc` closes the list.
 - **Help for a word:** `F1` explains the word under the cursor. Resting the mouse on it does the same.
 - **Inspect a pattern:** `Alt+I` shows the first values of a pattern without playing anything.
-- **Snippets:** `Ctrl+K` inserts building blocks. `Tab` jumps through their gaps. Code > Snippets > New snippet makes your own.
+- **Snippets:** `Ctrl+K` inserts building blocks; below the list you see the code of the one chosen. `Tab` jumps through their gaps. Code > Snippets > New snippet makes your own.
 - **Banner:** Code > Insert banner puts a large heading into a comment, to structure long sets.
 - **Find and replace:** `Ctrl+F` and `Ctrl+H`, on with `Ctrl+G`. `Alt+G` goes to a line.
 - **Bookmarks:** `Ctrl+B` sets or removes one, `F7` jumps to the next.
@@ -164,11 +164,23 @@ Without `filename` the file is named after the players and the time. The snippet
 
 **nanoKONTROL2.** With the device connected, the controller appears at the bottom of the window. Without one, `F6` shows it and you work it with the mouse. In mixer mode every player has a channel with volume, pan and the buttons S, M, R. In parameter mode there are freely assignable controls on several pages. The MIDI port is chosen in the settings. Lesson 6 of the tutorials shows the setup in code.
 
+**Any other controller.** For a controller with knobs, faders, buttons or pads, say in your code which number each control sends:
+
+```python
+mc = Controller("MiniLab")                 # part of the MIDI port's name
+knobs = mc.knobs([74, 71, 76, 77])         # CC numbers, in the order of the device
+pads = mc.pads(range(36, 40), channel=10)  # note numbers
+l1 >> saw([0, 2, 4], lpf=knobs[1].hz(200, 8000), room=knobs[2].f(0, 1))
+pads[1].press(lambda: d1.stop())           # something to do; .mute(b1) mutes and unmutes
+```
+
+The controller panel then shows a row for each group, with what each control drives; the mouse works its controls too. Knobs and faders are read like the nanoKONTROL2's: `.f(lo, hi)`, `.i()`, `.hz()`, `.amp()`, `.pan()`, `.oct()`, `.deg()`, `.choice([...])`, `.on_change(function)`. `mc.learn()` names in the log what you move (`cc 74 (channel 1)`), `mc.learn("knobs", 8)` takes the next 8 controls you move as `knobs` and shows the line to keep. `mc.save("my minilab")` keeps the groups as a profile in `JamCoder/controllers` in your music folder; `Controller(profile="my minilab")` loads it, and `Controller()` alone finds the device that has one. JamCoder brings a profile for the nanoKONTROL2 (its plain numbers, without mixer and pages); profiles of other devices are welcome. Lesson 8 of the tutorials goes through it.
+
 **Keyboard.** `F9` opens a piano.
 
 ![The keyboard](images/keyboard.png)
 
-You play with the letter keys, the mouse or a MIDI keyboard. A key you hold shows its number as you would write it in Renardo. The numbers count in `Scale.default` from `Root.default`, as your code sets them: in C major C4 is `0`, D4 `1`, and a key between two steps lies halfway, so C#4 is `0.5`. Keys outside the scale fade, a mark on top shows the root. *scale* and *root* in the window choose another one; it holds until your code changes `Scale.default` or `Root.default`. `←` and `→` move the letter keys by an octave; the keys shown move along. *length* says how long a note sounds: *key* (the default) as long as you hold the key, then it fades out in 0.2 s; *fixed* the synth's own length, as in a pattern. The space bar starts a recording with a count-in. The recording arrives in the editor as a new player and runs in time after `Ctrl+Enter`.
+You play with the letter keys, the mouse or a MIDI keyboard. A key you hold shows its number as you would write it in Renardo. The numbers count in `Scale.default` from `Root.default`, as your code sets them: in C major C4 is `0`, D4 `1`, and a key between two steps lies halfway, so C#4 is `0.5`. Keys outside the scale fade, a mark on top shows the root. *scale* and *root* in the window choose another one; it holds until your code changes `Scale.default` or `Root.default`. `←` and `→` move the letter keys by an octave; the keys shown move along. *length* says how long a note sounds: *key* (the default) as long as you hold the key; *fixed* the synth's own length, as in a pattern. With *key*, `pads`, `keys`, `saw`, `bass` and `ambi` hold their sound until you let go and then end as they would in a pattern; `pluck`, `blip`, `piano`, `epiano` and `sinepad` die away by themselves, and letting go fades out what is left in 0.2 s; any other synth is drawn out while you hold and fades out in 0.2 s. A sustain pedal (CC 64) on a MIDI keyboard keeps let go keys sounding until it comes up. The space bar starts a recording with a count-in. The recording arrives in the editor as a new player and runs in time after `Ctrl+Enter`.
 
 **Plugging in and out.** Both devices may be plugged in while JamCoder runs. A MIDI keyboard chosen in the settings starts playing (with `pluck`) a moment after it is plugged in; pulled out and plugged in again, it carries on. The controller is found as soon as your code has created it. The settings remember a device by its name, not by the numbers the system puts behind it, so it is found again after a restart.
 
@@ -209,19 +221,21 @@ Changes apply at once. At the bottom, on every page: the window's opacity (needs
 - **Versions of a block:** Every version of a block you ran is kept until you quit. `Alt+PgUp` brings back the older one, `Alt+PgDn` the newer one.
 - **Text files:** File > New text file (`Ctrl+Shift+N`) opens one; a tab saved as `.txt` or `.md` is one too. It is plain text: no colours, no completion, and nothing runs. Use one for messages to the audience in a projection panel.
 - **Header for new files:** In the settings you set a text that every new file starts with.
-- **Recording:** File > Record sound (`F12`) records what is heard, File > Record video (`Shift+F12`) records the projection window with the sound (it opens the projection if needed). While it records, a red **■ stop** button with the time sits at the bottom left of the main window; click it, or press the same key again (in the main window or the projection), to stop. While a video records, its picture and sound are written to a hidden folder `.parts`; when it stops they become one `.mp4`, and only that is kept. SuperCollider writes the sound itself, without any loss; with ffmpeg installed it is then kept as FLAC (or MP3, or WAV: Settings > recording). Video needs ffmpeg and works on Linux (also under Wayland) and Windows, not yet on macOS. To install ffmpeg: `winget install ffmpeg` (Windows), `brew install ffmpeg` (macOS), `sudo apt install ffmpeg` (Debian, Ubuntu); JamCoder finds it there even when the PATH does not have it yet. The install script says whether it found it. Set the projection's size or fullscreen before you start; the video keeps the size it started with. Files go to `JamCoder` in your music folder (`~/Music`, or `~/Musik` and the like, as your desktop names it) unless you choose another folder; the log says where each one went.
+- **Recording:** File > Record sound (`F12`) records what is heard, File > Record video (`Shift+F12`) records the projection window with the sound (it opens the projection if needed). While it records, a red **■ stop** button with the time sits at the bottom left of the main window; click it, or press the same key again (in the main window or the projection), to stop. While a video records, its picture and sound are written to a hidden folder `.parts`; when it stops they become one `.mp4`, and only that is kept. SuperCollider writes the sound itself, without any loss; with ffmpeg installed it is then kept as FLAC (or MP3, or WAV: settings, page *samples & recording*). Video needs ffmpeg and works on Linux (also under Wayland) and Windows, not yet on macOS. To install ffmpeg: `winget install ffmpeg` (Windows), `brew install ffmpeg` (macOS), `sudo apt install ffmpeg` (Debian, Ubuntu); JamCoder finds it there even when the PATH does not have it yet. The install script says whether it found it. Set the projection's size or fullscreen before you start; the video keeps the size it started with. Files go to `JamCoder` in your music folder (`~/Music`, or `~/Musik` and the like, as your desktop names it) unless you choose another folder; the log says where each one went.
 
 ## 11. Playing together
 
 ![Two JamCoders in one session](images/session.png)
 
-Several people write in the same text, and the sound comes from the host's machine. This needs the extra `collab`; the install script takes care of it.
+One person hosts a session, the others join over the network. Everyone edits the same code at the same time, and the sound comes from the host's computer.
 
 1. The host chooses Session > Host session. The status line and the console show one line with address, port and token.
 2. The others choose Session > Join session and enter that line.
 3. Session > Leave session ends taking part.
 
-Everyone sees the cursors of the others. In the projection everyone gets an area of their own. Without a token anyone in the network can join and run code, which is why the token is on in the settings.
+Everyone sees the others' cursors, each in their own colour. In the projection everyone gets an area of their own. Without a token anyone in the network can join and run code, which is why the token is on in the settings.
+
+A session is made for one stage or one room: the sound comes from one machine. From different places, the host passes the sound on with a tool such as [SonoBus](https://sonobus.net/), and a private network such as [Tailscale](https://tailscale.com/) or WireGuard connects the machines. Every guest runs code on the host's machine: play like this only with people you trust.
 
 ## 12. Settings
 
@@ -248,7 +262,7 @@ Themes of your own are JSON files in the folder `themes` of the configuration fo
 | Notes that hang | `Ctrl+Shift+.` (panic). |
 | A synth is silent, in patterns too | Renardo loses synths while starting, and a few of its synth files are broken. JamCoder checks for them after the start and loads them again (mending the broken ones where it can); what is still missing is named in the log, often for want of the sc3-plugins (section 1). |
 | "midi off" | No MIDI device found. Check the port in the settings. The on-screen controller works all the same. |
-| Pictures or blur are missing in the projection | The extra `images` (Pillow) is not installed. |
+| Pictures or blur are missing in the projection | The library Pillow is missing: run the install script again. |
 | A dialog does not fit on the screen | It is never taller than the main window and scrolls (mouse wheel, PgUp, PgDn). |
 
 Renardo's full output is in `~/.cache/jamcoder/renardo.log`.

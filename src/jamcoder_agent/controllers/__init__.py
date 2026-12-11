@@ -18,6 +18,7 @@ from typing import Any
 ALIASES = {
     "nanokontrol2": __name__ + ".nanokontrol2",
     "live_play": __name__ + ".live_play",
+    "midi_controller": __name__ + ".midi_controller",
 }
 
 hosted = False
@@ -160,6 +161,28 @@ def active_keyboard() -> Any:
     """The LivePlay live code created last, or None. Never imports anything."""
     module = sys.modules.get(ALIASES["live_play"])
     return getattr(getattr(module, "LivePlay", None), "_active", None)
+
+
+_shown: Any = None
+
+
+def show(controller: Any) -> None:
+    """The controller the IDE's panel shows: the one created last."""
+    global _shown
+    _shown = controller
+
+
+def shown() -> Any:
+    """The controller created last (a nanoKONTROL2 or any other), or None."""
+    if _shown is not None:
+        return _shown
+    return active()
+
+
+def Controller(*args: Any, **kwargs: Any) -> Any:  # noqa: N802 - a class to live code
+    """Any MIDI controller (see midi_controller.py). Loads mido only when used."""
+    module = importlib.import_module(ALIASES["midi_controller"])
+    return module.MidiController(*args, **kwargs)
 
 
 def hosted_default() -> bool:

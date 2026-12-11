@@ -25,9 +25,10 @@ import math
 import socket
 import threading
 import time
+from pathlib import Path
 from typing import Any
 
-from ..oscmsg import message
+from ..oscmsg import bundle, message, typed
 
 LOG_LEVELS = {"quiet": 0, "normal": 1, "verbose": 2, "debug": 3}
 SKIP_PORTS = ("midi through", "nanokontrol")
@@ -56,6 +57,35 @@ RELEASE_BYTES = bytes.fromhex(
     "6E020000000200000001000200000001000000010000000200000000020A5265706C6163654F757402000000"
     "030000000000000000000000000000000000030000000000000004000000000000"
 )
+
+
+# Held keys: Renardo's synths have no gate, their length is fixed when they
+# start. These have a gate variant (hold_synths.scd): the same sound, held
+# until the key is let go, then its own release.
+GATE_SYNTHS = ("pads", "keys", "saw", "bass", "ambi")
+GATE_PREFIX = "jamcoder_hold_"
+GATE_FILE = Path(__file__).with_name("hold_synths.scd")
+GATE_WAIT_SECONDS = 10.0  # sclang compiles them after the start
+# These die away by themselves: held, they play their own length, and a key
+# let go fades what is left. Any other synth is stretched to max_hold_beats.
+DECAYING_SYNTHS = ("pluck", "blip", "piano", "epiano", "sinepad")
+SUSTAIN_PEDAL = 64  # CC: 64 and above is down
+
+
+def gate_bundle(decoded: list, synth: str, variant: str) -> bytes:
+    """A note's bundle (as decodeOSC gives it) with the synth swapped for its
+    gate variant, to be played at once."""
+    messages = []
+    for item in decoded[2:]:
+        address, tags, *args = item
+        if address == "/s_new" and args and args[0] == synth:
+            args = [variant, *args[1:]]
+        messages.append(typed(address, tags, args))
+    return bundle(*messages)
+
+
+def gate_off(node: int) -> bytes:
+    return message("/n_set", int(node), "gate", 0)
 
 
 def _setting() -> str:
@@ -183,6 +213,44 @@ class RenardoVoice:
         self.server = self.player.metro.server
         self.synth_name = "pluck"
         self._sock: socket.socket | None = None  # for the release synth (a blob)
+        self.gates: set[str] = set()  # synths whose gate variant the server has
+
+    def load_gates(self) -> None:
+        """Let sclang compile the gate variants; ask the server in a thread
+        which ones it has (until then a held key plays the old way)."""
+        from .. import sclang_pipe
+
+        names = [GATE_PREFIX + name for name in GATE_SYNTHS]
+        sclang_pipe.QUIET_NAMES.update(names)  # the questions stay out of the log
+        self.server.loadSynthDef(str(GATE_FILE))
+        threading.Thread(target=self._ask_gates, args=(names,), daemon=True,
+                         name="live-gates").start()  # fmt: skip
+
+    def _ask_gates(self, names: list[str]) -> None:
+        from ..synthcheck import Probe
+
+        probe = Probe(str(self.server.addr), int(self.server.port))
+        try:
+            deadline = time.monotonic() + GATE_WAIT_SECONDS
+            while time.monotonic() < deadline:
+                for name in names:
+                    if name[len(GATE_PREFIX) :] not in self.gates and probe.has(name):
+                        self.gates.add(name[len(GATE_PREFIX) :])
+                if len(self.gates) == len(names):
+                    return
+                time.sleep(0.5)
+        except Exception as exc:
+            print(f"[live] gate synths not asked for: {exc!r}", flush=True)
+        finally:
+            probe.close()
+
+    def can_gate(self) -> bool:
+        return self.synth_name in self.gates
+
+    def _send(self, data: bytes) -> None:
+        if self._sock is None:
+            self._sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self._sock.sendto(data, (str(self.server.addr), int(self.server.port)))
 
     def beat(self) -> float:
         """The beat one hears now. Clock.now() is the block being planned, which
@@ -214,8 +282,11 @@ class RenardoVoice:
                 setattr(p, key, value)
             self.synth_name = synth
 
-    def play(self, note: float, gain: float, sus_beats: float | None = None) -> Any:
-        """Send one note now; returns what release() needs to end it, or None."""
+    def play(
+        self, note: float, gain: float, sus_beats: float | None = None, gate: bool = False
+    ) -> Any:
+        """Send one note now; returns what release() needs to end it, or None.
+        `gate`: its gate variant, held until release()."""
         with self._lock:
             p = self.player
             p.event_n = 0  # parameters are constants or TimeVars: take element 0
@@ -234,23 +305,35 @@ class RenardoVoice:
             message["freq"] = midi_to_freq(note)
             message["midinote"] = note
             synth = p.get_synth_name()
-            bundle = self.server.get_bundle(synth, message, timestamp=0)
-        self.server.sendOSC(bundle)
+            notes = self.server.get_bundle(synth, message, timestamp=0)
+        if gate and synth in self.gates:
+            try:
+                decoded = self._decode(notes.getBinary())
+                self._send(gate_bundle(decoded, synth, GATE_PREFIX + synth))
+                group, node, bus = note_nodes(decoded, synth)
+                return group, node, bus, True
+            except Exception as exc:  # then as Renardo sends it
+                print(f"[live] no gate, the note plays its length: {exc!r}", flush=True)
+        self.server.sendOSC(notes)
         try:
-            return note_nodes(self._decode(bundle.getBinary()), synth)
+            return note_nodes(self._decode(notes.getBinary()), synth)
         except Exception as exc:  # the note plays, but key-up cannot end it
             print(f"[live] no group id, hold will not release: {exc!r}", flush=True)
             return None
 
     def release(self, handle: Any, seconds: float = 0.0) -> None:
-        """End a note: fade it out in `seconds`, or free it at once (0)."""
-        group, node, bus = handle
+        """End a note: fade it out in `seconds`, or free it at once (0). A
+        gate note goes on to its own release (and is freed at once by 0)."""
+        group, node, bus = handle[:3]
+        if len(handle) > 3 and seconds > 0 and node is not None:
+            try:
+                self._send(gate_off(node))
+                return
+            except Exception as exc:
+                print(f"[live] gate not closed, the note is cut: {exc!r}", flush=True)
         if seconds > 0 and node is not None and bus is not None:
             try:
-                if self._sock is None:
-                    self._sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-                address = (str(self.server.addr), int(self.server.port))
-                self._sock.sendto(release_packet(node, bus, seconds), address)
+                self._send(release_packet(node, bus, seconds))
                 return
             except Exception as exc:  # then without a fade
                 print(f"[live] no fade, the note is cut: {exc!r}", flush=True)
@@ -286,6 +369,13 @@ class LivePlay:
         self.transpose = int(transpose)
         self.max_hold_beats = 32.0
         self._voice = voice if voice is not None else RenardoVoice()
+        if voice is None:
+            try:
+                self._voice.load_gates()
+            except Exception as exc:  # held keys then play the old way
+                self._print(1, f"no gate synths: {exc!r}")
+        self.pedal = False  # the sustain pedal is down: let go keys sound on
+        self._sustained: list[Any] = []  # notes the pedal holds
         self._port = None
         self.port_name: str | None = None
         self.wanted_port: str | None = port_name  # from live code; None = the IDE's setting
@@ -338,9 +428,12 @@ class LivePlay:
         """Play a note from code (also used by the MIDI input)."""
         start = time.perf_counter()
         gain = velocity_gain(velocity, self.velocity)
-        sus = self.max_hold_beats if self.hold else None
+        gate, sus = self._hold_mode()
         try:
-            group = self._voice.play(note + self.transpose, gain, sus)
+            if gate:
+                group = self._voice.play(note + self.transpose, gain, sus, gate=True)
+            else:
+                group = self._voice.play(note + self.transpose, gain, sus)
         except Exception as exc:  # never break Renardo
             self._print(1, f"note failed: {exc!r}")
             return
@@ -355,9 +448,35 @@ class LivePlay:
                 self._held.setdefault(note, []).append(group)
         self._print(3, f"note {note} vel {velocity} {elapsed:.2f} ms")
 
+    def _hold_mode(self) -> tuple[bool, float | None]:
+        """(play the gate variant, the sus to send) for a key that goes down."""
+        if not self.hold:
+            return False, None
+        name = getattr(self._voice, "synth_name", "")
+        can_gate = getattr(self._voice, "can_gate", None)
+        if can_gate is not None and can_gate():
+            return True, None
+        if name in DECAYING_SYNTHS:
+            return False, None  # its own length; a key let go fades the rest
+        return False, self.max_hold_beats
+
+    def sustain(self, down: bool) -> None:
+        """The sustain pedal: while it is down, keys let go sound on."""
+        self.pedal = bool(down)
+        if not self.pedal:
+            with self._lock:
+                notes, self._sustained = self._sustained, []
+            self._release(notes)
+
     def note_off(self, note: int) -> None:
         with self._lock:  # empty unless hold was on when the key went down
             groups = self._held.pop(note, [])
+            if self.pedal:
+                self._sustained += groups
+                return
+        self._release(groups)
+
+    def _release(self, groups: list[Any]) -> None:
         for group in groups:
             try:
                 self._voice.release(group, float(self.release))
@@ -367,8 +486,9 @@ class LivePlay:
     def panic(self) -> None:
         """End every held note."""
         with self._lock:
-            groups = [g for gs in self._held.values() for g in gs]
+            groups = [g for gs in self._held.values() for g in gs] + self._sustained
             self._held.clear()
+            self._sustained = []
             self._pressed.clear()
         for group in groups:
             try:
@@ -506,6 +626,8 @@ class LivePlay:
             self.key_up(msg.note)
         elif kind == "control_change" and getattr(msg, "control", None) in (120, 123):
             self.panic()  # all sound off / all notes off
+        elif kind == "control_change" and getattr(msg, "control", None) == SUSTAIN_PEDAL:
+            self.sustain(getattr(msg, "value", 0) >= 64)
 
     def snapshot(self) -> dict[str, Any]:
         """Plain data for the IDE's status line."""

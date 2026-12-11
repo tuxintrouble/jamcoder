@@ -228,7 +228,7 @@ d2 >> play("  o   o ", amp=0.8)
 d3 >> play("-", dur=1/4, amp=0.5)
 ```
 
-Your own samples: add their folders under Settings > Settings > sample folders.
+Your own samples: add their folders in the settings (`Ctrl+,`, page *samples & recording*).
 
 ## 10. Synths
 
@@ -424,7 +424,7 @@ What makes this shape work:
 - **Prepared variations** sit next to their player, commented out or as a second block, ready to run.
 - **The end is in the file too:** a block that brings the set down and a `Clock.clear()`.
 
-JamCoder can start every new file with a header of your own (Settings > Settings > new file), for example the setup block.
+JamCoder can start every new file with a header of your own (settings, page *editor*, *new file*), for example the setup block.
 
 Lines with a comment that begins with `#!` are private: they do not appear in the projection. Use that for notes to yourself.
 
@@ -440,7 +440,7 @@ A few habits that make a performance calmer:
 - **Save a scene** (`Ctrl+Alt+S`) before a risky rebuild. It is a snapshot of the whole text that you can bring back.
 - **A typo does no harm.** The line with the error is marked, and the music goes on as it was.
 
-For hands-on control, a MIDI controller can take over volume, mute and any parameter (lesson 6 of the built-in tutorials), and a keyboard can be played and recorded into the set (lesson 7).
+For hands-on control, a MIDI controller can take over volume, mute and any parameter (lesson 6 of the built-in tutorials), any other controller with knobs, faders, buttons or pads gets the same with a few lines (lesson 8), and a keyboard can be played and recorded into the set (lesson 7).
 
 ## 17. Jamming together
 
@@ -467,7 +467,7 @@ In the projection, every participant gets an area of their own, so the audience 
 
 ## 18. Where to go from here
 
-- **Help > Tutorials** in JamCoder: seven short lessons to play through.
+- **Help > Tutorials** in JamCoder: eight short lessons to play through.
 - **Help > Examples**: complete small pieces to take apart.
 - **Help > Cheat sheet**: keys and the most used code on one page.
 - **The browser** (`F2`): listen through the synths and samples; much of a personal sound comes from knowing them.

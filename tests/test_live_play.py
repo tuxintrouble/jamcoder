@@ -18,6 +18,7 @@ class FakeVoice:
         self.fades = []
         self.next_group = 1000
         self.now = 0.0  # the beat one hears, set by the test
+        self.gates = set()  # synths the server has a gate variant of
 
     def beat(self):
         return self.now
@@ -31,10 +32,13 @@ class FakeVoice:
         self.synth_name = synth
         self.params.update(params)
 
-    def play(self, note, gain, sus_beats=None):
+    def play(self, note, gain, sus_beats=None, gate=False):
         self.next_group += 1
-        self.played.append((note, round(gain, 3), sus_beats))
+        self.played.append((note, round(gain, 3), sus_beats) + (("gate",) if gate else ()))
         return self.next_group
+
+    def can_gate(self):
+        return self.synth_name in self.gates
 
     def release(self, group, seconds=0.0):
         self.released.append(group)
@@ -91,7 +95,7 @@ def test_hold_releases_each_note(kb):
     kb._on_midi(msg(type="note_on", note=60, velocity=127))
     kb._on_midi(msg(type="note_on", note=64, velocity=127))
     kb._on_midi(msg(type="note_on", note=60, velocity=0))  # running status note-off
-    assert kb._voice.played[0] == (72, 1.0, kb.max_hold_beats)
+    assert kb._voice.played[0] == (72, 1.0, None)  # pluck dies away: its own length
     assert kb._voice.released == [1001] and kb._voice.fades == [lp.RELEASE_SECONDS]
     kb.hold = False  # switched off while a key is down: that note still ends
     kb._on_midi(msg(type="note_off", note=64, velocity=0))
@@ -100,6 +104,54 @@ def test_hold_releases_each_note(kb):
     kb.note(67)
     kb.panic()  # at once, no fade
     assert kb._voice.released == [1001, 1002, 1003] and kb._voice.fades[-1] == 0.0
+
+
+def test_held_keys_gate_stretch_or_die_away_by_synth(kb):
+    voice = kb._voice
+    kb.synth("soft")  # no gate variant, does not die away: stretched as before
+    kb.note(60, 127)
+    voice.gates.add("pads")
+    kb.synth("pads")
+    kb.note(62, 127)
+    assert voice.played[-2] == (60, 1.0, kb.max_hold_beats)
+    assert voice.played[-1] == (62, 1.0, None, "gate")
+    kb.hold = False
+    kb.note(64, 127)
+    assert voice.played[-1] == (64, 1.0, None)  # without hold: never the gate
+
+
+def test_the_sustain_pedal_keeps_let_go_keys_sounding(kb):
+    kb._on_midi(msg(type="control_change", control=64, value=127))
+    kb.key_down(60)
+    kb.key_up(60)
+    kb.key_down(62)
+    kb.key_up(62)
+    assert kb._voice.released == [] and kb.pedal
+    kb._on_midi(msg(type="control_change", control=64, value=0))
+    assert kb._voice.released == [1001, 1002] and not kb.pedal
+    kb.key_down(64)
+    kb.key_up(64)
+    assert kb._voice.released == [1001, 1002, 1003]  # without the pedal: at once
+
+
+def test_a_gate_note_is_the_same_bundle_with_the_variant():
+    from jamcoder_agent.oscmsg import message, parse
+
+    decoded = [
+        "#bundle",
+        0.0,
+        ["/g_new", ",iii", 1005, 1, 1],
+        ["/s_new", ",siiisisf", "pads", 1007, 1, 1005, "bus", 32, "amp", 1.0],
+    ]
+    data = lp.gate_bundle(decoded, "pads", "jamcoder_hold_pads")
+    assert data[:16] == b"#bundle\0" + bytes(7) + b"\x01"  # at once
+    first_size = int.from_bytes(data[16:20], "big")
+    second = data[20 + first_size + 4 :]
+    assert parse(data[20 : 20 + first_size]) == ("/g_new", [1005, 1, 1])
+    address, args = parse(second)
+    assert (address, args[0], args[-1]) == ("/s_new", "jamcoder_hold_pads", 1.0)
+    assert isinstance(args[-1], float)  # amp 1.0 stays a float
+    assert lp.gate_off(1007) == message("/n_set", 1007, "gate", 0)
 
 
 def test_the_release_synth_follows_the_note():

@@ -94,7 +94,7 @@ class SessionPart:
         if not shared.available():
             self.say("sessions need pycrdt (see log)", error=True)
             self.log(f"session: no pycrdt in {sys.executable}")
-            self.log('session: start with .venv/bin/python, or run  pip install -e ".[collab]"')
+            self.log("session: run the install script again (scripts/install.py), it adds pycrdt")
         elif self.link is not None:
             self.say("already in a session", error=True)
         else:

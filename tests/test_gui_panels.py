@@ -46,6 +46,41 @@ def test_controller_panel_mirrors_and_sends_input(app):
     assert panel.strips[0]["knob_text"].cget("text") == "nkp[1]\n–"
 
 
+def test_any_other_controller_shows_its_groups(app):
+    app.toggle_controller()
+    until(app, lambda: app.controller is not None and app.controller.winfo_ismapped())
+    panel, sent = app.controller, []
+    panel.on_control = lambda kind, n, v: sent.append((kind, n, round(v, 2)))
+    panel.on_button = lambda name, pressed: sent.append((name, pressed))
+
+    def control(value, text="", lit=False):
+        return {"label": "", "value": value, "untouched": value is None, "text": text,
+                "linked": bool(text), "lit": lit}  # fmt: skip
+
+    state = {
+        "device": "MiniLab", "connected": True, "mode": "custom", "strips": [],
+        "groups": [
+            {"name": "knobs", "type": "knob", "controls": [control(0.5, "l1.lpf\n= 1265"),
+                                                           control(None)]},
+            {"name": "pads", "type": "button", "controls": [control(None, "mute d1", True)]},
+        ],
+    }  # fmt: skip
+    panel.show(state)
+    pump(app)
+    assert not panel.nano.winfo_ismapped() and panel.custom.winfo_ismapped()
+    assert panel._widgets[("knobs", 1)]["text"].cget("text") == "l1.lpf\n= 1265"
+    assert panel._lit["pads:1"] is True and panel._help("pads:1") == "mute d1"
+    panel._widgets[("knobs", 2)]["control"].set(0.25)
+    panel.buttons["pads:1"].event_generate("<ButtonPress-1>")
+    assert sent == [("knobs", 2, 0.25), ("pads:1", True)]
+    shot(app, "controller_custom")
+    panel.show(state)  # the same groups: nothing is built again
+    assert panel._widgets[("knobs", 1)]["text"].winfo_exists()
+    panel.show({"device": "nanoKONTROL2", "groups": [], "strips": []})
+    pump(app)
+    assert panel.custom is None and panel.nano.winfo_ismapped()
+
+
 def test_controller_panel_detach_and_hide(app):
     app.toggle_controller()
     until(app, lambda: app.controller is not None)

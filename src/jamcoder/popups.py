@@ -5,6 +5,7 @@ from __future__ import annotations
 import tkinter as tk
 from collections.abc import Callable
 
+from .highlight import START, tokenize_line
 from .language import Item
 from .snippets import search
 from .theme import DARK, FONT_FAMILY, UI_FONT_SIZE
@@ -184,7 +185,8 @@ class Palette:
     """Search field over a list of (label, value); Enter calls `on_pick(value)`.
 
     `actions` are further keys for the chosen entry, {keysym: function(value)};
-    the palette closes first. `hint` is a line below the list that names them."""
+    the palette closes first. `hint` is a line below the list that names them.
+    `preview(value)` gives code shown below the list for the chosen entry."""
 
     def __init__(
         self,
@@ -195,8 +197,13 @@ class Palette:
         theme: dict = DARK,
         actions: dict[str, Callable[[object], None]] | None = None,
         hint: str = "",
+        preview: Callable[[object], str] | None = None,
     ) -> None:
         self.entries = entries
+        self.preview = preview
+        self.code: tk.Text | None = None
+        # wide enough for the longest entry, within reason
+        columns = max(60, min(90, max((len(label) for label, _ in entries), default=0) + 2))
         self.on_pick = on_pick
         self.shown: list[tuple[str, object]] = []
         font = (FONT_FAMILY, UI_FONT_SIZE + 1)
@@ -215,11 +222,31 @@ class Palette:
             highlightthickness=1,
             highlightbackground=theme["scroll"],
             highlightcolor=theme["select"],
-            width=60,
+            width=columns,
         )
         self.entry.pack(fill=tk.X, pady=(0, 6), ipady=3)
-        self.box = _listbox(window, theme, font, height=12, width=60)
+        self.box = _listbox(window, theme, font, height=12, width=columns)
         self.box.pack(fill=tk.BOTH, expand=True)
+        if preview is not None:
+            self.code = tk.Text(
+                window,
+                height=6,
+                width=columns,
+                bg=theme["bg"],
+                fg=theme["fg"],
+                font=font,
+                borderwidth=0,
+                highlightthickness=0,
+                padx=6,
+                pady=4,
+                wrap="none",
+                takefocus=False,
+                cursor="arrow",
+            )
+            for tag, colour in theme.get("syntax", {}).items():
+                self.code.tag_configure(tag, foreground=colour)
+            self.code.pack(fill=tk.X, pady=(6, 0))
+            self.box.bind("<<ListboxSelect>>", lambda e: self._show_preview())
         self.query.trace_add("write", lambda *a: self.refresh())
         self.entry.bind("<Down>", lambda e: self.move(1))
         self.entry.bind("<Up>", lambda e: self.move(-1))
@@ -270,11 +297,28 @@ class Palette:
         self.box.delete(0, "end")
         self.box.insert("end", *[label for label, _ in self.shown])
         _select(self.box, 0)
+        self._show_preview()
 
     def move(self, step: int) -> str:
         if self.shown:
             _select(self.box, ((_selected(self.box) or 0) + step) % len(self.shown))
+            self._show_preview()
         return "break"
+
+    def _show_preview(self) -> None:
+        if self.code is None or self.preview is None:
+            return
+        row = _selected(self.box)
+        text = self.preview(self.shown[row][1]) if row is not None and self.shown else ""
+        self.code.configure(state="normal")
+        self.code.delete("1.0", "end")
+        self.code.insert("1.0", text)
+        state = START
+        for number, line in enumerate(text.split("\n"), 1):
+            tokens, state = tokenize_line(line, state)
+            for token in tokens:
+                self.code.tag_add(token.tag, f"{number}.{token.start}", f"{number}.{token.end}")
+        self.code.configure(state="disabled")
 
     def accept(self, action: Callable[[object], None] | None = None) -> str:
         row = _selected(self.box)

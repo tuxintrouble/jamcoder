@@ -64,8 +64,16 @@ class Capture:  # the release packet goes out on its own socket: keep it here
 
 kb._voice._sock = capture = Capture()
 kb.note(62, 100)  # hold is on: the note lasts until its key is let go
-print("sus    ", arg(sent[-1], "pluck", "sus"), "s while held (max_hold_beats)")
+print("sus    ", arg(sent[-1], "pluck", "sus"), "s while held (pluck dies away: its own length)")
 kb.note_off(62)
 packet, address = capture.packets[-1]
 start = packet[packet.index(b"/s_new") :]
 print("release", decodeOSC(start)[2:6], "to", address, f"({len(packet)} bytes)")
+
+kb.synth("pads", sus=2)
+kb._voice.gates.add("pads")  # as if the server had answered
+kb.note(64, 100)
+held = decodeOSC(capture.packets[-1][0])
+print("gate   ", " > ".join(s[2] if s[0] == "/s_new" else s[0] for s in held[2:]))
+kb.note_off(64)
+print("let go ", decodeOSC(capture.packets[-1][0]))

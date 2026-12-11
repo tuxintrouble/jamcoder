@@ -28,6 +28,23 @@ def message(address: str, *args: Any) -> bytes:
     return _pad(address.encode()) + _pad(tags.encode()) + data
 
 
+def typed(address: str, tags: str, args: list[Any]) -> bytes:
+    """A message again from what a decoder gave, keeping its types (an int
+    that should be a float stays one)."""
+    values = []
+    for tag, arg in zip(tags.lstrip(","), args, strict=False):
+        values.append(float(arg) if tag == "f" else int(arg) if tag == "i" else arg)
+    return message(address, *values)
+
+
+def bundle(*messages: bytes) -> bytes:
+    """An OSC bundle to be played at once (time tag 1)."""
+    out = _pad(b"#bundle") + struct.pack(">Q", 1)
+    for item in messages:
+        out += struct.pack(">i", len(item)) + item
+    return out
+
+
 def parse(data: bytes) -> tuple[str, list[Any]] | None:
     """Address and arguments of an OSC message (i, f, s), or None."""
     try:

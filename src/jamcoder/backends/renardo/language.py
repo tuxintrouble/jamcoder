@@ -55,6 +55,8 @@ NAME_HELP = {
     "rest": "rest(1): a pause of 1 beat in a dur pattern",
     "bounce": 'bounce(p1, dur=4, filename="loop.wav", path="x"): records players '
     "into a sample of exactly dur beats (inaudibly, from the bar after next)",
+    "Controller": 'Controller("MiniLab"): any MIDI controller; knobs([cc…]), pads([note…]), '
+    "learn() names what you move",
 }
 BOUNCE_KEYWORDS = {
     "dur": "beats, the sample's exact length",
@@ -112,6 +114,23 @@ _NK = {
         "bindings": "bindings(): print what is bound and linked",
     },
 }
+# Any MIDI controller (Controller(...)): what follows its dot, its groups', its controls'.
+_MC = {
+    "knobs": "knobs([cc, …]): knobs by CC number; knobs() the ones there are",
+    "faders": "faders([cc, …]): faders by CC number",
+    "buttons": "buttons([cc, …], toggle=False): buttons that send CC",
+    "pads": "pads([note, …]): pads or keys that send notes",
+    "learn": "learn(): the log names what you move · learn('knobs', 8) defines them",
+    "save": "save('name'): a profile, for Controller(profile='name')",
+    "profiles": "profiles(): the profiles there are",
+}
+_MC_BUTTON = {
+    "press": "press(function): on every press",
+    "release": "release(function): when let go",
+    "mute": "mute(p1): mutes and unmutes the player",
+    "on": "on(): True while held (or toggled on)",
+}
+_MC_ASSIGN = re.compile(r"^\s*(\w+)\s*=\s*Controller\s*\(", re.MULTILINE)
 _NK_CALLS = {"bind", "f", "i", "hz", "oct", "deg", "choice", "on_button", "start_all"}
 _NK_CALLS |= {"stop_all", "bindings"}
 _NK_DOT = re.compile(r"\b(?:(nk)\[[^\]]*\]|(nk[pf])\[[^\]]*\]|(nk))\.\Z")
@@ -248,6 +267,10 @@ class RenardoLanguage(Language):
                 return self._bounce(context[call[0] + 1 :], "\n".join(lines), prefix, start)
             return None
 
+        found = self._controller_dot(head, "\n".join(lines), prefix, start)
+        if found is not None:
+            return found
+
         controller = _NK_DOT.search(head)
         if controller:  # nk[1].  nkp[1].  nk.
             kind = "channel" if controller.group(1) else "control" if controller.group(2) else ""
@@ -285,6 +308,31 @@ class RenardoLanguage(Language):
         words.discard(prefix)
         items = [Item(n, n) for n in _rank(prefix, sorted(words))[:50]]
         return Completion(start, items) if items else None
+
+    def _controller_dot(self, head: str, text: str, prefix: str, start: int):
+        """mc.  knobs[1].  pads[2].  after a `mc = Controller(...)` in the text."""
+        names = set(_MC_ASSIGN.findall(text))
+        if not names:
+            return None
+        alt = "|".join(map(re.escape, sorted(names)))
+        if re.search(rf"\b(?:{alt})\.\Z", head):
+            options, calls = _MC, set(_MC)
+        else:
+            groups = re.findall(
+                rf"^\s*(\w+)\s*=\s*(?:{alt})\s*(?:\.(knobs|faders|buttons|pads)\s*\(|\[)",
+                text,
+                re.MULTILINE,
+            )
+            kinds = dict(groups)
+            target = re.search(r"\b(\w+)\[[^\]]*\]\.\Z", head)
+            if target is None or target.group(1) not in kinds:
+                return None
+            options = dict(_NK["control"])
+            if kinds[target.group(1)] in ("buttons", "pads", ""):
+                options = {**_MC_BUTTON, **options}
+            calls = set(options)
+        items = [Item(n, f"{n}(", options[n]) for n in _rank(prefix, list(options)) if n in calls]
+        return Completion(start, items, auto=True) if items else None
 
     def _bounce(self, inside: str, text: str, prefix: str, start: int) -> Completion | None:
         """In bounce(...): the players of the set, then its keywords."""

@@ -47,17 +47,20 @@ td code { font-size: 0.9em; }
 
 img { max-width: 100%; max-height: 105mm; display: block; margin: 9pt auto; break-inside: avoid; }
 blockquote { margin: 9pt 0; padding: 0 0 0 11pt; border-left: 2pt solid #cfc9bb; color: #3e4c59; break-inside: avoid; }
-blockquote.try, blockquote.task {
+blockquote.try, blockquote.task, blockquote.note {
   border: 0; border-radius: 4pt; padding: 8pt 11pt 3pt; color: #1f2933;
   font-family: "IBM Plex Sans", sans-serif; font-size: 9.6pt;
 }
 blockquote.try { background: #e7f0fa; }
 blockquote.task { background: #fbe9df; }
-blockquote.try p:first-child strong:first-child, blockquote.task p:first-child strong:first-child {
+blockquote.note { background: #eeeeee; }
+blockquote.try p:first-child strong:first-child, blockquote.task p:first-child strong:first-child,
+blockquote.note p:first-child strong:first-child {
   display: block; margin-bottom: 2pt; font-size: 8.8pt; letter-spacing: 0.6pt; text-transform: uppercase;
 }
 blockquote.try p:first-child strong:first-child { color: #1971c2; }
 blockquote.task p:first-child strong:first-child { color: #d9480f; }
+blockquote.note p:first-child strong:first-child { color: #495057; }
 
 .cover { break-after: page; height: 235mm; display: flex; flex-direction: column; justify-content: center; }
 .cover .kicker { font-size: 12pt; letter-spacing: 2pt; text-transform: uppercase; color: #7b8794; }

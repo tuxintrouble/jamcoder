@@ -45,10 +45,16 @@ def pump(app: App, seconds: float = 0.3) -> None:
         time.sleep(0.005)
 
 
-def shot(app: App, name: str, widget: tk.Misc | None = None, around: tk.Misc | None = None) -> None:
+def shot(
+    app: App,
+    name: str,
+    widget: tk.Misc | None = None,
+    around: tk.Misc | None = None,
+    settle: float = 0.4,
+) -> None:
     """One window; with `around` the part of the screen that window covers,
     so a popup over it is in the picture."""
-    pump(app, 0.4)
+    pump(app, settle)
     path = OUT / f"{name}.png"
     if around is None:
         app.screenshot(str(path), widget)
@@ -61,6 +67,23 @@ def shot(app: App, name: str, widget: tk.Misc | None = None, around: tk.Misc | N
         Image.open(path).crop(box).save(path)
     print(f"wrote {path.relative_to(PROJECT)}")
 
+
+# the snippets "nanokontrol" and "nk channel", and a knob in a player line
+CONTROLLER_SET = """\
+from nanokontrol2 import NanoKontrol2
+
+nk = NanoKontrol2()
+nkp, nkf = nk.knobs, nk.faders
+
+d1 >> play("x-o-", amp=nk[1].amp, pan=nk[1].pan)
+nk[1].bind(d1)
+
+b1 >> bass([0, 0, 3, 4], dur=1/2, amp=nk[2].amp, lpf=nkp[9].hz(200, 4000))
+nk[2].bind(b1)
+
+p1 >> pluck([0, 2, 4, 7], dur=1/4, amp=nk[3].amp, pan=nk[3].pan)
+nk[3].bind(p1)
+"""
 
 WALLPAPER = "neon"  # the README's picture of the projection
 SETLIST = """\
@@ -105,6 +128,56 @@ def stage_shot(app: App, paper: str, name: str = "projection_2") -> None:
     tab.text.tag_remove("sel", "1.0", "end")
 
 
+# what the browser shows offline is thin: a few of Renardo's characters for its picture
+BROWSER_SAMPLES = {
+    "x": "Bass drum",
+    "o": "Snare drum",
+    "-": "Hi hat closed",
+    "=": "Hi hat open",
+    "*": "Clap",
+    "#": "Crash",
+    "~": "Ride cymbal",
+    "u": "Bang",
+    "v": "Low bass drum",
+    "s": "Shaker",
+    "t": "Rimshot",
+    "k": "Wood shaker",
+}
+
+
+def kick(path: Path, pitch: float) -> None:
+    """A short drum sound, for the browser's waveform."""
+    import math
+    import struct
+    import wave
+
+    rate, frames = 22050, 9000
+    with wave.open(str(path), "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(rate)
+        phase, data = 0.0, b""
+        for n in range(frames):
+            t = n / rate
+            phase += 2 * math.pi * (pitch + 140 * math.exp(-t * 30)) / rate
+            value = math.sin(phase) * math.exp(-t * 9)
+            data += struct.pack("<h", int(value * 30000))
+        out.writeframes(data)
+
+
+def browser_samples(app: App, tmp: Path) -> None:
+    samples = {}
+    for char, description in BROWSER_SAMPLES.items():
+        files = [{"index": n, "name": f"{description.split()[-1].lower()}_{n}.wav", "path": ""}
+                 for n in range(3 if char in "xo-" else 2)]  # fmt: skip
+        samples[char] = {"description": description, "files": files}
+    for n, entry in enumerate(samples["x"]["files"]):
+        entry["path"] = str(tmp / entry["name"])
+        kick(Path(entry["path"]), 45 + 12 * n)
+    samples["loops/"] = app.backend.samples["loops/"]
+    app.backend.samples = samples
+
+
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(prefix="jamcoder-manual-"))
@@ -113,6 +186,12 @@ def main() -> None:
     app = App(root, FakeBackend, autosave_dir=tmp / "autosave", config_dir=tmp / "config")
     pump(app)
     app.settings["name"] = "ada"  # not the name of whoever takes the pictures
+    # the pictures show what they are about: no console (offline it only says
+    # "no sound"), and a window no larger than the code needs
+    if app.show_console.get():
+        app.toggle_console()
+    root.geometry("900x500+0+0")
+    pump(app)
     tab = app.tab
     tab.set_text(SET)
     tab.lint_now()
@@ -122,7 +201,11 @@ def main() -> None:
         pump(app, 0.1)
     tab.text.mark_set("insert", "9.30")
     pump(app, 1.2)
-    shot(app, "window")
+    for _ in range(40):  # a moment where notes light up in the code
+        if len(tab.text.tag_ranges("note")) >= 8:
+            break
+        pump(app, 0.05)
+    shot(app, "window", settle=0.02)
 
     end = tab.text.index("end-1c")
     tab.text.insert(end, "\ns1 >> p")
@@ -142,8 +225,22 @@ def main() -> None:
     shot(app, "commands", app.palette.window)
     app.palette.close()
 
+    app.snippet_palette()
+    app.palette.move(2)  # drums, with the whole list above and below
+    pump(app, 0.2)
+    shot(app, "snippets", around=root)  # over the code it goes into
+    app.palette.close()
+
+    root.geometry("1180x720+0+0")
+    pump(app)
+    browser_samples(app, tmp)
     app.show_browser("Samples")
-    shot(app, "browser", app.browser.window)
+    pump(app, 0.5)
+    browser = app.browser
+    browser.chars.selection_set(f"c{browser._keys.index('x')}")
+    pump(app, 0.1)
+    browser.files.selection_set("1")
+    shot(app, "browser", browser.window)
     app.browser.close()
     app.save_scene()
     app.scene_palette()
@@ -153,9 +250,13 @@ def main() -> None:
     app.toggle_projection()
     pump(app, 1.0)
     shot(app, "projection", app.projection.window)
+    root.geometry("1180x1000+0+0")  # a dialog is never taller than the main window
+    pump(app)
     dialog = app.projection_settings()
     shot(app, "projection_settings", dialog.window)
     dialog.close()
+    root.geometry("1180x720+0+0")
+    pump(app)
     stage_shot(app, WALLPAPER)
     app.toggle_projection()
 
@@ -167,7 +268,16 @@ def main() -> None:
     shot(app, "keyboard", app.keyboard_window.window)
     app.keyboard_window.close()
 
-    # the controller is in a picture only where it is the subject
+    # the controller is in a picture only where it is the subject, with code that uses it
+    app.backend.stop_all()  # the players of the first set give up their channels
+    pump(app, 0.3)
+    tab.set_text(CONTROLLER_SET)
+    for line in (6, 9, 12):
+        tab.text.mark_set("insert", f"{line}.3")
+        app.run(blocks.find_block)
+        pump(app, 0.1)
+    tab.lint_now()
+    tab.text.mark_set("insert", "12.0")
     app.toggle_controller()  # without a device it is hidden until F6
     pump(app, 0.8)
     shot(app, "controller")

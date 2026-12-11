@@ -210,8 +210,16 @@ def test_command_and_snippet_palette(tmp_path):
         app.snippet_palette()
         labels = [label for label, _ in app.palette.shown]
         assert "acid" in labels
-        assert "hats   offbeat" in labels and "drums   kick, snare and hats" in labels
+        assert [" ".join(label.split()) for label in labels if label.startswith("hats")] == [
+            "hats offbeat"
+        ]
+        drums = next(label for label in labels if label.startswith("drums"))
+        hats = next(label for label in labels if label.startswith("hats"))
+        assert drums.index("kick") == hats.index("offbeat")  # the descriptions in a column
         app.palette.query.set("hats")
+        pump(app)
+        # what it inserts, without its gaps' marks, below the list
+        assert app.palette.code.get("1.0", "end-1c") == "d2 >> play('-', amp=0.5)"
         app.palette.accept()
         pump(app)
         assert app.tab.get_text() == "d2 >> play('-', amp=0.5)" and selection(app.tab) == "-"

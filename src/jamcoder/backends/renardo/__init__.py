@@ -422,7 +422,7 @@ class RenardoBackend(Backend):
         if command is None:
             if self.executable is None:
                 self._log(
-                    "renardo: not found · installed? Settings > Renardo path"
+                    "renardo: not found · installed? Settings (Ctrl+,) > engine > Renardo"
                     " · else https://renardo.org"
                 )
                 return False

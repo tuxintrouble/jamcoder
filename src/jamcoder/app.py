@@ -1602,11 +1602,19 @@ class App(SessionPart, PanelPart):
             self._save_settings()
 
     def _open_palette(
-        self, title: str, entries: list[tuple[str, object]], on_pick, actions=None, hint=""
+        self,
+        title: str,
+        entries: list[tuple[str, object]],
+        on_pick,
+        actions=None,
+        hint="",
+        preview=None,
     ) -> None:
         if self.palette is not None:
             self.palette.close()
-        self.palette = Palette(self.root, title, entries, on_pick, self.theme, actions, hint)
+        self.palette = Palette(
+            self.root, title, entries, on_pick, self.theme, actions, hint, preview
+        )
 
     def key_palette(self) -> None:
         """Help > Keys: every command that has a key, to search and to run."""
@@ -1649,10 +1657,17 @@ class App(SessionPart, PanelPart):
 
     def snippet_palette(self) -> None:
         found = snippets.load(self.snippet_dirs())
+        width = max((len(s.name) for s in found), default=0)
         entries = [
-            (f"{s.name}   {s.description}" if s.description else s.name, s.body) for s in found
+            (f"{s.name:<{width}}  {s.description}" if s.description else s.name, s.body)
+            for s in found
         ]
-        self._open_palette("Snippets", entries, self._insert_snippet)
+        self._open_palette(
+            "Snippets",
+            entries,
+            self._insert_snippet,
+            preview=lambda body: snippets.expand(str(body))[0],
+        )
 
     def new_snippet(self, name: str | None = None) -> EditorTab | None:
         """A snippet of one's own from the selection (or a small example),
