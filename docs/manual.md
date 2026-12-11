@@ -1,6 +1,6 @@
 # JamCoder – User Manual
 
-JamCoder is an editor for live coding with [Renardo](https://renardo.org/). You write code, start it with one key and see in the text what is sounding. This manual walks through the main moves. Every key is also in the menus; `Ctrl+P` opens the list of all commands, Help > Keys the list of all keys.
+JamCoder is a live coding music editor. It plays [Renardo](https://renardo.org/). You write code, start it with one key and see in the text what is sounding. This manual walks through the main moves. Every key is also in the menus; `Ctrl+P` opens the list of all commands, Help > Keys the list of all keys.
 
 The pictures show offline mode. `scripts/headless.sh .venv/bin/python scripts/manual_shots.py` takes them again.
 
@@ -60,6 +60,8 @@ To update, unpack the new version over the folder and run the script again. `pyt
 | `jamcoder --offline` | without Renardo and without sound, for trying things out and writing |
 | `jamcoder --theme retro --projection` | picks a theme and opens the projection window |
 
+**Linux: crackles and latency.** If the sound crackles, or a MIDI keyboard answers late, see "Linux: crackles and latency" in section 13.
+
 On start JamCoder looks for a Renardo still running from the last session and connects to it again. If there is none, it starts Renardo itself. The state is at the bottom right of the status line.
 
 For the newest fixes and features before they are released: `git clone https://github.com/tuxintrouble/jamcoder.git`, then `python3 scripts/install.py` in that folder (Windows: `py scripts\install.py`). `git pull` updates it; restart JamCoder, and Renardo too (Engine › Restart). If an update needs a new library, run the script again.
@@ -73,7 +75,7 @@ For the newest fixes and features before they are released: `git clone https://g
 - **In the middle** is the editor. What is sounding is highlighted in the text.
 - **At the bottom** (or at the right, View > Arrange) is the console with Renardo's messages (`F4` shows and hides it; in the picture it is hidden), with a `clear` button, and, if you want it, the OSC stream (`Shift+F4`), at first at the right.
 - **Below**, when it is shown, is the controller: the nanoKONTROL2 or your own controller, mirrored on screen (section 8). `F6` (or View > Controller) shows and hides it; it does not appear by itself when your code imports or creates a controller, and JamCoder remembers your choice for the next start.
-- **At the very bottom** is the status line: the last message, CPU and RAM, MIDI, tempo, bar, the `panic` switch and the state of the connection.
+- **At the very bottom** is the status line, in two lines. At the left CPU and RAM (below them SuperCollider's load), MIDI and the keyboard: a click on *midi* shows or hides the controller, a click on *keys* opens the keyboard. At the right tempo and bar, the `panic` switch, and the state of the connection with the last message below it. In a narrow window MIDI and keyboard give way first.
 
 View > Arrange sets where the console, the OSC stream and the controller sit: at the bottom, at the right or in a window of their own.
 
@@ -140,7 +142,7 @@ The status line warns when something is wrong, for example an unknown synth.
 
 ![The sample browser](images/browser.png)
 
-`F2` opens the browser at the tab it showed last: samples, synths, effects or scales. The Tools menu opens each one directly. Every tab has the same row at the top: a search, `favourites` (show only those), `★` (mark or unmark the one chosen), `play` (listen first; also the space bar) and `insert` (at the cursor). Effects and scales have nothing to play. Synths are found by name or parameter, effects also by what they do, scales by name or semitones. A synth goes in as a new player, an effect as `name=default`, a scale as `Scale.default = Scale.name`.
+`F2` opens the browser at the tab it showed last: samples, synths, effects or scales. The Tools menu opens each one directly. Inside it, `Ctrl+Tab` and `Ctrl+Shift+Tab` (or `Ctrl+PageDown` and `Ctrl+PageUp`) step through the tabs, `Alt+1` to `Alt+4` go to one directly. Every tab has the same row at the top: a search, `favourites` (show only those), `★` (mark or unmark the one chosen), `play` (listen first; also the space bar; a new one ends the last), `stop` (ends what plays; closing the browser does too) and `insert` (at the cursor). Choosing an entry, with the mouse or the arrow keys, shows it but plays nothing; the space bar plays it, `Enter` inserts it, a double click too. The list has the keys as soon as a tab opens; from the search, `↓` or `Enter` goes into it, and in the samples tab `→` and `←` go between characters and files. Effects and scales have nothing to play. Synths are found by name or parameter, effects also by what they do, scales by name or semitones. A synth goes in as a new player, an effect as `name=default`, a scale as `Scale.default = Scale.name`.
 
 The samples tab lists the characters of a play string first, then the folders `loop()` plays from: Renardo's loops, the sample folders set in the settings, and the JamCoder sample pack with its subfolders. Your own samples (bounced ones, those of your own folders) stand out in the accent colour and in italics, under their character too. The search finds characters, descriptions, folders and, from two letters on, file names. `insert` puts in `play("x", sample=n)` for a character and `loop("folder/name")` for a file of a folder; on an empty line a new player `l1 >> loop(…)`. A right click on a character or a file and *open folder* opens your file manager in the sample's folder, with the file selected where the system can do that.
 
@@ -157,6 +159,10 @@ The file goes to the JamCoder sample pack, `JamCoder/samples` in your music fold
 - An absolute folder: the file goes there.
 
 Without `filename` the file is named after the players and the time. The snippet `bounce` and the completion inside `bounce(` help with the arguments.
+
+### Live input
+
+`a1 >> audioin(dur=4, channel=1)` plays the first input of your audio interface as a player, with effects as on any other (`channel=(1, 2), pan=(-1, 1)` for two inputs). Each note is a stretch of the input. JamCoder crossfades the notes over 50 ms and sends them out in step with the input, so it sounds through; in Renardo alone it dips by up to 5 dB where two notes meet. Short notes get softer edges that way: for hard cuts, as in `dur=1/4`, set `fade=0.01`. With a microphone use headphones, or it rings. The input comes back late by two audio buffers (section 13, *Linux: crackles and latency*). The snippet `audioin` and Help > Examples > *Live input* help to start.
 
 ## 8. Controller and keyboard
 
@@ -180,7 +186,7 @@ The controller panel then shows a row for each group, with what each control dri
 
 ![The keyboard](images/keyboard.png)
 
-You play with the letter keys, the mouse or a MIDI keyboard. A key you hold shows its number as you would write it in Renardo. The numbers count in `Scale.default` from `Root.default`, as your code sets them: in C major C4 is `0`, D4 `1`, and a key between two steps lies halfway, so C#4 is `0.5`. Keys outside the scale fade, a mark on top shows the root. In the lists for *synth*, *scale* and *root* a letter jumps to the entries that start with it (again: the next one). *scale* and *root* in the window choose another one; it holds until your code changes `Scale.default` or `Root.default`. `←` and `→` move the letter keys by an octave; the keys shown move along. *length* says how long a note sounds: *key* (the default) as long as you hold the key; *fixed* the synth's own length, as in a pattern. With *key*, `pads`, `keys`, `saw`, `bass` and `ambi` hold their sound until you let go and then end as they would in a pattern; `pluck`, `blip`, `piano`, `epiano` and `sinepad` die away by themselves, and letting go fades out what is left in 0.2 s; any other synth is drawn out while you hold and fades out in 0.2 s. A sustain pedal (CC 64) on a MIDI keyboard keeps let go keys sounding until it comes up. The space bar starts a recording with a count-in. The recording arrives in the editor as a new player and runs in time after `Ctrl+Enter`.
+You play with the letter keys, the mouse or a MIDI keyboard. A key you hold shows its number as you would write it in Renardo. The numbers count in `Scale.default` from `Root.default`, as your code sets them: in C major C4 is `0`, D4 `1`, and a key between two steps lies halfway, so C#4 is `0.5`. Keys outside the scale fade, a mark on top shows the root. `Shift+F9` and `Ctrl+Shift+F9` step to the next and the previous synth, with the window open or not; the status line shows which one plays. In the lists for *synth*, *scale* and *root* a letter jumps to the entries that start with it (again: the next one). *scale* and *root* in the window choose another one; it holds until your code changes `Scale.default` or `Root.default`. `←` and `→` move the letter keys by an octave; the keys shown move along. *length* says how long a note sounds: *key* (the default) as long as you hold the key; *fixed* the synth's own length, as in a pattern. With *key*, `pads`, `keys`, `saw`, `bass`, `ambi` and `viola` hold their sound until you let go and then end as they would in a pattern; `pluck`, `blip`, `piano`, `epiano` and `sinepad` die away by themselves, and letting go fades out what is left in 0.2 s; most other synths are drawn out while you hold and fade out in 0.2 s. Synths that a long note would distort (such as `bbass`, `dbass`, `squish`, or those whose attack grows with the length) play their own length instead, like `pluck`. Synths without a pitch (noise, `audioin`, `loop`) are not in the list. A sustain pedal (CC 64) on a MIDI keyboard keeps let go keys sounding until it comes up. The pitch wheel bends all notes of the keyboard, sounding and new, by up to 2 semitones (`kb.bend_range = 12` for an octave, with `kb = LivePlay(…)` in your code); the mod wheel adds a vibrato of up to half a semitone. Both need a moment after Renardo starts, and a recording does not keep them. The space bar starts a recording with a count-in. The recording arrives in the editor as a new player and runs in time after `Ctrl+Enter`.
 
 **Plugging in and out.** Both devices may be plugged in while JamCoder runs. A MIDI keyboard chosen in the settings starts playing (with `pluck`) a moment after it is plugged in; pulled out and plugged in again, it carries on. The controller is found as soon as your code has created it. The settings remember a device by its name, not by the numbers the system puts behind it, so it is found again after a restart.
 
@@ -243,7 +249,7 @@ A session is made for one stage or one room: the sound comes from one machine. F
 
 `Ctrl+,` opens the settings. Their pages:
 
-- **editor:** theme, where the console and the OSC stream are, which edges hide their panels, when completion opens, what commenting out does, and the text every new file starts with.
+- **editor:** theme, where the console and the OSC stream are, which edges hide their panels (they come up when the pointer rests at the edge; at the right, the editor's scrollbar does not count, so you can scroll without them), when completion opens, what commenting out does, and the text every new file starts with.
 - **engine:** where Renardo is (shown when it is not found), whether it boots SuperCollider, sc3-plugins, the *startup code*, and whether Renardo keeps running when JamCoder quits. The startup code runs once Renardo is ready, each time JamCoder starts it: lines every set needs, such as `from nanokontrol2 import NanoKontrol2` or your controller's `mc = Controller("MiniLab")`, can live there instead of in each file. It does not run again when JamCoder connects to a Renardo that kept running; an error in it shows in the log with its line. Under *advanced* are its start arguments. What is marked `*` applies when Renardo starts again; once you change one, **restart now** saves and starts it again (the music stops).
 - **samples & recording:** more sample folders (add, remove), the JamCoder pack that `bounce()` fills, and where and how recordings are saved.
 - **devices:** the MIDI controller and keyboard, each with whether it is connected; *look again* finds a device plugged in later.
@@ -266,6 +272,19 @@ Themes of your own are JSON files in the folder `themes` of the configuration fo
 | A dialog does not fit on the screen | It is never taller than the main window and scrolls (mouse wheel, PgUp, PgDn). |
 
 Renardo's full output is in `~/.cache/jamcoder/renardo.log`.
+
+### Linux: crackles and latency
+
+Patterns are planned a quarter of a second ahead and do not suffer from a busy computer; crackles and the lag of a MIDI keyboard depend on the audio buffer. PipeWire calls its size the *quantum*: 1024 samples at 48 kHz (21 ms) is safe for code, 256 (5 ms) suits playing a keyboard, 128 (2.7 ms) needs a fast computer.
+
+- **Look:** `pw-top` while Renardo runs. In the line *SuperCollider*, `QUANT` is the quantum and `ERR` counts dropouts; if it climbs, the quantum is too small.
+- **Try:** `pw-metadata -n settings 0 clock.force-quantum 256` (until you log out; `… 0` gives the choice back).
+- **Keep:** SuperCollider asks as a JACK program. A file `~/.config/pipewire/jack.conf.d/latency.conf` with `jack.properties = { node.latency = 256/48000 }`, then Engine › Restart. On Ubuntu Studio set it in *Ubuntu Studio Audio Configuration*, whose file wins.
+- **Realtime rights:** `ulimit -r` should print a number such as 95, not 0. Debian and Ubuntu: `/etc/security/limits.d/audio.conf` with `@audio - rtprio 95` and `@audio - memlock unlimited`, then `sudo usermod -aG audio $USER` and log in again; Arch: the package `realtime-privileges`.
+- **Kernel:** no realtime kernel needed; `preempt=full threadirqs` on the kernel command line switches Ubuntu's kernel to low latency (Ubuntu Studio sets it in `/etc/default/grub.d/ubuntustudio.cfg`, active after `sudo update-grub` and a restart; check with `cat /proc/cmdline`).
+- **Power:** on mains, `powerprofilesctl set performance`; no Bluetooth headphones for playing (100–200 ms).
+
+`kb.stats()` shows JamCoder's own part, from the key to SuperCollider: usually under 10 ms. The handbook explains all of this step by step (Appendix E).
 
 ## 14. Keys at a glance
 
@@ -295,6 +314,7 @@ Renardo's full output is in `~/.cache/jamcoder/renardo.log`.
 | | `F5` | projection |
 | | `F6` | controller |
 | | `F9` | keyboard |
+| | `Shift+F9` / `Ctrl+Shift+F9` | next / previous synth for the keyboard |
 | | `Ctrl+P` | all commands |
 | | `Ctrl+Tab` / `Ctrl+Shift+Tab` (or `Ctrl+PgDn` / `Ctrl+PgUp`) | next / previous tab |
 | | `Alt+1` … `Alt+9` | tab 1 to 8, `Alt+9` the last |

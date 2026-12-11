@@ -5,6 +5,8 @@ Wayland (XWayland) that grab does not reach other programs: one switches to
 another window and the menu stays open on top of it. So when no window of
 JamCoder has the focus any more, every menu still open is closed, the way
 Tk closes it itself (`tk::MenuUnpost`, which also lets go of the grab).
+The open list of a ttk.Combobox (its popdown) is closed the same way, with
+`ttk::combobox::Unpost`.
 """
 
 from __future__ import annotations
@@ -27,6 +29,16 @@ proc ::jamcoder_open_menus {w} {
     }
     return $out
 }
+proc ::jamcoder_open_popdowns {w} {
+    set out {}
+    foreach child [winfo children $w] {
+        if {[winfo class $child] eq "ComboboxPopdown" && [winfo ismapped $child]} {
+            lappend out [winfo parent $child]
+        }
+        lappend out {*}[::jamcoder_open_popdowns $child]
+    }
+    return $out
+}
 """
 
 
@@ -39,8 +51,23 @@ def open_menus(root: tk.Misc) -> list[str]:
         return []
 
 
+def open_lists(root: tk.Misc) -> list[str]:
+    """Path names of the comboboxes whose list is open now."""
+    try:
+        root.tk.eval(_OPEN_MENUS)
+        return list(root.tk.splitlist(root.tk.call("::jamcoder_open_popdowns", ".")))
+    except tk.TclError:
+        return []
+
+
 def close_open_menus(root: tk.Misc) -> int:
-    """Close every open menu; returns how many were open."""
+    """Close every open menu and combobox list; returns how many were open."""
+    boxes = open_lists(root)
+    for box in boxes:
+        try:
+            root.tk.call("ttk::combobox::Unpost", box)
+        except tk.TclError:
+            pass  # gone already
     menus = open_menus(root)
     for menu in menus:
         try:
@@ -50,7 +77,7 @@ def close_open_menus(root: tk.Misc) -> int:
                 root.tk.call(menu, "unpost")
             except tk.TclError:
                 pass  # gone already
-    return len(menus)
+    return len(menus) + len(boxes)
 
 
 def has_focus(root: tk.Misc) -> bool:

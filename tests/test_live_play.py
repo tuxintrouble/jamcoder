@@ -108,13 +108,16 @@ def test_hold_releases_each_note(kb):
 
 def test_held_keys_gate_stretch_or_die_away_by_synth(kb):
     voice = kb._voice
-    kb.synth("soft")  # no gate variant, does not die away: stretched as before
+    kb.synth("strings")  # no gate variant, stretches cleanly: drawn out
     kb.note(60, 127)
     voice.gates.add("pads")
     kb.synth("pads")
     kb.note(62, 127)
     assert voice.played[-2] == (60, 1.0, kb.max_hold_beats)
     assert voice.played[-1] == (62, 1.0, None, "gate")
+    kb.synth("bbass")  # a long sus opens its filter wide: its own length
+    kb.note(63, 127)
+    assert voice.played[-1] == (63, 1.0, None)
     kb.hold = False
     kb.note(64, 127)
     assert voice.played[-1] == (64, 1.0, None)  # without hold: never the gate
@@ -333,3 +336,54 @@ def test_the_fade_synth_counts_as_loaded_once_the_server_says_done():
     sock.close()
     assert got == ["/d_recv", "/d_recv"]
     assert voice._release_def
+
+
+def test_pitch_and_mod_wheel_reach_the_voice(kb):
+    bends, mods = [], []
+    kb._voice.bend, kb._voice.modulate = bends.append, mods.append
+    kb._on_midi(msg(type="pitchwheel", pitch=8191))
+    kb._on_midi(msg(type="pitchwheel", pitch=-8192))
+    kb._on_midi(msg(type="pitchwheel", pitch=0))
+    assert bends[0] == pytest.approx(2 ** (2 / 12), rel=1e-3)
+    assert bends[1] == pytest.approx(2 ** (-2 / 12)) and bends[2] == 1.0
+    kb.bend_range = 12
+    kb.pitch_bend(1.0)
+    assert bends[-1] == pytest.approx(2.0)
+    kb._on_midi(msg(type="control_change", control=1, value=127))
+    kb._on_midi(msg(type="control_change", control=1, value=0))
+    assert mods == [1.0, 0.0]
+
+
+def test_a_note_starts_bent_with_jamcoders_start_synth():
+    from jamcoder_agent.oscmsg import message, parse
+
+    def decoded(data):  # as decodeOSC gives a message: address, tags, args
+        address, args = parse(data)
+        tags = "," + "".join(
+            "s" if isinstance(a, str) else "f" if isinstance(a, float) else "i" for a in args
+        )
+        return [address, tags, *args]
+
+    start = ("startSound", 1002, 0, 1001, "bus", 8, "sus", 4.0, "rate", 261.6)
+    synth = ("pluck", 1003, 1, 1001, "bus", 8, "amp", 1.0)
+    end = ("makeSound", 1004, 1, 1001, "bus", 8, "sus", 0.5)
+    messages = [message("/g_new", 1001, 1, 1)] + [
+        message("/s_new", *m) for m in (start, synth, end)
+    ]
+    note = ["#bundle", 0, *map(decoded, messages)]
+    data = lp.live_bundle(note, "pluck", None, ["jamcoder_bend", 1.5, "jamcoder_mod", 0.25])
+    sent = [parse(part) for part in _parts(data)]
+    assert sent[1][1][:1] == [lp.LIVE_START]
+    assert sent[1][1][-4:] == ["jamcoder_bend", 1.5, "jamcoder_mod", 0.25]
+    assert sent[2][1][0] == "pluck" and sent[3][1][-1] == 0.5  # the rest as Renardo built it
+
+
+def _parts(data):
+    import struct
+
+    out, i = [], 16
+    while i < len(data):
+        (size,) = struct.unpack(">i", data[i : i + 4])
+        out.append(data[i + 4 : i + 4 + size])
+        i += 4 + size
+    return out

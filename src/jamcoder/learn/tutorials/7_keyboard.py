@@ -11,6 +11,7 @@ from live_play import LivePlay
 kb = LivePlay(pluck, amp=0.8)
 
 # Another sound, as with >> : what you leave out comes back to its default.
+# While you play: Shift+F9 takes the next synth, Ctrl+Shift+F9 the one before.
 kb.synth(keys, sus=2, room=0.4)
 
 # Change single parameters and keep the others. Values that move over time

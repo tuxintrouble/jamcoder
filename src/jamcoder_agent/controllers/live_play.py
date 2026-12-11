@@ -62,15 +62,42 @@ RELEASE_BYTES = bytes.fromhex(
 # Held keys: Renardo's synths have no gate, their length is fixed when they
 # start. These have a gate variant (hold_synths.scd): the same sound, held
 # until the key is let go, then its own release.
-GATE_SYNTHS = ("pads", "keys", "saw", "bass", "ambi")
+GATE_SYNTHS = ("pads", "keys", "saw", "bass", "ambi", "viola")
 GATE_PREFIX = "jamcoder_hold_"
 GATE_FILE = Path(__file__).with_name("hold_synths.scd")
-GATE_WAIT_SECONDS = 10.0  # sclang compiles them after the start
+GATE_WAIT_SECONDS = 60.0  # the server may still start: the fade def is sent until then
 GATE_PROBE_NODE = 1_999_996  # next to synthcheck's and bounce's own
 # These die away by themselves: held, they play their own length, and a key
-# let go fades what is left. Any other synth is stretched to max_hold_beats.
+# let go fades what is left.
 DECAYING_SYNTHS = ("pluck", "blip", "piano", "epiano", "sinepad")
+# These are stretched to max_hold_beats while a key is held. A long sus
+# changes many synths: an attack that grows with it, a filter that opens
+# with it, levels far above 1. Rendered offline with sus 0.5 s and 16 s
+# (2026-12-11, renardo_lib 0.9.13), these sounded alike in the first 0.4 s;
+# any synth not here plays its own length, like DECAYING_SYNTHS.
+STRETCH_SYNTHS = frozenset({
+    "abass", "acidbass", "alva", "angel", "arpy", "bassguitar", "bchaos", "bell",
+    "bellmod", "benoit", "birdy", "blips", "borgan", "bounce", "bphase", "charm",
+    "chipsy", "click", "cluster", "cs80lead", "dafbass", "dirt", "donk", "donorgan",
+    "dust", "ebass", "ecello", "faim", "filthysaw", "flute", "fm", "fmbass", "fmrhodes",
+    "four", "fuzz", "garfield", "glitchbass", "gong", "hoover", "jbass", "keys", "ladder",
+    "lapin", "lazer", "linesaw", "longsaw", "marimba", "mhpad", "mhping", "moogpluck",
+    "noise", "noisynth", "nylon", "organ2", "orient", "pasha", "pbass", "phazer",
+    "pianovel", "pink", "pmcrotal", "ppad", "prayerbell", "prophet", "pulse", "quin",
+    "radio", "rave", "razz", "rhodes", "rhpiano", "risseto", "rissetobell", "rlead",
+    "rsaw", "rsin", "saw", "sawbass", "scatter", "sillyvoice", "sine", "siren", "snick",
+    "sosbell", "space", "spick", "sputter", "square", "ssaw", "star", "steeldrum",
+    "strings", "subbass", "subbass2", "supersaw", "total", "tremsynth", "tribell",
+    "tritri", "triwave", "twang", "tworgan", "tworgan2", "tworgan3", "tworgan4",
+    "varicelle", "vibass", "vinsine", "windmaker", "wobble", "wobblebass", "wsaw",
+    "wsawbass", "zap",
+})  # fmt: skip
 SUSTAIN_PEDAL = 64  # CC: 64 and above is down
+MOD_WHEEL = 1  # CC
+BEND_RANGE = 2.0  # semitones the pitch wheel bends up and down
+# In place of Renardo's startSound (hold_synths.scd): bends and modulates.
+LIVE_START = "jamcoder_live_start"
+DEFAULT_GROUP = 1  # Renardo puts each note's group in it
 # Renardo's makeSound frees a note's group after sus * 8 seconds, held or not:
 # a held key gets this much (a safety net), its end comes with the key.
 GATE_LIMIT_SECONDS = 600.0
@@ -79,16 +106,35 @@ GATE_LIMIT_SECONDS = 600.0
 def gate_bundle(decoded: list, synth: str, variant: str) -> bytes:
     """A note's bundle (as decodeOSC gives it) with the synth swapped for its
     gate variant, to be played at once; makeSound waits for the key."""
+    return live_bundle(decoded, synth, variant)
+
+
+def live_bundle(
+    decoded: list, synth: str, variant: str | None = None, start: list[Any] | None = None
+) -> bytes:
+    """A note's bundle (as decodeOSC gives it), to be played at once.
+    `variant`: the synth's gate variant in its place, makeSound waits for the
+    key. `start`: LIVE_START in place of startSound, with these arguments
+    (pairs of name and float) added."""
     messages = []
     for item in decoded[2:]:
         address, tags, *args = item
-        if address == "/s_new" and args and args[0] == synth:
+        if address == "/s_new" and args and variant is not None and args[0] == synth:
             args = [variant, *args[1:]]
-        elif address == "/s_new" and args and args[0] == "makeSound" and "sus" in args:
-            args = list(args)
-            args[args.index("sus") + 1] = GATE_LIMIT_SECONDS / 8
+        elif address == "/s_new" and args and variant is not None and args[0] == "makeSound":
+            if "sus" in args:
+                args = list(args)
+                args[args.index("sus") + 1] = GATE_LIMIT_SECONDS / 8
+        elif address == "/s_new" and args and start is not None and args[0] == "startSound":
+            args = [LIVE_START, *args[1:], *start]
+            tags = tags + "sf" * (len(start) // 2)
         messages.append(typed(address, tags, args))
     return bundle(*messages)
+
+
+def bend_ratio(amount: float, semitones: float = BEND_RANGE) -> float:
+    """The pitch wheel (-1 to 1) as a factor on the frequency."""
+    return 2.0 ** (max(-1.0, min(1.0, amount)) * semitones / 12.0)
 
 
 QUIET = message("/error", -1)
@@ -234,6 +280,8 @@ class RenardoVoice:
         self.synth_name = "pluck"
         self._sock: socket.socket | None = None  # for the release synth (a blob)
         self.gates: set[str] = set()  # synths whose gate variant the server has
+        self.live_start = False  # the server has LIVE_START (same file as the gates)
+        self.bend_ratio, self.mod_amount = 1.0, 0.0
 
     def load_gates(self) -> None:
         """Let sclang compile the gate variants; ask the server in a thread
@@ -242,7 +290,6 @@ class RenardoVoice:
 
         names = [GATE_PREFIX + name for name in GATE_SYNTHS]
         sclang_pipe.QUIET_NAMES.update(names)  # the questions stay out of the log
-        self.server.loadSynthDef(str(GATE_FILE))
         threading.Thread(target=self._load_release, daemon=True,
                          name="live-release").start()  # fmt: skip
         threading.Thread(target=self._ask_gates, args=(names,), daemon=True,
@@ -269,19 +316,14 @@ class RenardoVoice:
             server.close()
 
     def _ask_gates(self, names: list[str]) -> None:
-        from ..synthcheck import Probe
+        from ..synthcheck import Probe, load_until
 
         # its own node: Renardo's synth check probes at the same time
         probe = Probe(str(self.server.addr), int(self.server.port), node=GATE_PROBE_NODE)
         try:
-            deadline = time.monotonic() + GATE_WAIT_SECONDS
-            while time.monotonic() < deadline:
-                for name in names:
-                    if name[len(GATE_PREFIX) :] not in self.gates and probe.has(name):
-                        self.gates.add(name[len(GATE_PREFIX) :])
-                if len(self.gates) == len(names):
-                    break
-                time.sleep(0.5)
+            have = load_until(probe, names, lambda: self.server.loadSynthDef(str(GATE_FILE)))
+            self.gates.update(name[len(GATE_PREFIX) :] for name in have)
+            self.live_start = len(have) == len(names)  # compiled with them, before them
             held = ", ".join(sorted(self.gates)) or "none"
             print(f"[live] held keys with a gate: {held}", flush=True)
         except Exception as exc:
@@ -291,6 +333,20 @@ class RenardoVoice:
 
     def can_gate(self) -> bool:
         return self.synth_name in self.gates
+
+    def bend(self, ratio: float) -> None:
+        """Bend every note of the keyboard, sounding and to come."""
+        self.bend_ratio = float(ratio)
+        self._control("jamcoder_bend", self.bend_ratio)
+
+    def modulate(self, amount: float) -> None:
+        """The mod wheel's vibrato (0 to 1) on every note of the keyboard."""
+        self.mod_amount = float(amount)
+        self._control("jamcoder_mod", self.mod_amount)
+
+    def _control(self, name: str, value: float) -> None:
+        if self.live_start:
+            self._send(quietly(message("/n_set", DEFAULT_GROUP, name, value)))
 
     def _send(self, data: bytes) -> None:
         if self._sock is None:
@@ -351,14 +407,20 @@ class RenardoVoice:
             message["midinote"] = note
             synth = p.get_synth_name()
             notes = self.server.get_bundle(synth, message, timestamp=0)
-        if gate and synth in self.gates:
+        gated = gate and synth in self.gates
+        if gated or self.live_start:
             try:
                 decoded = self._decode(notes.getBinary())
-                self._send(gate_bundle(decoded, synth, GATE_PREFIX + synth))
+                start = None
+                if self.live_start:
+                    start = ["jamcoder_bend", self.bend_ratio, "jamcoder_mod", self.mod_amount]
+                variant = GATE_PREFIX + synth if gated else None
+                data = live_bundle(decoded, synth, variant, start)
                 group, node, bus = note_nodes(decoded, synth)
-                return group, node, bus, True
+                self._send(data)
+                return (group, node, bus, True) if gated else (group, node, bus)
             except Exception as exc:  # then as Renardo sends it
-                print(f"[live] no gate, the note plays its length: {exc!r}", flush=True)
+                print(f"[live] the note as Renardo plays it: {exc!r}", flush=True)
         self.server.sendOSC(notes)
         try:
             return note_nodes(self._decode(notes.getBinary()), synth)
@@ -411,6 +473,7 @@ class LivePlay:
         self.velocity = velocity
         self.transpose = int(transpose)
         self.max_hold_beats = 32.0
+        self.bend_range = BEND_RANGE  # semitones up and down
         self._voice = voice if voice is not None else RenardoVoice()
         if voice is None:
             try:
@@ -499,9 +562,9 @@ class LivePlay:
         can_gate = getattr(self._voice, "can_gate", None)
         if can_gate is not None and can_gate():
             return True, None
-        if name in DECAYING_SYNTHS:
-            return False, None  # its own length; a key let go fades the rest
-        return False, self.max_hold_beats
+        if name in STRETCH_SYNTHS and name not in DECAYING_SYNTHS:
+            return False, self.max_hold_beats
+        return False, None  # its own length; a key let go fades the rest
 
     def sustain(self, down: bool) -> None:
         """The sustain pedal: while it is down, keys let go sound on."""
@@ -671,6 +734,28 @@ class LivePlay:
             self.panic()  # all sound off / all notes off
         elif kind == "control_change" and getattr(msg, "control", None) == SUSTAIN_PEDAL:
             self.sustain(getattr(msg, "value", 0) >= 64)
+        elif kind == "control_change" and getattr(msg, "control", None) == MOD_WHEEL:
+            self.mod_wheel(getattr(msg, "value", 0) / 127)
+        elif kind == "pitchwheel":
+            self.pitch_bend(getattr(msg, "pitch", 0) / 8192)
+
+    def pitch_bend(self, amount: float) -> None:
+        """The pitch wheel, -1 to 1: bends by up to `bend_range` semitones."""
+        bend = getattr(self._voice, "bend", None)
+        try:
+            if bend is not None:
+                bend(bend_ratio(amount, self.bend_range))
+        except Exception as exc:  # the notes sound on unbent
+            self._print(1, f"pitch wheel: {exc!r}")
+
+    def mod_wheel(self, amount: float) -> None:
+        """The mod wheel, 0 to 1: a vibrato of up to half a semitone."""
+        modulate = getattr(self._voice, "modulate", None)
+        try:
+            if modulate is not None:
+                modulate(max(0.0, min(1.0, amount)))
+        except Exception as exc:
+            self._print(1, f"mod wheel: {exc!r}")
 
     def snapshot(self) -> dict[str, Any]:
         """Plain data for the IDE's status line."""

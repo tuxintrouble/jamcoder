@@ -61,6 +61,7 @@ FAKE_SYNTHS = [
     {"name": "acidbass", "category": "bass", "args": {"amp": 1, "sus": 1}},
     {"name": "keys", "category": "keys", "args": {"amp": 1, "sus": 1}},
     {"name": "play", "category": "perc", "args": {"sample": 0}},
+    {"name": "audioin", "category": "input", "args": {"amp": 1, "sus": 1, "channel": 1}},
 ]
 SAMPLE_SYNTHS = ("play", "play1", "play2", "loop")
 MAJOR = (0, 2, 4, 5, 7)  # the first five degrees of C major, in semitones
@@ -407,6 +408,9 @@ class FakeBackend(Backend):
     def play_synth(self, synth: str, args: dict | None = None) -> None:
         self.previews.append(("synth", synth, args or {}))
 
+    def stop_preview(self) -> None:
+        self.previews.append(("stop",))
+
     def set_attr(self, player: str, attr: str, value: float) -> None:
         self.values[(player, attr)] = value
 
@@ -535,3 +539,7 @@ class FakeBackend(Backend):
 
     def synths(self):
         return list(FAKE_SYNTHS)
+
+    def live_synths(self) -> list[str]:
+        """As with Renardo: no sample players and no live input on a keyboard."""
+        return [s["name"] for s in FAKE_SYNTHS if s["name"] not in (*SAMPLE_SYNTHS, "audioin")]

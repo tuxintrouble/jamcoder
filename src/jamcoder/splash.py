@@ -173,21 +173,23 @@ class Splash:
         try:
             mark = tk.PhotoImage(master=window, file=str(icon.ASSETS / "mark_256.png"))
             self._mark = mark.subsample(2)
-            canvas.create_image(96, HEIGHT // 2 - 8, image=self._mark)
+            # the lockup of scripts/make_icon.py: the brackets reach from the
+            # top of the name to the foot of the amber line
+            canvas.create_image(117, 119, image=self._mark)
         except tk.TclError:
             pass
         canvas.create_text(
-            178, 92, text="JamCoder", fill=LIGHT, font=(TITLE_FONT, -46, "bold"), anchor="w"
+            212, 92, text="JamCoder", fill=LIGHT, font=(TITLE_FONT, -46, "bold"), anchor="w"
         )
         canvas.create_text(
-            181,
+            215,
             136,
-            text="live coding for Renardo",
+            text="live coding music editor",
             fill=MUTED,
             font=(TITLE_FONT, -17),
             anchor="w",
         )
-        canvas.create_rectangle(181, 160, 181 + 44, 164, fill=AMBER, width=0)
+        canvas.create_rectangle(215, 160, 215 + 44, 164, fill=AMBER, width=0)
         self._status = canvas.create_text(
             32, HEIGHT - 26, text="starting", fill=MUTED, font=(FONT_FAMILY, -13), anchor="w"
         )

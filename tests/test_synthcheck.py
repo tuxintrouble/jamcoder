@@ -174,3 +174,32 @@ def test_it_waits_while_renardo_still_loads():
 
     assert synthcheck._settled(probe, list("abcdef"), lambda: True, sleep) == []
     assert looks == [synthcheck.SETTLE_SECONDS] * 3
+
+
+def test_load_until_loads_again_while_the_server_does_not_have_them():
+    from jamcoder_agent import synthcheck
+
+    class Probe:
+        def __init__(self):
+            self.defs = set()
+
+        def has(self, name):
+            return name in self.defs
+
+    probe, loads, now = Probe(), [], [0.0]
+
+    def load():
+        loads.append(now[0])
+        if len(loads) == 3:  # the first two requests were lost
+            probe.defs.update({"a", "b"})
+
+    def sleep(seconds):
+        now[0] += seconds
+
+    have = synthcheck.load_until(probe, ["a", "b"], load, seconds=60, again=3,
+                                 sleep=sleep, clock=lambda: now[0])  # fmt: skip
+    assert have == {"a", "b"} and len(loads) == 3 and now[0] < 10
+    probe.defs.clear()
+    loads.clear()
+    assert synthcheck.load_until(probe, ["a"], lambda: None, seconds=5, again=3,
+                                 sleep=sleep, clock=lambda: now[0]) == set()  # fmt: skip

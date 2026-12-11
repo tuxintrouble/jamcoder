@@ -26,6 +26,7 @@ REQUESTS: dict[str, tuple[str, ...]] = {
     "play_sample": ("char", "index"),
     "play_file": ("path",),
     "play_synth": ("synth", "args"),
+    "stop_preview": (),
     "players": (),
     "set_value": ("target", "value"),
     "set_attr": ("player", "attr", "value"),

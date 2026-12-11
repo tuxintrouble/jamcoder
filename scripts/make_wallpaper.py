@@ -211,13 +211,16 @@ def logo(scale: int = 2) -> Image.Image:
     s = scale
     title = ImageFont.truetype(FONT, 46 * s)
     sub = ImageFont.truetype(FONT_REGULAR, 17 * s)
-    width = 146 * s + int(title.getlength("JamCoder")) + 8 * s
-    img = Image.new("RGBA", (width, 128 * s), (0, 0, 0, 0))
-    img.paste(m := mark(128 * s), (0, 0), m)
+    # the lockup of make_icon.py: a mark of 172, the brackets from the top
+    # of the name (19 above its line, at 0.235 of the mark) to the foot of
+    # the amber line, 38 between brackets (0.834 of the mark) and text
+    width = 181 * s + int(title.getlength("JamCoder")) + 8 * s
+    img = Image.new("RGBA", (width, 172 * s), (0, 0, 0, 0))
+    img.paste(m := mark(172 * s), (0, 0), m)
     draw = ImageDraw.Draw(img)
-    draw.text((146 * s, 39 * s), "JamCoder", font=title, fill=LIGHT, anchor="lm")
-    draw.text((149 * s, 83 * s), "live coding for Renardo", font=sub, fill=MUTED, anchor="lm")
-    draw.rectangle((149 * s, 107 * s, 149 * s + 44 * s, 111 * s), fill=AMBER)
+    draw.text((181 * s, 59 * s), "JamCoder", font=title, fill=LIGHT, anchor="lm")
+    draw.text((184 * s, 103 * s), "live coding music editor", font=sub, fill=MUTED, anchor="lm")
+    draw.rectangle((184 * s, 127 * s, 184 * s + 44 * s, 131 * s), fill=AMBER)
     return img
 
 

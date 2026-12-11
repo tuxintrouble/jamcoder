@@ -85,7 +85,7 @@ class AboutDialog:
         ).grid(row=0, column=1, columnspan=2, sticky="w")
         tk.Label(
             window,
-            text=f"live coding for Renardo\n{copyright_line()}",
+            text=f"live coding music editor\n{copyright_line()}",
             bg=panel,
             fg=muted,
             font=(FONT_FAMILY, UI_FONT_SIZE),

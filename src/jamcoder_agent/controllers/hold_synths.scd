@@ -5,6 +5,17 @@
 // end once `gate` is 0 (a key let go). As in the originals, the note's group
 // is freed by Renardo's makeSound when the bus falls silent.
 
+// Renardo's startSound writes a note's frequency to its control bus, which
+// the synth reads all along. This one bends it (pitch wheel, a ratio) and
+// adds a vibrato (mod wheel, 0 to 1, up to half a semitone). Its controls
+// have names no other synth has: one /n_set on the default group reaches
+// every note of the keyboard and nothing else (live_play.py).
+SynthDef.new(\jamcoder_live_start, {
+	|bus, rate=1, sus, jamcoder_bend=1, jamcoder_mod=0|
+	var vib = SinOsc.kr(5.5) * Lag.kr(jamcoder_mod, 0.05) * 0.03;
+	ReplaceOut.kr(bus, rate * Lag.kr(jamcoder_bend, 0.02) * (1 + vib))
+}).add;
+
 SynthDef.new(\jamcoder_hold_pads, {
 	|amp=1, sus=1, pan=0, freq=0, vib=0, fmod=0, rate=0, bus=0, atk=0.1, decay=0.5, rel=0.7, gate=1|
 	var osc, env;
@@ -77,6 +88,21 @@ SynthDef.new(\jamcoder_hold_ambi, {
 	osc = SinOsc.ar(freq + Rand(0.99, 1.01), phase: Rand(0, 2));
 	env = EnvGen.ar(Env([0, 0.5 * amp, 0], [sus/4, sus/4], releaseNode: 1), gate);
 	osc = osc * env * 0.2;
+	osc = Pan2.ar(osc, pan);
+	ReplaceOut.ar(bus, osc)
+}).add;
+
+SynthDef.new(\jamcoder_hold_viola, {
+	|amp=1, sus=1, pan=0, freq=0, vib=6, fmod=0, rate=0, bus=0, blur=1, beat_dur=1, atk=0.25, decay=0.01, rel=0.75, peak=1, level=0.8, verb=0.33, curve=0, gate=1|
+	var osc, env;
+	sus = sus * blur;
+	freq = In.kr(bus, 1);
+	freq = [freq, freq+fmod];
+	amp = (amp / 2);
+	osc = PMOsc.ar(freq, Vibrato.kr(freq, rate: vib, depth: 0.008, delay: (sus * 0.25)), 10, mul: (amp / 2));
+	env = EnvGen.ar(Env([0, amp, 0], [atk * sus, rel * sus], curve, releaseNode: 1), gate);
+	osc = (osc * env);
+	osc = Mix(osc) * 0.5;
 	osc = Pan2.ar(osc, pan);
 	ReplaceOut.ar(bus, osc)
 }).add;

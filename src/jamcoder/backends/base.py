@@ -156,6 +156,10 @@ class Backend(ABC):
         posts a `synths` event with the same list."""
         return []
 
+    def live_synths(self) -> list[str]:
+        """The synths that make sense on a keyboard: those with a pitch."""
+        return [s["name"] for s in self.synths()]
+
     def attributes(self) -> dict[str, Any]:
         return {}
 
@@ -199,6 +203,10 @@ class Backend(ABC):
 
     def play_synth(self, synth: str, args: dict | None = None) -> None:
         return None
+
+    def stop_preview(self) -> None:
+        """End what a preview plays now."""
+        return
 
     # Controller (capabilities.controller). The runtime owns the controller;
     # its state arrives as `controller` events, input goes back through these.

@@ -14,6 +14,16 @@ from tkinter import ttk
 PAUSE = 0.8  # seconds between letters that still count as one word
 
 
+def step(values: Sequence[str], current: str, direction: int) -> str | None:
+    """The entry after `current` (direction 1) or before it (-1), round the
+    end. An unknown `current` starts at the first or the last entry."""
+    if not values:
+        return None
+    if current in values:
+        return values[(list(values).index(current) + direction) % len(values)]
+    return values[0] if direction > 0 else values[-1]
+
+
 def match(values: Sequence[str], current: int, typed: str) -> int | None:
     """The entry `typed` means, seen from `current` (-1: none chosen).
 

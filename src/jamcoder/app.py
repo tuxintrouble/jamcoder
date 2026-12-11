@@ -13,6 +13,7 @@ import getpass
 import queue
 import re
 import subprocess
+import time
 import tkinter as tk
 import webbrowser
 from collections import deque
@@ -24,6 +25,7 @@ from . import (
     blocks,
     bookmarks,
     collab,
+    combo_jump,
     dialogs,
     documents,
     keys,
@@ -68,6 +70,7 @@ SAVE_DELAY_MS = 500  # settings are written this long after the last change
 SASH = 7  # height of the handle between editor and panels
 HOVER_MS = 100  # how often the pointer is looked at for auto-hide
 DRAIN_MS = 15
+LIVE_PICK_SECONDS = 2.0  # Shift+F9 again within this counts on from our own pick
 LOG_MAX_LINES = 5000
 FILETYPES = [("Python", "*.py"), ("Text", "*.txt *.md"), ("All files", "*")]
 
@@ -83,6 +86,25 @@ def keys_text(state: dict | None) -> str:
         return ""
     port = str(state.get("port") or "").split(":")[0] if state.get("connected") else ""
     return (f"keys: {state.get('synth') or '?'}" + (f" · {port}" if port else ""))[:40]
+
+
+STATUS_PADY = (3, 3)  # above and below the two lines of the status bar
+MESSAGE_CHARS = (16, 70)  # the status message's width: at least, at most
+
+
+def message_width(text: str) -> int:
+    """Characters for the status message: as many as it has, within MESSAGE_CHARS."""
+    low, high = MESSAGE_CHARS
+    return max(low, min(len(text) + 1, high))
+
+
+def two_lines(text: str, marker: str) -> tuple[str, str]:
+    """A status text in two lines for the status bar: the second starts at
+    `marker` ("120 BPM  bar 3 ●○○○" at "bar ": "120 BPM", "bar 3 ●○○○")."""
+    at = text.find(marker)
+    if at <= 0:
+        return text, ""
+    return text[:at].rstrip(), text[at:].strip()
 
 
 def status_text(payload: dict) -> str:
@@ -156,6 +178,7 @@ class App(SessionPart, PanelPart):
         self._osc_lines: deque[str] = deque(maxlen=OSC_KEPT)  # for the projection
         self.osc_serial = 0  # counts OSC packets, for the projection
         self._keyboard_state: dict | None = None  # the runtime's keyboard, last seen
+        self._live_pick: tuple[str, float] = ("", 0.0)  # the synth Shift+F9 chose, and when
         self.log_serial = 0  # counts changes of the log, for the projection
         self._controller_state: dict | None = None
         self._players_sent: list[dict] | None = None  # last player list sent to members
@@ -378,29 +401,70 @@ class App(SessionPart, PanelPart):
         self._said_offline = getattr(self, "_said_offline", False)
         self.status_clock = tk.StringVar(value="")
         self.status_conn = tk.StringVar(value="")
-        self.conn_label = self._status_label(bar, self.status_conn, tk.RIGHT)
+        self.status_session = tk.StringVar(value="")
+        # Two lines, grouped. At the right: connection and session above the
+        # message, panic, the clock; at the left: the load, MIDI and keyboard.
+        # Packed in that order: in a narrow window the last give way first.
+        right = tk.Frame(bar, bg=theme["panel"])
+        # as far from the edge as the left side; all groups at the top, so their
+        # lines are level (the message's Entry is a little higher than a Label)
+        right.pack(side=tk.RIGHT, padx=(12, 18), pady=STATUS_PADY, anchor=tk.N)
+        top = tk.Frame(right, bg=theme["panel"])
+        top.pack(side=tk.TOP, anchor=tk.E)
+        session_label = tk.Label(
+            top, textvariable=self.status_session, bg=theme["panel"], fg=theme["knob"],
+            font=ui_font, padx=0, pady=0, borderwidth=0, highlightthickness=0,
+        )  # fmt: skip
+        # shown only with a session: empty, it would still push the line aside
+
+        def show_session(*_args) -> None:
+            if self.status_session.get():
+                session_label.pack(side=tk.RIGHT, padx=(8, 0), before=self.conn_label)
+            else:
+                session_label.pack_forget()
+
+        self.status_session.trace_add("write", show_session)
+        self.conn_label = tk.Label(
+            top, textvariable=self.status_conn, bg=theme["panel"], fg=theme["muted"],
+            font=ui_font, padx=0, pady=0, borderwidth=0, highlightthickness=0,
+        )  # fmt: skip
+        self.conn_label.pack(side=tk.RIGHT)
+        show_session()
+        # an Entry so the text can be copied; as wide as its text, up to a limit
+        self.msg_label = tk.Entry(
+            right,
+            textvariable=self.status_msg,
+            state="readonly",
+            readonlybackground=theme["panel"],
+            fg=theme["muted"],
+            selectbackground=theme["select"],
+            selectforeground=theme["fg"],
+            font=ui_font,
+            borderwidth=0,
+            highlightthickness=0,
+            justify=tk.RIGHT,
+            width=message_width(self.status_msg.get()),
+        )
+        self.msg_label.pack(side=tk.TOP, anchor=tk.E)
+        self.status_msg.trace_add(
+            "write",
+            lambda *a: self.msg_label.configure(width=message_width(self.status_msg.get())),
+        )
+        self._copy_menu(self.msg_label, self.status_msg.get)
         panic = tk.Label(
             bar,
             text="panic",
             bg=theme["error_bg"],
             fg=theme["error"],
             font=ui_font,
-            padx=6,
+            padx=8,
             cursor="hand2",
         )
-        panic.pack(side=tk.RIGHT, padx=(14, 14), pady=2)  # apart: not hit by accident
+        # as high as the bar, apart from the rest: not hit by accident
+        panic.pack(side=tk.RIGHT, padx=(14, 6), pady=4, fill=tk.Y)
         panic.bind("<Button-1>", lambda e: self.panic())
         self.panic_button = panic
-        self._status_label(bar, self.status_clock, tk.RIGHT)
-        self.status_session = tk.StringVar(value="")
-        self._status_label(bar, self.status_session, tk.RIGHT).configure(fg=theme["knob"])
-        self.status_midi = tk.StringVar(value="")
-        self.midi_label = self._status_label(bar, self.status_midi, tk.RIGHT)
-        self.status_keys = tk.StringVar(value=keys_text(self._keyboard_state))
-        keys_label = self._status_label(bar, self.status_keys, tk.RIGHT)
-        keys_label.configure(fg=theme["knob"], cursor="hand2")
-        keys_label.bind("<Button-1>", lambda e: self.show_keyboard())
-        self._show_midi()
+        self._status_pair(bar, *self._split_var(self.status_clock, "bar "))
         self.status_rec = tk.StringVar(value="")
         # while recording: a stop button at the far left, red like panic; else nothing
         self.rec_button = tk.Label(
@@ -411,24 +475,19 @@ class App(SessionPart, PanelPart):
         self.rec_button.bind("<Button-1>", lambda e: self.recorder.stop())
         self.recorder.show()  # after a theme change: still there if a recording runs
         self.status_load = tk.StringVar(value="")
-        self.load_label = self._status_label(bar, self.status_load, tk.RIGHT)
-
-        # last, so it takes the room that is left; an Entry so the text can be copied
-        self.msg_label = tk.Entry(
-            bar,
-            textvariable=self.status_msg,
-            state="readonly",
-            readonlybackground=theme["panel"],
-            fg=theme["muted"],
-            selectbackground=theme["select"],
-            selectforeground=theme["fg"],
-            font=ui_font,
-            borderwidth=0,
-            highlightthickness=0,
-            width=10,
+        self.load_labels = self._status_pair(
+            bar, *self._split_var(self.status_load, "sc "), side=tk.LEFT
         )
-        self.msg_label.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=8, pady=2)
-        self._copy_menu(self.msg_label, self.status_msg.get)
+        self.status_midi = tk.StringVar(value="")
+        self.status_keys = tk.StringVar(value=keys_text(self._keyboard_state))
+        self.midi_label, keys_label = self._status_pair(
+            bar, self.status_midi, self.status_keys, side=tk.LEFT
+        )
+        self.midi_label.configure(cursor="hand2")
+        self.midi_label.bind("<Button-1>", lambda e: self.toggle_controller())
+        keys_label.configure(fg=theme["knob"], cursor="hand2")
+        keys_label.bind("<Button-1>", lambda e: self.show_keyboard())
+        self._show_midi()
 
         self.pane = pane = ttk.PanedWindow(root, orient=tk.VERTICAL)
         pane.pack(fill=tk.BOTH, expand=True)
@@ -557,16 +616,42 @@ class App(SessionPart, PanelPart):
             bg=theme["error_bg"] if text else theme["panel"], padx=8 if text else 0
         )
 
-    def _status_label(self, bar: tk.Frame, var: tk.StringVar, side: str) -> tk.Label:
-        label = tk.Label(
-            bar,
-            textvariable=var,
-            bg=self.theme["panel"],
-            fg=self.theme["muted"],
-            font=(FONT_FAMILY, UI_FONT_SIZE),
-        )
-        label.pack(side=side, padx=8, pady=2)
-        return label
+    def _status_pair(
+        self, bar: tk.Frame, top: tk.StringVar, bottom: tk.StringVar, side: str = tk.RIGHT
+    ) -> tuple[tk.Label, tk.Label]:
+        """Two status texts one above the other, at one side of the bar."""
+        group = tk.Frame(bar, bg=self.theme["panel"])
+        group.pack(side=side, padx=12, pady=STATUS_PADY, anchor=tk.N)
+        labels = []
+        for var in (top, bottom):
+            label = tk.Label(
+                group,
+                textvariable=var,
+                bg=self.theme["panel"],
+                fg=self.theme["muted"],
+                font=(FONT_FAMILY, UI_FONT_SIZE),
+                anchor=tk.W,
+                padx=0,
+                pady=0,
+                borderwidth=0,
+                highlightthickness=0,
+            )
+            label.pack(side=tk.TOP, fill=tk.X)
+            labels.append(label)
+        return labels[0], labels[1]
+
+    def _split_var(self, var: tk.StringVar, marker: str) -> tuple[tk.StringVar, tk.StringVar]:
+        """Two variables that show `var` in two lines (see two_lines)."""
+        top, bottom = tk.StringVar(), tk.StringVar()
+
+        def follow(*_args) -> None:
+            first, second = two_lines(var.get(), marker)
+            top.set(first)
+            bottom.set(second)
+
+        var.trace_add("write", follow)
+        follow()
+        return top, bottom
 
     def _commands(self) -> list[tuple[str, list[tuple]]]:
         """Menus as (label, accelerator text, key sequences, command); None = separator."""
@@ -770,6 +855,18 @@ class App(SessionPart, PanelPart):
                     ("Scale browser", "", [], lambda: self.show_browser("Scales")),
                     None,
                     ("Keyboard", "F9", ["<F9>"], self.show_keyboard),
+                    (
+                        "Next live synth",
+                        "Shift+F9",
+                        ["<Shift-F9>"],
+                        lambda: self.step_live_synth(1),
+                    ),
+                    (
+                        "Previous live synth",
+                        "Ctrl+Shift+F9",
+                        ["<Control-Shift-F9>"],
+                        lambda: self.step_live_synth(-1),
+                    ),
                     None,
                     ("Projection", "F5", ["<F5>"], self.toggle_projection),
                     (
@@ -1308,6 +1405,8 @@ class App(SessionPart, PanelPart):
             tab.set_synths(names)
         if self.browser is not None:  # opened before the runtime was there
             self.browser.refresh()
+        if self.keyboard_window is not None:
+            self.keyboard_window.synth_box.configure(values=self.backend.live_synths())
 
     # --- players, notes, live values (called by the tabs) ---------------------------
 
@@ -1330,7 +1429,8 @@ class App(SessionPart, PanelPart):
     def _show_load(self) -> None:
         text, overload = monitor_text(self._system, self._server)
         self.status_load.set(text)
-        self.load_label.configure(fg=self.theme["error" if overload else "muted"])
+        for label in self.load_labels:
+            label.configure(fg=self.theme["error" if overload else "muted"])
 
     def tab_failed(self, tab: EditorTab, text: str) -> None:
         self.log(f"ide: {tab.document.title}: {text}")
@@ -2084,18 +2184,46 @@ class App(SessionPart, PanelPart):
                 self.theme,
                 lambda note, velocity, on: self.backend.keyboard_note(note, velocity, on),
                 self.backend.keyboard_synth,
-                [s["name"] for s in self.backend.synths()],
+                self.backend.live_synths(),
                 self._keyboard_closed,
                 self.toggle_recording,
                 scales=getattr(self.backend.language, "scales", None),
                 set_hold=self.backend.keyboard_hold,
             )
+            for sequence, direction in (("<Shift-F9>", 1), ("<Control-Shift-F9>", -1)):
+                self.keyboard_window.window.bind(
+                    sequence, breaking(lambda d=direction: self.step_live_synth(d))
+                )
             if not getattr(self.backend.language, "scales", None):
                 self.backend.fetch("scales", self._keyboard_scales)
             self.keyboard_window.show_scale(self._clock_state)
             if self._keyboard_state is not None:
                 self.keyboard_window.show_state(self._keyboard_state)
         return self.keyboard_window
+
+    def step_live_synth(self, direction: int) -> None:
+        """The next or the previous synth for playing live, with or without
+        the keyboard window; the status line shows it."""
+        live = self.backend.capabilities.keyboard
+        names = self.backend.live_synths() if live else []
+        if not names:
+            self.say(f"{self.backend.name}: no synths to play")
+            return
+        window = self.keyboard_window
+        # pressed again before the runtime answered: count on from our own choice
+        picked, when = self._live_pick
+        if picked and time.monotonic() - when < LIVE_PICK_SECONDS:
+            current = picked
+        else:
+            current = (self._keyboard_state or {}).get("synth") or (
+                window.synth.get() if window is not None else ""
+            )
+        name = combo_jump.step(names, current, direction)
+        self._live_pick = (name, time.monotonic())
+        self.backend.keyboard_synth(name)
+        if window is not None:
+            window.synth.set(name)
+        self.say(f"live synth: {name}")
 
     def _keyboard_scales(self, scales: dict) -> None:
         if self.keyboard_window is not None and scales:

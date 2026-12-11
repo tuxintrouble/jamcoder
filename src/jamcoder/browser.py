@@ -71,7 +71,7 @@ class Browser:
         style_trees(host.root, theme)
         self.window = window = tk.Toplevel(host.root, bg=theme["panel"])
         window.title("Browser – JamCoder")
-        window.geometry("760x520")
+        window.geometry("860x520")
         window.protocol("WM_DELETE_WINDOW", self.close)
         window.bind("<Escape>", lambda e: self.close())
         self.notebook = ttk.Notebook(window, style="Plain.TNotebook")  # tabs without an x
@@ -86,7 +86,35 @@ class Browser:
         self._build_effects(self.frames["Effects"])
         self._build_scales(self.frames["Scales"])
         self.notebook.bind("<<NotebookTabChanged>>", self._tab_shown, add=True)
+        self._bind_tab_keys()
         self.refresh()
+
+    def _bind_tab_keys(self) -> None:
+        """The editor's keys for its tabs, here for the pages."""
+        keys = {
+            1: ["<Control-Tab>", "<Control-Next>"],
+            -1: ["<Control-Shift-Tab>", "<Control-ISO_Left_Tab>", "<Control-Prior>"],
+        }
+        for step, sequences in keys.items():
+            for sequence in sequences:
+                try:
+                    self.window.bind(sequence, breaking(lambda s=step: self.cycle(s)))
+                except tk.TclError:  # ISO_Left_Tab is X11's own
+                    pass
+        for number in range(1, len(TABS) + 1):
+            self.window.bind(f"<Alt-Key-{number}>", breaking(lambda n=number: self.select(n)))
+
+    def cycle(self, step: int) -> None:
+        """The next (1) or previous (-1) page, round at the ends."""
+        tabs = self.notebook.tabs()
+        here = tabs.index(self.notebook.select())
+        self.notebook.select(tabs[(here + step) % len(tabs)])
+
+    def select(self, number: int) -> None:
+        """A page by its number, counted from 1."""
+        tabs = self.notebook.tabs()
+        if 1 <= number <= len(tabs):
+            self.notebook.select(tabs[number - 1])
 
     def refresh(self) -> None:
         """Ask for the lists again: the runtime may have connected, or come
@@ -104,8 +132,13 @@ class Browser:
     def open(self) -> bool:
         return self.window is not None
 
+    def stop_preview(self) -> None:
+        """End what play started, if it goes on too long."""
+        self.backend.stop_preview()
+
     def close(self) -> None:
         if self.window is not None:
+            self.backend.stop_preview()
             self.window.destroy()
             self.window = None
 
@@ -116,6 +149,7 @@ class Browser:
         except tk.TclError:
             return
         self.host.browser_tab_shown(name)
+        self._focus_list(self._page_list())
 
     def show(self, tab: str) -> None:
         """Come to the front at a tab; an unknown name means the first."""
@@ -156,7 +190,10 @@ class Browser:
         top.pack(fill=tk.X, pady=(0, 6))
         query = tk.StringVar()
         query.trace_add("write", lambda *a: shown())
-        self._entry(top, query).pack(side=tk.LEFT)
+        search = self._entry(top, query)
+        search.pack(side=tk.LEFT)
+        search.bind("<Down>", breaking(lambda: self._focus_list(self._page_list())))
+        search.bind("<Return>", breaking(lambda: self._focus_list(self._page_list())))
         only = tk.BooleanVar(value=False)
         ttk.Checkbutton(top, text="favourites", variable=only, command=shown).pack(
             side=tk.LEFT, padx=8
@@ -164,12 +201,47 @@ class Browser:
         self._button(top, "★", star).pack(side=tk.LEFT)
         button = self._button(top, "play", play or (lambda: None))
         button.pack(side=tk.LEFT, padx=(8, 0))
-        if play is None:
-            button.state(["disabled"])  # kept in its place: insert stays where it is
+        stop = self._button(top, "stop", self.stop_preview)
+        stop.pack(side=tk.LEFT, padx=(4, 0))
+        if play is None:  # kept in their place: insert stays where it is
+            button.state(["disabled"])
+            stop.state(["disabled"])
         self._button(top, "insert", insert).pack(side=tk.LEFT, padx=8)
         self._label(top, hint).pack(side=tk.LEFT)
         self.queries[kind], self.only[kind] = query, only
         return query, only
+
+    def _list_keys(self, tree: ttk.Treeview, play, insert) -> None:
+        """Arrow keys choose (the tree's own), space plays, Enter inserts."""
+        if play is not None:
+            tree.bind("<space>", breaking(play))
+        for key in ("<Return>", "<KP_Enter>"):
+            tree.bind(key, breaking(insert))
+
+    def _focus_list(self, tree: ttk.Treeview | None) -> None:
+        """The keyboard in a list, on the chosen row or the first."""
+        if tree is None or not tree.winfo_exists():
+            return
+        tree.focus_set()
+        rows = tree.get_children()
+        if not rows:
+            return
+        row = self._selected(tree)
+        if row is None:
+            row = rows[0]
+            tree.selection_set(row)
+        tree.focus(row)
+        tree.see(row)
+
+    def _page_list(self) -> ttk.Treeview | None:
+        """The list the keyboard goes to on the page shown."""
+        try:
+            name = self.notebook.tab(self.notebook.select(), "text")
+        except tk.TclError:
+            return None
+        lists = {"Samples": "chars", "Synths": "synths", "Effects": "effects",
+                 "Scales": "scale_list"}  # fmt: skip
+        return getattr(self, lists.get(name, ""), None)
 
     def _star(self, kind: str, name: str) -> str:
         return "★" if self.favorites.has_name(kind, name) else ""
@@ -208,7 +280,7 @@ class Browser:
     def _build_samples(self, frame: tk.Frame) -> None:
         self.sample_query, self.favorites_only = self._bar(
             frame, "sample", self._show_chars, self.preview_sample, self.insert_sample,
-            self.toggle_favorite, "space: hear · own: coloured",
+            self.toggle_favorite, "space: hear · enter: insert",
         )  # fmt: skip
         lists = tk.Frame(frame, bg=self.theme["panel"])
         lists.pack(fill=tk.BOTH, expand=True)
@@ -223,9 +295,11 @@ class Browser:
             )
         self._keys: list[str] = []  # the keys of the rows in self.chars
         self.chars.bind("<<TreeviewSelect>>", lambda e: self._show_files())
-        self.files.bind("<<TreeviewSelect>>", lambda e: self.preview_sample())
-        for tree in (self.chars, self.files):  # again, without choosing another one
-            tree.bind("<space>", breaking(self.preview_sample))
+        self.files.bind("<<TreeviewSelect>>", lambda e: self._show_sample())
+        for tree in (self.chars, self.files):
+            self._list_keys(tree, self.preview_sample, self.insert_sample)
+        self.chars.bind("<Right>", breaking(lambda: self._focus_list(self.files)))
+        self.files.bind("<Left>", breaking(lambda: self._focus_list(self.chars)))
         self.files.bind("<Double-Button-1>", lambda e: self.insert_sample())
         self._sample_menu = self._menu(("open folder", self.open_sample_folder))
         right = ("<Button-3>", "<Button-2>") if sys.platform == "darwin" else ("<Button-3>",)
@@ -284,16 +358,36 @@ class Browser:
         return char, self.samples[char]["files"][int(row)]
 
     def preview_sample(self) -> None:
-        """Selecting a file plays it once and draws its waveform."""
+        """Play the chosen file once (space, the play button); with only a
+        character chosen, its first file."""
+        if self.selected_sample() is None:
+            first = self.files.get_children()
+            if not first:
+                return
+            self.files.selection_set(first[0])
+            self.files.focus(first[0])
+            self.files.update()
         found = self.selected_sample()
         if found is None or self._quiet:
             return
         char, entry = found
         if "loop" in entry:  # a file of a loop folder
             self.backend.play_file(entry.get("path") or "")
-            hint = f'loop("{entry["loop"]}")'
         else:
             self.backend.play_sample(char, entry["index"])
+        self._show_sample()
+
+    def _show_sample(self) -> None:
+        """Choosing a file (click, arrow keys) draws its waveform; it plays
+        only on space or the play button: on stage a sample may be wanted
+        without hearing it first."""
+        found = self.selected_sample()
+        if found is None:
+            return
+        char, entry = found
+        if "loop" in entry:
+            hint = f'loop("{entry["loop"]}")'
+        else:
             hint = f'play("{char}", sample={entry["index"]})'
         shape = library.peaks(entry.get("path") or "", WAVE_W // 2) if entry.get("path") else None
         self.wave.delete("all")
@@ -376,6 +470,10 @@ class Browser:
             host.say("no folder for this sample", error=True)
 
     def insert_sample(self) -> None:
+        if self.selected_sample() is None and self.files.get_children():
+            first = self.files.get_children()[0]
+            self.files.selection_set(first)
+            self.files.focus(first)
         found = self.selected_sample()
         if found is not None and "loop" in found[1]:
             self.host.insert_loop(found[1]["loop"])
@@ -389,13 +487,13 @@ class Browser:
             frame, "synth", self.show_synths, self.preview_synth, self.insert_synth,
             lambda: self._favourite("synth", (self.selected_synth() or (None,))[0],
                                     self.show_synths, self.synths),
-            "space: hear · double-click: insert",
+            "space: hear · enter: insert",
         )  # fmt: skip
         self.synths = self._tree(frame, {"★": 30, "synth": 150, "parameters": 490}, height=12)
         self.synths.pack(fill=tk.BOTH, expand=True)
         self.synths.bind("<<TreeviewSelect>>", lambda e: self._show_synth())
         self.synths.bind("<Double-Button-1>", lambda e: self.insert_synth())
-        self.synths.bind("<space>", breaking(self.preview_synth))
+        self._list_keys(self.synths, self.preview_synth, self.insert_synth)
         self.synth_info = self._label(frame, wraplength=720)
         self.synth_info.pack(fill=tk.X, pady=6)
         row = tk.Frame(frame, bg=self.theme["panel"])
@@ -463,13 +561,14 @@ class Browser:
             frame, "effect", self.show_effects, None, self.insert_effect,
             lambda: self._favourite("effect", self._selected(self.effects),
                                     self.show_effects, self.effects),
-            "insert: name=default",
+            "enter: insert name=default",
         )  # fmt: skip
         columns = {"★": 30, "effect": 110, "parameters": 230, "what it does": 350}
         self.effects = self._tree(frame, columns, height=16)
         self.effects.pack(fill=tk.BOTH, expand=True)
         self.effects.bind("<<TreeviewSelect>>", lambda e: self._show_effect())
         self.effects.bind("<Double-Button-1>", lambda e: self.insert_effect())
+        self._list_keys(self.effects, None, self.insert_effect)
         self.effect_info = self._label(frame, wraplength=720)
         self.effect_info.pack(fill=tk.X, pady=6)
         self.show_effects()
@@ -506,12 +605,13 @@ class Browser:
             frame, "scale", self._show_scales, None, self.insert_scale,
             lambda: self._favourite("scale", self._selected(self.scale_list),
                                     self._show_scales, self.scale_list),
-            "insert: Scale.default = …",
+            "enter: Scale.default = …",
         )  # fmt: skip
         self.scale_list = self._tree(frame, {"★": 30, "scale": 180, "semitones": 450}, height=12)
         self.scale_list.pack(fill=tk.BOTH, expand=True)
         self.scale_list.bind("<<TreeviewSelect>>", lambda e: self._show_scale())
         self.scale_list.bind("<Double-Button-1>", lambda e: self.insert_scale())
+        self._list_keys(self.scale_list, None, self.insert_scale)
         self.keys = tk.Canvas(
             frame,
             width=8 * KEY_W + 2,

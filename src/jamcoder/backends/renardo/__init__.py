@@ -55,6 +55,13 @@ ATTACH_SECONDS = 3.0  # how long a Renardo left running may take to answer
 TAIL_SECONDS = 0.05  # how often the log is looked at
 LOG_LIMIT = 16 * 1024 * 1024  # renardo.log is cut beyond this (the rest stays as .1)
 REPORT_AGAIN_SECONDS = 2.0  # the same error is logged again only after this
+# Synths whose sound does not follow freq (noise, input, sample players), found
+# in renardo_lib's scsynth/*.scd: out of the keyboard's list (2026-12-11).
+# sos picks its own frequencies too, but stays in: as a sound surface.
+UNPITCHED = frozenset({
+    "audioin", "brown", "clip", "gray", "gsynth", "hydra", "latoo", "lfnoise", "loop",
+    "mySynth", "play1", "play2", "shore", "stretch", "video", "vrender",
+})  # fmt: skip
 
 
 def free_port() -> int:
@@ -411,6 +418,9 @@ class RenardoBackend(Backend):
     def synths(self) -> list[dict[str, Any]]:
         return list(self._synths)
 
+    def live_synths(self) -> list[str]:
+        return [s["name"] for s in self._synths if s["name"] not in UNPITCHED]
+
     def _attach(self) -> bool:
         """Reuse a Renardo that an earlier IDE left running."""
         session = Session.load(self.state_dir)
@@ -593,6 +603,9 @@ class RenardoBackend(Backend):
 
     def play_synth(self, synth: str, args: dict | None = None) -> None:
         self._client.request("play_synth", self._report, synth=synth, args=args or {})
+
+    def stop_preview(self) -> None:
+        self._client.request("stop_preview", self._report)
 
     def player_action(self, player: str, action: str) -> None:
         self._client.request("player_action", self._report, player=player, action=action)

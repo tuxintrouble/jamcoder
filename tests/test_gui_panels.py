@@ -180,13 +180,12 @@ def test_browser_samples_synths_effects_scales(tmp_path):
         pump(app)
         browser.files.selection_set("1")
         pump(app)
-        assert app.backend.previews == [("sample", "x", 1)]  # selecting plays it
+        assert app.backend.previews == []  # choosing does not play: on stage it may not
         browser.files.focus_force()
         pump(app)
-        browser.files.event_generate("<space>")  # and Space plays it again
+        browser.files.event_generate("<space>")  # Space does
         pump(app)
-        assert app.backend.previews == [("sample", "x", 1)] * 2
-        del app.backend.previews[1:]
+        assert app.backend.previews == [("sample", "x", 1)]
         assert len(browser.wave.find_all()) == 210
         assert browser.sample_info.cget("text") == 'kick1.wav   0.50 s   play("x", sample=1)'
         shot(app, "browser", browser.window)
@@ -289,7 +288,7 @@ def test_hover_help_inspector_and_error_hint(app):
 
 def test_tutorials_examples_and_cheat_sheet(app):
     assert [t for t, _ in learn.files("tutorials")][:2] == ["1 · First sound", "2 · Drums"]
-    assert len(learn.files("examples")) == 4
+    assert len(learn.files("examples")) == 5
     app.lesson_palette("tutorials")
     pump(app)
     app.palette.entry.event_generate("<Return>")
@@ -719,6 +718,7 @@ def test_own_samples_stand_out_in_the_browser_and_loops_go_in_as_loop(app, tmp_p
     pump(app)
     browser.files.selection_set("0")
     pump(app)
+    browser.preview_sample()
     assert app.backend.previews[-1] == ("file", "")
     assert browser.sample_info.cget("text").endswith('loop("loops/beat")')
     browser.insert_sample()
@@ -840,4 +840,117 @@ def test_right_click_on_a_sample_opens_its_folder(app, tmp_path, monkeypatch):
     pump(app)
     browser.open_sample_folder()
     assert shown[-1] == str(tmp_path / "p1-beat.wav")
-    assert len(app.backend.previews) == previews + 1  # the right click played nothing
+    assert len(app.backend.previews) == previews  # neither the right click nor choosing plays
+
+
+def test_shift_f9_steps_through_the_live_synths_without_the_window(app):
+    from jamcoder import combo_jump
+
+    names = [s["name"] for s in app.backend.synths()]
+    start = (app._keyboard_state or {}).get("synth", "")  # nothing yet: the first one
+    assert app.keyboard_window is None
+    press(app, "Shift-F9")
+    first = app.backend.keyboard["synth"]
+    assert first == combo_jump.step(names, start, 1)
+    assert app.keyboard_window is None  # no window comes up
+    press(app, "Shift-F9")  # again at once: on from our own pick
+    assert app.backend.keyboard["synth"] == names[(names.index(first) + 1) % len(names)]
+    press(app, "Control-Shift-F9")
+    assert app.backend.keyboard["synth"] == first
+    press(app, "F9")
+    press(app, "Shift-F9")
+    assert app.keyboard_window.synth.get() == app.backend.keyboard["synth"]
+    before = app.backend.keyboard["synth"]
+    window = app.keyboard_window.window
+    window.focus_force()
+    pump(app, 0.05)
+    window.event_generate("<Shift-F9>")  # in the keyboard window too, without a note
+    pump(app, 0.05)
+    assert app.backend.keyboard["synth"] == combo_jump.step(names, before, 1)
+
+
+def test_the_editors_scrollbar_does_not_bring_up_the_right_panels(app):
+    pump(app, 0.1)
+    scroll = app.tab.scroll
+    x = scroll.winfo_rootx() + scroll.winfo_width() // 2
+    y = scroll.winfo_rooty() + scroll.winfo_height() // 2
+    app._mouse_events = True
+    app._mouse = (x, y, scroll, False)
+    assert app._pointer("right")[0] is False  # on its way to scroll
+    text = app.tab.text
+    app._mouse = (scroll.winfo_rootx() - 5, y, text, False)  # just left of it: the edge
+    if scroll.winfo_rootx() - 5 >= app.root.winfo_rootx() + app.root.winfo_width() - 40:
+        assert app._pointer("right")[0] is True
+
+
+def test_the_browser_steps_through_its_pages_by_key(app):
+    app.show_browser("Synths")
+    pump(app)
+    browser = app.browser
+    shown = lambda: browser.notebook.tab(browser.notebook.select(), "text")  # noqa: E731
+    assert shown() == "Synths"
+    assert browser.window.bind("<Control-Tab>") and browser.window.bind("<Control-Prior>")
+    browser.cycle(1)
+    assert shown() == "Effects"
+    browser.cycle(-1)
+    browser.cycle(-1)
+    browser.cycle(-1)
+    assert shown() == "Scales"  # round at the ends
+    browser.select(1)
+    assert shown() == "Samples"
+    browser.close()
+
+
+def test_the_browser_stops_a_preview_and_on_closing(app):
+    app.show_browser("Samples")
+    pump(app)
+    browser, previews = app.browser, app.backend.previews
+    browser.stop_preview()
+    assert previews[-1] == ("stop",)
+    previews.clear()
+    browser.close()
+    assert previews == [("stop",)]  # nothing plays on behind a closed browser
+
+
+def test_the_browser_works_from_the_keyboard(app):
+    type_text(app, "d1 >> ")
+    app.show_browser("Synths")
+    pump(app, 0.2)
+    browser = app.browser
+    assert browser.window.focus_lastfor() is browser.synths  # the list has the keys
+    browser.synths.focus_force()
+    pump(app)
+    first = browser.synths.get_children()[0]
+    assert browser.synths.selection() == (first,)
+    assert app.backend.previews == []
+    browser.synths.event_generate("<Down>")
+    pump(app)
+    second = browser.synths.get_children()[1]
+    assert browser.synths.selection() == (second,)
+    browser.synths.event_generate("<space>")
+    pump(app)
+    assert app.backend.previews == [("synth", second, {})]
+    browser.synths.event_generate("<Return>")
+    pump(app)
+    assert second in app.tab.get_text()
+    browser.select(1)  # samples: Right goes from the characters to their files
+    pump(app)
+    assert browser.window.focus_lastfor() is browser.chars
+    rows = {browser.chars.item(i, "values")[0]: i for i in browser.chars.get_children()}
+    browser.chars.selection_set(rows["x"])
+    browser.chars.focus_force()
+    pump(app)
+    browser.chars.event_generate("<Right>")
+    pump(app)
+    assert browser.window.focus_get() is browser.files and browser.files.selection()
+    browser.close()
+
+
+def test_a_click_on_midi_in_the_status_line_shows_the_controller(app):
+    before = app.show_controller.get()
+    app.midi_label.event_generate("<Button-1>")
+    pump(app)
+    assert app.show_controller.get() is not before
+    app.midi_label.event_generate("<Button-1>")
+    pump(app)
+    assert app.show_controller.get() is before

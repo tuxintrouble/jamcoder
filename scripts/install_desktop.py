@@ -70,7 +70,7 @@ def entry(project: Path) -> str:
             "Type=Application",
             "Name=JamCoder",
             "GenericName=Live coding IDE",
-            "Comment=Live coding for Renardo",
+            "Comment=Live coding music editor",
             f"Exec={quoted(python)} -m jamcoder %F",
             f"Path={project}",
             f"Icon={icon}",

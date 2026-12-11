@@ -45,6 +45,7 @@ Wer etwas ändert, ändert zuerst diese Listen. `tests/test_protocol.py` prüft 
 | `inspect` | `code` (ein Ausdruck), `count` (Standard 16, höchstens 64) | `kind` (Typname), `values` (die ersten Werte; Akkorde als Listen, Sample-Zeichen als Text), `length` (`null` bei Zufalls-Patterns), bei TimeVars `dur`. Listen, Tupel und Strings zählen als das Pattern, das Renardo daraus macht. Ein Ausdruck mit `>>` wird abgelehnt (`ValueError`), weil er einen Player starten würde. |
 | `play_sample` | `char`, `index` | `ok`; spielt das Sample einmal zum Vorhören |
 | `play_file` | `path` | `ok`; spielt eine Datei eines Loop-Ordners einmal mit `loop()` |
+| `stop_preview` | – | `ok`; blendet aus, was ein Vorhören gerade spielt (50 ms); ein neues Vorhören tut das auch |
 | `play_synth` | `synth`, `args: {name: Zahl}` | `ok`; spielt eine kurze Tonfolge mit dem Synth. Beide Vorhör-Anfragen nutzen den versteckten Player `_ide_preview`, der nach einem Beat von selbst stoppt und weder in `players` noch in `notes` auftaucht. |
 | `players` | – | `players: [{name, synth, playing, line_number, attrs: {name: repr}}]` (Werte als `repr`, auf 80 Zeichen gekürzt) |
 | `set_value` | `target` (Slider-ID), `value` (Zahl) | `ok`; bewegt die Variable hinter `slider(...)`. Die IDE hängt beim Ausführen an jeden `slider(wert, min, max)`-Aufruf `_id="…"` an; dieselbe ID liefert dieselbe Variable wieder. |

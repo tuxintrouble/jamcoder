@@ -129,6 +129,9 @@ def bundle(at: float, *messages: bytes) -> bytes:
     return out
 
 
+EXIT = "jamcoder_makesound_live"  # audio_in.py's makeSound for `audioin`
+
+
 def tap_args(values: list[list[Any]], out: int) -> list[Any] | None:
     """For the messages of a note's bundle (each a list: address, then its
     arguments): the `/s_new` of the tap, at the tail of the note's group."""
@@ -136,7 +139,7 @@ def tap_args(values: list[list[Any]], out: int) -> list[Any] | None:
         return None
     group = values[0][1]
     for parts in reversed(values):
-        if parts[:2] == ["/s_new", "makeSound"] and "bus" in parts:
+        if parts[:1] == ["/s_new"] and parts[1:2] in (["makeSound"], [EXIT]) and "bus" in parts:
             bus = parts[parts.index("bus") + 1]
             return [TAP, -1, 1, group, "bus", bus, "out", out]
     return None

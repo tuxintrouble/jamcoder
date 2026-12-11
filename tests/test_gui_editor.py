@@ -342,7 +342,7 @@ def test_duplicate_block_and_load_display(app):
     app._dispatch("monitor", {"cpu": 12.0, "ram": 40.0, "sc_cpu": None})
     app._dispatch("server", {"avg_cpu": 3.0, "peak_cpu": 90.0, "synths": 5})
     assert app.status_load.get() == "CPU 12%  RAM 40%  sc 3% (peak 90%) 5 synths"
-    assert app.load_label.cget("fg") == app.theme["error"]
+    assert all(label.cget("fg") == app.theme["error"] for label in app.load_labels)
 
 
 def test_scene_snapshot_and_block_history(app, tmp_path):

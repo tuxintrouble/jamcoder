@@ -112,6 +112,34 @@ def missing(probe: Probe, names: Iterable[str]) -> list[str] | None:
     return out
 
 
+def load_until(
+    probe: Probe,
+    names: Iterable[str],
+    load: Callable[[], None],
+    seconds: float = READY_SECONDS,
+    again: float = LOAD_SECONDS,
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+) -> set[str]:
+    """Load a file of JamCoder's defs (sclang compiles it) and ask the
+    server for them until it has them all: a request sent while sclang or
+    the server still start is lost, so it goes out again every `again`
+    seconds. Returns the names the server has when done or out of time."""
+    wanted, have = list(names), set()
+    load()
+    deadline, reload = clock() + seconds, clock() + again
+    while True:
+        for name in wanted:
+            if name not in have and probe.has(name):
+                have.add(name)
+        if len(have) == len(wanted) or clock() >= deadline:
+            return have
+        if clock() >= reload:
+            load()
+            reload = clock() + again
+        sleep(READY_POLL_SECONDS / 2)
+
+
 def resolve_conflicts(text: str) -> str | None:
     """Some of Renardo's .scd files were shipped with git merge conflicts
     (<<<<<<< … ======= … >>>>>>>), which sclang cannot read. Keeps the second

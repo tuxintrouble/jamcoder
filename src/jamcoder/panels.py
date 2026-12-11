@@ -6,7 +6,7 @@ from __future__ import annotations
 EDGE = 24  # pixels above the status line that still count as the bottom edge
 DWELL = 0.2  # seconds at the edge before the panels come up
 LINGER = 0.6  # seconds away from them before they go again
-SIDE_EDGE = 40  # pixels at the right edge: wider than the editor's scrollbar there
+SIDE_EDGE = 40  # pixels at the right edge; the editor's scrollbar in it does not count
 EDGES = ("bottom", "right")  # each hides its panels on its own
 CONSOLE_HEIGHT = 160
 CONSOLE_WIDTH = 420

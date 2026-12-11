@@ -137,6 +137,18 @@ class AgentServer:
             self.runtime.install_osc_tap(self.osc)
         except Exception as exc:
             print(f"[ide-agent] no osc events: {exc!r}", flush=True)
+        install = getattr(self.runtime, "install_smooth_time", None)
+        try:
+            if install is not None:
+                install()
+        except Exception as exc:
+            print(f"[ide-agent] note times as Renardo sets them: {exc!r}", flush=True)
+        install = getattr(self.runtime, "install_audio_in", None)
+        try:
+            if install is not None:
+                install()
+        except Exception as exc:
+            print(f"[ide-agent] audioin as Renardo plays it: {exc!r}", flush=True)
         install = getattr(self.runtime, "install_bounce", None)
         try:
             if install is not None:
@@ -348,6 +360,10 @@ class AgentServer:
 
     def on_play_sample(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
         self.runtime.play_sample(str(message.get("char")), int(message.get("index") or 0))
+        return protocol.result_ok(msg_id)
+
+    def on_stop_preview(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
+        self.runtime.stop_preview()
         return protocol.result_ok(msg_id)
 
     def on_play_file(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:

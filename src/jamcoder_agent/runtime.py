@@ -18,7 +18,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from . import bounce, controllers, executor, osc, synthcheck
+from . import audio_in, bounce, controllers, executor, osc, smooth_time, synthcheck
 
 ATTR_REPR_LIMIT = 80
 SAMPLE_SYNTHS = ("play", "play1", "play2", "loop")  # no pitch: their degree picks a sample
@@ -82,6 +82,7 @@ PREVIEW_PLAYER = "_ide_preview"  # hidden from players and notes events
 SYNC_WAIT_STEPS = 40
 SYNC_WAIT_SECONDS = 0.25  # per step
 PREVIEW_BEATS = 1  # a preview is stopped after this
+PREVIEW_FADE_SECONDS = 0.05  # a preview cut short fades out in this time
 SAMPLE_LOAD_SECONDS = 0.3  # a sample heard for the first time: time to load it
 
 
@@ -97,9 +98,15 @@ class RenardoRuntime:
         self._muted: dict[str, tuple[Any, Any]] = {}
         self._sliders: dict[str, Any] = {}
         self._previews = 0
+        # the notes of the preview player still sounding: (group, node, bus, start time)
+        self._preview_notes: list[tuple[int, int | None, int | None, float]] = []
+        self._preview_lock = threading.Lock()
+        self._preview_local = threading.local()  # the preview player is making a note
+        self._preview_sock: Any = None
         self._slider_class: Any = None
         self._freq_and_midi: Any = None  # renardo_lib.Scale.get_freq_and_midi, once needed
         self._bouncer: bounce.Bouncer | None = None
+        self._audio_in: audio_in.AudioIn | None = None
         self.namespace["slider"] = self.slider
         self.namespace.setdefault("Controller", controllers.Controller)
 
@@ -355,9 +362,7 @@ class RenardoRuntime:
         (see renardo-internals.md): `now_flag` makes it sound now; without
         it the note came up to four beats late, or never, as the stop came
         first. `delay` waits for a sample that is just being loaded."""
-        player = self.namespace.get(PREVIEW_PLAYER)
-        if player is None:
-            player = self.namespace[PREVIEW_PLAYER] = self.namespace["Player"](PREVIEW_PLAYER)
+        player = self._preview_player()
         self._previews += 1
         turn = self._previews
 
@@ -368,6 +373,7 @@ class RenardoRuntime:
             try:
                 if player.isplaying:
                     player.stop()
+                self._silence_previews()  # the last one ends before this one
                 scope = dict(self.namespace)
                 # dur = the beat now puts now exactly on the note's grid (see below)
                 scope.update(values, _player=player, _now=max(1.0, float(clock.now())))
@@ -398,6 +404,90 @@ class RenardoRuntime:
             timer.start()
         else:
             start()
+
+    def _preview_player(self) -> Any:
+        """The agent's own player for previews; its notes are noted down, so
+        stop_preview() and the next preview can end them."""
+        player = self.namespace.get(PREVIEW_PLAYER)
+        if player is not None:
+            return player
+        player = self.namespace[PREVIEW_PLAYER] = self.namespace["Player"](PREVIEW_PLAYER)
+        local = self._preview_local
+        push = player.push_osc_to_server  # Renardo's, bound to this player
+
+        def push_osc_to_server(*args: Any, **kwargs: Any) -> Any:
+            local.on = True
+            try:
+                return push(*args, **kwargs)
+            finally:
+                local.on = False
+
+        # past Player.__setattr__, which takes any name for a player attribute
+        object.__setattr__(player, "push_osc_to_server", push_osc_to_server)
+        server = self._clock.server
+        make = server.get_bundle
+
+        def get_bundle(synthdef: Any, *args: Any, **kwargs: Any) -> Any:
+            notes = make(synthdef, *args, **kwargs)
+            if getattr(local, "on", False):
+                try:
+                    self._note_preview(notes, str(synthdef), kwargs.get("timestamp", 0))
+                except Exception as exc:  # the preview plays its length
+                    _report(exc)
+            return notes
+
+        server.get_bundle = get_bundle
+        return player
+
+    def _note_preview(self, notes: Any, synth: str, timestamp: float) -> None:
+        from renardo_lib.OSC3 import decodeOSC
+
+        from .controllers.live_play import note_nodes
+
+        group, node, bus = note_nodes(decodeOSC(notes.getBinary()), synth)
+        with self._preview_lock:
+            self._preview_notes.append((group, node, bus, float(timestamp or 0)))
+
+    def stop_preview(self) -> None:
+        """End what a preview plays now, with a short fade."""
+        self._previews += 1  # a preview still loading its sample does not start
+        player = self.namespace.get(PREVIEW_PLAYER)
+        try:
+            if player is not None and player.isplaying:
+                player.stop()
+        finally:
+            self._silence_previews()
+
+    def _silence_previews(self) -> None:
+        """Fade out the notes of earlier previews; one not started yet is
+        ended once it has (its bundle waits for the clock's latency)."""
+        from .controllers.live_play import message, quietly, release_packet
+
+        with self._preview_lock:
+            notes, self._preview_notes = self._preview_notes, []
+        server = self._clock.server
+        for group, node, bus, when in notes:
+            if node is not None and bus is not None:
+                data = release_packet(node, bus, PREVIEW_FADE_SECONDS, with_def=True)
+            else:
+                data = quietly(message("/n_free", group))
+            wait = when - time.time() + 0.02
+            if wait > 0:
+                timer = threading.Timer(wait, self._send_server, (data, server))
+                timer.daemon = True
+                timer.start()
+            else:
+                self._send_server(data, server)
+
+    def _send_server(self, data: bytes, server: Any) -> None:
+        import socket
+
+        try:
+            if self._preview_sock is None:
+                self._preview_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            self._preview_sock.sendto(data, (str(server.addr), int(server.port)))
+        except Exception as exc:
+            _report(exc)
 
     def play_sample(self, char: str, index: int) -> None:
         if len(char) != 1:
@@ -707,6 +797,19 @@ class RenardoRuntime:
             )
         finally:
             probe.close()
+
+    def install_smooth_time(self) -> None:
+        """Note times without the clock thread's delay (smooth_time.py)."""
+        if not smooth_time.install(self._clock, _report):
+            print("[ide-agent] note times as Renardo sets them", flush=True)
+
+    def install_audio_in(self) -> None:
+        """`audioin` notes that follow each other crossfade (audio_in.py)."""
+        if self._audio_in is not None:
+            return
+        audio = audio_in.AudioIn(self.namespace["Clock"].server, _report)
+        audio.install(load=not os.environ.get("JAMCODER_NO_SYNTHCHECK"))
+        self._audio_in = audio
 
     def install_bounce(self, log: Callable[[str, str], None]) -> None:
         """`bounce(p1, dur=4, filename=..., path=...)` in live code, and the

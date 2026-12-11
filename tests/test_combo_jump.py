@@ -1,3 +1,4 @@
+from jamcoder import combo_jump
 from jamcoder.combo_jump import match
 
 SYNTHS = ["ambi", "bass", "keys", "pads", "piano", "pluck", "ppad", "saw"]
@@ -21,3 +22,13 @@ def test_nothing_fits():
     assert match(SYNTHS, 2, "pz") is None
     assert match([], -1, "a") is None
     assert match(SYNTHS, 2, "") is None
+
+
+def test_step_goes_round_the_list():
+    names = ["ambi", "keys", "pads"]
+    assert combo_jump.step(names, "keys", 1) == "pads"
+    assert combo_jump.step(names, "pads", 1) == "ambi"
+    assert combo_jump.step(names, "ambi", -1) == "pads"
+    assert combo_jump.step(names, "nosuch", 1) == "ambi"
+    assert combo_jump.step(names, "nosuch", -1) == "pads"
+    assert combo_jump.step([], "keys", 1) is None

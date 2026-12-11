@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "jamcoder"
-version = "0.0.6"
-description = "Live coding IDE for Renardo (Tkinter)"
+version = "0.0.7"
+description = "Live coding music editor, for Renardo (Tkinter)"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "GPL-3.0-or-later"

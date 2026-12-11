@@ -377,8 +377,14 @@ class PanelPart:
         on_bar = under is not None and str(under).startswith(str(self.bar))
         if edge == "bottom":
             at_edge = y >= bar_top - panels.EDGE or on_bar
-        else:  # not while something is dragged there, like the editor's scrollbar
-            at_edge = x >= right - panels.SIDE_EDGE and y < bar_top and not on_bar and not pressed
+        else:  # not on the editor's scrollbar, nor while something is dragged there
+            at_edge = (
+                x >= right - panels.SIDE_EDGE
+                and y < bar_top
+                and not on_bar
+                and not pressed
+                and not _is_scrollbar(under)
+            )
         docked = self.controller if self._controller_window is None else None
         mine = [(docked, self.show_controller.get())] if edge == "bottom" else []
         if console_here:
@@ -450,3 +456,12 @@ class PanelPart:
     def _controller_closed(self) -> None:
         self.show_controller.set(False)
         self._controller_toggled()
+
+
+def _is_scrollbar(widget) -> bool:
+    """The pointer is on a scrollbar: going there to scroll must not bring
+    up the panels of the right edge."""
+    try:
+        return widget is not None and widget.winfo_class() in ("TScrollbar", "Scrollbar")
+    except (tk.TclError, AttributeError):
+        return False

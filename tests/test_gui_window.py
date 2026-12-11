@@ -576,6 +576,19 @@ def test_open_menus_close_when_the_program_loses_the_focus(app):
     menu_guard.close_open_menus(app.root)
 
 
+def test_an_open_combobox_list_closes_too(app):
+    from jamcoder import menu_guard
+
+    press(app, "F9")
+    box = app.keyboard_window.synth_box
+    app.root.tk.call("ttk::combobox::Post", box)
+    pump(app, 0.1)
+    assert menu_guard.open_lists(app.root) == [str(box)]
+    assert menu_guard.close_open_menus(app.root) >= 1
+    pump(app, 0.1)
+    assert menu_guard.open_lists(app.root) == []
+
+
 def test_tab_keys(app):
     first = app.tab
     second, third = app.new_file(), app.new_file()

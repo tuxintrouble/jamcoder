@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/images/banner.png" width="260" alt="JamCoder – live coding for Renardo"></p>
+<p align="center"><img src="docs/images/banner.png" width="260" alt="JamCoder – live coding music editor"></p>
 
 <p align="center">
   <a href="#install"><b>Install</b></a> ·
@@ -10,7 +10,7 @@
 
 # JamCoder
 
-**A live coding editor for [Renardo](https://renardo.org/)**, the Python library for making music with code (the successor of FoxDot). JamCoder helps you learn Renardo, play it on stage and jam with friends.
+**A live coding music editor.** It plays [Renardo](https://renardo.org/), the Python library for making music with code (the successor of FoxDot). JamCoder helps you learn Renardo, play it on stage and jam with friends.
 
 > **New to live coding?** The free book *Live Coding Music with Renardo and JamCoder* takes you from your first line of code to the stage: [Learn-Live-Coding.pdf](docs/pdf/Learn-Live-Coding.pdf) (English) · [Lerne-Live-Coding.pdf](docs/pdf/Lerne-Live-Coding.pdf) (Deutsch)
 
@@ -122,9 +122,11 @@ It is the same install script as in the zip file. JamCoder runs straight from th
 git pull
 ```
 
-Then restart JamCoder, and Renardo too (Engine › Start again). If an update needs a new library, run `python3 scripts/install.py` again; it only adds what is missing. The newest version can have rough edges; `git checkout v<version>` takes you back to a release.
+Then restart JamCoder, and Renardo too (Engine › Restart). If an update needs a new library, run `python3 scripts/install.py` again; it only adds what is missing. The newest version can have rough edges; `git checkout v<version>` takes you back to a release.
 
 Options of the install script: `--check` only checks and changes nothing, `--no-starter` skips the start menu entry, `--remove` removes it again.
+
+On Linux, crackles or a MIDI keyboard that answers late usually come from the audio buffer: see "Linux: crackles and latency" in the [manual](docs/manual.md) (section 13).
 
 JamCoder is developed on Linux and runs on Windows. macOS has not been tried yet: reports are welcome.
 
