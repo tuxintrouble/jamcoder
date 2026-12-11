@@ -314,7 +314,9 @@ def test_log_and_status_can_be_selected_and_copied(app):
 
 def test_console_and_controller_show_hide_and_auto_hide(app, tmp_path):
     until(app, lambda: app._console_shown() and app.log_frame.winfo_ismapped())
-    # by default the console is docked at the right
+    assert app.console_side == "bottom"  # a first start: below the editor
+    app.set_console_side("right")
+    until(app, lambda: app.log_frame.winfo_ismapped())
     assert app.console_side == "right" and app.split.panes()[-1] == str(app.docks["right"])
     assert app.log_frame.winfo_rootx() > app.notebook.winfo_rootx() + 300
     assert abs(app.log_frame.winfo_height() - app.notebook.winfo_height()) <= 2
@@ -468,6 +470,7 @@ def test_osc_stream_docks_beside_or_below_the_console(app, tmp_path):
     type_text(app, "p1 >> pluck([0, 4])")
     app.run(blocks.find_block)
     until(app, app._console_shown)
+    app.set_console_side("right")
     right, bottom = app.docks["right"], app.docks["bottom"]
     app.set_osc_side("right")
     app.tab.text.focus_force()
@@ -741,3 +744,75 @@ def test_synths_effects_and_scales_have_search_favourites_and_insert(app, tmp_pa
     kept = library.Favorites(tmp_path / "cfg" / "favorites.json")
     assert kept.names("synth") == {"pads"} and kept.names("effect") == {"room"}
     browser.close()
+
+
+def test_panic_keys_with_any_layout(app):
+    """Shift turns the period into ':' (German) or '>' (US): both are panic."""
+    text = app.tab.text
+    text.focus_force()
+    pump(app)
+    for keysym in ("colon", "greater"):
+        text.event_generate("<KeyPress>", keysym=keysym, state=0x5)  # Shift+Control
+        pump(app)
+    assert app.backend.panics == 2
+
+
+def test_keyboard_synth_list_jumps_to_a_letter(app):
+    press(app, "F9")
+    window = app.keyboard_window
+    window.synth_box.configure(values=["ambi", "keys", "pads", "piano", "pluck", "saw"])
+    window.synth_box.focus_force()
+    pump(app, 0.1)
+    played = app.backend.keyboard["played"]
+    window.synth_box.event_generate("<KeyPress>", keysym="p")
+    pump(app, 0.05)
+    assert window.synth.get() == "pads" and app.backend.keyboard["synth"] == "pads"
+    assert app.backend.keyboard["played"] == played  # a letter here plays no note
+    window.synth_box.event_generate("<KeyPress>", keysym="p")  # p again: the next one
+    pump(app, 0.05)
+    assert window.synth.get() == "piano"
+    # the open list: the letter moves the highlight, Enter chooses
+    app.root.tk.call("ttk::combobox::Post", window.synth_box)
+    pump(app, 0.1)
+    listbox = window.synth_box.tk.eval(f"ttk::combobox::PopdownWindow {window.synth_box}") + ".f.l"
+    app.root.tk.call("focus", "-force", listbox)
+    app.root.tk.call("event", "generate", listbox, "<KeyPress>", "-keysym", "s")
+    pump(app, 0.05)
+    assert app.root.tk.splitlist(app.root.tk.call(listbox, "curselection")) == (5,)
+    app.root.tk.call("event", "generate", listbox, "<KeyPress>", "-keysym", "Return")
+    pump(app, 0.1)
+    assert window.synth.get() == "saw" and app.backend.keyboard["synth"] == "saw"
+
+
+def test_right_click_on_a_sample_opens_its_folder(app, tmp_path, monkeypatch):
+    from test_library import write_wav
+
+    from jamcoder import reveal
+
+    write_wav(tmp_path / "p1-beat.wav")
+    files = app.backend.samples["x"]["files"]
+    files.append({"index": len(files), "name": "p1-beat.wav", "path": str(tmp_path / "p1-beat.wav"),
+                  "own": True})  # fmt: skip
+    shown = []
+    monkeypatch.setattr(reveal, "show", lambda path, failed=None: shown.append(path) or True)
+    app.show_browser("Samples")
+    pump(app, 0.2)
+    browser = app.browser
+    browser.sample_query.set("beat")
+    pump(app)
+    previews = len(app.backend.previews)
+    first = browser.chars.get_children()[0]
+    browser.chars.see(first)
+    pump(app)
+    x, y, _w, h = browser.chars.bbox(first)
+    browser.chars.event_generate("<Button-3>", x=x + 5, y=y + h // 2)
+    pump(app)
+    browser._sample_menu.unpost()
+    assert browser.selected_char() == "x"
+    browser.open_sample_folder()  # the menu's entry; no file chosen: the char's first
+    assert shown and shown[-1].endswith(".wav")
+    browser.files.selection_set(browser.files.get_children()[-1])
+    pump(app)
+    browser.open_sample_folder()
+    assert shown[-1] == str(tmp_path / "p1-beat.wav")
+    assert len(app.backend.previews) == previews + 1  # the right click played nothing

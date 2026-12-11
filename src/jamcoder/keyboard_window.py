@@ -13,6 +13,7 @@ from collections.abc import Callable
 from tkinter import ttk
 
 from . import piano
+from .combo_jump import TypeJump
 from .library import BLACK_KEYS
 from .recording import GRIDS
 from .theme import FONT_FAMILY, blend
@@ -74,6 +75,8 @@ class KeyboardWindow:
         )
         self.synth_box.pack(side=tk.LEFT, padx=(6, 14))
         self.synth_box.bind("<<ComboboxSelected>>", self._synth_chosen)
+        # a letter jumps to the synths with it; on the closed box it plays no note
+        TypeJump(self.synth_box, self.choose_synth)
         if set_hold is not None:
             ttk.Label(bar, text="length").pack(side=tk.LEFT, padx=(0, 6))
             self.length_box = ttk.Combobox(
@@ -99,6 +102,8 @@ class KeyboardWindow:
         self.scale_box.configure(state="readonly")
         self.scale_box.pack(side=tk.RIGHT)
         self.scale_box.bind("<<ComboboxSelected>>", self._scale_chosen)
+        TypeJump(self.scale_box, lambda value: self._scale_chosen(focus=False))
+        TypeJump(self.root_box, lambda value: self._root_chosen(focus=False))
         ttk.Label(rec, text="scale").pack(side=tk.RIGHT, padx=(14, 6))
         if record is not None:
             self.rec_button = ttk.Button(
@@ -243,15 +248,17 @@ class KeyboardWindow:
         self.steps, self.key_root = piano.usable_steps(steps), root
         self._paint_all()
 
-    def _scale_chosen(self, event=None) -> None:
+    def _scale_chosen(self, event=None, focus: bool = True) -> None:
         steps = self.scales.get(self.scale_name.get())
         if steps is not None:
             self._set_scale(steps, self.key_root)
-        self.canvas.focus_set()
+        if focus:
+            self.canvas.focus_set()
 
-    def _root_chosen(self, event=None) -> None:
+    def _root_chosen(self, event=None, focus: bool = True) -> None:
         self._set_scale(self.steps, float(piano.NAMES.index(self.root_text.get())))
-        self.canvas.focus_set()
+        if focus:
+            self.canvas.focus_set()
 
     def _show_octave(self) -> None:
         self.octave_text.set(f"keys at {piano.note_name(12 * (self.octave + 1))}  (← →)")

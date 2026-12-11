@@ -142,6 +142,7 @@ def test_a_gate_note_is_the_same_bundle_with_the_variant():
         0.0,
         ["/g_new", ",iii", 1005, 1, 1],
         ["/s_new", ",siiisisf", "pads", 1007, 1, 1005, "bus", 32, "amp", 1.0],
+        ["/s_new", ",siiisisf", "makeSound", 1008, 1, 1005, "bus", 32, "sus", 0.5],
     ]
     data = lp.gate_bundle(decoded, "pads", "jamcoder_hold_pads")
     assert data[:16] == b"#bundle\0" + bytes(7) + b"\x01"  # at once
@@ -151,7 +152,10 @@ def test_a_gate_note_is_the_same_bundle_with_the_variant():
     address, args = parse(second)
     assert (address, args[0], args[-1]) == ("/s_new", "jamcoder_hold_pads", 1.0)
     assert isinstance(args[-1], float)  # amp 1.0 stays a float
-    assert lp.gate_off(1007) == message("/n_set", 1007, "gate", 0)
+    last = data[data.rindex(b"/s_new") :]
+    assert parse(last)[1][-2:] == ["sus", lp.GATE_LIMIT_SECONDS / 8]  # not cut after 4 s
+    assert lp.gate_off(1007) == lp.quietly(message("/n_set", 1007, "gate", 0))
+    assert lp.QUIET in lp.gate_off(1007)  # a note that has ended already: no failure
 
 
 def test_the_release_synth_follows_the_note():
@@ -167,8 +171,10 @@ def test_the_release_synth_follows_the_note():
     ]
     assert lp.note_nodes(decoded, "pads") == (1005, 1007, 32)
     assert lp.note_nodes(decoded, "pluck") == (1005, None, None)
+    first = lp.release_packet(1007, 32, 0.2, with_def=True)
+    assert first.startswith(b"/d_recv\0,bb\0") and b"/s_new" in first  # the first time
     packet = lp.release_packet(1007, 32, 0.2)
-    assert packet.startswith(b"/d_recv\0,bb\0")
+    assert packet.startswith(b"#bundle") and lp.QUIET in packet and b"/d_recv" not in packet
     assert lp.RELEASE_BYTES[:4] == b"SCgf" and lp.RELEASE_DEF.encode() in lp.RELEASE_BYTES
     start = packet[packet.index(b"/s_new") :]
     address, args = parse(start)

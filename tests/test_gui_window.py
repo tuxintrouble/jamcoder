@@ -611,6 +611,7 @@ def test_settings_pages_apply_panel_places_at_once_and_restart_on_demand(app, mo
     ]  # fmt: skip
     monkeypatch.setattr(app.backend, "options", lambda: options)
     monkeypatch.setattr(app.backend, "sample_pack", lambda: "/home/x/Musik/JamCoder/samples")
+    app.set_console_side("right")
     dialog = app.show_settings()
     pump(app)
     names = [dialog.pages.tab(i, "text") for i in range(dialog.pages.index("end"))]

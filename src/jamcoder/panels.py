@@ -12,6 +12,7 @@ CONSOLE_HEIGHT = 160
 CONSOLE_WIDTH = 420
 SIDES = ("right", "bottom")  # where the console is docked
 OSC_SIDES = ("bottom", "right", "window")  # where the OSC stream shows
+CONSOLE_DEFAULT, OSC_DEFAULT = "bottom", "right"  # a first start: the log below, OSC aside
 CONSOLE_MIN, CONSOLE_MAX = 40, 2000
 
 
@@ -54,11 +55,11 @@ def auto_hide_from(settings: dict) -> dict[str, bool]:
 
 
 def console_side(value) -> str:
-    return value if value in SIDES else SIDES[0]
+    return value if value in SIDES else CONSOLE_DEFAULT
 
 
 def osc_side(value) -> str:
-    return value if value in OSC_SIDES else OSC_SIDES[0]
+    return value if value in OSC_SIDES else OSC_DEFAULT
 
 
 def console_height(value, total: int = 0, default: int = CONSOLE_HEIGHT) -> int:

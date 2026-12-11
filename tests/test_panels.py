@@ -33,8 +33,10 @@ def test_console_height_stays_usable():
 
 
 def test_console_side_and_width():
-    assert panels.console_side(None) == "right" and panels.console_side("bottom") == "bottom"
-    assert panels.console_side("left") == "right"
+    # a first start: the console below, the OSC stream at the right
+    assert panels.console_side(None) == "bottom" and panels.console_side("right") == "right"
+    assert panels.console_side("left") == "bottom"
+    assert panels.osc_side(None) == "right" and panels.osc_side("window") == "window"
     assert panels.console_height(None, 1200, panels.CONSOLE_WIDTH) == panels.CONSOLE_WIDTH
     assert panels.console_height(None, 300, panels.CONSOLE_WIDTH) == 220
 

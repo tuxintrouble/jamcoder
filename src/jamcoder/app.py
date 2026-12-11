@@ -94,6 +94,9 @@ def status_text(payload: dict) -> str:
     return f"{backend}: {state}"
 
 
+PANIC_KEYS = ("<Control-Shift-period>", "<Control-colon>", "<Control-greater>")
+
+
 class App(SessionPart, PanelPart):
     def __init__(
         self,
@@ -592,7 +595,8 @@ class App(SessionPart, PanelPart):
         run += [
             None,
             ("Stop all", "Ctrl+.", ["<Control-period>"], self.stop_all),
-            ("Panic", "Ctrl+Shift+.", ["<Control-Shift-period>", "<Control-colon>"], self.panic),
+            # Shift turns the period into ':' (German layout) or '>' (US)
+            ("Panic", "Ctrl+Shift+.", [*PANIC_KEYS], self.panic),
         ]
         return [
             (

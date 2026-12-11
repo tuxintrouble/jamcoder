@@ -66,26 +66,42 @@ GATE_SYNTHS = ("pads", "keys", "saw", "bass", "ambi")
 GATE_PREFIX = "jamcoder_hold_"
 GATE_FILE = Path(__file__).with_name("hold_synths.scd")
 GATE_WAIT_SECONDS = 10.0  # sclang compiles them after the start
+GATE_PROBE_NODE = 1_999_996  # next to synthcheck's and bounce's own
 # These die away by themselves: held, they play their own length, and a key
 # let go fades what is left. Any other synth is stretched to max_hold_beats.
 DECAYING_SYNTHS = ("pluck", "blip", "piano", "epiano", "sinepad")
 SUSTAIN_PEDAL = 64  # CC: 64 and above is down
+# Renardo's makeSound frees a note's group after sus * 8 seconds, held or not:
+# a held key gets this much (a safety net), its end comes with the key.
+GATE_LIMIT_SECONDS = 600.0
 
 
 def gate_bundle(decoded: list, synth: str, variant: str) -> bytes:
     """A note's bundle (as decodeOSC gives it) with the synth swapped for its
-    gate variant, to be played at once."""
+    gate variant, to be played at once; makeSound waits for the key."""
     messages = []
     for item in decoded[2:]:
         address, tags, *args = item
         if address == "/s_new" and args and args[0] == synth:
             args = [variant, *args[1:]]
+        elif address == "/s_new" and args and args[0] == "makeSound" and "sus" in args:
+            args = list(args)
+            args[args.index("sus") + 1] = GATE_LIMIT_SECONDS / 8
         messages.append(typed(address, tags, args))
     return bundle(*messages)
 
 
+QUIET = message("/error", -1)
+"""First in a bundle: scsynth does not report its failures. A key let go may
+find its note already ended (died away, or panic), which is fine."""
+
+
+def quietly(*messages: bytes) -> bytes:
+    return bundle(QUIET, *messages)
+
+
 def gate_off(node: int) -> bytes:
-    return message("/n_set", int(node), "gate", 0)
+    return quietly(message("/n_set", int(node), "gate", 0))
 
 
 def _setting() -> str:
@@ -159,11 +175,15 @@ def note_nodes(decoded: Any, synth: str) -> tuple[int, int | None, int | None]:
     return group, None, None
 
 
-def release_packet(node: int, bus: int, seconds: float) -> bytes:
-    """/d_recv of the release synth that starts it right after `node` once
-    the server has the def (so it also works after a server restart)."""
+def release_packet(node: int, bus: int, seconds: float, with_def: bool = False) -> bytes:
+    """The release synth, right after `node`. Quiet, for a note that has died
+    away already. `with_def`: sends the def first and starts the synth once
+    the server has it; that start comes later, outside the bundle, so it is
+    only for the first time (the def is sent when LivePlay starts)."""
     start = message("/s_new", RELEASE_DEF, -1, 3, int(node), "bus", int(bus), "rel", float(seconds))
-    return message("/d_recv", RELEASE_BYTES, start)
+    if with_def:
+        return message("/d_recv", RELEASE_BYTES, start)
+    return quietly(start)
 
 
 def counted(rec: dict[str, Any] | None) -> int:
@@ -196,15 +216,15 @@ class RenardoVoice:
     """Turns a note into Renardo's OSC bundle and sends it immediately."""
 
     def __init__(self, name: str = "_live_play") -> None:
-        from renardo_lib.OSC3 import OSCMessage, decodeOSC
+        from renardo_lib.OSC3 import decodeOSC
         from renardo_lib.Patterns import PGroup
         from renardo_lib.runtime import Player, SynthDefs
 
         self._Player = Player
         self._synthdefs = SynthDefs
         self._PGroup = PGroup
-        self._OSCMessage = OSCMessage
         self._decode = decodeOSC
+        self._release_def = False  # the server has the release synth
         self._lock = threading.Lock()
         # A Player that is never scheduled: it only holds the attributes and
         # evaluates them per note, exactly like a running Player would.
@@ -223,13 +243,16 @@ class RenardoVoice:
         names = [GATE_PREFIX + name for name in GATE_SYNTHS]
         sclang_pipe.QUIET_NAMES.update(names)  # the questions stay out of the log
         self.server.loadSynthDef(str(GATE_FILE))
+        self._send(message("/d_recv", RELEASE_BYTES))  # the fade for any other synth
+        self._release_def = True
         threading.Thread(target=self._ask_gates, args=(names,), daemon=True,
                          name="live-gates").start()  # fmt: skip
 
     def _ask_gates(self, names: list[str]) -> None:
         from ..synthcheck import Probe
 
-        probe = Probe(str(self.server.addr), int(self.server.port))
+        # its own node: Renardo's synth check probes at the same time
+        probe = Probe(str(self.server.addr), int(self.server.port), node=GATE_PROBE_NODE)
         try:
             deadline = time.monotonic() + GATE_WAIT_SECONDS
             while time.monotonic() < deadline:
@@ -237,8 +260,10 @@ class RenardoVoice:
                     if name[len(GATE_PREFIX) :] not in self.gates and probe.has(name):
                         self.gates.add(name[len(GATE_PREFIX) :])
                 if len(self.gates) == len(names):
-                    return
+                    break
                 time.sleep(0.5)
+            held = ", ".join(sorted(self.gates)) or "none"
+            print(f"[live] held keys with a gate: {held}", flush=True)
         except Exception as exc:
             print(f"[live] gate synths not asked for: {exc!r}", flush=True)
         finally:
@@ -333,13 +358,12 @@ class RenardoVoice:
                 print(f"[live] gate not closed, the note is cut: {exc!r}", flush=True)
         if seconds > 0 and node is not None and bus is not None:
             try:
-                self._send(release_packet(node, bus, seconds))
+                self._send(release_packet(node, bus, seconds, not self._release_def))
+                self._release_def = True
                 return
             except Exception as exc:  # then without a fade
                 print(f"[live] no fade, the note is cut: {exc!r}", flush=True)
-        msg = self._OSCMessage("/n_free")
-        msg.append(group)
-        self.server.sendOSC(msg)
+        self._send(quietly(message("/n_free", int(group))))
 
 
 class LivePlay:

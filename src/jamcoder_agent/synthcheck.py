@@ -19,7 +19,7 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 
 from . import sclang_pipe
-from .oscmsg import message, parse
+from .oscmsg import bundle, message, parse
 
 PROBE_NODE = 1_999_998  # far above the node ids Renardo uses
 PRIVATE_BUS = 1000  # an audio and a control bus nothing reads
@@ -38,7 +38,10 @@ QUIET_AFTER_SECONDS = 2.0  # late lines of the last questions still stay out of 
 class Probe:
     """A UDP line to scsynth for questions; the answers come back to it."""
 
-    def __init__(self, host: str, port: int) -> None:
+    def __init__(self, host: str, port: int, node: int = PROBE_NODE) -> None:
+        """`node`: the id its silent synth takes; probes that may run at the
+        same time need their own, or one finds a "duplicate node ID"."""
+        self.node = int(node)
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.connect((host, int(port)))
         self._sync = 7100
@@ -82,10 +85,9 @@ class Probe:
         """The server knows the SynthDef; None if it does not answer."""
         self._sync += 1
         try:
-            self.sock.send(
-                message("/s_new", name, PROBE_NODE, 1, 0, "bus", PRIVATE_BUS, "amp", 0.0)
-            )
-            self.sock.send(message("/n_free", PROBE_NODE))
+            self.sock.send(message("/s_new", name, self.node, 1, 0, "bus", PRIVATE_BUS, "amp", 0.0))
+            # quiet: a def sclang has not compiled yet made no node to free
+            self.sock.send(bundle(message("/error", -1), message("/n_free", self.node)))
             self.sock.send(message("/sync", self._sync))
         except OSError:
             return None

@@ -184,7 +184,7 @@ def test_settings_values_are_cleaned():
         "session_token": False,
         "session_port": 6000,
         "theme": "x",
-        "console_side": "right",
+        "console_side": "bottom",
         "complete_after": 1,  # the default
         "comment_stops": True,  # Ctrl+/ stops the players of the lines
         "new_file_header": "",
@@ -192,7 +192,7 @@ def test_settings_values_are_cleaned():
         "record_format": "flac",
         "record_fps": 25,
         "keep_runtime": False,
-        "osc_side": "bottom",
+        "osc_side": "right",
         "auto_hide_bottom": False,
         "auto_hide_right": False,
     }

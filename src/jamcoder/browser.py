@@ -6,10 +6,11 @@ window does to the editor goes through the `host` (the App).
 
 from __future__ import annotations
 
+import sys
 import tkinter as tk
 from tkinter import ttk
 
-from . import library
+from . import library, reveal
 from .keys import breaking
 from .theme import DARK, FONT_FAMILY, UI_FONT_SIZE
 
@@ -226,6 +227,11 @@ class Browser:
         for tree in (self.chars, self.files):  # again, without choosing another one
             tree.bind("<space>", breaking(self.preview_sample))
         self.files.bind("<Double-Button-1>", lambda e: self.insert_sample())
+        self._sample_menu = self._menu(("open folder", self.open_sample_folder))
+        right = ("<Button-3>", "<Button-2>") if sys.platform == "darwin" else ("<Button-3>",)
+        for tree in (self.chars, self.files):
+            for button in right:
+                tree.bind(button, lambda e, t=tree: self._sample_context(e, t))
         self.sample_info = self._label(frame)
         self.sample_info.pack(fill=tk.X, pady=(6, 2))
         self.wave = tk.Canvas(
@@ -319,6 +325,55 @@ class Browser:
                 self.files.update()  # the selection events arrive now, still quiet
             finally:
                 self._quiet = False
+
+    def _menu(self, *items) -> tk.Menu:
+        theme = self.theme
+        menu = tk.Menu(
+            self.window, tearoff=False, bg=theme["panel"], fg=theme["fg"],
+            activebackground=theme["select"], activeforeground=theme["fg"], font=self.font,
+        )  # fmt: skip
+        for label, command in items:
+            menu.add_command(label=label, command=command)
+        return menu
+
+    def _sample_context(self, event, tree: ttk.Treeview) -> str:
+        """Right click: the row under the pointer is chosen (without playing
+        it), then the menu."""
+        row = tree.identify_row(event.y)
+        if row:
+            self._quiet = True
+            try:
+                tree.selection_set(row)
+                tree.focus(row)
+                tree.update()  # the selection's events arrive now, still quiet
+            finally:
+                self._quiet = False
+        state = "normal" if self.sample_path() else "disabled"
+        self._sample_menu.entryconfigure(0, state=state)
+        self._sample_menu.tk_popup(event.x_root, event.y_root)
+        return "break"
+
+    def sample_path(self) -> str:
+        """The file chosen on the right, else the first (with a path) of the
+        character or loop folder chosen on the left; "" without one."""
+        found = self.selected_sample()
+        if found is not None:
+            return str(found[1].get("path") or "")
+        char = self.selected_char()
+        files = self.samples.get(char, {}).get("files") or [] if char else []
+        return next((str(f["path"]) for f in files if f.get("path")), "")
+
+    def open_sample_folder(self) -> None:
+        """The system's file manager, in the sample's folder."""
+        path = self.sample_path()
+        host = self.host
+
+        def failed(problem: str) -> None:  # from reveal's thread: through the queue
+            host.post("call", {"fn": lambda text: host.say(f"folder: {text}", error=True),
+                               "arg": problem})  # fmt: skip
+
+        if not path or not reveal.show(path, failed):
+            host.say("no folder for this sample", error=True)
 
     def insert_sample(self) -> None:
         found = self.selected_sample()
