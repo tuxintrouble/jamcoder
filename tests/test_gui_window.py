@@ -229,6 +229,7 @@ def test_settings_show_the_backends_options(app, tmp_path, monkeypatch):
         Option("arguments", "arguments", "text", "--pipe", "-m renardo --pipe for a python"),
         Option("boot", "SuperCollider", "bool", True, "boot it with Renardo"),
         Option("sample_folders", "sample folders", "folders", [], "also searched for files"),
+        Option("startup", "startup code", "code", "", "runs once Renardo is ready"),
     ]
     monkeypatch.setattr(app.backend, "options", lambda: options)
     dialog = app.show_settings()
@@ -244,7 +245,14 @@ def test_settings_show_the_backends_options(app, tmp_path, monkeypatch):
     folders.add("/home/x/more")
     folders.box.selection_set(1)
     folders.remove()
+    startup = dialog.fields["startup"].text
+    startup.focus_set()
+    startup.insert("1.0", "from nanokontrol2 import NanoKontrol2")
+    startup.event_generate("<Return>")  # a new line, not save
+    startup.insert("end", "\nnk = NanoKontrol2()\n\n")
     pump(app)
+    assert dialog.window.winfo_exists()
+    dialog.pages.select(1)
     shot(app, "settings_backend", dialog.window)
     dialog.save()
     wanted = {
@@ -252,6 +260,7 @@ def test_settings_show_the_backends_options(app, tmp_path, monkeypatch):
         "arguments": "--pipe",
         "boot": False,
         "sample_folders": ["/home/x/loops", "/home/x/more"],
+        "startup": "from nanokontrol2 import NanoKontrol2\nnk = NanoKontrol2()",
     }
     assert app.backend.configured == wanted
     assert library.load_settings(tmp_path / "cfg")[app.backend.name] == wanted

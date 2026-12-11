@@ -90,6 +90,8 @@ class Copies:
         if out.is_file():
             return str(out)
         with self._lock:
+            if out.is_file():  # made while we looked
+                return str(out)
             if name in self.making or name in self.failed:
                 return source
             self.making.add(name)

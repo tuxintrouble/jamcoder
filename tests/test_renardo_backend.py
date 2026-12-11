@@ -48,11 +48,12 @@ class Inbox:
 def make(tmp_path):
     backends = []
 
-    def factory(extra=(), **kwargs):
+    def factory(extra=(), startup="", **kwargs):
         inbox = Inbox()
         backend = RenardoBackend(
             inbox.post, command=FAKE + list(extra), state_dir=tmp_path, boot=False, **kwargs
         )
+        backend.startup = startup
         backends.append(backend)
         backend.start()
         return backend, inbox
@@ -148,6 +149,26 @@ def test_keep_runtime_then_reattach(make, tmp_path):
     assert run(second, "assert kept == 41").ok is True
     second.stop()
     assert not is_alive(pid)
+
+
+def test_startup_code_runs_once_per_renardo(make):
+    first, inbox = make(startup="started = globals().get('started', 0) + 1\n")
+    assert inbox.wait(lambda n, p: n == "log" and "startup code run" in p["text"])
+    assert run(first, "assert started == 1").ok is True
+    first.stop(keep_runtime=True)
+    time.sleep(0.3)
+
+    second, inbox2 = make(startup="started += 1")  # attaches: Renardo has it already
+    assert inbox2.wait_state("connected")
+    assert run(second, "assert started == 1").ok is True
+    assert "startup code" not in inbox2.log_text()
+
+
+def test_startup_code_error_is_reported_with_its_line(make):
+    backend, inbox = make(startup="x = 1\nundefined_name")
+    found = inbox.wait(lambda n, p: n == "log" and p["text"].startswith("renardo: startup code"))
+    assert found and "(line 2)" in found[1]["text"] and "NameError" in found[1]["text"]
+    assert run(backend, "assert x == 1").ok is True  # Renardo goes on
 
 
 def test_reconnects_after_connection_drop(make):
@@ -324,6 +345,9 @@ def test_backend_takes_settings_and_the_command_line_wins():
     assert backend.executable == "C:\\Py\\renardo.exe"
     values = option_values(backend.options(), {"boot": 0, "sample_folders": [" /a ", ""], "x": 1})
     assert values["boot"] is False and values["sample_folders"] == ["/a"] and "x" not in values
+    assert values["startup"] == ""
+    backend.configure({"startup": "\n\nfrom x import y\nif y:\n    y()  \n\n"})
+    assert backend.startup == "from x import y\nif y:\n    y()"
 
 
 def test_second_ide_leaves_the_runtime_of_the_first_alone(make):

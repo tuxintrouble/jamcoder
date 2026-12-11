@@ -353,6 +353,18 @@ class FolderList:
             self.box.delete(index)
 
 
+class CodeField:
+    """A few lines of code in a text box; get() as for a Tk variable."""
+
+    def __init__(self, text: tk.Text, value: str) -> None:
+        self.text = text
+        text.insert("1.0", value)
+        text.edit_reset()
+
+    def get(self) -> str:
+        return self.text.get("1.0", "end-1c")
+
+
 class SettingsDialog(_Form):
     """Pages by question: the editor, the engine, samples and recording,
     devices, sessions. Console, OSC stream and auto-hide apply at once
@@ -397,7 +409,7 @@ class SettingsDialog(_Form):
         self.record_folder = tk.StringVar(value=str(current["record_folder"]))
         self.record_format = tk.StringVar(value=str(current["record_format"]))
         self.record_fps = tk.StringVar(value=str(current["record_fps"]))
-        self.fields: dict[str, tk.Variable | FolderList] = {}
+        self.fields: dict[str, tk.Variable | FolderList | CodeField] = {}
         self.port_labels: dict[str, tuple[ttk.Label, ttk.Combobox]] = {}
         stored = option_values(self.options, settings.get(backend_name))
         pages = {option.page for option in self.options}
@@ -572,6 +584,12 @@ class SettingsDialog(_Form):
             folders = FolderList(self, page, value)
             self.fields[option.key] = folders
             self.row(label, folders.frame, option.hint)
+        elif option.kind == "code":
+            field = CodeField(self._text(page, 44, 5), str(value))
+            self.fields[option.key] = field
+            self.row(label, field.text, option.hint)
+            if option.at_start and self.on_restart is not None:
+                field.text.bind("<KeyRelease>", lambda e: self._show_restart(), add=True)
         else:
             variable = tk.StringVar(value=str(value))
             self.fields[option.key] = variable

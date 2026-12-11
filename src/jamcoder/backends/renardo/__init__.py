@@ -97,6 +97,7 @@ class RenardoBackend(Backend):
         self.sc3_plugins = sc3_plugins
         self.arguments = ["--pipe"]
         self.sample_folders: list[str] = []
+        self.startup = ""  # code run once a Renardo this IDE started is ready
         self.midi_port = ""  # part of the MIDI input's name; "" = the controller's default
         self.keyboard_port = ""  # the same for the keyboard LivePlay listens to
         self.midi_ports: list[str] = []  # what the agent saw last
@@ -157,6 +158,9 @@ class RenardoBackend(Backend):
             Option("boot", "SuperCollider", "bool", True, "boot it with Renardo", at_start=True),
             Option("sc3_plugins", "sc3-plugins", "bool", False, "use their synths",
                    at_start=True),
+            Option("startup", "startup code", "code", "",
+                   "runs once Renardo is ready, e.g. imports for a controller",
+                   at_start=True),
             Option("sample_folders", "sample folders", "folders", [], "also searched for files",
                    page="samples"),
             Option(
@@ -202,6 +206,7 @@ class RenardoBackend(Backend):
         self.arguments = split_arguments(values["arguments"])
         self.boot = bool(values["boot"])
         self.sc3_plugins = bool(values["sc3_plugins"])
+        self.startup = str(values["startup"])
         port, self.midi_port = self.midi_port, values["midi_port"]
         if self.midi_port != port and self._client.connected:
             self._client.request("controller_port", name=self.midi_port)
@@ -222,6 +227,24 @@ class RenardoBackend(Backend):
                     self._log(f"renardo: sample folders: {result.message}")
 
             self._client.request("exec", reply, code=code)
+
+    def _run_startup(self) -> None:
+        """The startup code, once per Renardo this IDE starts: not again on a
+        reconnect or when an IDE attaches to a Renardo that kept running."""
+        code = self.startup.strip()
+        if not code:
+            return
+
+        def reply(message: dict[str, Any]) -> None:
+            result = exec_result(message)
+            if result.ok:
+                self._log("renardo: startup code run")
+                self._client.request("list_synths", self._got_synths)  # it may add some
+            else:
+                where = f" (line {result.line})" if result.line else ""
+                self._log(f"renardo: startup code{where}: {result.error_type}: {result.message}")
+
+        self._client.request("exec", reply, code=self.startup, quantize="now")
 
     def start(self) -> None:
         self._thread = threading.Thread(target=self._supervise, name="renardo", daemon=True)
@@ -446,6 +469,7 @@ class RenardoBackend(Backend):
         while not self._stop.is_set():
             if self._hello(self.port, self.token):
                 Session(self.pid, self.port, self.token, str(log_path)).save(self.state_dir)
+                self._run_startup()
                 return True
             if proc.poll() is not None:
                 self._log(f"renardo: exited during start (code {proc.returncode})")

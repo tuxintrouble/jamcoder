@@ -43,10 +43,10 @@ class Capabilities:
 class Option:
     """One setting of a backend, shown in the settings window.
 
-    kind: "path" (a program), "text", "choice", "bool" or "folders" (a list
-    of paths). page: where the settings window shows it ("engine",
-    "advanced", "samples", "devices"); at_start: it applies when the
-    runtime starts again.
+    kind: "path" (a program), "text", "choice", "bool", "folders" (a list
+    of paths) or "code" (lines of the language, run when the runtime is
+    ready). page: where the settings window shows it ("engine", "advanced",
+    "samples", "devices"); at_start: it applies when the runtime starts again.
     """
 
     key: str
@@ -71,10 +71,20 @@ def option_values(options: list[Option], stored: Any) -> dict[str, Any]:
             value = [value] if isinstance(value, str) else value
             value = value if isinstance(value, (list, tuple)) else []
             value = [str(item).strip() for item in value if str(item).strip()]
+        elif option.kind == "code":
+            value = code_text(value)
         else:
             value = str(value if value is not None else "").strip()
         out[option.key] = value
     return out
+
+
+def code_text(value: Any) -> str:
+    """Code as typed: blank lines around it go, the indentation stays."""
+    lines = str(value if value is not None else "").replace("\r\n", "\n").split("\n")
+    while lines and not lines[0].strip():
+        lines.pop(0)
+    return "\n".join(line.rstrip() for line in lines).rstrip()
 
 
 @dataclass
