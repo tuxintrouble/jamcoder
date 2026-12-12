@@ -200,10 +200,40 @@ def free_player(letter: str, text: str) -> str | None:
     return None
 
 
+# the controllers' usual names, all of them also names of Renardo's players
+MAKE_FIRST = {
+    "kb": "kb = LivePlay(pluck)",
+    "nk": "nk = NanoKontrol2()",
+    "lp": "lp = LaunchpadX()",
+    "mc": 'mc = Controller("…")',
+}
+# what a controller has and a player has not
+CONTROLLER_ATTRS = {
+    "cc",
+    "volume",
+    "knobs",
+    "faders",
+    "free",
+    "strips",
+    "learn",
+    "own_volume",
+    "on_button",
+    "bindings",
+    "pads",
+    "save",
+    "close",
+    "synth",
+    "note",
+}
+
+
 class RenardoLanguage(Language):
     def __init__(self) -> None:
         super().__init__(name="renardo")
         self.synths: dict[str, dict] = {}
+        self.synth_files: dict[str, str] = {}  # synth -> its .scd, where Renardo has one
+        self.effect_files: dict[str, str] = {}  # effect -> the .scd Renardo wrote for it
+        self.effects_source = ""  # the Python file that defines them all
         self.attributes: list[str] = list(COMMON)
         self.effects: dict[str, dict] = {}
         self.params = load_params()
@@ -218,6 +248,7 @@ class RenardoLanguage(Language):
 
     def set_synths(self, synths: list[dict]) -> None:
         self.synths = {s["name"]: dict(s.get("args") or {}) for s in synths}
+        self.synth_files = {s["name"]: str(s["file"]) for s in synths if s.get("file")}
 
     def set_attributes(self, attributes: list[str], effects: dict[str, dict]) -> None:
         self.attributes = list(attributes) or list(COMMON)
@@ -472,6 +503,21 @@ class RenardoLanguage(Language):
         found = difflib.get_close_matches(name, sorted(pool), n=1, cutoff=0.75)
         return f"did you mean {found[0]}?" if found and found[0] != name else ""
 
+    def _player_fix(self, message: str, name: str, code: str) -> str:
+        """`kb.cc(7)` while `kb` is still Renardo's player of that name:
+        every name of two characters is one until code gives it a value."""
+        if not message.startswith("Player Object has no attribute"):
+            return ""
+        used = re.findall(rf"\b([a-z][a-z0-9])\.{re.escape(name)}\b", code)
+        if not used:
+            return ""
+        var = used[0]
+        if var in MAKE_FIRST:
+            return f"{var} is a player here: make it first, {MAKE_FIRST[var]}"
+        if name in CONTROLLER_ATTRS:  # not a typo of a player's keyword
+            return f"{var} is one of Renardo's players: give it a value first ({var} = …)"
+        return ""
+
     def _controller_fix(self, error_type: str, message: str, name: str, code: str) -> str:
         if error_type == "NameError" and name == "NanoKontrol2":
             return "run first: from nanokontrol2 import NanoKontrol2"
@@ -492,6 +538,13 @@ class RenardoLanguage(Language):
         quoted = re.findall(r"'([^']*)'", message)
         name = quoted[-1] if quoted else ""
         controller = self._controller_fix(error_type, message, name, code)
+        if error_type == "AttributeError" and not controller:
+            controller = self._player_fix(message, name, code)
+        if error_type == "TypeError" and "object is not callable" in message:
+            for synth in re.findall(r">>\s*(\w+)\s*\(", code):
+                if synth in self.synths:  # a variable of the set took its name
+                    back = f"from renardo_lib.runtime import {synth}"
+                    return f"{synth} is hidden: rename yours, then {back}"
         if controller:
             return controller
         if error_type == "TypeError" and re.search(
@@ -691,8 +744,12 @@ class RenardoLanguage(Language):
             out.append(_SLIDER.sub(add_id, line[:cut]) + line[cut:])
         return "\n".join(out)
 
-    def learn_code(self, kind: str, number: int, attr: str | None, value: str) -> str:
-        control = f"{'nkp' if kind == 'knob' else 'nkf'}[{number}]"
+    def learn_code(
+        self, kind: str, number: int, attr: str | None, value: str, control: str | None = None
+    ) -> str:
+        """The mapping for the control learned; `control` its name in code
+        when the device says it ("apf[2]", "kb.cc(7)"), else nkp/nkf."""
+        control = control or f"{'nkp' if kind == 'knob' else 'nkf'}[{number}]"
         info = self.params.get(attr or "", {})
         kind_of = info.get("type", "")
         if not value:  # nothing there yet: the range of the parameter, start in the middle
@@ -773,7 +830,9 @@ class RenardoLanguage(Language):
                 add(node, "att is not a keyword; the attack is atk")
         elif isinstance(node, ast.Assign) and len(node.targets) == 1:
             target = node.targets[0]
-            if isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name):
+            if isinstance(target, ast.Name) and target.id in self.synths:
+                add(target, f"{target.id} is a synth; this name hides it")
+            elif isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name):
                 if target.attr in _BAD_ZERO and _is_zero(node.value):
                     add(node, f"{target.attr}=0 breaks the filter; use 0.1–1")
                 elif target.attr == "att":
@@ -805,10 +864,13 @@ class RenardoLanguage(Language):
                     add(first, "play() plays one sample per character; a file: loop()")
             if call is not None and self.synths:
                 synth = call.func.id
-                if synth not in self.synths and synth not in defined:
+                if synth not in self.synths and synth not in defined and synth not in NOT_SYNTHDEFS:
                     add(call.func, f"unknown synth {synth}")
 
 
+# player targets that are no SynthDef, so no synth list has them:
+# MidiOut sends MIDI through sclang (renardo_lib/Midi.py; `midi` is its alias)
+NOT_SYNTHDEFS = frozenset({"MidiOut", "midi"})
 _SOUND_FILE = re.compile(r"\.(wav|wave|aiff?|flac)$", re.IGNORECASE)
 CACHE_MAX = 2000  # blocks kept per cache; a long set has a few hundred
 _trees: dict[str, ast.Module | None] = {}

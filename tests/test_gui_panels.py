@@ -107,8 +107,8 @@ def test_controller_panel_detach_and_hide(app):
     app.toggle_controller()
     until(app, lambda: app.controller is not None)
     docked = app.controller
-    app.detach_controller.set(True)
-    app._place_controller()
+    app.detach_controller.set(True)  # View > Arrange > Controller in a window
+    app._detach_toggled()
     pump(app)
     assert app.controller is not docked and app._controller_window is not None
     assert app.controller.mode.cget("text") == "MIXER  Bk1/4"  # state survives the move
@@ -119,8 +119,9 @@ def test_controller_panel_detach_and_hide(app):
     pump(app)
     assert app.controller is None  # stays hidden once the user decided
     app.show_controller.set(True)
-    app.detach_controller.set(False)
     app._controller_toggled()
+    app.detach_controller.set(False)
+    app._detach_toggled()
     pump(app)
     assert app.controller.mode.cget("text") == "PARAMETER  Pg1/4"
     assert app.controller is docked  # built once, only taken out while hidden
@@ -288,7 +289,7 @@ def test_hover_help_inspector_and_error_hint(app):
 
 def test_tutorials_examples_and_cheat_sheet(app):
     assert [t for t, _ in learn.files("tutorials")][:2] == ["1 · First sound", "2 · Drums"]
-    assert len(learn.files("examples")) == 5
+    assert len(learn.files("examples")) == 6
     app.lesson_palette("tutorials")
     pump(app)
     app.palette.entry.event_generate("<Return>")
@@ -843,6 +844,63 @@ def test_right_click_on_a_sample_opens_its_folder(app, tmp_path, monkeypatch):
     assert len(app.backend.previews) == previews  # neither the right click nor choosing plays
 
 
+def test_a_right_click_on_a_synth_opens_its_file(app, monkeypatch, tmp_path):
+    from jamcoder import reveal
+
+    scd = tmp_path / "pads.scd"
+    scd.write_text("SynthDef(\\pads, {}).add;")
+    app.backend.language.synth_files = {"pads": str(scd)}
+    opened, shown = [], []
+    monkeypatch.setattr(reveal, "open_file", lambda path, failed=None: opened.append(path) or True)
+    monkeypatch.setattr(reveal, "show", lambda path, failed=None: shown.append(path) or True)
+    app.show_browser("Synths")
+    pump(app, 0.2)
+    browser = app.browser
+    row = next(r for r in browser.synths.get_children() if r == "pads")
+    browser.synths.see(row)
+    pump(app)
+    x, y, _w, h = browser.synths.bbox(row)
+    browser.synths.event_generate("<Button-3>", x=x + 5, y=y + h // 2)
+    pump(app)
+    browser._synth_menu.unpost()
+    assert browser.selected_synth() == ("pads", None)
+    assert browser._synth_menu.entrycget(0, "state") == "normal"
+    browser.open_synth_file()
+    browser.open_synth_folder()
+    assert opened == [str(scd)] and shown == [str(scd)]
+    browser.synths.selection_set("pluck")  # no file: nothing to open, it says so
+    pump(app)
+    browser.open_synth_file()
+    assert opened == [str(scd)]
+
+
+def test_a_right_click_on_an_effect_opens_its_file_and_the_definition(app, monkeypatch, tmp_path):
+    from jamcoder import reveal
+
+    scd, source = tmp_path / "MoogFF.scd", tmp_path / "effects.py"
+    scd.write_text("SynthDef.new(\\MoogFF, {}).add;")
+    source.write_text("fx = effect_manager.new(...)")
+    name = sorted(app.backend.language.effects)[0]
+    app.backend.language.effect_files = {name: str(scd)}
+    app.backend.language.effects_source = str(source)
+    opened = []
+    monkeypatch.setattr(reveal, "open_file", lambda path, failed=None: opened.append(path) or True)
+    app.show_browser("Effects")
+    pump(app, 0.2)
+    browser = app.browser
+    browser.effects.see(name)
+    pump(app)
+    x, y, _w, h = browser.effects.bbox(name)
+    browser.effects.event_generate("<Button-3>", x=x + 5, y=y + h // 2)
+    pump(app)
+    browser._effect_menu.unpost()
+    assert browser._selected(browser.effects) == name
+    assert [browser._effect_menu.entrycget(i, "state") for i in range(3)] == ["normal"] * 3
+    browser._effect_menu.invoke(0)
+    browser._effect_menu.invoke(2)
+    assert opened == [str(scd), str(source)]
+
+
 def test_shift_f9_steps_through_the_live_synths_without_the_window(app):
     from jamcoder import combo_jump
 
@@ -954,3 +1012,252 @@ def test_a_click_on_midi_in_the_status_line_shows_the_controller(app):
     app.midi_label.event_generate("<Button-1>")
     pump(app)
     assert app.show_controller.get() is before
+
+
+APC_SET = """from apc_mini import ApcMini
+apc = ApcMini()
+
+Clock.bpm = 120  # [tempo blue]
+
+d1 >> play("x-o-")
+
+d1 >> play("x-o-[--]")  # [fill orange]
+
+b1 >> bass([0, 2])
+"""
+
+
+def test_apc_mini_on_screen_launches_the_grid(app):
+    tab = app.tab
+    tab.text.insert("1.0", APC_SET)
+    app._run_block(tab, blocks.Block(1, 2, "from apc_mini import ApcMini\napc = ApcMini()"))
+    app.show_controller.set(True)
+    app._controller_toggled()
+    until(app, lambda: app.controller is not None and app.controller.apc is not None)
+    view = app.controller.apc
+    until(app, lambda: view.heads[0].cget("text") == "d1")
+    assert [h.cget("text") for h in view.heads[:3]] == ["d1", "b1", "code"]
+    assert view.cells[(1, 2)][2] == "fill" and view.cells[(3, 1)][2] == "tempo"
+
+    def click(widget, shift=False):
+        widget.event_generate("<ButtonPress-1>", state=0x1 if shift else 0)
+        widget.event_generate("<ButtonRelease-1>")
+        pump(app)
+
+    click(view.pads[(1, 2)])  # d1, the fill
+    until(app, lambda: app.backend.executed[-1].startswith('d1 >> play("x-o-[--]")'))
+    until(app, lambda: view.cells[(1, 2)][0] == "playing" and view.cells[(1, 1)][0] == "clip")
+    click(view.pads[(1, 1)])  # the other d1: switches
+    until(app, lambda: view.cells[(1, 1)][0] == "playing" and view.cells[(1, 2)][0] == "clip")
+    click(view.pads[(2, 1)])
+    assert set(app.backend.players) == {"d1", "b1"}
+    click(view.pads[(2, 1)], shift=True)  # shift: stops b1
+    until(app, lambda: "b1" not in app.backend.players)
+    click(view.pads[(3, 1)])  # code without players runs too
+    assert app.backend.executed[-1] == "Clock.bpm = 120  # [tempo blue]"
+    app.backend.executed.clear()
+    click(view.pads[(3, 2)])  # empty
+    assert app.backend.executed == [] and "empty" in app.status_msg.get()
+    app._launch_event({"scene": 1})  # the whole first row
+    until(app, lambda: set(app.backend.players) == {"d1", "b1"})
+    app._launch_event({"track": 1})  # stop d1's column
+    until(app, lambda: set(app.backend.players) == {"b1"})
+    view.faders[1].set(0.25)  # b1's fader
+    until(app, lambda: (app._controller_state or {}).get("faders", [0, 0])[1] == 0.25)
+
+
+def test_each_device_keeps_its_place(app):
+    app.show_controller.set(True)
+    app._controller_toggled()
+    until(app, lambda: app.controller is not None)
+    assert not app.detach_controller.get()  # the nanoKONTROL2: docked
+    tab = app.tab
+    app._run_block(tab, blocks.Block(1, 1, "from apc_mini import ApcMini; apc = ApcMini()"))
+    until(app, lambda: app.detach_controller.get())  # the APC: a window of its own
+    until(app, lambda: app.controller is not None and app.controller.apc is not None)
+    assert app._controller_window is not None
+    assert app.controller.apc.faders[0].canvas.master is app.controller.apc  # below the pads
+    app.detach_controller.set(False)  # View > Arrange > Controller in a window: off
+    app._detach_toggled()
+    until(app, lambda: app.controller is not None and app.controller.apc is not None)
+    assert app._controller_window is None
+    assert app.settings["docked"] == {"APC mini mk2": True}
+    assert app.controller.apc.faders[0].canvas.master is not app.controller.apc  # at the right
+
+    app.settings["docked"]["keyboard"] = True
+    keyboard = app.show_keyboard()
+    pump(app)
+    assert keyboard.docked and str(keyboard.window) in app.pane.panes()
+    keyboard.canvas.event_generate("<Escape>")
+    pump(app)
+    assert app.keyboard_window is None
+    keyboard = app.show_keyboard()
+    pump(app)
+    keyboard.canvas.focus_force()
+    pump(app)
+    keyboard.canvas.event_generate("<KeyPress-F9>")  # F9 hides it, with its focus
+    pump(app)
+    assert app.keyboard_window is None and str(keyboard.window) not in app.pane.panes()
+    app.toggle_keyboard()  # and shows it again
+    pump(app)
+    assert app.keyboard_window is not None and app.keyboard_window.docked
+    app.keyboard_window.close()
+    app.settings["docked"]["keyboard"] = False
+    assert not app.show_keyboard().docked  # a window again
+
+
+def test_another_pad_controller_draws_its_own_layout(app):
+    tab = app.tab
+    app.show_controller.set(True)
+    app._controller_toggled()
+    code = "from launchpad_mini import LaunchpadMini; lp = LaunchpadMini()"
+    app._run_block(tab, blocks.Block(1, 1, code))
+    until(app, lambda: app.controller is not None and app.controller.apc is not None)
+    view = app.controller.apc
+    assert view.layout["scenes"] == 7 and view.layout["tracks_at"] == "top"
+    assert view.faders == [] and view.shift is not None
+    assert int(view.shift.grid_info()["row"]) == int(view.pads[(1, 8)].grid_info()["row"])
+
+
+def test_the_grid_follows_the_controllers_bindings(app):
+    tab = app.tab
+    tab.text.insert(
+        "1.0",
+        'd1 >> play("x")\n\nd2 >> play("o")\n\nb1 >> bass([0])\n\ndrums = Group(d1, d2)\n',
+    )
+    tab.lint_now()
+    app._controller_state = {"kind": "grid", "bound": {"1": "drums"}, "auto": True}
+    grid = app._grid(tab)
+    assert grid.columns == ["drums", "b1"] and grid.players_of(1) == ("d1", "d2")
+    app._controller_state = {"kind": "grid", "bound": {"2": "b1"}, "auto": False}
+    assert app._grid(tab).columns == ["-", "b1"]
+    app._controller_state = {"kind": "grid", "bound": {"1": "drums"}, "auto": True}
+    app.player_states.update({"d1": {}, "d2": {}, "b1": {}})
+    stopped = []
+    app.backend.player_action = lambda player, action: stopped.append((player, action))
+    app.launch_track(1)  # the group's column: both stop
+    assert sorted(p for p, _a in stopped) == ["d1", "d2"]
+
+
+def test_two_devices_one_shown_inputs_go_to_it(app):
+    app.show_controller.set(True)
+    app._controller_toggled()
+    app._run_block(app.tab, blocks.Block(1, 1, "from apc_mini import ApcMini; apc = ApcMini()"))
+    until(app, lambda: app.controller is not None and app.controller.apc is not None)
+    assert list(app._controller_states) == ["nanoKONTROL2", "APC mini mk2"]
+    assert app._controller_name == "APC mini mk2"  # the new one is shown
+    app.backend.controller_control("fader", 1, 0.2, "nanoKONTROL2")  # the other one moves
+    pump(app)
+    assert app._controller_name == "APC mini mk2" and app.controller.apc is not None
+    app.select_controller("nanoKONTROL2")
+    until(app, lambda: app.controller.apc is None)
+    sent = []
+    app.backend.controller_button = lambda *args: sent.append(args)
+    app.controller.on_button("s1", True)
+    assert sent == [("s1", True, "nanoKONTROL2")]
+
+
+def test_each_device_its_panel_docked_ones_share_with_tabs(app):
+    app.show_controller.set(True)
+    app._controller_toggled()
+    app._run_block(app.tab, blocks.Block(1, 1, "from apc_mini import ApcMini; apc = ApcMini()"))
+    until(app, lambda: "APC mini mk2" in app._windows)
+    window, apc_panel = app._windows["APC mini mk2"]
+    assert app._dock_up and app._docked_name == "nanoKONTROL2"  # both at once
+    assert app._docked.apc is None and apc_panel.apc is not None
+    assert not app._docked.tabs.winfo_ismapped()  # one docked device: no tabs
+    sent = []
+    app.backend.controller_button = lambda *args: sent.append(args)
+    apc_panel.on_button("shift", True)
+    app._docked.on_button("s1", True)
+    assert sent == [("shift", True, "APC mini mk2"), ("s1", True, "nanoKONTROL2")]
+
+    app.settings["docked"] = {"APC mini mk2": True}  # now both docked
+    app._place_controller()
+    pump(app)
+    assert app._windows == {} and app._docked_name == "APC mini mk2"
+    assert app._docked.tabs.winfo_ismapped() and app._docked.apc is not None
+    app.select_controller("nanoKONTROL2")  # its tab
+    pump(app)
+    assert app._docked_name == "nanoKONTROL2" and app._docked.apc is None
+    shot(app, "two_devices")
+
+
+def test_the_devices_lesson_brings_two_devices_with_tabs(app):
+    from jamcoder import learn
+
+    path = next(p for _, p in learn.files("tutorials") if p.name == "11_devices.py")
+    text = path.read_text()
+    app.show_controller.set(True)
+    app._controller_toggled()
+    cards = text.split("\n\n")
+    upto = next(i for i, card in enumerate(cards) if "ApcMini(dock=True)" in card)
+    for card in cards[1 : upto + 1]:
+        code = "\n".join(line for line in card.splitlines() if not line.startswith("#"))
+        if code.strip():
+            app._run_block(app.tab, blocks.Block(1, 1, code))
+            pump(app)
+    until(app, lambda: {"nanoKONTROL2", "APC mini mk2"} <= set(app._controller_states))
+    until(app, lambda: app._docked.tabs.winfo_ismapped())
+    assert app._windows == {}  # both docked: a tab each
+    shot(app, "lesson_devices")
+
+
+def test_the_devices_page_moves_a_panel_at_once(app):
+    app.show_controller.set(True)
+    app._controller_toggled()
+    app._run_block(app.tab, blocks.Block(1, 1, "from apc_mini import ApcMini; apc = ApcMini()"))
+    until(app, lambda: "APC mini mk2" in app._windows)
+    app.apply_settings({"docked": {"APC mini mk2": True}})  # saved on the devices page
+    pump(app)
+    assert app._windows == {} and app._docked.tabs.winfo_ismapped()
+    assert app.settings["docked"] == {"APC mini mk2": True}
+
+
+def test_running_a_block_sends_the_columns_again(app):
+    app._run_block(app.tab, blocks.Block(1, 1, "from apc_mini import ApcMini; apc = ApcMini()"))
+    until(app, lambda: "APC mini mk2" in app._lights_sent)
+    sent = []
+    app.backend.launcher = lambda columns, lights, device=None, members=None: sent.append(columns)
+    pump(app, 0.3)
+    assert sent == []  # the same grid: nothing new
+    app._run_block(app.tab, blocks.Block(1, 1, "drums = Group(d1, d2)"))
+    until(app, lambda: sent)  # a Group the agent did not have before gets its fader
+
+
+def test_the_grid_turns_its_page_on_screen_as_on_the_device(app):
+    names = ["d1", "d2", "d3", "b1", "b2", "p1", "p2", "p3", "k1", "k2"]
+    app.tab.text.insert("1.0", "\n\n".join(f"{n} >> pluck([0], amp=0.1)" for n in names) + "\n")
+    app.show_controller.set(True)
+    app._controller_toggled()
+    app._run_block(app.tab, blocks.Block(1, 1, "from apc_mini import ApcMini; apc = ApcMini()"))
+    until(app, lambda: "APC mini mk2" in app._windows)
+    view = app._windows["APC mini mk2"][1].apc
+    until(app, lambda: view.heads[0].cget("text") == "d1")
+    view.on_button("shift", True)
+    view.on_button("track 8", True)  # ▶
+    view.on_button("shift", False)
+    until(app, lambda: view.heads[0].cget("text") == "k1")
+    assert view.heads[1].cget("text") == "k2" and view.heads[2].cget("text") == ""
+    assert "columns 9-16" in view.device.cget("text")
+    assert (1, 1) in view.cells  # k1's clip, at the left on this page
+    view.on_button("pad 2 1", True)  # k2's block, launched
+    until(app, lambda: any("k2 >>" in code for code in app.backend.executed))
+
+
+def test_older_agent_code_is_said_in_the_status_line(app):
+    app._dispatch("stale", {"running": "old", "files": "new"})
+    assert app.status_msg.get() == "agent code changed: Engine > Restart"
+
+
+def test_a_group_column_sends_its_players_along(app):
+    app.tab.text.insert(
+        "1.0", 'd1 >> play("x")\n\nd2 >> play("-")\n\ndrums = Group(d1, d2)  # [strip]\n'
+    )
+    sent = []
+    app.backend.launcher = lambda columns, lights, device=None, members=None: sent.append(
+        (columns, members)
+    )
+    app._run_block(app.tab, blocks.Block(1, 1, "from apc_mini import ApcMini; apc = ApcMini()"))
+    until(app, lambda: sent and sent[-1][0])  # once the text is read
+    assert sent[-1] == (["drums"], {"drums": ["d1", "d2"]})  # its line has not run

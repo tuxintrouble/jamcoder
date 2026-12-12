@@ -94,6 +94,8 @@ STRETCH_SYNTHS = frozenset({
 })  # fmt: skip
 SUSTAIN_PEDAL = 64  # CC: 64 and above is down
 MOD_WHEEL = 1  # CC
+VOLUME_CC = 7  # the volume fader of most keyboards, the Keystation's too
+LEARN_NOT = (64, 120, 123)  # sustain, sound off, notes off: never learned
 BEND_RANGE = 2.0  # semitones the pitch wheel bends up and down
 # In place of Renardo's startSound (hold_synths.scd): bends and modulates.
 LIVE_START = "jamcoder_live_start"
@@ -462,8 +464,12 @@ class LivePlay:
         log: str | int = "normal",
         voice: Any = None,
         connect: bool = True,
+        dock: bool | None = None,
         **params: Any,
     ) -> None:
+        # dock: the IDE shows its keyboard docked (True) or in a window
+        # (False); None leaves it to the IDE (a window, unless changed there)
+        self.dock = dock
         if LivePlay._active is not None:
             LivePlay._active.close()
         LivePlay._active = self
@@ -474,6 +480,13 @@ class LivePlay:
         self.transpose = int(transpose)
         self.max_hold_beats = 32.0
         self.bend_range = BEND_RANGE  # semitones up and down
+        # the volume fader (CC 7) sets how loud the keyboard plays, with the
+        # curve of .amp(); full until it is moved. False: kb.volume is free
+        # for other things (d1 >> play(..., amp=kb.volume.amp()))
+        self.own_volume = True
+        self.level = 1.0
+        self._ccs: dict[int, Any] = {}  # CC number -> Control (kb.cc(7), kb.volume)
+        self._cc_values: dict[int, float] = {}  # the last value of every CC, 0..1
         self._voice = voice if voice is not None else RenardoVoice()
         if voice is None:
             try:
@@ -534,6 +547,8 @@ class LivePlay:
         """Play a note from code (also used by the MIDI input)."""
         start = time.perf_counter()
         gain = velocity_gain(velocity, self.velocity)
+        if self.own_volume:
+            gain *= self.level
         gate, sus = self._hold_mode()
         try:
             if gate:
@@ -738,6 +753,52 @@ class LivePlay:
             self.mod_wheel(getattr(msg, "value", 0) / 127)
         elif kind == "pitchwheel":
             self.pitch_bend(getattr(msg, "pitch", 0) / 8192)
+        if kind == "control_change":
+            self._cc(int(getattr(msg, "control", -1)), getattr(msg, "value", 0) / 127)
+
+    def cc(self, number: int):
+        """A knob or fader of the keyboard by its CC number, to use as the
+        nanoKONTROL2's: `kb.cc(74).hz(200, 8000)`, `kb.cc(7).amp()`."""
+        number = int(number)
+        control = self._ccs.get(number)
+        if control is None:
+            from .nanokontrol2 import Control  # Renardo's TimeVar: only when used
+
+            control = Control("kb.cc", number)
+            if number in self._cc_values:
+                control._set(self._cc_values[number])
+            self._ccs[number] = control
+        return control
+
+    @property
+    def volume(self):
+        """The volume fader (CC 7): `l1 >> pluck(amp=kb.volume.amp())`."""
+        return self.cc(VOLUME_CC)
+
+    def learn(self, func) -> None:
+        """Calls `func(kind, number, code)` for the next knob or fader of the
+        keyboard that is moved ("cc", its number, "kb.cc(7)"). None cancels."""
+        self._learn = func
+
+    def _cc(self, number: int, value: float) -> None:
+        func = getattr(self, "_learn", None)
+        if func is not None and number not in LEARN_NOT:
+            self._learn = None  # learning must not change the sound
+            try:
+                func("cc", number, f"kb.cc({number})")
+            except Exception as exc:
+                self._print(1, f"learn: {exc!r}")
+            return
+        value = max(0.0, min(1.0, value))
+        self._cc_values[number] = value
+        if number == VOLUME_CC:
+            self.level = value * value
+        control = self._ccs.get(number)
+        try:
+            if control is not None:
+                control._set(value)
+        except Exception as exc:
+            self._print(1, f"cc {number}: {exc!r}")
 
     def pitch_bend(self, amount: float) -> None:
         """The pitch wheel, -1 to 1: bends by up to `bend_range` semitones."""
@@ -767,6 +828,7 @@ class LivePlay:
                 beat = self._beat()
                 recording = "on" if beat is not None and beat >= rec["start"] else "armed"
         return {
+            "dock": self.dock,
             "port": self.port_name or "",
             "connected": self._port is not None,
             "synth": str(getattr(self._voice, "synth_name", "")),

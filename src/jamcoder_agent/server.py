@@ -64,6 +64,7 @@ SLOW_REQUESTS = frozenset(
         "midi_ports",
         "controller_port",
         "keyboard_port",
+        "midi_roles",
         "keyboard_synth",
         "keyboard_hold",
         "controller_button",
@@ -133,6 +134,9 @@ class AgentServer:
         hook = getattr(self.runtime, "set_record_hook", None)
         if hook is not None:
             hook(lambda: self._record("toggle"))
+        hook = getattr(self.runtime, "set_launch_hook", None)
+        if hook is not None:  # a launcher pad on a controller: the IDE runs the block
+            hook(lambda payload: self.emit("launch", **payload))
         try:
             self.runtime.install_osc_tap(self.osc)
         except Exception as exc:
@@ -290,7 +294,7 @@ class AgentServer:
             except OSError:
                 pass
 
-    def emit(self, name: str, **fields: Any) -> None:
+    def emit(self, name: str, /, **fields: Any) -> None:
         """Push an event if the IDE is connected and subscribed."""
         if self._conn is not None and name in self._events:
             self.send(protocol.event(name, **fields))
@@ -317,7 +321,7 @@ class AgentServer:
             return protocol.result_error(msg_id, type(exc).__name__, str(exc))
 
     def on_hello(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
-        from . import __version__
+        from . import __version__, stamp
 
         theirs = message.get("protocol_version")
         if theirs not in (None, protocol.PROTOCOL_VERSION):  # both go on all the same
@@ -329,6 +333,7 @@ class AgentServer:
             agent_version=__version__,
             protocol_version=protocol.PROTOCOL_VERSION,
             pid=os.getpid(),
+            code=stamp.LOADED,
             **self.runtime.info(),
         )
 
@@ -360,6 +365,15 @@ class AgentServer:
 
     def on_play_sample(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
         self.runtime.play_sample(str(message.get("char")), int(message.get("index") or 0))
+        return protocol.result_ok(msg_id)
+
+    def on_launcher(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
+        self.runtime.launcher(
+            list(message.get("columns") or []),
+            list(message.get("lights") or []),
+            message.get("device") or None,
+            dict(message.get("members") or {}),
+        )
         return protocol.result_ok(msg_id)
 
     def on_stop_preview(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
@@ -410,6 +424,11 @@ class AgentServer:
         self.runtime.controller_port(str(message.get("name") or ""))
         return protocol.result_ok(msg_id)
 
+    def on_midi_roles(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
+        roles = message.get("roles")
+        self.runtime.midi_roles(roles if isinstance(roles, dict) else {})
+        return protocol.result_ok(msg_id)
+
     def on_keyboard_port(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
         self.runtime.keyboard_port(str(message.get("name") or ""))
         return protocol.result_ok(msg_id)
@@ -452,39 +471,46 @@ class AgentServer:
 
     def on_controller_control(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
         self.runtime.controller_control(
-            str(message.get("kind")), int(message.get("strip")), float(message.get("value"))
+            str(message.get("kind")),
+            int(message.get("strip")),
+            float(message.get("value")),
+            message.get("device") or None,
         )
         return protocol.result_ok(msg_id)
 
     def on_controller_button(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
         self.runtime.controller_button(
-            str(message.get("button")), bool(message.get("pressed", True))
+            str(message.get("button")),
+            bool(message.get("pressed", True)),
+            message.get("device") or None,
         )
         return protocol.result_ok(msg_id)
 
     def on_controller_learn(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any] | None:
         """Answer with the next control that is moved: `kind`, `number`."""
+        device = message.get("device") or None
         previous, self._learning = self._learning, None
         if previous is not None:
             self.send(protocol.result_error(previous, "Cancelled", "learn cancelled"))
         if message.get("cancel"):
-            self.runtime.controller_learn(None)
+            self.runtime.controller_learn(None, device)
             return protocol.result_ok(msg_id)
 
-        def learned(kind: str, number: int) -> None:
+        def learned(kind: str, number: int, code: str | None = None) -> None:
             if self._learning == msg_id:
                 self._learning = None
-                self.send(protocol.result_ok(msg_id, kind=kind, number=number))
+                named = {"control": code} if code else {}
+                self.send(protocol.result_ok(msg_id, kind=kind, number=number, **named))
 
         def timeout() -> None:
             if self._learning == msg_id:
                 self._learning = None
                 try:
-                    self.runtime.controller_learn(None)
+                    self.runtime.controller_learn(None, device)
                 finally:
                     self.send(protocol.result_error(msg_id, "Timeout", "no control moved"))
 
-        self.runtime.controller_learn(learned)
+        self.runtime.controller_learn(learned, device)
         self._learning = msg_id
         timer = threading.Timer(LEARN_TIMEOUT_SECONDS, timeout)
         timer.daemon = True
@@ -720,16 +746,26 @@ class AgentServer:
             time.sleep(IDLE_POLL_SECONDS if slow else CONTROLLER_POLL_SECONDS)
 
     def _controller_tick(self, conn: Any) -> None:
-        """An event when the controller's state changed, or for a new connection."""
-        state = self.runtime.controller()
-        sent = (conn, state)
-        if sent != self._controller_sent:
-            first = self._controller_sent is None or self._controller_sent[0] is not conn
-            self._controller_sent = sent
-            if state is not None:
-                self.emit("controller", present=True, **state)
-            elif not first:
-                self.emit("controller", present=False)
+        """An event per controller whose state changed, or all of them for a
+        new connection; `present: false` with the name of one that went.
+        The one shown (made last) comes last, so an IDE that shows only one
+        shows that."""
+        many = getattr(self.runtime, "controllers", None)
+        if many is None:  # a runtime without names (tests)
+            state = self.runtime.controller()
+            states = {} if state is None else {"": state}
+        else:
+            states = many()
+        if self._controller_sent is None or self._controller_sent[0] is not conn:
+            self._controller_sent = (conn, {})
+        before = self._controller_sent[1]
+        for name in states:
+            if before.get(name) != states[name]:
+                self.emit("controller", present=True, **states[name])
+        for name in before:
+            if name not in states:
+                self.emit("controller", present=False, name=name)
+        self._controller_sent = (conn, states)
 
     def _keyboard_tick(self, conn: Any) -> None:
         """The same for the LivePlay keyboard: an event when it changed."""

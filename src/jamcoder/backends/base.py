@@ -44,8 +44,9 @@ class Option:
     """One setting of a backend, shown in the settings window.
 
     kind: "path" (a program), "text", "choice", "bool", "folders" (a list
-    of paths) or "code" (lines of the language, run when the runtime is
-    ready). page: where the settings window shows it ("engine", "advanced",
+    of paths), "code" (lines of the language, run when the runtime is
+    ready) or "roles" (what each MIDI input is for; choices: the ports).
+    page: where the settings window shows it ("engine", "advanced",
     "samples", "devices"); at_start: it applies when the runtime starts again.
     """
 
@@ -73,6 +74,10 @@ def option_values(options: list[Option], stored: Any) -> dict[str, Any]:
             value = [str(item).strip() for item in value if str(item).strip()]
         elif option.kind == "code":
             value = code_text(value)
+        elif option.kind == "roles":  # {port key: role} of the MIDI inputs
+            from jamcoder_agent.controllers.roles import clean
+
+            value = clean(value)
         else:
             value = str(value if value is not None else "").strip()
         out[option.key] = value
@@ -177,7 +182,9 @@ class Backend(ABC):
         """Move an inline slider (`slider(...)`) by its id."""
         return
 
-    def controller_learn(self, on_done: Callable[[dict | None], None] | None = None) -> None:
+    def controller_learn(
+        self, on_done: Callable[[dict | None], None] | None = None, device: str | None = None
+    ) -> None:
         """Wait for a controller knob or fader to move, then call
         `on_done({"kind": "knob" | "fader", "number": n})` via post(), or
         `on_done(None)` on timeout. Without `on_done`: cancel."""
@@ -210,13 +217,31 @@ class Backend(ABC):
 
     # Controller (capabilities.controller). The runtime owns the controller;
     # its state arrives as `controller` events, input goes back through these.
-    def controller_control(self, kind: str, strip: int, value: float) -> None:
-        """Move the "knob" or "fader" of strip 1-8 to `value` (0..1)."""
+    def controller_control(
+        self, kind: str, strip: int, value: float, device: str | None = None
+    ) -> None:
+        """Move the "knob" or "fader" of strip 1-8 to `value` (0..1). `device`:
+        the controller's `name` (its `controller` event); None: the one made last."""
         return
 
-    def controller_button(self, button: str, pressed: bool = True) -> None:
+    def controller_button(
+        self, button: str, pressed: bool = True, device: str | None = None
+    ) -> None:
         """Press or release a button: s1-s8, m1-m8, r1-r8, cycle, track_prev,
         track_next, play, stop, rew, ff, rec, marker_set, marker_prev, marker_next."""
+        return
+
+    def launcher(
+        self,
+        columns: list[str],
+        lights: list[list],
+        device: str | None = None,
+        members: dict | None = None,
+    ) -> None:
+        """The launcher grid for a controller that shows it (an APC mini): the
+        player of each column (its fader follows) and the pads' lights, each
+        [column, row, state, colour]; `members` the players of group columns.
+        Presses come back as `launch` events."""
         return
 
     # OSC stream (capabilities.osc_stream): `osc` events only while watched,

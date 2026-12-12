@@ -955,8 +955,8 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
     def set_pending(self, first: int, last: int, on: bool) -> None:
         if on:
             self.text.tag_add("pending", f"{first}.0", f"{last}.end+1c")
-        else:
-            self.text.tag_remove("pending", "1.0", "end")
+        else:  # only this block's: others may still wait for the bar
+            self.text.tag_remove("pending", f"{first}.0", f"{last}.end+1c")
 
     def flash(self, first: int, last: int, ms: int = 250, colour: str | None = None) -> None:
         """Light a block up; in a session in the colour of who ran it."""

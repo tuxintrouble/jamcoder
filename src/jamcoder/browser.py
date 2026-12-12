@@ -102,7 +102,7 @@ class Browser:
                 except tk.TclError:  # ISO_Left_Tab is X11's own
                     pass
         for number in range(1, len(TABS) + 1):
-            self.window.bind(f"<Alt-Key-{number}>", breaking(lambda n=number: self.select(n)))
+            self.window.bind(f"<Control-Key-{number}>", breaking(lambda n=number: self.select(n)))
 
     def cycle(self, step: int) -> None:
         """The next (1) or previous (-1) page, round at the ends."""
@@ -493,6 +493,12 @@ class Browser:
         self.synths.pack(fill=tk.BOTH, expand=True)
         self.synths.bind("<<TreeviewSelect>>", lambda e: self._show_synth())
         self.synths.bind("<Double-Button-1>", lambda e: self.insert_synth())
+        self._synth_menu = self._menu(
+            ("open file", self.open_synth_file), ("open folder", self.open_synth_folder)
+        )
+        right = ("<Button-3>", "<Button-2>") if sys.platform == "darwin" else ("<Button-3>",)
+        for button in right:
+            self.synths.bind(button, self._synth_context)
         self._list_keys(self.synths, self.preview_synth, self.insert_synth)
         self.synth_info = self._label(frame, wraplength=720)
         self.synth_info.pack(fill=tk.X, pady=6)
@@ -526,6 +532,41 @@ class Browser:
             return None
         name, _, preset = row.partition("/")
         return name, preset or None
+
+    def _synth_context(self, event) -> str:
+        """Right click: the synth under the pointer is chosen, then the menu
+        (its SuperCollider file: how the synth is built)."""
+        row = self.synths.identify_row(event.y)
+        if row:
+            self.synths.selection_set(row)
+            self.synths.focus(row)
+        state = "normal" if self.synth_file() else "disabled"
+        for entry in (0, 1):
+            self._synth_menu.entryconfigure(entry, state=state)
+        self._synth_menu.tk_popup(event.x_root, event.y_root)
+        return "break"
+
+    def synth_file(self) -> str:
+        """The .scd file of the synth chosen; "" without one (play, a synth
+        made in Python, an offline backend)."""
+        found = self.selected_synth()
+        files = getattr(self.language, "synth_files", {})
+        return str(files.get(found[0], "")) if found is not None else ""
+
+    def _failed(self, what: str):
+        host = self.host
+
+        def failed(problem: str) -> None:  # from a thread: through the queue
+            host.post("call", {"fn": lambda text: host.say(f"{what}: {text}", error=True),
+                               "arg": problem})  # fmt: skip
+
+        return failed
+
+    def open_synth_file(self) -> None:
+        self._open(self.synth_file(), reveal.open_file)
+
+    def open_synth_folder(self) -> None:
+        self._open(self.synth_file(), reveal.show)
 
     def _show_synth(self) -> None:
         found = self.selected_synth()
@@ -569,6 +610,14 @@ class Browser:
         self.effects.bind("<<TreeviewSelect>>", lambda e: self._show_effect())
         self.effects.bind("<Double-Button-1>", lambda e: self.insert_effect())
         self._list_keys(self.effects, None, self.insert_effect)
+        self._effect_menu = self._menu(
+            ("open file", lambda: self._open(self.effect_file(), reveal.open_file)),
+            ("open folder", lambda: self._open(self.effect_file(), reveal.show)),
+            ("open definition", lambda: self._open(self.effect_source(), reveal.open_file)),
+        )
+        right = ("<Button-3>", "<Button-2>") if sys.platform == "darwin" else ("<Button-3>",)
+        for button in right:
+            self.effects.bind(button, self._effect_context)
         self.effect_info = self._label(frame, wraplength=720)
         self.effect_info.pack(fill=tk.X, pady=6)
         self.show_effects()
@@ -586,6 +635,34 @@ class Browser:
             for name in self._names("effect", {n: f"{texts[n]} {docs[n]}" for n in texts})
         ]
         self._fill(self.effects, rows)
+
+    def _effect_context(self, event) -> str:
+        """Right click: the effect under the pointer is chosen, then the menu:
+        the SuperCollider file Renardo wrote for it, its folder, and the
+        Python file where all effects are defined."""
+        row = self.effects.identify_row(event.y)
+        if row:
+            self.effects.selection_set(row)
+            self.effects.focus(row)
+        has = bool(self.effect_file())
+        for entry, on in ((0, has), (1, has), (2, bool(self.effect_source()))):
+            self._effect_menu.entryconfigure(entry, state="normal" if on else "disabled")
+        self._effect_menu.tk_popup(event.x_root, event.y_root)
+        return "break"
+
+    def effect_file(self) -> str:
+        name = self._selected(self.effects)
+        files = getattr(self.language, "effect_files", {})
+        return str(files.get(name, "")) if name is not None else ""
+
+    def effect_source(self) -> str:
+        return str(getattr(self.language, "effects_source", "") or "")
+
+    def _open(self, path: str, how) -> None:
+        """Open a file (`reveal.open_file`) or its folder (`reveal.show`)."""
+        what = "folder" if how is reveal.show else "open"
+        if not path or not how(path, self._failed(what)):
+            self.host.say("no file for this", error=True)
 
     def _show_effect(self) -> None:
         name = self._selected(self.effects)

@@ -76,3 +76,41 @@ def show(path: str, failed: Callable[[str], None] | None = None) -> bool:
 
     threading.Thread(target=run, name="reveal", daemon=True).start()
     return True
+
+
+def open_commands(path: str, platform: str = sys.platform, which=shutil.which) -> list[list[str]]:
+    """The commands that open a file in the program the system has for it."""
+    if not path or not Path(path).expanduser().is_file():
+        return []
+    item = str(Path(path).expanduser())
+    if platform == "win32":
+        return [["cmd", "/c", "start", "", item]]
+    if platform == "darwin":
+        return [["open", item]]
+    return [[*o, item] for o in (["xdg-open"], ["gio", "open"]) if which(o[0])]
+
+
+def open_file(path: str, failed: Callable[[str], None] | None = None) -> bool:
+    """Open a file in its program, in a thread. False if it cannot be opened."""
+    tries = open_commands(path)
+    if not tries:
+        return False
+
+    def run() -> None:
+        problem = ""
+        for argv in tries:
+            try:
+                if argv[0] in ("cmd", "open"):
+                    subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    return
+                done = subprocess.run(argv, capture_output=True, timeout=SECONDS)
+                if done.returncode == 0:
+                    return
+                problem = (done.stderr or b"").decode(errors="replace").strip()
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                problem = str(exc)
+        if failed is not None:
+            failed(problem.splitlines()[-1] if problem else "no program for it")
+
+    threading.Thread(target=run, name="open-file", daemon=True).start()
+    return True

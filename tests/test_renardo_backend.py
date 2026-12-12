@@ -426,3 +426,16 @@ def test_cut_log_keeps_the_text_and_the_writer_goes_on_at_the_start(tmp_path):
     assert (tmp_path / "renardo.log.1").read_bytes() == b"x" * 100
     assert log.read_bytes() == b"after\n"  # no gap of zero bytes
     assert not cut_log(tmp_path / "missing.log", 10)
+
+
+def test_midi_roles_and_the_keyboard_of_earlier_settings():
+    from jamcoder.backends.renardo import RenardoBackend
+
+    backend = RenardoBackend(lambda *a: None)
+    backend.configure({"keyboard_port": "Keystation Mini 32 MK3 16:0", "midi_port": "nano"})
+    assert backend.midi_roles == {"keystation mini 32 mk3": "keyboard"}  # now a role
+    assert backend.midi_port == "nano"
+    roles = {"nanoKONTROL2 28:0": "nanoKONTROL2", "APC mini mk2 24:0": "APC mini", "x": ""}
+    backend.configure({"midi_roles": roles, "keyboard_port": "Keystation"})
+    assert backend.midi_roles == {"nanokontrol2": "nanoKONTROL2", "apc mini mk2": "APC mini"}
+    assert backend.midi_port == "nanokontrol2"  # the nanoKONTROL2's port for its default

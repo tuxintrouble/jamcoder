@@ -139,3 +139,100 @@ def test_recording_goes_to_the_sound_server(runtime, tmp_path):
     assert started["recording"] and started["time"] > 0 and path.parent.is_dir()
     assert not runtime.record("")["recording"]
     assert calls == [("record", str(path)), ("stop",)]
+
+
+def test_a_group_column_whose_line_has_not_run_gets_its_players(runtime):
+    from test_apc_mini import Var
+
+    from jamcoder_agent import controllers
+    from jamcoder_agent.controllers import apc_mini
+
+    controllers.show(None)
+    d1, d2 = Player("d1"), Player("d2")
+    runtime.namespace.update(d1=d1, d2=d2)
+    apc = apc_mini.ApcMini(auto_start=False, var=Var)
+    try:
+        members = {"drums": ["d1", "d2"]}  # `drums = Group(d1, d2)  # [strip]`, not run
+        runtime.launcher(["drums"], [], "APC mini mk2", members)
+        amp = apc.amps[0]
+        assert d1.attr["amplify"] == [amp] and d2.attr["amplify"] == [amp]
+        stand_in = apc.mix[0].player
+        runtime.launcher(["drums"], [], "APC mini mk2", members)
+        assert apc.mix[0].player is stand_in  # the same: not bound again every tick
+        apc.set_control("fader", 1, 0.5)
+        assert amp.value == 0.5
+        drums = types.SimpleNamespace(players=[d1, d2])  # the line ran: the real group
+        runtime.namespace["drums"] = drums
+        runtime.launcher(["drums"], [], "APC mini mk2", members)
+        assert apc.mix[0].player is drums
+    finally:
+        apc.close()
+        controllers.show(None)
+
+
+def test_learn_listens_on_every_device_and_names_them(runtime, monkeypatch):
+    from test_apc_mini import Var
+
+    from jamcoder_agent import controllers
+    from jamcoder_agent.controllers import apc_mini, launch_grid
+
+    class Keyboard:
+        def learn(self, func):
+            self.func = func
+
+    keyboard = Keyboard()
+    monkeypatch.setattr(controllers, "active_keyboard", lambda: keyboard)
+    controllers.show(None)
+    apc = apc_mini.ApcMini(auto_start=False, var=Var, mixer=False)
+    monkeypatch.setattr(launch_grid.GridController, "free", property(lambda self: "the faders"))
+    try:
+        heard = []
+        runtime.controller_learn(lambda *found: heard.append(found))
+        keyboard.func("cc", 7, "kb.cc(7)")  # the keyboard answers first
+        apc.set_control("fader", 2, 0.5)  # the APC listens no more: it plays
+        assert heard == [("cc", 7, "kb.cc(7)")] and apc.levels[1] == 0.5
+        assert keyboard.func is None
+
+        runtime.namespace["kb"] = Player("kb")  # Renardo has a player for every two letters
+        runtime.name_devices()
+        assert runtime.namespace["kb"] is keyboard
+        runtime.namespace["kb"] = "the set's own"
+        runtime.name_devices()
+        assert runtime.namespace["kb"] == "the set's own"  # never over the set's names
+        playing = runtime.namespace["kb"] = Player("kb")
+        runtime.namespace["Clock"].playing = [playing]
+        runtime.name_devices()
+        assert runtime.namespace["kb"] is playing  # a player that plays stays
+        assert runtime.namespace["apf"] == "the faders"
+    finally:
+        apc.close()
+        controllers.show(None)
+
+
+def test_a_synth_says_its_supercollider_file(runtime, tmp_path):
+    scd = tmp_path / "pads.scd"
+    scd.write_text("SynthDef(\\pads, {}).add;")
+    runtime.namespace["SynthDefs"] = {
+        "pads": types.SimpleNamespace(defaults={"amp": 1}, filename=str(scd)),
+        "gone": types.SimpleNamespace(defaults={}, filename=str(tmp_path / "gone.scd")),
+        "made": types.SimpleNamespace(defaults={}),  # in Python: no file
+    }
+    found = {s["name"]: s.get("file") for s in runtime.synths()}
+    assert found == {"gone": None, "made": None, "pads": str(scd)}
+
+
+def test_an_effect_says_the_file_renardo_wrote_for_it(runtime, tmp_path):
+    scd = tmp_path / "MoogFF.scd"
+    scd.write_text("SynthDef.new(\\MoogFF, {}).add;")
+    Player.get_attributes = staticmethod(lambda: ["dur"])
+    Player.get_fxs = staticmethod(lambda: [])
+    runtime.namespace["effect_manager"] = {
+        "mpf": types.SimpleNamespace(defaults={"mpf": 0}, filename=str(scd)),
+        "vib": types.SimpleNamespace(defaults={"vib": 0}),
+    }
+    try:
+        found = runtime.attributes()
+    finally:
+        del Player.get_attributes, Player.get_fxs
+    assert found["effect_files"] == {"mpf": str(scd)}
+    assert set(found["effects"]) == {"mpf", "vib"}

@@ -1,0 +1,498 @@
+"""The launcher: blocks of code run from buttons, keys and pads (no Tk,
+unit-tested). How it is used: docs/manual.md (launcher, pad controllers).
+
+A block is everything between two blank lines, as for Ctrl+Enter. A comment
+in brackets anywhere in it marks it, on a line of its own above the players
+or at the end of a line:
+
+    # [3 chorus red @2,1]
+
+Every part is optional and the order free:
+- a number (`3`): the slot that Alt+3 runs (and pad 3 of a simple pad row);
+- `@row` or `@column,row`: a fixed place in the grid;
+- a colour (`red`, `orange`, `yellow`, `green`, `cyan`, `blue`, `purple`,
+  `pink`, `white`);
+- the rest: the label.
+
+The grid (`grid`) works like a session view: a column per player, in the
+order the players first appear in the text, and in it the player's blocks
+from the top down, one per row. Blocks with players need no mark; a block
+without players joins only when marked, in the column `code` after the
+players. A block with several players spans their columns.
+
+What stays off the controller:
+- `# [-]` in a block: the block;
+- `# [- d3 p9]` anywhere: these players (no column, no fader);
+- `# [- begin]` … `# [- end]`: every block in between.
+
+A group becomes one column when its line is marked,
+`drums = Group(d1, d2, d3)  # [strip]`, or when code binds it to a strip
+(`apc[1].bind(drums)`): its members' blocks go there, at the place of the
+first one. Strips bound in code (`fixed`) keep their column; the others
+follow the text (`auto`), or stay empty without it.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+from .blocks import Block, block_starts, find_block
+
+_BRACKETS = re.compile(r"\[([^\]\n]*)\]")
+_PLACE = re.compile(r"@(?:(\d+),)?(\d+)\Z")
+_NAME = re.compile(r"[A-Za-z_][\w.]*")
+_CALL = re.compile(r">>\s*(.*)")
+
+COLOURS = ("red", "orange", "yellow", "green", "cyan", "blue", "purple", "pink", "white")
+MODES = ("rerun", "toggle")
+FOLLOW = ("cursor", "stage", "off")
+CODE = ""  # the name of the column for blocks without players
+GAP = "-"  # a column nothing is bound to (no player has this name)
+LABEL_CHARS = 16
+_GROUP = re.compile(r"\s*([A-Za-z_]\w*)\s*=\s*Group\(([^)]*)\)")
+
+
+@dataclass(frozen=True)
+class Mark:
+    number: int | None = None
+    column: int | None = None
+    row: int | None = None
+    colour: str = ""
+    label: str = ""
+    skip: bool = False  # `# [-]`: this block stays off the controller
+    skip_names: tuple[str, ...] = ()  # `# [- d3 p9]`: these players do
+    region: str = ""  # `# [- begin]` / `# [- end]`
+    strip: bool = False  # `# [strip]` on a Group line: one column for its players
+
+
+@dataclass(frozen=True)
+class Slot:
+    number: int
+    first_line: int  # the block, 1-based, inclusive
+    last_line: int
+    mark_line: int  # the line with the comment
+    label: str
+    players: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Clip:
+    column: int  # 1-based; the first of `span`
+    row: int
+    span: tuple[int, ...]  # the columns it covers: one per player
+    first_line: int
+    last_line: int
+    label: str
+    players: tuple[str, ...]
+    colour: str = ""
+    number: int | None = None
+
+
+@dataclass
+class Grid:
+    columns: list[str] = field(default_factory=list)  # player names; CODE for code
+    clips: list[Clip] = field(default_factory=list)
+    members: dict[str, tuple[str, ...]] = field(default_factory=dict)  # a group column's
+
+    def players_of(self, column: int) -> tuple[str, ...]:
+        """The players a column stands for: its player, a group's members."""
+        if not 0 < column <= len(self.columns):
+            return ()
+        name = self.columns[column - 1]
+        if name in (CODE, GAP):
+            return ()
+        return self.members.get(name, (name,))
+
+    @property
+    def rows(self) -> int:
+        return max((c.row for c in self.clips), default=0)
+
+    def at(self, column: int, row: int) -> Clip | None:
+        return next((c for c in self.clips if c.row == row and column in c.span), None)
+
+    def row(self, row: int) -> list[Clip]:
+        """The clips of a row, each once (a scene)."""
+        return [c for c in self.clips if c.row == row]
+
+    def column(self, column: int) -> list[Clip]:
+        return [c for c in self.clips if column in c.span]
+
+
+def comment_start(line: str) -> int | None:
+    """The column of the `#` that starts a comment, None without one; a `#`
+    in a string does not count."""
+    quote = ""
+    i = 0
+    while i < len(line):
+        c = line[i]
+        if quote:
+            if c == "\\":
+                i += 1
+            elif line.startswith(quote, i):
+                i += len(quote) - 1
+                quote = ""
+        elif c in "'\"":
+            quote = c * 3 if line.startswith(c * 3, i) else c
+            i += len(quote) - 1
+        elif c == "#":
+            return i
+        i += 1
+    return None
+
+
+def parse_mark(line: str) -> Mark | None:
+    """The mark a line's comment holds, if its comment starts with brackets."""
+    at = comment_start(line)
+    if at is None:
+        return None
+    found = _BRACKETS.match(line[at + 1 :].lstrip())
+    if found is None:
+        return None
+    tokens = found.group(1).split()
+    if tokens[:1] == ["-"]:
+        rest = tokens[1:]
+        region = rest[0] if rest[:1] in (["begin"], ["end"]) and len(rest) == 1 else ""
+        names = () if region else tuple(rest)
+        return Mark(skip=not region and not names, skip_names=names, region=region)
+    if tokens == ["strip"]:
+        return Mark(strip=True)
+    number = column = row = None
+    colour, words = "", []
+    for token in tokens:
+        place = _PLACE.match(token)
+        if token.isdigit() and number is None and not words:
+            if int(token) < 1:
+                return None
+            number = int(token)
+        elif place is not None and int(place.group(2)) >= 1:
+            column = int(place.group(1)) if place.group(1) else None
+            row = int(place.group(2))
+        elif token.lower() in COLOURS and not colour:
+            colour = token.lower()
+        else:
+            words.append(token)
+    return Mark(number, column or None, row, colour, " ".join(words))
+
+
+def mark_in(line: str) -> tuple[int, str] | None:
+    """The slot number and label (maybe "") of a line's mark, if it has a number."""
+    mark = parse_mark(line)
+    if mark is None or mark.number is None:
+        return None
+    return mark.number, mark.label
+
+
+def _code_name(code: str) -> str:
+    """What a block without players is called: the start of its first line
+    of code (`Clock.bpm` for `Clock.bpm = 140`)."""
+    for line in code.split("\n"):
+        at = comment_start(line)
+        line = (line if at is None else line[:at]).strip()
+        if line:
+            found = _NAME.match(line)
+            return found.group(0) if found else line[:LABEL_CHARS]
+    return ""
+
+
+def _short(text: str) -> str:
+    text = " ".join(text.split())
+    return text if len(text) <= LABEL_CHARS else text[: LABEL_CHARS - 1] + "…"
+
+
+def _player_call(code: str) -> str:
+    """What a one-player block plays, for its label: `play("x-o-")` → `play("x-o-")`."""
+    for line in code.split("\n"):
+        at = comment_start(line)
+        found = _CALL.search(line if at is None else line[:at])
+        if found:
+            return _short(found.group(1))
+    return ""
+
+
+@dataclass(frozen=True)
+class _Marked:
+    block: Block
+    mark: Mark | None
+    mark_line: int
+    players: tuple[str, ...]
+    columns: tuple[str, ...] = ()  # where its players are: a group's name for a member
+
+
+def groups(text: str) -> dict[str, tuple[str, tuple[str, ...], bool]]:
+    """{name: (line, members, marked)} of the text's `name = Group(a, b)`
+    lines; `marked`: with `# [strip]`."""
+    found = {}
+    for n, line in enumerate(text.split("\n"), start=1):
+        match = _GROUP.match(line)
+        if match:
+            members = tuple(m.strip() for m in match.group(2).split(",") if m.strip())
+            mark = parse_mark(line)
+            found[match.group(1)] = (n, members, bool(mark and mark.strip))
+    return found
+
+
+def skipped(text: str) -> tuple[set[str], list[tuple[int, int]]]:
+    """The players `# [- …]` leaves out, and the line ranges between
+    `# [- begin]` and `# [- end]` (an open one runs to the end)."""
+    names: set[str] = set()
+    ranges, begin = [], None
+    lines = text.split("\n")
+    for n, line in enumerate(lines, start=1):
+        mark = parse_mark(line)
+        if mark is None:
+            continue
+        names.update(mark.skip_names)
+        if mark.region == "begin" and begin is None:
+            begin = n
+        elif mark.region == "end" and begin is not None:
+            ranges.append((begin, n))
+            begin = None
+    if begin is not None:
+        ranges.append((begin, len(lines)))
+    return names, ranges
+
+
+def _blocks(text: str, players) -> list[_Marked]:
+    """Every block with its first mark and its players, from the top."""
+    lines = text.split("\n")
+    out = []
+    for start in block_starts(text):
+        block = find_block(text, start)
+        if block is None:
+            continue
+        mark, mark_line = None, 0
+        for n in range(block.first_line, block.last_line + 1):
+            mark = parse_mark(lines[n - 1])
+            if mark is not None:
+                mark_line = n
+                break
+        names = tuple(
+            dict.fromkeys(
+                p.name
+                for p in sorted(players, key=lambda p: p.line)
+                if block.first_line <= p.line <= block.last_line
+            )
+        )
+        out.append(_Marked(block, mark, mark_line, names))
+    return out
+
+
+def slots(text: str, players=()) -> dict[int, Slot]:
+    """The numbered blocks of a text by slot number. `players` are the text's
+    player lines (`language.PlayerLine`: name, line); the first block wins a
+    number marked twice (see `doubled`)."""
+    found: dict[int, Slot] = {}
+    for item in _blocks(text, players):
+        mark, block = item.mark, item.block
+        if mark is None or mark.number is None or mark.number in found:
+            continue
+        label = mark.label or " ".join(item.players) or _code_name(block.code)
+        found[mark.number] = Slot(
+            mark.number,
+            block.first_line,
+            block.last_line,
+            item.mark_line,
+            label or f"slot {mark.number}",
+            item.players,
+        )
+    return dict(sorted(found.items()))
+
+
+def doubled(text: str) -> list[tuple[int, int]]:
+    """(line, number) of marks whose number an earlier block already has."""
+    seen: set[int] = set()
+    out = []
+    for item in _blocks(text, ()):
+        number = item.mark.number if item.mark else None
+        if number is None:
+            continue
+        if number in seen:
+            out.append((item.mark_line, number))
+        seen.add(number)
+    return out
+
+
+def _clip_label(item: _Marked, mark: Mark) -> str:
+    if mark.label:
+        label = mark.label
+    elif len(item.players) == 1:
+        label = _player_call(item.block.code) or item.players[0]
+    else:
+        label = " ".join(item.players) or _code_name(item.block.code)
+    return _short(label) or "code"
+
+
+def _place(items: list[_Marked], columns: list[str]) -> list[tuple[_Marked, int, tuple[int, ...]]]:
+    """(item, row, span) for each item: fixed places first, then everything
+    else from the top, each in the first row free in all its columns."""
+    taken: set[tuple[int, int]] = set()
+    placed, rest = [], []
+
+    def span_of(item: _Marked) -> tuple[int, ...]:
+        return tuple(sorted(columns.index(name) + 1 for name in item.columns or (CODE,)))
+
+    def take(item, row, span) -> None:
+        taken.update((c, row) for c in span)
+        placed.append((item, row, span))
+
+    for item in items:
+        mark = item.mark
+        span = (mark.column,) if mark and mark.column else span_of(item)
+        if mark and mark.row and all((c, mark.row) not in taken for c in span):
+            take(item, mark.row, span)
+        else:
+            rest.append(item)
+    for item in rest:
+        span, row = span_of(item), 1
+        while any((c, row) in taken for c in span):
+            row += 1
+        take(item, row, span)
+    return placed
+
+
+def _on_controller(text: str, players, fixed: dict) -> list[_Marked]:
+    """The blocks that become clips, each with the columns of its players."""
+    names, ranges = skipped(text)
+    folded = {}  # member -> group
+    for name, (_line, members, marked) in groups(text).items():
+        if marked or name in fixed.values():
+            folded.update((member, name) for member in members if member not in fixed.values())
+    out = []
+    for item in _blocks(text, players):
+        mark = item.mark
+        if mark is not None and (mark.skip or mark.skip_names or mark.region or mark.strip):
+            continue
+        block = item.block
+        if any(a <= block.first_line and block.last_line <= b for a, b in ranges):
+            continue
+        kept = tuple(p for p in item.players if p not in names)
+        if item.players and not kept:
+            continue
+        if not kept and mark is None:
+            continue
+        columns = tuple(dict.fromkeys(folded.get(p, p) for p in kept))
+        out.append(_Marked(block, mark, item.mark_line, kept, columns))
+    return out
+
+
+def _columns(order: list[str], fixed: dict, auto: bool) -> list[str]:
+    """Bound strips at their place, the rest of `order` (if `auto`) in the
+    gaps, from the left; GAP where nothing is."""
+    pool = [n for n in order if n not in fixed.values()] if auto else []
+    columns, place = [], 1
+    while pool or place <= max(fixed, default=0):
+        if place in fixed:
+            columns.append(fixed[place])
+        else:
+            columns.append(pool.pop(0) if pool else GAP)
+        place += 1
+    return columns
+
+
+def grid(text: str, players=(), fixed: dict | None = None, auto: bool = True) -> Grid:
+    """The session view of a text (see the module's docstring). `fixed`:
+    {column: name} the controller's code bound; `auto`: the other columns
+    follow the text."""
+    fixed = {int(c): str(n) for c, n in (fixed or {}).items() if int(c) >= 1 and n}
+    marked = _on_controller(text, players, fixed)
+    order: list[str] = []
+    for item in marked:
+        order.extend(name for name in item.columns if name not in order)
+    columns = _columns(order, fixed, auto)
+    items = []
+    for item in marked:  # without auto, players of no column stay off
+        kept = tuple(c for c in item.columns if c in columns)
+        if item.columns and not kept:
+            continue
+        items.append(_Marked(item.block, item.mark, item.mark_line, item.players, kept))
+    if any(not item.columns for item in items):
+        columns.append(CODE)
+    placed = _place(items, columns)
+    widest = max((max(span) for _i, _r, span in placed), default=0)
+    columns += [CODE] * (widest - len(columns))  # a fixed place right of the last column
+    clips = [
+        Clip(
+            span[0],
+            row,
+            span,
+            item.block.first_line,
+            item.block.last_line,
+            _clip_label(item, item.mark or Mark()),
+            item.players,
+            (item.mark or Mark()).colour,
+            (item.mark or Mark()).number,
+        )
+        for item, row, span in placed
+    ]
+    clips.sort(key=lambda c: (c.row, c.column))
+    found = groups(text)
+    members = {name: found[name][1] for name in columns if name in found}
+    return Grid(columns, clips, members)
+
+
+def next_free(taken) -> int:
+    """The lowest slot number not in `taken`."""
+    number = 1
+    while number in taken:
+        number += 1
+    return number
+
+
+def running(slot, states: dict) -> list[str]:
+    """The players of a slot or clip that run (`states`: the `players` event
+    by name)."""
+    return [name for name in slot.players if name in states]
+
+
+def action(
+    slot, states: dict, mode: str = "rerun", other: bool = False, plays: bool | None = None
+) -> str:
+    """What a press does: "run", "stop" or "none" (stop what does not play).
+    `mode` "rerun" runs again what plays, "toggle" stops it; `other` (Shift,
+    the device's shift button) does the other of the two. `plays`: whether
+    it counts as playing (a clip only plays while its player plays that
+    clip); by default when one of its players runs."""
+    if plays is None:
+        plays = bool(running(slot, states))
+    stop = (plays and not other) if mode == "toggle" else other
+    if stop:
+        return "stop" if plays else "none"
+    return "run"
+
+
+def state(slot, states: dict, pending: bool = False, error: bool = False) -> str:
+    """How a slot looks: "error", "starting" (waits for the bar or for its
+    players to report), "stopping", "playing", "partly" (some of its players
+    play) or "off"."""
+    if error:
+        return "error"
+    if pending:
+        return "starting"
+    on = running(slot, states)
+    if not on:
+        return "off"
+    if any((states.get(name) or {}).get("stopping") for name in on):
+        return "stopping"
+    return "playing" if len(on) == len(slot.players) else "partly"
+
+
+def clip_state(
+    clip: Clip, states: dict, current: dict, pending: bool = False, error: bool = False
+) -> str:
+    """As `state`, but a clip plays only while its players play it: `current`
+    says for each player the first line of the block it ran last. A column
+    whose player plays another of its clips leaves this one "off"."""
+    if error or pending:
+        return state(clip, states, pending, error)
+    mine = [name for name in running(clip, states) if current.get(name) == clip.first_line]
+    if not mine:
+        return "off"
+    if any((states.get(name) or {}).get("stopping") for name in mine):
+        return "stopping"
+    return "playing" if len(mine) == len(clip.players) else "partly"
+
+
+def muted(slot, states: dict) -> bool:
+    on = running(slot, states)
+    return bool(on) and all((states.get(name) or {}).get("muted") for name in on)

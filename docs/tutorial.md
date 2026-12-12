@@ -440,7 +440,7 @@ A few habits that make a performance calmer:
 - **Save a scene** (`Ctrl+Alt+S`) before a risky rebuild. It is a snapshot of the whole text that you can bring back.
 - **A typo does no harm.** The line with the error is marked, and the music goes on as it was.
 
-For hands-on control, a MIDI controller can take over volume, mute and any parameter (lesson 6 of the built-in tutorials), any other controller with knobs, faders, buttons or pads gets the same with a few lines (lesson 8), and a keyboard can be played and recorded into the set (lesson 7).
+For hands-on control, a MIDI controller can take over volume, mute and any parameter (lesson 6 of the built-in tutorials), any other controller with knobs, faders, buttons or pads gets the same with a few lines (lesson 8), a keyboard can be played and recorded into the set (lesson 7), an APC mini launches marked blocks as clips (lesson 9), and several devices work together (lesson 11).
 
 ## 17. Jamming together
 
@@ -467,7 +467,7 @@ In the projection, every participant gets an area of their own, so the audience 
 
 ## 18. Where to go from here
 
-- **Help > Tutorials** in JamCoder: eight short lessons to play through.
+- **Help > Tutorials** in JamCoder: short lessons to play through.
 - **Help > Examples**: complete small pieces to take apart.
 - **Help > Cheat sheet**: keys and the most used code on one page.
 - **The browser** (`F2`): listen through the synths and samples; much of a personal sound comes from knowing them.

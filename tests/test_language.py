@@ -213,6 +213,9 @@ def test_learn_code_uses_the_parameter_reference(lang):
     assert lang.learn_code("knob", 2, None, "0.25") == "nkp[2].f(0, 1, default=0.25)"
     assert lang.learn_code("knob", 3, "lpf", "") == "nkp[3].hz(200, 8000)"  # no value yet
     assert lang.learn_code("fader", 2, "pan", "") == "nkf[2].pan()"
+    # a device that names its control: the APC's free faders, the keyboard's knobs
+    assert lang.learn_code("fader", 3, "lpf", "", "apf[3]") == "apf[3].hz(200, 8000)"
+    assert lang.learn_code("cc", 7, "amp", "", "kb.cc(7)").startswith("kb.cc(7).")
     assert lang.learn_code("knob", 2, "cutoff", "") == "nkp[2].f(0, 1)"
 
 
@@ -479,3 +482,31 @@ def test_a_file_name_in_play_is_a_slip():
     text = 'k1 >> play("liveset3loop.wav")\nk2 >> play("x-o-")\nk3 >> loop("liveset3loop")\n'
     found = [(p.line, p.start, p.message) for p in lang.lint(text)]
     assert found == [(1, 11, "play() plays one sample per character; a file: loop()")]
+
+
+def test_a_name_that_hides_a_synth_is_flagged():
+    from jamcoder.backends.renardo.language import RenardoLanguage
+
+    language = RenardoLanguage()
+    language.set_synths([{"name": "pads"}, {"name": "pluck"}])
+    (problem,) = language.lint("pads = mc.pads(range(4))\nhits = mc.pads(range(4))\n")
+    assert (problem.line, problem.message) == (1, "pads is a synth; this name hides it")
+
+
+def test_a_controller_name_that_is_still_a_player(lang):
+    message = "Player Object has no attribute 'cc'"
+    code = "b1 >> bbass(0, amp=kb.cc(7).f(0, 1), dur=1/4)"
+    assert lang.fix("AttributeError", message, code) == (
+        "kb is a player here: make it first, kb = LivePlay(pluck)"
+    )
+    code = "x9.volume"
+    assert lang.fix("AttributeError", "Player Object has no attribute 'volume'", code) == (
+        "x9 is one of Renardo's players: give it a value first (x9 = …)"
+    )
+    typo = lang.fix("AttributeError", "Player Object has no attribute 'lfp'", "d1.lfp")
+    assert "players" not in typo  # a typo of a keyword is not about names
+
+
+def test_a_synth_hidden_by_a_variable(lang):
+    hint = lang.fix("TypeError", "'list' object is not callable", "p1 >> pads([0, 2])")
+    assert hint == "pads is hidden: rename yours, then from renardo_lib.runtime import pads"

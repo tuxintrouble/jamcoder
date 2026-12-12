@@ -36,7 +36,10 @@ class KeyboardWindow:
         record: Callable[[], None] | None = None,
         scales: dict[str, list] | None = None,
         set_hold: Callable[[bool], None] | None = None,
+        dock: tk.Misc | None = None,
     ) -> None:
+        """`dock`: a pane of the main window to sit in; without one it gets a
+        window of its own."""
         self.theme, self.play, self.choose_synth = theme, play, choose_synth
         self.on_close, self.record, self.set_hold = on_close, record, set_hold
         self.length = tk.StringVar(value="key")  # key: as long as held; fixed: the synth's sus
@@ -44,10 +47,14 @@ class KeyboardWindow:
         self.click = tk.BooleanVar(value=True)
         self.rec_text = tk.StringVar(value="● rec")
         self.rec_state = tk.StringVar(value="space: record")
-        self.window = window = tk.Toplevel(parent, bg=theme["panel"])
-        window.title("Keyboard – JamCoder")
-        window.resizable(False, False)
-        window.protocol("WM_DELETE_WINDOW", self.close)
+        self.docked = dock is not None
+        if self.docked:
+            self.window = window = tk.Frame(dock, bg=theme["panel"])
+        else:
+            self.window = window = tk.Toplevel(parent, bg=theme["panel"])
+            window.title("Keyboard – JamCoder")
+            window.resizable(False, False)
+            window.protocol("WM_DELETE_WINDOW", self.close)
         self.octave = 4
         self.synth = tk.StringVar(value="pluck")
         self.velocity = tk.IntVar(value=100)
@@ -87,6 +94,12 @@ class KeyboardWindow:
         ttk.Label(bar, textvariable=self.octave_text).pack(side=tk.LEFT)
         ttk.Label(bar, text="velocity").pack(side=tk.LEFT, padx=(14, 6))
         ttk.Scale(bar, from_=1, to=127, variable=self.velocity, length=120).pack(side=tk.LEFT)
+        if self.docked:  # no window to close: a × of its own (Escape and F9 too)
+            close = tk.Label(
+                bar, text="×", bg=theme["panel"], fg=theme["muted"], cursor="hand2", padx=6
+            )
+            close.pack(side=tk.RIGHT)
+            close.bind("<Button-1>", lambda e: self.close())
         ttk.Label(bar, textvariable=self.device).pack(side=tk.RIGHT)
         rec = ttk.Frame(window, style="Panel.TFrame", padding=(8, 0, 8, 6))
         rec.pack(side=tk.TOP, fill=tk.X)
@@ -139,10 +152,13 @@ class KeyboardWindow:
         self._first: int | None = None  # the lowest key drawn
         canvas.tag_bind("key", "<ButtonPress-1>", self._mouse_down)
         canvas.bind("<ButtonRelease-1>", self._mouse_up)
-        window.bind("<KeyPress-space>", lambda e: self._record() or "break")
-        window.bind("<KeyPress>", self._key_down)
-        window.bind("<KeyRelease>", self._key_up)
-        window.bind("<Escape>", lambda e: self.close())
+        # docked, the keys go to the piano only while it has the focus (a
+        # click on it): the editor's letters stay letters
+        keys = canvas if self.docked else window
+        keys.bind("<KeyPress-space>", lambda e: self._record() or "break")
+        keys.bind("<KeyPress>", self._key_down)
+        keys.bind("<KeyRelease>", self._key_up)
+        keys.bind("<Escape>", lambda e: self.close())
         self._show_octave()
         canvas.focus_set()
 

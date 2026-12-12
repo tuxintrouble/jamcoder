@@ -605,11 +605,11 @@ def test_tab_keys(app):
     assert app.tab is first  # round again
     key("<Control-Shift-Tab>")
     assert app.tab is third
-    key("<Alt-Key-2>")
+    key("<Control-Key-2>")
     assert app.tab is second
-    key("<Alt-Key-9>")
+    key("<Control-Key-9>")
     assert app.tab is third  # the last one
-    key("<Alt-Key-5>")
+    key("<Control-Key-5>")
     assert app.tab is third  # no fifth: the last
     assert "\t" not in app.tab.text.get("1.0", "end")  # no tab typed
 
@@ -621,6 +621,8 @@ def test_settings_pages_apply_panel_places_at_once_and_restart_on_demand(app, mo
         Option("executable", "Renardo", "path", "", "empty: not found", at_start=True),
         Option("midi_port", "MIDI controller", "choice", "", "", ("nanoKONTROL2:0",),
                page="devices"),
+        Option("midi_roles", "MIDI devices", "roles", {}, "",
+               ("APC mini mk2 24:0", "Keystation Mini 32 MK3 16:0"), page="devices"),
     ]  # fmt: skip
     monkeypatch.setattr(app.backend, "options", lambda: options)
     monkeypatch.setattr(app.backend, "sample_pack", lambda: "/home/x/Musik/JamCoder/samples")
@@ -649,7 +651,24 @@ def test_settings_pages_apply_panel_places_at_once_and_restart_on_demand(app, mo
     assert label.cget("text") == "found"
     dialog.fields["midi_port"].set("launch")
     assert label.cget("text") == "not connected"
+    devices = dialog.fields["midi_roles"]
+    assert list(devices.roles) == ["apc mini mk2", "keystation mini 32 mk3"]
+    assert devices.get() == {}  # suggested only, nothing chosen
+    note = devices.frame.grid_slaves(row=1, column=3)[0]
+    assert note.cget("text") == "looks like: keyboard"
+    note.event_generate("<Button-1>")  # takes the suggestion
+    assert devices.get() == {"keystation mini 32 mk3": "keyboard"} and note.cget("text") == ""
+    devices.roles["keystation mini 32 mk3"].set("not used")
+    devices.roles["apc mini mk2"].set("APC mini")
+    pump(app)
     shot(app, "settings_devices", dialog.window)
+    assert dialog.values()[app.backend.name]["midi_roles"] == {"apc mini mk2": "APC mini"}
+    place = devices.place["apc mini mk2"]
+    assert place.get() == "window"  # the APC mini's own default
+    assert "docked" not in dialog.values()  # nothing moved: nothing stored
+    assert devices.frame.grid_slaves(row=1, column=2) == []  # not used: no place to choose
+    place.set("docked")
+    assert dialog.values()["docked"] == {"APC mini mk2": True}
     stopped = []
     monkeypatch.setattr(app.backend, "stop", lambda keep_runtime=False: stopped.append(1))
     monkeypatch.setattr(app.backend, "restart", lambda: True)
@@ -657,3 +676,62 @@ def test_settings_pages_apply_panel_places_at_once_and_restart_on_demand(app, mo
     dialog.restart()
     until(app, lambda: app.status_msg.get() == "starting…")
     assert stopped and app.settings[app.backend.name]["executable"] == "/opt/renardo"
+
+
+def test_launcher_keys_run_marked_blocks(app):
+    tab = app.tab
+    tab.text.insert(
+        "1.0",
+        'x = 1\n\n# [3 chorus]\nd1 >> play("x-o-")\nb1 >> bass([0, 2])\n\n'
+        "Clock.bpm = 120  # [10]\n",
+    )
+    tab.text.mark_set("insert", "1.0")
+    pump(app)
+
+    def key(sequence):
+        tab.text.focus_force()
+        pump(app)
+        tab.text.event_generate(sequence)
+        pump(app)
+
+    key("<Alt-Key-3>")
+    assert app.backend.executed[-1] == '# [3 chorus]\nd1 >> play("x-o-")\nb1 >> bass([0, 2])'
+    assert tab.text.index("insert") == "3.0"  # the editor went to the block
+    assert set(app.backend.players) == {"d1", "b1"}
+    key("<Alt-Key-0>")  # slot 10
+    assert app.backend.executed[-1] == "Clock.bpm = 120  # [10]"
+    count = len(app.backend.executed)
+    key("<Alt-Key-5>")
+    assert len(app.backend.executed) == count and "slot 5: empty" in app.status_msg.get()
+    assert "¹" not in tab.text.get("1.0", "end")  # nothing typed
+
+    app.launch(3, other=True)  # Shift: stops what plays
+    pump(app)
+    assert app.backend.players == {}
+
+    app.settings["launcher_mode"] = "toggle"
+    app.launch(3)
+    pump(app)
+    assert set(app.backend.players) == {"d1", "b1"}
+    app.launch(3)  # pressed again: stops
+    pump(app)
+    assert app.backend.players == {}
+
+    app.settings["launcher_follow"] = "off"
+    tab.text.mark_set("insert", "1.0")
+    app.launch(10)
+    pump(app)
+    assert tab.text.index("insert") == "1.0"  # the editor stayed
+
+
+def test_launcher_waits_for_the_bar_only_with_players(app, monkeypatch):
+    from jamcoder.backends.base import Capabilities
+    from jamcoder.launcher import Slot
+
+    monkeypatch.setattr(
+        type(app.backend), "capabilities", property(lambda s: Capabilities(quantized_execute=True))
+    )
+    assert app.launch_quantize(Slot(1, 1, 1, 1, "d1", ("d1",))) == "bar"
+    assert app.launch_quantize(Slot(2, 3, 3, 3, "Clock.bpm", ())) == "now"
+    monkeypatch.setattr(type(app.backend), "capabilities", property(lambda s: Capabilities()))
+    assert app.launch_quantize(Slot(1, 1, 1, 1, "d1", ("d1",))) == "now"  # cannot wait

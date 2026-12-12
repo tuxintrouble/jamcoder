@@ -86,6 +86,33 @@ PREVIEW_FADE_SECONDS = 0.05  # a preview cut short fades out in this time
 SAMPLE_LOAD_SECONDS = 0.3  # a sample heard for the first time: time to load it
 
 
+def _source_file(synth: Any) -> str:
+    """The SuperCollider file a SynthDef is read from (Renardo's
+    `SimpleSynthDef.filename`, a .scd), if it is there; else ""."""
+    try:
+        name = str(getattr(synth, "filename", "") or "")
+        return name if name and os.path.isfile(name) else ""
+    except Exception:  # a synth that cannot say is simply without its file
+        return ""
+
+
+def _effects_source() -> str:
+    """The Python file where Renardo defines its effects (all in one), or ""."""
+    module = sys.modules.get(
+        "renardo_lib.runtime.synthdefs_initialisation.python_defined_effect_synthdefs"
+    )
+    name = str(getattr(module, "__file__", "") or "")
+    return name if name and os.path.isfile(name) else ""
+
+
+class _StandIn:
+    """Players that share a column as a group, before the group exists:
+    to the mixer (controllers.members) it is a group like Renardo's."""
+
+    def __init__(self, players: list) -> None:
+        self.__dict__["players"] = list(players)
+
+
 class RenardoRuntime:
     def __init__(self) -> None:
         from renardo_lib.Code.main_lib import FoxDotCode, clean
@@ -218,25 +245,39 @@ class RenardoRuntime:
             except Exception as exc:
                 _report(exc)
                 args = {}
-            out.append({"name": str(name), "args": args})
+            entry: dict[str, Any] = {"name": str(name), "args": args}
+            source = _source_file(defs[name])
+            if source:
+                entry["file"] = source
+            out.append(entry)
         return out
 
     def attributes(self) -> dict[str, Any]:
         """Player keywords and the effects with their parameters and defaults."""
         player = self.namespace["Player"]
         effects: dict[str, dict[str, Any]] = {}
+        files: dict[str, str] = {}
         try:
             for name, effect in dict(self.namespace.get("effect_manager") or {}).items():
                 defaults = dict(getattr(effect, "defaults", None) or {})
                 effects[str(name)] = {
                     str(k): v for k, v in defaults.items() if isinstance(v, (int, float, str))
                 }
+                source = _source_file(effect)  # the .scd Renardo writes from its Python
+                if source:
+                    files[str(name)] = source
         except Exception as exc:
             _report(exc)
             effects = {}
         if not effects:  # at least the names
             effects = {str(name): {str(name): 0} for name in player.get_fxs()}
-        return {"attributes": [str(a) for a in player.get_attributes()], "effects": effects}
+        out = {"attributes": [str(a) for a in player.get_attributes()], "effects": effects}
+        if files:
+            out["effect_files"] = files
+        source = _effects_source()
+        if source:
+            out["effects_source"] = source
+        return out
 
     # --- library: samples and scales ------------------------------------------------
 
@@ -830,6 +871,21 @@ class RenardoRuntime:
         shown = controllers.shown()
         return None if shown is None else shown.snapshot()
 
+    def controllers(self) -> dict[str, dict[str, Any]]:
+        """{name: state} of every controller live code made, oldest first,
+        but the one shown (made last) at the end."""
+        out = {}
+        found = controllers.devices()
+        shown = controllers.shown()
+        order = sorted(found, key=lambda name: found[name] is shown)
+        for name in order:
+            device = found[name]
+            try:
+                out[name] = {**device.snapshot(), "name": name}
+            except Exception as exc:  # one broken device must not hide the others
+                print(f"[agent] {name}: {exc!r}", flush=True)
+        return out
+
     def midi_ports(self) -> dict[str, Any]:
         return {"ports": controllers.midi_ports(), "port": controllers.preferred_port()}
 
@@ -844,9 +900,35 @@ class RenardoRuntime:
     def keyboard_port(self, name: str) -> None:
         controllers.set_keyboard_port(name)
 
+    def midi_roles(self, roles: dict[str, str]) -> None:
+        """What each MIDI input is for (the IDE's settings, page devices)."""
+        controllers.set_roles(roles)
+
     def midi_plug(self) -> None:
         """Every few seconds: follow MIDI devices that were plugged in or out."""
         controllers.plug_tick()
+        self.name_devices()
+
+    def name_devices(self) -> None:
+        """The names MIDI learn writes, for devices code did not name (a
+        role started them): kb, nkp and nkf, apf. Only where the name is
+        free or still holds what was put there before; never over the set's.
+        A player that does not play counts as free: Renardo makes one for
+        every name of two characters, `kb` too (renardo-internals.md)."""
+        wanted: dict[str, Any] = {}
+        keyboard = controllers.active_keyboard()
+        if keyboard is not None:
+            wanted["kb"] = keyboard
+        for device in controllers.devices().values():
+            if type(device).__name__ == "NanoKontrol2":
+                wanted["nkp"], wanted["nkf"] = device.knobs, device.faders
+            elif getattr(device, "mixer", True) is False and getattr(device, "faders", 0):
+                wanted[device.free_name] = device.free
+        put = self.__dict__.setdefault("_named", {})
+        for name, thing in wanted.items():
+            here = self.namespace.get(name)
+            if here is None or (name in put and here is put[name]) or self._idle_player(here):
+                self.namespace[name] = put[name] = thing
 
     def _keyboard(self) -> Any:
         """The LivePlay keyboard; one with `pluck` if live code made none."""
@@ -890,20 +972,112 @@ class RenardoRuntime:
     def set_record_hook(self, hook: Callable[[], None]) -> None:
         controllers.set_record_hook(hook)
 
-    def controller_control(self, kind: str, strip: int, value: float) -> None:
-        self._controller().set_control(kind, strip, value)
+    def set_launch_hook(self, hook: Callable[[dict], None]) -> None:
+        """A press on a pad controller (launch_grid) goes to the IDE."""
+        importlib.import_module(controllers.ALIASES["launch_grid"]).set_launch_hook(hook)
+        controllers.set_namer(self._name_of)
 
-    def controller_button(self, button: str, pressed: bool) -> None:
-        self._controller().press(button, pressed)
+    def _name_of(self, thing) -> str:
+        """The name the live code gives `thing` (a Group knows none itself)."""
+        found = [name for name, value in list(self.namespace.items()) if value is thing]
+        # own names may start with "_" (`_drums`); not "_" alone or Python's own
+        found = [n for n in found if n != "_" and not n.startswith("__")]
+        return min(found, key=lambda n: (n.startswith("_"), n), default="")
 
-    def controller_learn(self, func: Callable[[str, int], None] | None) -> None:
-        self._controller().learn(func)
+    def launcher(
+        self,
+        columns: list[str],
+        lights: list,
+        device: str | None = None,
+        members: dict | None = None,
+    ) -> None:
+        """The IDE's launcher grid for a controller that shows it: the players
+        of the columns (for its faders) and the pads' lights, each light
+        [column, row, state, colour]. `device`: its name (default: the one
+        shown). `members`: {group column: its players' names}, as the text
+        has them; they stand in for a group whose line has not run yet."""
+        shown = controllers.named(device)
+        if shown is None or not hasattr(shown, "set_columns"):
+            return
+        names = [str(name or "") for name in columns]
+        found = [self._column(name, (members or {}).get(name)) for name in names]
+        shown.set_columns(names, found)
+        if hasattr(shown, "set_lights"):  # a nanoKONTROL2 with auto=True has none
+            shown.set_lights({(c, r): (str(s), str(k or "")) for c, r, s, k in lights})
 
-    def _controller(self) -> Any:
-        nk = controllers.shown()
-        if nk is None:
+    def _column(self, name: str, players: Any) -> Any:
+        """A column's player or group; for a group not made yet (its line
+        has not run), its players together, the same object every time."""
+        if not name:
+            return None
+        found = self.namespace.get(name)
+        if found is not None or not isinstance(players, list):
+            return found
+        them = [self.namespace.get(str(n)) for n in players]
+        them = [p for p in them if p is not None]
+        if not them:
+            return None
+        key = (name, tuple(id(p) for p in them))
+        cache = self.__dict__.setdefault("_stand_ins", {})
+        if key not in cache:
+            cache[key] = _StandIn(them)
+        return cache[key]
+
+    def _idle_player(self, thing: Any) -> bool:
+        """Renardo's stand-in for a two-letter name, or a player that is not
+        playing (the stand-in turns into one when something is asked of it)."""
+        if type(thing).__name__ == "EmptyPlayer":
+            return True
+        player = self.namespace.get("Player")
+        if not isinstance(player, type) or not isinstance(thing, player):
+            return False
+        playing = getattr(self.namespace.get("Clock"), "playing", [])
+        return thing not in list(playing)
+
+    def controller_control(self, kind: str, strip: int, value: float, device=None) -> None:
+        self._controller(device).set_control(kind, strip, value)
+
+    def controller_button(self, button: str, pressed: bool, device=None) -> None:
+        self._controller(device).press(button, pressed)
+
+    def controller_learn(self, func: Callable[..., None] | None, device=None) -> None:
+        """The next control moved on any device that can learn (the named
+        one, the others, the keyboard) answers: `func(kind, number, code)`;
+        `code` names it in live code ("apf[2]", "kb.cc(7)") or is None (nkp,
+        nkf). None cancels."""
+        found = [self._controller(device)] if device or controllers.shown() else []
+        found += [d for d in controllers.devices().values() if d not in found]
+        keyboard = controllers.active_keyboard()
+        if keyboard is not None and keyboard not in found:
+            found.append(keyboard)
+        found = [d for d in found if callable(getattr(d, "learn", None))]
+        if not found:
             raise LookupError("no controller")
-        return nk
+        if func is None:
+            for each in found:
+                each.learn(None)
+            return
+        done = []
+
+        def learned(kind: str, number: int, code: str | None = None) -> None:
+            if done:
+                return
+            done.append(1)
+            for each in found:  # the others stop listening
+                try:
+                    each.learn(None)
+                except Exception as exc:  # the answer goes out all the same
+                    print(f"[ide-agent] learn: {exc!r}", flush=True)
+            func(kind, number, code)
+
+        for each in found:
+            each.learn(learned)
+
+    def _controller(self, device: str | None = None) -> Any:
+        found = controllers.named(device)
+        if found is None:
+            raise LookupError(f"no controller {device}" if device else "no controller")
+        return found
 
     # --- actions ----------------------------------------------------------------
 

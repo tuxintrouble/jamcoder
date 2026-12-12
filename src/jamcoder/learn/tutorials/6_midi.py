@@ -5,7 +5,9 @@
 # The status line says "midi: ..." once a controller is connected.
 
 # Switch the controller on. Nothing listens to MIDI before this card ran.
-# Another device: Settings > Settings > MIDI controller.
+# JamCoder can also start it by itself: Settings > Settings > devices,
+# role "nanoKONTROL2" (it then names nkp and nkf for you as well). In
+# code, as here, you decide its options yourself.
 from nanokontrol2 import NanoKontrol2
 nk = NanoKontrol2(start_vol=0.7)
 nkp, nkf = nk.knobs, nk.faders

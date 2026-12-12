@@ -1,7 +1,7 @@
 # 5 · Playing live
 #
 # The gutter shows every player: S stops or starts it, M mutes it,
-# R stops or starts it at the next bar.
+# B stops or starts it at the next bar.
 
 d1 >> play("x-o-")
 b1 >> bass([0, 0, 3, 4], dur=1/2)

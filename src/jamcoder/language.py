@@ -110,7 +110,9 @@ class Language:
         """The code to run: every slider call gets its id, in order."""
         return code
 
-    def learn_code(self, kind: str, number: int, attr: str | None, value: str) -> str:
+    def learn_code(
+        self, kind: str, number: int, attr: str | None, value: str, control: str | None = None
+    ) -> str:
         """Code that puts a learned controller knob or fader in place of a number."""
         return value
 

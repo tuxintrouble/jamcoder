@@ -37,15 +37,17 @@ REQUESTS: dict[str, tuple[str, ...]] = {
     "subscribe": ("events",),
     "midi_ports": (),
     "controller_port": ("name",),
-    "controller_control": ("kind", "strip", "value"),
-    "controller_button": ("button", "pressed"),
-    "controller_learn": ("cancel",),
+    "controller_control": ("kind", "strip", "value", "device"),
+    "controller_button": ("button", "pressed", "device"),
+    "controller_learn": ("cancel", "device"),
     "keyboard_port": ("name",),
+    "midi_roles": ("roles",),
     "keyboard_note": ("note", "velocity", "on"),
     "keyboard_synth": ("synth",),
     "keyboard_hold": ("hold",),
     "record": ("path",),
     "keyboard_record": ("action", "click"),
+    "launcher": ("columns", "lights", "device", "members"),
 }
 EVENTS: dict[str, tuple[str, ...]] = {
     "notes": ("items", "latency"),
@@ -56,6 +58,8 @@ EVENTS: dict[str, tuple[str, ...]] = {
     "log": ("level", "text"),
     "controller": (
         "present",
+        "name",
+        "dock",
         "device",
         "connected",
         "port",
@@ -68,9 +72,18 @@ EVENTS: dict[str, tuple[str, ...]] = {
         "recording",
         "bindings",
         "groups",
+        "kind",
+        "faders",
+        "shift",
+        "columns",
+        "layout",
+        "auto",
+        "bound",
+        "mixer",
     ),
     "keyboard": (
         "present",
+        "dock",
         "port",
         "connected",
         "synth",
@@ -83,6 +96,7 @@ EVENTS: dict[str, tuple[str, ...]] = {
         "recorded",
     ),
     "recorded": ("notes", "bars", "beats_per_bar"),
+    "launch": ("pad", "track", "scene", "other", "device"),
 }
 # The fields of what the events carry in lists.
 ITEMS: dict[str, tuple[str, ...]] = {
@@ -186,7 +200,7 @@ def result_error(
     }
 
 
-def event(name: str, **fields: Any) -> dict[str, Any]:
+def event(name: str, /, **fields: Any) -> dict[str, Any]:
     if name not in EVENT_NAMES:
         raise ProtocolError(f"unknown event: {name}")
     return {"type": "event", "event": name, **fields}

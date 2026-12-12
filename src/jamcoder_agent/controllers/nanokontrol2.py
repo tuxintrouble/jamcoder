@@ -54,10 +54,21 @@ import time
 import weakref
 
 import mido
-from renardo_lib.runtime import Clock, Player
+from renardo_lib.runtime import Clock
 from renardo_lib.TimeVar import TimeVar
 
-from . import find_port, hosted_default, preferred_port, recording, show, toggle_recording
+from . import (
+    find_port,
+    hide,
+    hosted_default,
+    mixer,
+    mixes,
+    name_of,
+    preferred_port,
+    recording,
+    show,
+    toggle_recording,
+)
 
 # ============================================================================
 # Logging
@@ -389,9 +400,8 @@ class Control:
 
 
 def _player_name(player) -> str:
-    """Name of a player (d1, l1, …) without triggering Renardo's attribute magic."""
-    d = getattr(player, "__dict__", {})
-    return d.get("id") or d.get("name") or "?"
+    """Name of a player (d1, l1, …) or group without triggering Renardo's attribute magic."""
+    return name_of(player) or "?"
 
 
 def _reachable(item, found: set[int], depth: int = 0) -> None:
@@ -445,234 +455,26 @@ def _short(items, limit: int = 6) -> str:
 
 
 def _install_player_hook():
-    """Remembers the statement of every `player >> ...`, so that S and R can
-    later start the player again exactly the same way."""
-    if getattr(Player, "_nk_hooked", False):
-        return
-    original = Player.__rshift__
-    Player._nk_last_proxy = {}
-
-    def hooked(self, other):
-        result = original(self, other)
-        try:  # our part must never get in the way of the player
-            Player._nk_last_proxy[id(self)] = other
-            nk = NanoKontrol2._active
-            for channel in nk.channels if nk is not None else ():
-                if channel.player is self:
-                    channel.attach(getattr(other, "kwargs", None))
-        except Exception as exc:
-            _log(0, f"[nk] {exc!r}")
-        return result
-
-    Player.__rshift__ = hooked
-    Player._nk_hooked = True
+    mixer.say = _log  # the strips log at the nanoKONTROL2's level
+    mixer.install_player_hook()
 
 
-def _unschedule(player):
-    """Removes pending calls of a stopped player from the clock.
-
-    After stop(), Renardo leaves the next scheduled call in the queue. If the
-    player is started again before that, it would otherwise run twice.
-    """
-    try:
-        for block in list(Clock.queue.data):
-            if player in block.items:
-                for i, level in enumerate(block.events):
-                    block.events[i] = [q for q in level if q.obj is not player]
-                block.items.pop(player, None)
-    except Exception as exc:
-        _log(0, f"[nk] clock queue not cleaned up: {exc}")
+_unschedule = mixer.unschedule
+_mixers = mixer  # the module, where a parameter `mixer` hides its name
 
 
-class NanoChannel:
-    """One mixer channel: a strip of the device in one of its banks."""
+class NanoChannel(mixer.MixerStrip):
+    """One mixer channel: a strip of the device in one of its banks (see mixer.py)."""
 
-    def __init__(self, index: int, start_vol: float = 0.8):
-        self.index = index  # 0-based, internal
-        self.number = index + 1  # 1-based, as nk[number] and in the console
-        # The nanoKONTROL2 does not report its fader positions at startup,
-        # hence an audible start value instead of 0.
-        self.vol = StateVar(float(start_vol))  # Fader: 0.0 .. 1.0
-        self.pan = StateVar(0.0)  # knob: -1.0 .. +1.0
-        self.mute = StateVar(False)
-        self.amp = StateVar(float(start_vol))  # volume incl. mute -> amp=nk[i].amp
-        self.player = None
-        self.definition = None
-        self._pending_until = None  # bar at which a start/stop is pending
-
-    def bind(self, player, definition=None):
-        """Binds the channel to a player.
-
-        definition: what the player should play if it has never run –
-        either a synth statement like `pluck([0, 2], dur=1/2)` or a function
-        that starts the player.
-        """
-        self.player = player
-        self.definition = definition
-        try:
-            last = getattr(Player, "_nk_last_proxy", {}).get(id(player))
-            self.attach(getattr(last if last is not None else definition, "kwargs", None))
-        except Exception as exc:  # binding still works for S and R
-            _log(0, f"[nk] Ch{self.number} fader and knob not attached: {exc!r}")
-        return self
-
-    def attach(self, kwargs=None):
-        """Makes fader, M and knob work for the bound player without anything
-        in its line: the fader (and M) scale its volume through `amplify`,
-        the knob sets `pan`. A line that already uses `nk[i].amp` or names
-        `amplify` or `pan` itself keeps what it says."""
-        player, kwargs = self.player, dict(kwargs or {})
-        # A player that has never run is not a Player yet (Renardo's
-        # EmptyPlayer); its first `>>` attaches it through the hook.
-        if type(player) is not Player:
-            return
-        uses_amp = any(value is self.amp for value in kwargs.values())
-        if not uses_amp and "amplify" not in kwargs:
-            player.amplify = self.amp
-        if "pan" not in kwargs:
-            player.pan = self.pan
-
-    def update_amp(self):
-        self.amp.value = 0.0 if self.mute.value else float(self.vol.value)
-
-    # ---- State --------------------------------------------------------------
-
-    def _name(self):
-        return _player_name(self.player)
+    tag = "[nk] Ch"
+    code = "nk"
 
     @property
-    def playing(self) -> bool:
-        return self.player is not None and bool(self.player.isplaying)
+    def label(self) -> str:
+        return f"[nk] Ch{self.number}"
 
-    @property
-    def lights(self) -> tuple[bool, bool, bool]:
-        """S, M and R as the device lights them: S = stopped or stopping,
-        M = muted, R = a start or stop waits for the bar."""
-        bound = self.player is not None
-        return (
-            bound and (not self.playing or self.stop_pending),
-            bool(self.mute.value),
-            bound and (self.stop_pending or self.pending),
-        )
-
-    @property
-    def stop_pending(self) -> bool:
-        return self.playing and bool(self.player.stopping)
-
-    @property
-    def pending(self) -> bool:
-        """True while a start or stop at the bar is pending."""
-        if self._pending_until is None:
-            return False
-        if Clock.now() >= self._pending_until:
-            self._pending_until = None
-            return False
-        return True
-
-    def _no_player(self) -> bool:
-        if self.player is None:
-            _log(1, f"[nk] Ch{self.number} no player – nk[{self.number}].bind(...)")
-            return True
-        return False
-
-    def _proxy(self):
-        proxy = getattr(Player, "_nk_last_proxy", {}).get(id(self.player))
-        if proxy is None and self.definition is not None and not callable(self.definition):
-            proxy = self.definition
-        return proxy
-
-    # ---- Stopping -----------------------------------------------------------
-
-    def stop_now(self):
-        if self._no_player() or not self.playing:
-            return
-        self.player.stop()
-        self._pending_until = None
-        _log(1, f"[nk] Ch{self.number} {self._name()} stopped")
-
-    def stop_at_bar(self):
-        if self._no_player() or not self.playing:
-            return
-        self.player.stop(1)
-        self._pending_until = self.player.stop_point
-        _log(1, f"[nk] Ch{self.number} {self._name()} stops at bar")
-
-    def cancel_stop(self):
-        if self.stop_pending:
-            self.player.stopping = False
-            self._pending_until = None
-            _log(1, f"[nk] Ch{self.number} {self._name()} stop cancelled")
-
-    # ---- Starting -----------------------------------------------------------
-
-    def _launch(self, proxy, now: bool):
-        _unschedule(self.player)
-        if now:
-            # quantise=False: starts on the next step instead of the next bar
-            immediate = type(proxy)(proxy.name, proxy.degree, {**proxy.kwargs, "quantise": False})
-            immediate.mod = proxy.mod
-            immediate.methods = list(proxy.methods)
-            self.player >> immediate
-            Player._nk_last_proxy[id(self.player)] = proxy  # remember the original
-        else:
-            self.player >> proxy
-
-    def start(self, now: bool = True):
-        if self._no_player():
-            return
-        if self.playing:
-            self.cancel_stop()
-            return
-        proxy = self._proxy()
-        if proxy is None and callable(self.definition):
-            # The function starts the player itself (at the next bar)
-            _unschedule(self.player)
-            self.definition()
-            proxy = self._proxy()
-            if not now or proxy is None:
-                self._pending_until = Clock.next_bar()
-                _log(1, f"[nk] Ch{self.number} {self._name()} starts at bar")
-                return
-            self.player.stop()
-        if proxy is None:
-            _log(
-                1,
-                f"[nk] Ch{self.number} {self._name()} has no definition – "
-                f"nk[{self.number}].bind({self._name()}, pluck(...))",
-            )
-            return
-        if now:
-            self._launch(proxy, now=True)
-            self._pending_until = None
-            _log(1, f"[nk] Ch{self.number} {self._name()} started")
-        else:
-            self._pending_until = Clock.next_bar()
-            self._launch(proxy, now=False)
-            _log(1, f"[nk] Ch{self.number} {self._name()} starts at bar")
-
-    # ---- Buttons ------------------------------------------------------------
-
-    def toggle_now(self):
-        """S: stop immediately or start immediately."""
-        if self.playing:
-            self.stop_now()
-        else:
-            self.start(now=True)
-
-    def toggle_at_bar(self):
-        """R: stop or start at the bar; a pending change is cancelled."""
-        if self.stop_pending:
-            self.cancel_stop()
-        elif self.playing and self.pending:
-            # start still pending -> cancel
-            self.player.stop()
-            _unschedule(self.player)
-            self._pending_until = None
-            _log(1, f"[nk] Ch{self.number} {self._name()} start cancelled")
-        elif self.playing:
-            self.stop_at_bar()
-        else:
-            self.start(now=False)
+    def __init__(self, index: int, start_vol: float = 0.8, var=None, controls=("amp", "pan")):
+        super().__init__(index, start_vol, var or StateVar, controls)
 
 
 # ============================================================================
@@ -716,8 +518,23 @@ class NanoKontrol2:
         log="normal",
         auto_start: bool = True,
         gui: bool | None = None,
+        dock: bool | None = None,
+        auto: bool = False,
+        mixer: bool | None = None,
     ):
+        """`dock`: the IDE shows it docked (True) or in a window of its own
+        (False); None leaves it to the IDE (docked, unless changed there).
+        `auto`: the channels not bound in code (`nk[3].bind(d1)`,
+        `nk.strips(...)`) take the players in the order of the text, as the
+        IDE's launcher has them (only with the IDE). `mixer=False`: no mixer
+        at all, every knob and fader is free (nkp, nkf, MIDI learn); it
+        stays in parameter mode and never touches a player's volume or
+        pan, so another controller can mix (S and R still start and stop
+        channels bound in code). None: as the IDE's settings say."""
         _install_player_hook()
+        self.dock = dock
+        self.mixer = mixes("nanoKONTROL2") if mixer is None else bool(mixer)
+        self.auto = bool(auto) and self.mixer
 
         # Running the set again creates a new controller: close the old one
         # (MIDI input and window), so only one is active.
@@ -731,11 +548,15 @@ class NanoKontrol2:
         show(self)  # the IDE's panel shows the controller created last
 
         self.channels = [NanoChannel(i, start_vol) for i in range(8 * self.PAGES)]
+        if not self.mixer:  # binding a channel must not take over amplify and pan
+            for channel in self.channels:
+                channel.controls = ()
+        _mixers.register(self)  # `>>` attaches the players bound to its channels
         self._knobs = [Control("nkp", i + 1) for i in range(8 * self.PAGES)]
         self._faders = [Control("nkf", i + 1) for i in range(8 * self.PAGES)]
         self.knobs = _Bank(self._knobs, "nkp")  # nkp[1] .. nkp[32]
         self.faders = _Bank(self._faders, "nkf")  # nkf[1] .. nkf[32]
-        self.param_mode = False
+        self.param_mode = not self.mixer
         self.page = 0  # parameter mode page (0-based)
         self.bank = 0  # mixer mode bank (0-based), separate from the page
         self.soft_takeover = soft_takeover
@@ -792,6 +613,31 @@ class NanoKontrol2:
         if isinstance(n, slice) or not 1 <= n <= len(self.channels):
             raise IndexError(f"nk[{n}] does not exist – valid: 1 to {len(self.channels)}")
         return self.channels[n - 1]
+
+    def strips(self, *targets):
+        """Channels 1, 2, … are these players or groups (None: leave one free)."""
+        for channel, target in zip(self.channels, targets, strict=False):
+            if target is not None:
+                channel.bind(target)
+        return self
+
+    def set_columns(self, names, players=None):
+        """With `auto`: the IDE's launcher columns (player names, "" or "-"
+        for none) and their players, for the channels code did not bind. A
+        channel auto bound earlier lets go of a player that is gone."""
+        if not self.auto:
+            return
+        found = list(players or [])
+        with self._lock:
+            for i, channel in enumerate(self.channels):
+                if channel.by_code:
+                    continue
+                player = found[i] if i < len(found) else None
+                if player is None:
+                    if channel.player is not None:
+                        channel.player, channel.definition, channel.group = None, None, []
+                elif channel.player is not player:
+                    channel.bind(player, by_code=False)
 
     @property
     def log(self) -> str:
@@ -990,6 +836,9 @@ class NanoKontrol2:
     # ---------------------------------------------------------- Mode & page
 
     def toggle_mode(self):
+        if not self.mixer:
+            _log(1, "[nk] no mixer (mixer=False): parameter mode only")
+            return
         self.param_mode = not self.param_mode
         self._release_all()
         self._set_led(self.CYCLE_CC, self.param_mode)
@@ -1244,10 +1093,12 @@ class NanoKontrol2:
                     }
                 )
             return {
+                "dock": self.dock,
                 "device": "nanoKONTROL2",
                 "connected": bool(self.connected),
                 "port": self.port,
                 "mode": "param" if self.param_mode else "mixer",
+                "mixer": self.mixer,
                 "page": self.page + 1,
                 "bank": self.bank + 1,
                 "pages": self.PAGES,
@@ -1255,6 +1106,12 @@ class NanoKontrol2:
                 "buttons": dict(self._button_help),
                 "recording": recording(),
                 "groups": [],
+                "auto": self.auto,
+                "bound": {
+                    str(ch.number): _player_name(ch.player)
+                    for ch in self.channels
+                    if ch.player is not None and ch.by_code
+                },
                 "bindings": {
                     _player_name(ch.player): ch.number
                     for ch in self.channels
@@ -1493,8 +1350,15 @@ class NanoKontrol2:
         """Stops reading the hardware (the window stays)."""
         self._stop_event.set()
 
+    def mixer_strips(self) -> list:
+        return self.channels
+
     def close(self):
         """Stops reading the hardware and closes the window."""
+        mixer._mixers.discard(self)
+        hide(self)
+        if NanoKontrol2._active is self:
+            NanoKontrol2._active = None
         self.stop()
         if self.gui is not None:
             self.gui.wait_closed(1.0)

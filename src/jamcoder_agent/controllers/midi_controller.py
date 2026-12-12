@@ -3,10 +3,10 @@ in a profile, mapped like the nanoKONTROL2's controls.
 
     mc = Controller("MiniLab")                  # part of the port's name
     knobs = mc.knobs([74, 71, 76, 77])          # CC numbers, in the order of the device
-    pads = mc.pads(range(36, 44))               # note numbers
+    hits = mc.pads(range(36, 44))               # note numbers
     l1 >> saw([0, 2, 4], lpf=knobs[1].hz(200, 8000), room=knobs[2].f())
-    pads[1].press(lambda: d1.stop())
-    pads[2].mute(d2)
+    hits[1].press(lambda: d1.stop())
+    hits[2].mute(d2)
 
     mc.learn()                                  # the log names what you move
     mc.learn("knobs", 8)                        # move 8 knobs in order: defines them
@@ -30,7 +30,7 @@ from pathlib import Path
 import mido
 
 from .. import userdirs
-from . import find_port, show
+from . import find_port, hide, show
 from .nanokontrol2 import Clock, Control, _Bank, _contains, _log, _player_name, _short
 
 KINDS = ("knob", "fader", "button")
@@ -177,9 +177,12 @@ class Group(_Bank):
 class MidiController:
     _instances: dict[str, MidiController] = {}
 
-    def __init__(self, port: str = "", profile=None, log=None, auto_start: bool = True):
+    def __init__(self, port: str = "", profile=None, log=None, auto_start: bool = True, dock=None):
         """`port`: part of the MIDI input's name. `profile`: a profile's name
-        (or a dict like one); without both, the first device with a profile."""
+        (or a dict like one); without both, the first device with a profile.
+        `dock`: the IDE shows it docked (True) or in a window (False); None
+        leaves it to the IDE."""
+        self.dock = dock
         if log is not None:
             from .nanokontrol2 import _level_value, _log_state
 
@@ -479,6 +482,7 @@ class MidiController:
                     )
                 groups.append({"name": group.name, "type": group.kind, "controls": controls})
             return {
+                "dock": self.dock,
                 "device": self.device,
                 "connected": bool(self.connected),
                 "port": self.port,
@@ -539,6 +543,10 @@ class MidiController:
             _log(0, f"[controller] {msg}: {exc!r}")
 
     def close(self) -> None:
+        hide(self)
+        for key, device in list(MidiController._instances.items()):
+            if device is self:
+                del MidiController._instances[key]
         self._stop.set()
 
     stop = close

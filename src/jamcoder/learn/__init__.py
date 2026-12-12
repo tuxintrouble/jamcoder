@@ -20,11 +20,17 @@ def title(path: Path) -> str:
     return first.lstrip("# ").strip() or path.stem
 
 
+def _order(path: Path) -> tuple:
+    """9_… before 10_…, then by name."""
+    number = path.stem.split("_", 1)[0]
+    return (0, int(number), path.stem) if number.isdigit() else (1, 0, path.stem)
+
+
 def files(kind: str, extra: Path | None = None) -> list[tuple[str, Path]]:
     """[(title, path)] for "tutorials" or "examples", plus the user's own
     from `extra` (a folder with the same sub-folders)."""
     found = []
     for base in (DIR, extra):
         if base is not None:
-            found += sorted((Path(base) / kind).glob("*.py"))
+            found += sorted((Path(base) / kind).glob("*.py"), key=_order)
     return [(title(path), path) for path in found]

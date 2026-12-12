@@ -115,12 +115,15 @@ def test_exec_at_next_bar(renardo):
 
 def test_clock_events(renardo):
     renardo.request("subscribe", events=["clock"])
+    # the first one is where the clock stands when subscribing (often still
+    # beat 0 of a clock that just started); from then on one per beat
     first = renardo.wait(lambda m: m.get("event") == "clock", timeout=2)
     second = renardo.wait(lambda m: m.get("event") == "clock", timeout=2)
+    third = renardo.wait(lambda m: m.get("event") == "clock", timeout=2)
     renardo.request("subscribe", events=[])
     assert first["beats_per_bar"] == 4 and first["latency"] == 0.25
     total = lambda e: (e["bar"] - 1) * 4 + e["beat"]  # noqa: E731
-    assert total(second) == total(first) + 1
+    assert total(third) == total(second) + 1
     assert first["scale"] == "major" and first["scale_steps"] == [0, 2, 4, 5, 7, 9, 11]
     assert first["root"] == 0
 
@@ -416,6 +419,8 @@ def test_tutorials_and_examples_run(renardo):
             # the MIDI lesson switches a controller on: never open the hardware here
             text = path.read_text().replace("NanoKontrol2(", "NanoKontrol2(auto_start=False, ")
             text = text.replace("LivePlay(pluck", "LivePlay(pluck, connect=False")  # nor a keyboard
+            for device in ("ApcMini(", "LaunchpadMini(", "LaunchpadX(", "MyPads("):  # nor pads
+                text = text.replace("= " + device, "= " + device + "auto_start=False, ")
             line, total = 1, text.count("\n") + 1
             while line <= total:
                 block = find_block(text, line)

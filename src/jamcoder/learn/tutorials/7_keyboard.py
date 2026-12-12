@@ -6,7 +6,7 @@
 # The status line says "keys: pluck · Keystation" while a keyboard plays.
 
 # Switch the keyboard on with a sound. A MIDI keyboard is found by itself
-# (another one: Settings > Settings > MIDI keyboard). Play a few notes now.
+# (another one: Settings > Settings > devices, role "keyboard"). Play a few notes now.
 from live_play import LivePlay
 kb = LivePlay(pluck, amp=0.8)
 
@@ -29,6 +29,18 @@ kb.velocity = 0.5
 
 # How long Python takes per note (the sound card adds its own buffer).
 kb.stats()
+
+# The keyboard's volume fader (CC 7) sets how loud the keyboard plays,
+# full until you move it. It can steer anything else instead, as a knob of
+# the nanoKONTROL2 would: here how loud the drums are, and the room.
+kb.own_volume = False
+d1 >> play("x-o-", amp=kb.volume.amp())
+
+kb.set(room=kb.volume.f(0, 1))
+
+# Any other knob by its CC number (kb.cc(74)); move it and the log of
+# Controller(...).learn() in lesson 8 tells you the number.
+l1 >> pluck([0, 2, 4], dur=1/2, lpf=kb.cc(74).hz(400, 6000))
 
 # Record. Start a beat, then press Space in the keyboard window (F9)
 # or REC on the nanoKONTROL2: a click counts in up to the next bar.

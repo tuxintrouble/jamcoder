@@ -11,6 +11,8 @@ import pytest
 
 from jamcoder_agent import controllers, protocol
 
+APC_ONLY = {"kind", "faders", "shift", "columns", "layout"}  # launch_grid.py
+
 REAL = "jamcoder_agent.controllers.nanokontrol2"
 
 
@@ -93,7 +95,7 @@ def test_snapshot_is_plain_data_with_1_based_numbers(nk_module):
     state = nk.snapshot()
     assert (state["mode"], state["page"], state["bank"], state["pages"]) == ("mixer", 1, 1, 4)
     # with `present`, exactly the fields of the `controller` event
-    assert set(state) | {"present"} == set(protocol.EVENTS["controller"])
+    assert set(state) | {"present", "name"} | APC_ONLY == set(protocol.EVENTS["controller"])
     assert set(state["strips"][0]) == set(protocol.ITEMS["strips"])
     assert set(state["strips"][0]["knob"]) == set(protocol.ITEMS["control"])
     assert state["connected"] is False and state["buttons"]["play"] == "start all"
@@ -327,3 +329,68 @@ def test_rec_records_the_keyboard_through_the_ide(nk_module, monkeypatch):
     finally:
         controllers.set_record_hook(None)
     assert callable(nk.tap_tempo)  # still there for nk.on_button("…", nk.tap_tempo)
+
+
+class Group:
+    def __init__(self, *players):
+        self.__dict__["players"] = list(players)
+
+
+def test_one_way_to_bind_groups_strips_and_auto(nk_module, monkeypatch):
+    d1, d2, b1, p1 = Player("d1"), Player("d2"), Player("b1"), Player("p1")
+    drums = Group(d1, d2)
+    monkeypatch.setattr(controllers, "_namer", lambda thing: "drums" if thing is drums else "")
+    nk = make(nk_module, auto=True)
+    nk.strips(None, drums)  # channel 2 is the group; 1 stays for auto
+    assert nk[2].playing and d1.amplify is nk[2].amp  # its fader: both
+    assert d2.amplify is nk[2].amp
+    nk[2].stop_now()
+    assert not d1.isplaying and not d2.isplaying and not nk[2].playing
+    nk.set_columns(["b1", "drums", "p1"], [b1, drums, p1])  # what the IDE's launcher has
+    assert nk[1].player is b1 and nk[2].player is drums and nk[3].player is p1
+    state = nk.snapshot()
+    assert state["auto"] is True and state["bound"] == {"2": "drums"}
+    assert state["strips"][1]["player"] == "drums"
+    nk.set_columns(["p1"], [p1])  # b1 is gone from the text
+    assert nk[1].player is p1 and nk[3].player is None and nk[2].player is drums
+    plain = make(nk_module)  # without auto the IDE changes nothing
+    plain.set_columns(["b1"], [b1])
+    assert plain[1].player is None and plain.snapshot()["auto"] is False
+
+
+def test_a_keyboards_knobs_map_like_the_nanokontrol2s(nk_module):
+    from test_live_play import FakeVoice
+
+    from jamcoder_agent.controllers import live_play
+
+    kb = live_play.LivePlay("pluck", voice=FakeVoice(), connect=False, log="quiet")
+    try:
+        kb._on_midi(types.SimpleNamespace(type="control_change", control=7, value=127))
+        amp = kb.volume.f(0, 2)  # moved before it was used: starts where it stands
+        assert amp.value == 2.0 and kb.volume is kb.cc(7)
+        kb._on_midi(types.SimpleNamespace(type="control_change", control=7, value=0))
+        assert amp.value == 0.0
+        cutoff = kb.cc(74).f(100, 200)  # never moved: the middle
+        assert cutoff.value == 150.0
+        assert repr(kb.cc(74)) == "<kb.cc[74] untouched>"
+    finally:
+        kb.close()
+
+
+def test_without_a_mixer_every_knob_and_fader_is_free(nk_module):
+    d1 = Player("d1")
+    before = getattr(d1, "amplify", None)
+    nk = make(nk_module, mixer=False, auto=True)
+    try:
+        assert nk.param_mode and nk.auto is False and nk.snapshot()["mixer"] is False
+        nk.toggle_mode()  # CYCLE: stays in parameter mode
+        assert nk.param_mode
+        nk[1].bind(d1)  # S and R may start and stop it, the volume is not its
+        assert getattr(d1, "amplify", None) is before
+        nk.set_columns(["d1"], [d1])  # the launcher's columns: nothing to do
+        assert nk[2].player is None
+        cutoff = nk.faders[1].f(0, 10)
+        nk.set_control("fader", 1, 1.0)
+        assert cutoff.value == 10.0
+    finally:
+        nk.close()

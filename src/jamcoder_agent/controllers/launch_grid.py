@@ -1,0 +1,618 @@
+"""Pad controllers for JamCoder's launcher, any make (runs in the Renardo process).
+
+A grid of pads launches the clips of the IDE's launcher grid (a column per
+player, its blocks as rows, see jamcoder/launcher.py). Buttons along one
+edge stop a column's player ("track" buttons), buttons along the other
+launch a row ("scene" buttons), a shift button does the other thing (stop
+instead of run again, mute instead of stop). Faders set the volume of the
+column's player, a last "master" fader that of all of them.
+
+A device is a subclass that says only what is its own: its size, which
+MIDI message each pad, button and fader sends, and how a pad is lit. What a
+message means is worked out from that, the rest (finding the port, plugging
+in and out, shift, faders, sending only the lights that changed, the copy on
+screen in the IDE) is here:
+
+    from launch_grid import GridController
+
+    class LaunchpadMini(GridController):
+        device = "Launchpad Mini MK3"
+        port = "MIDIIN2 (LPMiniMK3"      # part of the port's name
+        tracks, scenes = 8, 8            # buttons: above the pads, at the right
+        tracks_at = "top"
+
+        def pad(self, column, row):      # row 1 at the top
+            return ("note", (9 - row) * 10 + column)
+
+        def track(self, column):
+            return ("cc", 90 + column)
+
+        def scene(self, row):
+            return ("cc", (9 - row) * 10 + 9)
+
+        def start_device(self):          # programmer mode
+            self.sysex(0x00, 0x20, 0x29, 0x02, 0x0D, 0x0E, 0x01)
+
+    lp = LaunchpadMini()
+
+Without the device everything works the same: the IDE shows its copy in the
+controller panel (F6), worked with the mouse. Never raises into Renardo:
+errors are logged.
+"""
+
+from __future__ import annotations
+
+import threading
+from typing import Any
+
+from . import devices, find_port, hide, mixer, mixes, name_of, show
+from .mixer import MixerStrip
+
+_mixers = mixer  # the module, where a parameter `mixer` hides its name
+
+START_VOLUME = 0.8
+
+# The lights of the launcher's states, in the palette both Akai's APC mini
+# mk2 and Novation's Launchpads use: (velocity = colour, channel = how it
+# shines: 0-6 brightness, 7-15 blinking or pulsing)
+LIGHTS = {
+    "off": (0, 0),
+    "playing": (21, 6),  # green, full
+    "partly": (21, 4),  # green, 75 %: only some of its players play
+    "starting": (21, 14),  # green, blinking with the clock
+    "stopping": (5, 14),  # red, blinking
+    "error": (5, 6),  # red
+    "clip": (21, 2),  # green, half: a clip that is there but does not play
+}
+COLOURS = {  # the launcher's colour names in that palette
+    "red": 5,
+    "orange": 9,
+    "yellow": 13,
+    "green": 21,
+    "cyan": 33,
+    "blue": 45,
+    "purple": 49,
+    "pink": 57,
+    "white": 3,
+}
+COLOURED = ("playing", "partly", "starting", "clip")  # these show the clip's own colour
+
+_launch_hook: Any = None
+
+
+def set_launch_hook(hook: Any) -> None:
+    """The IDE agent's way to hear a press: hook(dict) with `pad: [column,
+    row]`, `track: column` or `scene: row` (1-based, row 1 at the top), and
+    `other` (shift held)."""
+    global _launch_hook
+    _launch_hook = hook
+
+
+class Strip:
+    """A column of the controller, as `ctrl[3]`: what it is bound to."""
+
+    def __init__(self, controller: GridController, number: int):
+        self.controller, self.number = controller, number
+
+    def bind(self, target, definition=None):
+        """This column is `target`, a player or a group, whatever the text
+        says (`definition` as for the nanoKONTROL2; not needed here)."""
+        self.controller._bind_strip(self.number, target)
+        return self
+
+    def unbind(self):
+        self.controller._bind_strip(self.number, None)
+        return self
+
+
+class GridController:
+    """Override the class attributes and the methods `pad`, `track`,
+    `scene`, `fader`, `shift_button`, `light`, `start_device` as the device
+    needs; the defaults are those of the APC mini mk2 (see apc_mini.py)."""
+
+    device = "pad grid"  # its name in the IDE
+    port = ""  # part of its MIDI port's name
+    columns = 8
+    rows = 8
+    tracks = 8  # stop buttons, one per column from the left (0: none)
+    tracks_at = "bottom"  # "bottom" or "top" of the pads
+    scenes = 8  # scene buttons, one per row from the top (0: none)
+    faders = 0  # faders, from the left
+    master = False  # the last fader is the volume of all columns
+    role = ""  # its role in the IDE's settings (for "no mixer")
+    free_name = "fader"  # what its faders are called without a mixer: apf[1] …
+    lights = LIGHTS
+    colours = COLOURS
+    pages = 4  # pages of columns and of rows, as the nanoKONTROL2's banks
+    # stop buttons that, with shift, turn the page: {button: "up", "down",
+    # "left" or "right"} (their other shift meaning, mute, goes)
+    page_buttons: dict[int, str] = {}
+
+    # --- what the device sends: ("note", n) or ("cc", n), None for nothing ----------
+
+    def pad(self, column: int, row: int) -> tuple | None:
+        """The message of a pad, row 1 at the top."""
+        return ("note", (self.rows - row) * self.columns + column - 1)
+
+    def track(self, column: int) -> tuple | None:
+        return None
+
+    def scene(self, row: int) -> tuple | None:
+        return None
+
+    def fader(self, number: int) -> tuple | None:
+        return None
+
+    def shift_button(self) -> tuple | None:
+        return None
+
+    def light(self, state: str, colour: str = "") -> tuple[int, int]:
+        """(velocity, channel 0-15) of a pad: the clip's colour, full while it
+        plays, blinking while it waits, half bright while it only sits there."""
+        velocity, channel = self.lights.get(state, self.lights["off"])
+        if colour in self.colours and state in COLOURED:
+            velocity = self.colours[colour]
+        return velocity, channel
+
+    def start_device(self) -> None:
+        """Once it is connected, before the lights: e.g. a sysex for a mode."""
+
+    # --- set up ------------------------------------------------------------------------
+
+    def __init__(
+        self,
+        port_name: str | None = None,
+        auto_start: bool = True,
+        var=None,
+        dock=None,
+        auto: bool = True,
+        mixer: bool | None = None,
+    ):
+        """`port_name`: part of the MIDI port's name (default: the class's `port`).
+        `dock`: the IDE shows it docked (True) or in a window (False); None
+        leaves it to the IDE. `auto`: the columns not bound in code
+        (`ctrl[3].bind(d1)`, `ctrl.strips(...)`) follow the text; without, they
+        stay empty. `var`: makes a volume TimeVar (for tests). `mixer=False`:
+        the faders mix nothing, they are free as `apf[1]` … (`free`, MIDI
+        learn); None: as the IDE's settings say."""
+        self.dock = dock
+        self.mixer = mixes(self.role) if mixer is None else bool(mixer)
+        self.auto = bool(auto)
+        if var is None:
+            from .nanokontrol2 import StateVar as var
+        self.wanted = port_name or self.port
+        self.port_open = ""
+        self.connected = False
+        self.held_shift = False
+        self.page = [0, 0]  # the page of columns and of rows the device shows
+        strips = self.faders - (1 if self.master else 0)
+        self.master_level = 1.0
+        # a mixer strip per column of every page (mixer.py, as the
+        # nanoKONTROL2's channels); only columns with a fader touch their
+        # player's volume: the faders act on the page shown
+        self.width = self.columns * self.pages
+        self.mix = [
+            MixerStrip(
+                i,
+                START_VOLUME,
+                var=var,
+                controls=("amp",) if self.mixer and i % self.columns < strips else (),
+            )
+            for i in range(self.width)
+        ]
+        for strip in self.mix:
+            strip.tag, strip.code = f"[{self.device}] column", "ctrl"
+        self._free_at: list[float | None] = [None] * self.faders  # free faders' positions
+        self._free: list | None = None  # their Controls, made on first use (apf[1] …)
+        self._learn = None
+        self.names: list[str] = [""] * self.width
+        self.cells: dict[tuple[int, int], tuple[str, str]] = {}  # the whole grid's lights
+        self.lit: dict[tuple[int, int], tuple[int, int]] = {}  # on the device
+        self._out = None
+        self._lock = threading.RLock()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._meaning = self._messages()
+        cls = type(self)
+        previous = cls.__dict__.get("_active")
+        if previous is not None and previous is not self:
+            previous.close()  # the line ran again: one reader per device
+        cls._active = self
+        show(self)
+        _mixers.register(self)
+        if auto_start:
+            self.start()
+
+    def _messages(self) -> dict[tuple, tuple]:
+        """{message: what it is}, from what the methods above say."""
+        meaning: dict[tuple, tuple] = {}
+
+        def add(message, what):
+            if message is not None:
+                meaning[(str(message[0]), int(message[1]))] = what
+
+        for row in range(1, self.rows + 1):
+            for column in range(1, self.columns + 1):
+                add(self.pad(column, row), ("pad", column, row))
+        for column in range(1, self.tracks + 1):
+            add(self.track(column), ("track", column))
+        for row in range(1, self.scenes + 1):
+            add(self.scene(row), ("scene", row))
+        for number in range(1, self.faders + 1):
+            add(self.fader(number), ("fader", number))
+        add(self.shift_button(), ("shift",))
+        return meaning
+
+    def __repr__(self):
+        state = f"connected: {self.port_open}" if self.connected else "virtual (no device)"
+        return f"<{type(self).__name__} {state}>"
+
+    # --- what is where: the same on every controller ------------------------------------
+
+    def __getitem__(self, number: int) -> Strip:
+        if not 1 <= int(number) <= self.width:
+            raise IndexError(f"{self.device} has columns 1-{self.width}")
+        return Strip(self, int(number))
+
+    def strips(self, *targets):
+        """Columns 1, 2, … are these players or groups (None: leave one free);
+        past the device's width they go on on the next page."""
+        for number, target in enumerate(targets[: self.width], start=1):
+            self._bind_strip(number, target)
+        return self
+
+    @property
+    def levels(self) -> list[float]:
+        """The faders as they stand for the page shown (the master last)."""
+        if not self.mixer:
+            return [float(v or 0.0) for v in self._free_at]
+        strips = self.faders - (1 if self.master else 0)
+        first = self.page[0] * self.columns
+        shown = [float(s.vol.value) for s in self.mix[first : first + strips]]
+        return shown + ([self.master_level] if self.master else [])
+
+    @property
+    def free(self) -> Any:
+        """The faders as free controls (without a mixer): `apf = apc.free`,
+        `apf[2].hz(200, 5000)`, like the nanoKONTROL2's nkf."""
+        if self._free is None:
+            from .nanokontrol2 import Control  # loads Renardo's TimeVar
+
+            controls = [Control(self.free_name, i + 1) for i in range(self.faders)]
+            for control, at in zip(controls, self._free_at, strict=True):
+                if at is not None:
+                    control._set(at)
+            self._free = controls
+        return _bank(self._free, self.free_name)
+
+    @property
+    def amps(self) -> list:
+        """The columns' volumes (amplify), as TimeVars."""
+        return [strip.amp for strip in self.mix]
+
+    @property
+    def bound(self) -> dict[int, Any]:
+        """{column: player or group} bound in code."""
+        return {s.number: s.player for s in self.mix if s.by_code and s.player is not None}
+
+    def mixer_strips(self) -> list:
+        return self.mix
+
+    def _bind_strip(self, number: int, target) -> None:
+        strip = self.mix[number - 1]
+        with self._lock:
+            if target is None:
+                strip.by_code = False
+            else:
+                strip.bind(target)
+
+    def decode(self, kind: str, number: int, value: int) -> tuple | None:
+        """A MIDI message as ("pad", column, row, pressed), ("track", column,
+        pressed), ("scene", row, pressed), ("shift", pressed) or ("fader", n,
+        0..1); None for anything else. `kind`: "note_on", "note_off" or
+        "control_change"; a note-on with velocity 0 is a release."""
+        if kind == "control_change":
+            what = self._meaning.get(("cc", number))
+        elif kind in ("note_on", "note_off"):
+            what = self._meaning.get(("note", number))
+        else:
+            return None
+        if what is None:
+            return None
+        value = max(0, min(127, value))
+        if what[0] == "fader":
+            return (*what, value / 127)
+        return (*what, kind != "note_off" and value > 0)
+
+    # --- what the IDE sees and does ----------------------------------------------------
+
+    def snapshot(self) -> dict:
+        with self._lock:
+            return {
+                "kind": "grid",
+                "dock": self.dock,
+                "device": self.device,
+                "connected": self.connected,
+                "port": self.port_open,
+                "faders": [round(v, 3) for v in self.levels],
+                "shift": self.held_shift,
+                "columns": list(self.names),
+                "page": list(self.page),
+                "auto": self.auto,
+                "mixer": self.mixer,
+                "bound": {str(n): name_of(t) for n, t in sorted(self.bound.items())},
+                "layout": {
+                    "columns": self.columns,
+                    "rows": self.rows,
+                    "tracks": self.tracks,
+                    "tracks_at": self.tracks_at,
+                    "scenes": self.scenes,
+                    "shift": self.shift_button() is not None,
+                    "faders": self.faders,
+                    "master": self.master,
+                },
+            }
+
+    def press(self, name: str, pressed: bool = True) -> None:
+        """A button by name, from the IDE's panel: "pad 3 2" (column, row),
+        "track 3", "scene 2", "shift"."""
+        parts = str(name).split()
+        if parts[:1] == ["shift"]:
+            self._handle(("shift", pressed))
+        elif parts[:1] == ["pad"] and len(parts) == 3:
+            self._handle(("pad", int(parts[1]), int(parts[2]), pressed))
+        elif parts[:1] in (["track"], ["scene"]) and len(parts) == 2:
+            self._handle((parts[0], int(parts[1]), pressed))
+
+    def learn(self, func) -> None:
+        """Calls `func(kind, number, code)` for the next free fader that is
+        moved (only without a mixer: the others mix). None cancels."""
+        with self._lock:
+            self._learn = func if not self.mixer else None
+
+    def set_control(self, kind: str, strip: int, norm: float) -> None:
+        """A fader from the IDE's panel, 0..1."""
+        if kind == "fader":
+            self._handle(("fader", int(strip), float(norm)))
+
+    def set_columns(self, names: list[str], players: list[Any] | None = None) -> None:
+        """The launcher's columns (player names, "" for none) and, where the
+        player exists, the player: its volume follows the column's fader."""
+        width = self.width
+        with self._lock:
+            self.names = (list(names) + [""] * width)[:width]
+            found = (list(players or []) + [None] * width)[:width]
+            for strip, player in zip(self.mix, found, strict=True):
+                if strip.by_code:
+                    continue
+                if player is None:
+                    strip.player, strip.definition, strip.group = None, None, []
+                elif strip.player is not player:
+                    strip.bind(player, by_code=False)
+
+    def set_lights(self, cells: dict) -> None:
+        """{(column, row): (state, colour)} from the IDE; off for the rest.
+        Sends only what changed to the device."""
+        with self._lock:
+            self.cells = {(int(c), int(r)): (str(s), str(k)) for (c, r), (s, k) in cells.items()}
+        self._relight()
+
+    def _relight(self) -> None:
+        """The lights of the page shown; sends only what changed."""
+        left, top = self.page[0] * self.columns, self.page[1] * self.rows
+        with self._lock:
+            wanted = {
+                (c - left, r - top): self.light(state, colour)
+                for (c, r), (state, colour) in self.cells.items()
+                if 0 < c - left <= self.columns and 0 < r - top <= self.rows
+            }
+        with self._lock:
+            off = self.light("off")
+            changed = {
+                place: value
+                for place in set(wanted) | set(self.lit)
+                if (value := wanted.get(place, off)) != self.lit.get(place, off)
+            }
+            self.lit = wanted
+        for (column, row), (velocity, channel) in changed.items():
+            self._light_pad(column, row, velocity, channel)
+
+    # --- inside ------------------------------------------------------------------------
+
+    def _name(self) -> str:
+        """Its name among the controllers (controllers.devices)."""
+        return next((n for n, d in devices().items() if d is self), "")
+
+    def _log(self, text: str) -> None:
+        print(f"[{self.device}] {text}", flush=True)
+
+    def _handle(self, event: tuple) -> None:
+        try:
+            kind = event[0]
+            if kind == "shift":
+                self.held_shift = bool(event[1])
+            elif kind == "fader":
+                self._fader(event[1], event[2])
+            elif event[-1]:  # a press; releases do nothing
+                if kind == "track" and self.held_shift and event[1] in self.page_buttons:
+                    self.turn(self.page_buttons[event[1]])
+                    return
+                left, top = self.page[0] * self.columns, self.page[1] * self.rows
+                if kind == "pad":
+                    what = [event[1] + left, event[2] + top]
+                else:
+                    what = event[1] + (left if kind == "track" else top)
+                if _launch_hook is not None:
+                    _launch_hook({kind: what, "other": self.held_shift, "device": self._name()})
+        except Exception as exc:  # the sound comes first
+            self._log(f"{event}: {exc!r}")
+
+    def _fader(self, number: int, value: float) -> None:
+        if not 1 <= number <= self.faders:
+            return
+        value = max(0.0, min(1.0, value))
+        with self._lock:
+            if not self.mixer:  # a free fader: learn it, or drive what it maps
+                func, self._learn = self._learn, None
+                if func is not None:
+                    try:
+                        func("fader", number, f"{self.free_name}[{number}]")
+                    except Exception as exc:
+                        print(f"[{self.device}] error in learn: {exc!r}", flush=True)
+                    return
+                self._free_at[number - 1] = value
+                if self._free is not None:
+                    self._free[number - 1]._set(value)
+                return
+            strips = self.faders - (1 if self.master else 0)
+            if self.master and number == self.faders:  # all columns, every page
+                self.master_level = value
+                touched = [s for s in self.mix if "amp" in s.controls]
+            else:
+                column = self.page[0] * self.columns + number - 1
+                touched = [self.mix[column]] if number <= strips else []
+                for strip in touched:
+                    strip.vol.value = value
+            for strip in touched:
+                strip.gain = self.master_level
+                strip.update_amp()
+
+    def turn(self, direction: str) -> None:
+        """Another page: "left", "right" (8 columns), "up", "down" (8 rows),
+        as far as the grid has something there."""
+        with self._lock:
+            used = [i + 1 for i, name in enumerate(self.names) if name]
+            used += [c for c, _r in self.cells]
+            rows = [r for _c, r in self.cells]
+            last = (
+                min(self.pages, -(-max(used, default=1) // self.columns)) - 1,
+                min(self.pages, -(-max(rows, default=1) // self.rows)) - 1,
+            )
+            axis, step = {"left": (0, -1), "right": (0, 1), "up": (1, -1), "down": (1, 1)}[
+                direction
+            ]
+            page = max(0, min(last[axis], self.page[axis] + step))
+            if page == self.page[axis]:
+                return
+            self.page[axis] = page
+        self._relight()
+        what = "columns" if axis == 0 else "rows"
+        size = self.columns if axis == 0 else self.rows
+        self._log(f"{what} {page * size + 1}-{(page + 1) * size}")
+
+    # --- the device ----------------------------------------------------------------------
+
+    def start(self) -> None:
+        if self._thread is not None and self._thread.is_alive():
+            return
+        self._stop = stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, args=(stop,), daemon=True)
+        self._thread.start()
+
+    def _run(self, stop: threading.Event) -> None:
+        """Find the port, read it until it is gone, repeat. Never ends on an error."""
+        try:
+            import mido
+        except ImportError:
+            self._log("no mido: virtual only")
+            return
+        reported = False
+        while not stop.is_set():
+            try:
+                port = find_port(mido.get_input_names(), self.wanted)
+            except Exception:
+                port = None
+            if not port:
+                if not reported:
+                    self._log("no device: virtual (F6 shows it)")
+                    reported = True
+                stop.wait(2.0)
+                continue
+            reported = False
+            try:
+                out_name = find_port(mido.get_output_names(), self.wanted)
+                with mido.open_input(port, callback=self._message):
+                    self._out = mido.open_output(out_name) if out_name else None
+                    self.connected, self.port_open = True, port
+                    self.start_device()
+                    self._resend()
+                    self._log(f"connected: {port}")
+                    while not stop.wait(2.0):
+                        if port not in mido.get_input_names():
+                            self._log("disconnected")
+                            break
+            except Exception as exc:
+                self._log(f"MIDI port error: {exc}")
+                stop.wait(2.0)
+            finally:
+                self.connected, self.port_open = False, ""
+                out, self._out = self._out, None
+                if out is not None:
+                    out.close()
+
+    def _message(self, msg) -> None:
+        try:
+            if msg.type == "control_change":
+                number, value = msg.control, msg.value
+            else:
+                number, value = getattr(msg, "note", -1), getattr(msg, "velocity", 0)
+            event = self.decode(msg.type, number, value)
+            if event is not None:
+                self._handle(event)
+        except Exception as exc:
+            self._log(f"{msg}: {exc!r}")
+
+    def _light_pad(self, column: int, row: int, velocity: int, channel: int) -> None:
+        message = self.pad(column, row)
+        if message is None:
+            return
+        kind = "control_change" if message[0] == "cc" else "note_on"
+        self._send(kind, channel, int(message[1]), velocity)
+
+    def _send(self, kind: str, channel: int, number: int, value: int) -> None:
+        """A note-on or control change to the device, if it is there."""
+        out = self._out
+        if out is None:
+            return
+        try:
+            import mido
+
+            if kind == "control_change":
+                message = mido.Message(kind, channel=channel, control=number, value=value)
+            else:
+                message = mido.Message(kind, channel=channel, note=number, velocity=value)
+            out.send(message)
+        except Exception as exc:
+            self._log(f"lights: {exc!r}")
+
+    def sysex(self, *data: int) -> None:
+        """A system exclusive message (without F0 and F7), e.g. for a mode."""
+        out = self._out
+        if out is None:
+            return
+        try:
+            import mido
+
+            out.send(mido.Message("sysex", data=list(data)))
+        except Exception as exc:
+            self._log(f"sysex: {exc!r}")
+
+    def _resend(self) -> None:
+        """All lights again, to a device that was just plugged in."""
+        for (column, row), (velocity, channel) in dict(self.lit).items():
+            self._light_pad(column, row, velocity, channel)
+
+    def close(self) -> None:
+        mixer._mixers.discard(self)
+        hide(self)
+        if type(self).__dict__.get("_active") is self:
+            type(self)._active = None
+        self._stop.set()
+
+    stop = close
+
+
+def _bank(items: list, name: str) -> Any:
+    from .nanokontrol2 import _Bank
+
+    return _Bank(items, name)

@@ -244,6 +244,9 @@ class Tooltip:
             self.tip = None
 
 
+GRID_KINDS = ("grid", "apc_mini")  # pad controllers (launch_grid.py)
+
+
 class ControllerPanel(tk.Frame):
     def __init__(
         self,
@@ -251,8 +254,10 @@ class ControllerPanel(tk.Frame):
         on_control: Callable[[str, int, float], None],
         on_button: Callable[[str, bool], None],
         theme: dict = DARK,
+        docked: bool = True,
     ) -> None:
         super().__init__(parent, bg=theme["panel"], padx=10, pady=6)
+        self.docked = docked  # docked: low and wide; in a window as the device
         self.theme = theme
         self.on_control = on_control
         self.on_button = on_button
@@ -264,9 +269,41 @@ class ControllerPanel(tk.Frame):
         self._lit: dict[str, bool] = {}
         self._labels: dict[str, dict] = {}  # options last given to each label
         self.custom: tk.Frame | None = None  # any other controller, see _show_custom
+        self.apc = None  # a pad controller (grid_view.GridView), see show
+        self._grid: tuple | None = None  # the launcher's grid, as shown last
         self._shape: tuple | None = None
         self._widgets: dict[tuple[str, int], dict] = {}
         self._build()
+
+    # --- several devices -----------------------------------------------------------
+
+    def set_tabs(self, names: list[str], current: str | None, on_select) -> None:
+        """A tab per device docked here, the one shown lit; none for one."""
+        key = (tuple(names), current)
+        if key == self._tab_names:
+            return
+        self._tab_names = key
+        for child in self.tabs.winfo_children():
+            child.destroy()
+        if len(names) < 2:
+            self.tabs.grid_remove()
+            return
+        theme = self.theme
+        for name in names:
+            lit = name == current
+            tab = tk.Label(
+                self.tabs,
+                text=name,
+                bg=theme["led_on" if lit else "led_off"],
+                fg="#000000" if lit else theme["fg"],
+                font=self.font,
+                padx=8,
+                pady=1,
+                cursor="hand2",
+            )
+            tab.pack(side=tk.LEFT, padx=(0, 4))
+            tab.bind("<Button-1>", lambda e, name=name: on_select(name))
+        self.tabs.grid(row=0, column=0, sticky="w", pady=(0, 6))
 
     # --- setup --------------------------------------------------------------------
 
@@ -299,8 +336,11 @@ class ControllerPanel(tk.Frame):
 
     def _build(self) -> None:
         theme = self.theme
+        # several devices docked: a tab per device above them (`set_tabs`)
+        self.tabs = tk.Frame(self, bg=theme["panel"])
+        self._tab_names: tuple = ()
         self.nano = tk.Frame(self, bg=theme["panel"])
-        self.nano.grid(row=0, column=0, sticky="nw")
+        self.nano.grid(row=1, column=0, sticky="nw")
         left = tk.Frame(self.nano, bg=theme["panel"])
         left.grid(row=0, column=0, sticky="nw", padx=(0, 12))
         self.device = self._label(left, anchor="w", width=28)
@@ -381,6 +421,13 @@ class ControllerPanel(tk.Frame):
 
     def show(self, state: dict) -> None:
         """Draw a `controller` event."""
+        if state.get("kind") in GRID_KINDS:
+            self._show_apc(state)
+            return
+        if self.apc is not None:
+            self.apc.destroy()
+            self.apc = None
+            self.nano.grid()
         if state.get("groups"):
             self._show_custom(state)
             return
@@ -410,6 +457,42 @@ class ControllerPanel(tk.Frame):
                 )
             for letter in STATEFUL:
                 self._led(f"{letter}{i + 1}", bool(strip.get(letter)))
+
+    # --- a pad controller (APC mini, Launchpad, …): the launcher's grid ------------------
+
+    def _show_apc(self, state: dict) -> None:
+        from .grid_view import GridView, layout_of
+
+        layout = layout_of(state)
+        if self.apc is not None and self.apc.layout != layout:  # another device
+            self.apc.destroy()
+            self.apc = None
+        if self.apc is None:
+            self.nano.grid_remove()
+            if self.custom is not None:
+                self.custom.destroy()
+                self.custom, self._shape = None, None
+            self.apc = GridView(
+                self,
+                self.theme,
+                self.on_button,
+                self.on_control,
+                Fader,
+                self.font,
+                self.docked,
+                layout,
+            )
+            self.apc.grid(row=1, column=0, sticky="nw")
+            if self._grid is not None:  # a new view: what the launcher sent last
+                self.apc.show_grid(*self._grid)
+        self.state = state
+        self.apc.show(state, device_text(state))
+
+    def show_grid(self, columns: list[str], lights: list) -> None:
+        """The launcher's grid, for a controller that shows it."""
+        self._grid = (columns, lights)
+        if self.apc is not None:
+            self.apc.show_grid(columns, lights)
 
     # --- any other controller (`groups`) -----------------------------------------------
 
@@ -447,7 +530,7 @@ class ControllerPanel(tk.Frame):
             self._lit.pop(name, None)
         self._widgets = {}
         self.custom = frame = tk.Frame(self, bg=theme["panel"])
-        frame.grid(row=0, column=0, sticky="nw")
+        frame.grid(row=1, column=0, sticky="nw")
         self.custom_device = self._label(frame, anchor="w")
         self.custom_device.grid(row=0, column=0, columnspan=CUSTOM_COLUMNS + 1, sticky="w")
         row = 1

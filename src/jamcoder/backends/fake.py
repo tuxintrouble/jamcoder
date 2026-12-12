@@ -15,6 +15,8 @@ import wave
 from collections.abc import Callable
 from pathlib import Path
 
+from jamcoder_agent.controllers import apc_mini
+from jamcoder_agent.controllers.launchpad import LaunchpadMini, LaunchpadX
 from jamcoder_agent.controllers.live_play import counted, take
 
 from .. import inspector
@@ -175,6 +177,7 @@ class FakeController:
             )
         return {
             "present": True,
+            "dock": None,
             "device": "nanoKONTROL2",
             "connected": False,
             "port": "",
@@ -185,6 +188,9 @@ class FakeController:
             "strips": strips,
             "buttons": dict(BUTTON_HELP),
             "groups": [],
+            "auto": False,
+            "bound": {},
+            "mixer": True,
         }
 
 
@@ -217,6 +223,20 @@ def silence(path: str, seconds: float, rate: int = 44100) -> None:
 
 class FakeBackend(Backend):
     name = "offline"
+    # pictures for the manual: it looks like a session with Renardo and the
+    # devices plugged in (status, ports); nothing else changes
+    staged = False
+    STAGED_PORTS = {
+        "nanoKONTROL2": "nanoKONTROL2:nanoKONTROL2 _ CTRL 28:0",
+        "APC mini mk2": "APC mini mk2:APC mini mk2 Control 24:0",
+        "keyboard": "Keystation Mini 32 MK3:Keystation Mini 32 MK3 MIDI 1 32:0",
+    }
+
+    def _dress(self, state: dict, device: str) -> dict:
+        """A device's state as if it were plugged in, when staged."""
+        if self.staged:
+            state = {**state, "connected": True, "port": self.STAGED_PORTS.get(device, device)}
+        return state
 
     def __init__(self, post, bpm: float = 120.0) -> None:
         super().__init__(post)
@@ -227,6 +247,7 @@ class FakeBackend(Backend):
         self.solo: str | None = None
         self.values: dict[tuple, float] = {}  # what set_attr and set_value received
         self.controller = FakeController()
+        self.apc = None  # a pad controller (launch_grid), once code makes one
         self.configured: dict = {}  # what configure received last
         self.language = RenardoLanguage()
         self.language.set_synths(FAKE_SYNTHS)
@@ -241,6 +262,7 @@ class FakeBackend(Backend):
         self._started = time.monotonic()
         self._rec: dict | None = None
         self.keyboard = {
+            "dock": None,
             "port": "",
             "connected": False,
             "synth": "pluck",
@@ -339,21 +361,26 @@ class FakeBackend(Backend):
             keys["recorded"] = counted(rec)
         else:
             keys["recording"], keys["recorded"] = "", 0
-        self.post("keyboard", {"present": True, **keys})
+        self.post("keyboard", {"present": True, **self._dress(keys, "keyboard")})
 
     def keyboard_synth(self, synth: str) -> None:
         self.keyboard["synth"] = synth
-        self.post("keyboard", {"present": True, **self.keyboard})
+        self.post("keyboard", {"present": True, **self._dress(self.keyboard, "keyboard")})
 
     def keyboard_hold(self, hold: bool) -> None:
         self.keyboard["hold"] = bool(hold)
-        self.post("keyboard", {"present": True, **self.keyboard})
+        self.post("keyboard", {"present": True, **self._dress(self.keyboard, "keyboard")})
 
     def start(self) -> None:
         self._running = True
         self._thread = threading.Thread(target=self._tick, name="fake-clock", daemon=True)
         self._thread.start()
-        self.post("status", {"connected": True, "backend": self.name, "state": "offline"})
+        if self.staged:
+            self.post("status", {"connected": True, "backend": "renardo", "state": "connected"})
+            self.post("server", {"avg_cpu": 3.0, "peak_cpu": 5.0, "synths": 12, "ugens": 480})
+            self.post("keyboard", {"present": True, **self._dress(self.keyboard, "keyboard")})
+        else:
+            self.post("status", {"connected": True, "backend": self.name, "state": "offline"})
         self._post_controller()
 
     def _post_controller(self) -> None:
@@ -377,7 +404,11 @@ class FakeBackend(Backend):
                 ]
             },
         )
-        self.post("controller", state)
+        # an event per device, as the agent sends them: the one made last last
+        self.post("controller", {**self._dress(state, "nanoKONTROL2"), "name": "nanoKONTROL2"})
+        if self.apc is not None:
+            apc = self._dress(self.apc.snapshot(), "APC mini mk2")
+            self.post("controller", {"present": True, **apc, "name": apc["device"]})
 
     def player_action(self, player: str, action: str) -> None:
         if action in ("stop", "stop_at_bar"):
@@ -417,20 +448,48 @@ class FakeBackend(Backend):
     def set_value(self, target: str, value: float) -> None:
         self.values[(target,)] = value
 
-    def controller_learn(self, on_done=None) -> None:
+    def _apc_named(self, device) -> bool:
+        """Is `device` the pad controller (None: the one made last, if any)?"""
+        if self.apc is None:
+            return False
+        return device is None or device == self.apc.device
+
+    def controller_learn(self, on_done=None, device=None) -> None:
         if on_done is not None:  # offline: pretend knob 1 was moved
             self.post("call", {"fn": on_done, "arg": {"kind": "knob", "number": 1}})
 
-    def controller_control(self, kind: str, strip: int, value: float) -> None:
-        self.controller.set_control(kind, strip, value)
+    def controller_control(self, kind: str, strip: int, value: float, device=None) -> None:
+        if self._apc_named(device):
+            self.apc.set_control(kind, strip, value)
+        else:
+            self.controller.set_control(kind, strip, value)
         self._post_controller()
 
-    def controller_button(self, button: str, pressed: bool = True) -> None:
-        if pressed:
+    def controller_button(self, button: str, pressed: bool = True, device=None) -> None:
+        if self._apc_named(device):
+            self.apc.press(button, pressed)
+            self._post_controller()
+        elif pressed:
             text = self.controller.press(button, list(self.players))
             if text:
                 self.post("log", {"level": "normal", "text": text})
             self._post_controller()
+
+    def _make_apc(self, made=apc_mini.ApcMini, dock=None) -> None:
+        """The agent's own pad controller, without device and Renardo: its
+        presses come back as `launch` events, as they would from the agent."""
+
+        class Var:
+            def __init__(self, value):
+                self.value = value
+
+        apc_mini.set_launch_hook(lambda payload: self.post("launch", payload))
+        self.apc = made(auto_start=False, var=Var, dock=dock)
+
+    def launcher(self, columns: list[str], lights: list[list], device=None, members=None) -> None:
+        if self._apc_named(device):
+            self.apc.set_columns(columns)
+            self.apc.set_lights({(c, r): (state, colour) for c, r, state, colour in lights})
 
     def stop(self, keep_runtime: bool = False) -> None:
         self._running = False
@@ -497,6 +556,16 @@ class FakeBackend(Backend):
         on_done: Callable[[ExecResult], None] | None = None,
     ) -> None:
         self.executed.append(code)
+        for name, made in (
+            ("ApcMini(", apc_mini.ApcMini),
+            ("LaunchpadMini(", LaunchpadMini),
+            ("LaunchpadX(", LaunchpadX),
+        ):
+            if name in code:
+                found = re.search(re.escape(name) + r"[^)]*\bdock=(True|False)", code)
+                dock = None if found is None else found.group(1) == "True"
+                if not isinstance(self.apc, made) or self.apc.dock != dock:
+                    self._make_apc(made, dock)
         try:
             compile(code, "FoxDot", "exec")
             result = ExecResult(ok=True)

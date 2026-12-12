@@ -12,7 +12,7 @@
 
 **A live coding music editor.** It plays [Renardo](https://renardo.org/), the Python library for making music with code (the successor of FoxDot). JamCoder helps you learn Renardo, play it on stage and jam with friends.
 
-> **New to live coding?** The free book *Live Coding Music with Renardo and JamCoder* takes you from your first line of code to the stage: [Learn-Live-Coding.pdf](docs/pdf/Learn-Live-Coding.pdf) (English) · [Lerne-Live-Coding.pdf](docs/pdf/Lerne-Live-Coding.pdf) (Deutsch)
+> **New to live coding?** The free book *Live Coding Music with Renardo and JamCoder* takes you from your first line of code to the stage: [Learn-Live-Coding-1.0.pdf](docs/pdf/Learn-Live-Coding-1.0.pdf) (English) · [Lerne-Live-Coding-1.0.pdf](docs/pdf/Lerne-Live-Coding-1.0.pdf) (Deutsch)
 
 ![The JamCoder window](docs/images/window.png)
 
@@ -32,7 +32,7 @@ Type a line and press `Ctrl+Enter`: it plays. Change it, press again, and the mu
 
 ### Learn as you go
 
-Help > Tutorials walks you through eight short lessons, from the first sound to your own MIDI controller. Examples and a cheat sheet are in the same menu.
+Help > Tutorials walks you through short lessons, from the first sound to the clip launcher and your own MIDI controllers. Examples and a cheat sheet are in the same menu.
 
 ![Snippets](docs/images/snippets.png)
 
@@ -81,6 +81,14 @@ A Korg nanoKONTROL2 works out of the box: as a mixer for your players, and its k
 **Bring your own controller.** Any other MIDI controller with knobs, faders, buttons or pads works too: JamCoder learns which numbers it sends, you say what they control, and it appears on screen as well. Lesson 8 of the tutorials shows how.
 
 Play a MIDI keyboard (or the on-screen piano, `F9`) and record what you play straight into your code.
+
+**Several devices at once.** A nanoKONTROL2, an APC mini and a keyboard can play together, each with its panel. In the settings every MIDI input gets a role, and JamCoder starts the device as soon as it is plugged in, without a line of code. A device can also go without its mixer, so its knobs and faders are free for effects (`Ctrl+L` learns them).
+
+### Launch clips
+
+![The APC mini on screen](docs/images/grid_window.png)
+
+Mark a block with `# [1]` and it runs from `Alt+1`, from a pad or from the grid on screen. With an Akai APC mini mk2 (or, experimental, a Novation Launchpad X or Mini MK3) every player is a column and every variation a row, lit while it plays; the faders below mix the columns. `F6` shows the grid without a device too. Lesson 9 of the tutorials starts with it.
 
 ### Try it without sound
 
@@ -134,8 +142,8 @@ JamCoder is developed on Linux and runs on Windows. macOS has not been tried yet
 
 | | |
 | --- | --- |
-| [Learn-Live-Coding.pdf](docs/pdf/Learn-Live-Coding.pdf) | **the book** *Live Coding Music with Renardo and JamCoder*, for beginners from about 15: the basics, sound design, recipes for techno, ambient, trance, jungle and synthwave, practising and performing |
-| [Lerne-Live-Coding.pdf](docs/pdf/Lerne-Live-Coding.pdf) | the same book in German (the original) |
+| [Learn-Live-Coding-1.0.pdf](docs/pdf/Learn-Live-Coding-1.0.pdf) | **the book** *Live Coding Music with Renardo and JamCoder*, for beginners from about 15: the basics, sound design, recipes for techno, ambient, trance, jungle and synthwave, practising and performing |
+| [Lerne-Live-Coding-1.0.pdf](docs/pdf/Lerne-Live-Coding-1.0.pdf) | the same book in German (the original) |
 | [User manual](docs/manual.md) ([PDF](docs/pdf/JamCoder-Manual.pdf)) | every part of the program and all its keys |
 | [Short tutorial](docs/tutorial.md) | the main ideas on a few pages |
 

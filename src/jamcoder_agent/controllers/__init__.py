@@ -19,7 +19,41 @@ ALIASES = {
     "nanokontrol2": __name__ + ".nanokontrol2",
     "live_play": __name__ + ".live_play",
     "midi_controller": __name__ + ".midi_controller",
+    "apc_mini": __name__ + ".apc_mini",
+    "launchpad_mini": __name__ + ".launchpad_mini",
+    "launchpad": __name__ + ".launchpad",
+    "launch_grid": __name__ + ".launch_grid",
 }
+
+_namer: Any = None
+
+
+def set_namer(namer: Any) -> None:
+    """The agent's way to find a name in the live code's namespace (for a
+    Group, which does not know its own)."""
+    global _namer
+    _namer = namer
+
+
+def name_of(thing: Any) -> str:
+    """The name a player or group bound to a strip goes by in the code:
+    `d1`, `drums`; "" for nothing. Never triggers Renardo's attribute magic."""
+    if thing is None:
+        return ""
+    d = getattr(thing, "__dict__", {})
+    if "players" not in d and (d.get("id") or d.get("name")):
+        return str(d.get("id") or d.get("name"))
+    try:
+        return str(_namer(thing) or "") if _namer is not None else ""
+    except Exception:
+        return ""
+
+
+def members(thing: Any) -> list:
+    """A group's players; a player alone."""
+    d = getattr(thing, "__dict__", {})
+    return list(d["players"]) if isinstance(d.get("players"), list) else [thing]
+
 
 hosted = False
 """True once the IDE agent runs: the IDE mirrors the controller in its own
@@ -78,15 +112,46 @@ def set_keyboard_port(name: str) -> None:
         keyboard.connect()
 
 
+midi_roles: dict[str, str] = {}
+"""{port key: role} from the IDE's settings (roles.py): the devices JamCoder
+starts by itself when they are plugged in."""
+
+
+def set_roles(new: dict[str, str]) -> None:
+    """The IDE's settings changed: devices whose role went close (if
+    JamCoder started them), the keyboard follows its port."""
+    global midi_roles
+    from . import roles
+
+    old, midi_roles = midi_roles, roles.clean(new)
+    roles.apply(midi_roles, old)
+    keys = [k for k, role in midi_roles.items() if role == roles.KEYBOARD]
+    if keys and keys[0] != keyboard_port:
+        set_keyboard_port(keys[0])
+    elif not keys and any(role == roles.KEYBOARD for role in old.values()):
+        set_keyboard_port("")
+
+
+def mixes(role: str) -> bool:
+    """A device of this kind mixes, unless the IDE's settings say "no mixer"."""
+    from . import roles
+
+    return roles.mixes(role, midi_roles)
+
+
 def plug_tick(names: list[str] | None = None) -> None:
-    """Hot-plug for the keyboard, called every few seconds by the agent. A
-    LivePlay that runs follows its device out and in. Without one, a keyboard
-    named in the IDE's settings gets its LivePlay (with `pluck`) the moment it
-    is plugged in. The controller looks for its port by itself."""
+    """Hot-plug, called every few seconds by the agent. A LivePlay that runs
+    follows its device out and in. Without one, a keyboard named in the IDE's
+    settings gets its LivePlay (with `pluck`) the moment it is plugged in;
+    the other devices with a role there are started once (roles.py)."""
     keyboard = active_keyboard()
-    if keyboard is None and not keyboard_port:
+    if keyboard is None and not keyboard_port and not midi_roles:
         return  # nothing to wait for: the ports are not even listed
     names = midi_ports() if names is None else names
+    if midi_roles:
+        from . import roles
+
+        roles.start(midi_roles, names)
     if keyboard is not None:
         keyboard.replug(names)
     elif find_port(names, keyboard_port) is not None:
@@ -164,12 +229,28 @@ def active_keyboard() -> Any:
 
 
 _shown: Any = None
+_devices: list = []  # the controllers live code made and did not close, oldest first
 
 
 def show(controller: Any) -> None:
-    """The controller the IDE's panel shows: the one created last."""
+    """A controller live code made: one of the devices, and the one shown
+    when a request names none. `show(None)` forgets them all (tests)."""
     global _shown
+    if controller is None:
+        _devices.clear()
+        _shown = None
+        return
+    if not any(d is controller for d in _devices):
+        _devices.append(controller)
     _shown = controller
+
+
+def hide(controller: Any) -> None:
+    """A controller closed (or replaced by running its line again)."""
+    global _shown
+    _devices[:] = [d for d in _devices if d is not controller]
+    if _shown is controller:
+        _shown = _devices[-1] if _devices else None
 
 
 def shown() -> Any:
@@ -177,6 +258,32 @@ def shown() -> Any:
     if _shown is not None:
         return _shown
     return active()
+
+
+def devices() -> dict[str, Any]:
+    """{name: controller} of every controller there is, oldest first. The
+    name is the device's ("APC mini mk2", "nanoKONTROL2"), with " 2" … for
+    a second one of the same kind."""
+    found = list(_devices)
+    nano = active()
+    if nano is not None and not any(d is nano for d in found):
+        found.insert(0, nano)
+    named: dict[str, Any] = {}
+    for device in found:
+        base = str(getattr(device, "device", "") or "nanoKONTROL2")
+        name, n = base, 1
+        while name in named:
+            n += 1
+            name = f"{base} {n}"
+        named[name] = device
+    return named
+
+
+def named(name: str | None) -> Any:
+    """The controller called `name`; without a name the one shown."""
+    if not name:
+        return shown()
+    return devices().get(str(name))
 
 
 def Controller(*args: Any, **kwargs: Any) -> Any:  # noqa: N802 - a class to live code

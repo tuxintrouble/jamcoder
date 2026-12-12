@@ -21,8 +21,16 @@
 # Alt+letter      open a menu (the underlined letter), then a letter for the entry
 # Ctrl+F / Ctrl+H find / replace         Ctrl+G  find next (Shift: previous)
 # F4 / Shift+F4   console / OSC stream   F6    controller (View > Arrange: where)
-# F9              keyboard on screen: play with A S D F …, W E T …, ← → octave
-#                 Space there: record from the next bar, again: stop and paste as k1 >> …
+# F9              keyboard on screen (docked: show / hide): play with A S D F …, W E T …,
+#                 ← → octave; Space there: record from the next bar, again: stop and paste
+# Shift+F9        next synth for the keyboard    Ctrl+Shift+F9  previous
+# F12 / Shift+F12 record sound / video
+# Ctrl+Tab        next tab (Ctrl+Shift+Tab back)   Ctrl+1 … Ctrl+9  a tab directly
+
+# Launcher (Alt+1 … Alt+0, the pads of an APC mini, the grid with F6)
+# d1 >> play("x-o-")  # [1 groove green @2]   number, label, colour, row
+# p9 >> pads([0])  # [-]                      this block not on the grid
+# drums = Group(d1, d2)  # [strip]            one column for both
 
 # Players
 p1 >> pluck([0, 2, 4], dur=1/2, oct=5, amp=0.8, sus=1, pan=0)

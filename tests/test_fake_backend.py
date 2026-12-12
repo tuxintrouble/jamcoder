@@ -106,16 +106,33 @@ def test_the_fake_speaks_the_agents_protocol():
     fake.stop_all()  # says so in the log
     events = [(name, payload) for name, payload in posted if name in protocol.EVENT_NAMES]
     seen = {name for name, _ in events}
-    assert seen == protocol.EVENT_NAMES - {"server"}  # the fake has no scsynth
+    assert seen == protocol.EVENT_NAMES - {"server", "launch"}  # no scsynth, no APC
     assert {name for name, _ in posted} - seen <= {"call", "status"}  # the IDE's own
     full = {"clock", "notes", "osc", "players", "recorded", "controller", "keyboard"}
     for name, payload in events:
         fields = set(protocol.EVENTS[name])
         assert set(payload) <= fields, name
-        if name in full:
-            assert set(payload) == fields, name
+        if name in full:  # the nanoKONTROL2's snapshot has all but the APC's fields
+            apc_only = (
+                {"kind", "faders", "shift", "columns", "layout"} if name == "controller" else set()
+            )
+            assert set(payload) == fields - apc_only, name
         for item in payload.get("items") or payload.get("players") or []:
             assert set(item) <= set(protocol.ITEMS[name]), name
         for strip in payload.get("strips", []):
             assert set(strip) == set(protocol.ITEMS["strips"])
             assert set(strip["knob"]) == set(strip["fader"]) == set(protocol.ITEMS["control"])
+
+
+def test_staged_it_looks_like_a_session_with_its_devices():
+    posted = []
+    fake = FakeBackend(lambda kind, payload: posted.append((kind, payload)))
+    fake.staged = True
+    fake.start()
+    try:
+        status = next(p for k, p in posted if k == "status")
+        assert (status["backend"], status["state"]) == ("renardo", "connected")
+        nano = next(p for k, p in posted if k == "controller")
+        assert nano["connected"] and nano["port"].startswith("nanoKONTROL2:")
+    finally:
+        fake.stop()

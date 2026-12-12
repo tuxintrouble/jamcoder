@@ -18,7 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 DOCS = ROOT / "docs"
 BROWSERS = ("google-chrome", "chromium", "chromium-browser", "chrome")
-ONLY_ON_SCREEN = ("The pictures show offline mode.",)  # lines that make no sense on paper
+ONLY_ON_SCREEN = ("The pictures are made offline",)  # lines that make no sense on paper
 
 
 def for_print(text: str) -> str:

@@ -387,3 +387,30 @@ def _parts(data):
         out.append(data[i + 4 : i + 4 + size])
         i += 4 + size
     return out
+
+
+def test_the_volume_fader_sets_how_loud_the_keyboard_plays(kb):
+    voice = kb._voice
+    kb.velocity = 0  # velocity aside
+    kb.note(60)
+    kb._on_midi(msg(type="control_change", control=7, value=127))
+    kb.note(62)
+    kb._on_midi(msg(type="control_change", control=7, value=64))
+    kb.note(64)
+    kb._on_midi(msg(type="control_change", control=7, value=0))
+    kb.note(65)  # silent: no note at all, or one at amp 0
+    kb.own_volume = False  # kb.volume steers something else
+    kb.note(67)
+    gains = [g for _, g, *_ in voice.played]
+    assert gains[:3] == [1.0, 1.0, round((64 / 127) ** 2, 3)]
+    assert gains[3] == 0.0 and gains[4] == 1.0
+
+
+def test_learn_names_the_keyboards_knob_and_leaves_the_sound(kb):
+    heard = []
+    kb.learn(lambda *found: heard.append(found))
+    kb._on_midi(msg(type="control_change", control=64, value=127))  # the pedal: never
+    kb._on_midi(msg(type="control_change", control=7, value=0))
+    assert heard == [("cc", 7, "kb.cc(7)")] and kb.level == 1.0  # the volume stayed
+    kb._on_midi(msg(type="control_change", control=7, value=0))
+    assert kb.level == 0.0 and len(heard) == 1

@@ -27,6 +27,7 @@ from . import (
     collab,
     combo_jump,
     dialogs,
+    docking,
     documents,
     keys,
     learn,
@@ -44,6 +45,7 @@ from . import (
 )
 from . import theme as themes
 from .about import HOME, AboutDialog
+from .app_launcher import LAUNCH_TICK_MS, LauncherPart
 from .app_panels import PanelPart
 from .app_session import SessionPart
 from .backends.base import Backend, ExecResult
@@ -119,7 +121,7 @@ def status_text(payload: dict) -> str:
 PANIC_KEYS = ("<Control-Shift-period>", "<Control-colon>", "<Control-greater>")
 
 
-class App(SessionPart, PanelPart):
+class App(SessionPart, PanelPart, LauncherPart):
     def __init__(
         self,
         root: tk.Tk,
@@ -166,9 +168,14 @@ class App(SessionPart, PanelPart):
         # shown only when the user asks (F6, View menu), never because code made one
         self.show_controller = tk.BooleanVar(value=False)
         self.detach_controller = tk.BooleanVar(value=False)
+        self.detach_keyboard = tk.BooleanVar(value=True)  # see _keyboard_docked
         self.controller: ControllerPanel | None = None
         self._controller_window: tk.Toplevel | None = None
         self._docked: ControllerPanel | None = None  # built once, kept while hidden
+        self._dock_up = False  # the docked panel is in the window
+        self._docked_name: str | None = None  # the device the docked panel shows
+        self._windows: dict = {}  # device name -> (Toplevel, ControllerPanel)
+        self._docked_shape: tuple | None = None  # its tabs and device, for its height
         self.settings_dialog = self.projection_dialog = self.about_dialog = None
         self.osc_window: OscWindow | None = None
         self.keyboard_window: KeyboardWindow | None = None
@@ -180,7 +187,9 @@ class App(SessionPart, PanelPart):
         self._keyboard_state: dict | None = None  # the runtime's keyboard, last seen
         self._live_pick: tuple[str, float] = ("", 0.0)  # the synth Shift+F9 chose, and when
         self.log_serial = 0  # counts changes of the log, for the projection
-        self._controller_state: dict | None = None
+        self._controller_state: dict | None = None  # the device the panel shows
+        self._controller_states: dict[str, dict] = {}  # every device, by name
+        self._controller_name: str | None = None
         self._players_sent: list[dict] | None = None  # last player list sent to members
         self.show_console = tk.BooleanVar(value=bool(self.settings.get("console", True)))
         self.console_place = tk.StringVar(
@@ -206,6 +215,8 @@ class App(SessionPart, PanelPart):
             and not self.auto_hide["bottom"].get()
         )
         self._run_id = 0
+        self.launcher_tab: EditorTab | None = None  # pinned; None: the current tab
+        self._lights_sent: dict = {}  # device name -> the grid it was sent last
         self._info_shown = False
         self.palette: Palette | None = None
         self.player_states: dict[str, dict] = {}
@@ -224,6 +235,7 @@ class App(SessionPart, PanelPart):
             self.new_file()
         self.root.after(DRAIN_MS, self._drain)
         self.root.after(HOVER_MS, self._hover_tick)
+        self.root.after(LAUNCH_TICK_MS, self._launcher_tick)
         self.root.bind_all("<Motion>", self._mouse_moved, add="+")
         self.root.bind("<Leave>", self._mouse_left, add="+")
         self.root.after(documents.AUTOSAVE_SECONDS * 1000, self._autosave)
@@ -296,10 +308,18 @@ class App(SessionPart, PanelPart):
                 self.player_states = {}
                 self._players_changed()
                 if self._controller_state is not None:  # its state is from the lost runtime
-                    self._controller_state = dict(self._controller_state, connected=False)
+                    self._controller_states = {
+                        name: dict(state, connected=False)
+                        for name, state in self._controller_states.items()
+                    }
+                    self._controller_state = self._controller_states.get(
+                        self._controller_name, dict(self._controller_state, connected=False)
+                    )
                     self._show_midi()
         elif name == "log":
             self.log(payload.get("text", ""))
+        elif name == "stale":  # Renardo runs the agent's code of before a change
+            self.say("agent code changed: Engine > Restart", error=True)
         elif name == "synths":
             self._set_synths(payload.get("synths") or [])
         elif name == "controller":
@@ -328,11 +348,14 @@ class App(SessionPart, PanelPart):
                     view.add(payload)
         elif name == "recorded":
             self._recorded(payload)
+        elif name == "launch":
+            self._launch_event(payload)
         elif name == "keyboard":
             self._keyboard_state = payload if payload.get("present") else None
             self.status_keys.set(keys_text(self._keyboard_state))
             if self.keyboard_window is not None and self._keyboard_state is not None:
                 self.keyboard_window.show_state(self._keyboard_state)
+            self._keyboard_placed()
 
     # --- UI ---------------------------------------------------------------------
 
@@ -854,7 +877,7 @@ class App(SessionPart, PanelPart):
                     ("Effect browser", "", [], lambda: self.show_browser("Effects")),
                     ("Scale browser", "", [], lambda: self.show_browser("Scales")),
                     None,
-                    ("Keyboard", "F9", ["<F9>"], self.show_keyboard),
+                    ("Keyboard", "F9", ["<F9>"], self.toggle_keyboard),
                     (
                         "Next live synth",
                         "Shift+F9",
@@ -970,7 +993,14 @@ class App(SessionPart, PanelPart):
             arrange.add_checkbutton(
                 label="Controller in a window",
                 variable=self.detach_controller,
-                command=self._place_controller,
+                command=self._detach_toggled,
+                **check,
+            )
+        if self.backend.capabilities.keyboard:
+            arrange.add_checkbutton(
+                label="Keyboard in a window",
+                variable=self.detach_keyboard,
+                command=self._keyboard_detach_toggled,
                 **check,
             )
         arrange.add_separator()
@@ -1086,7 +1116,11 @@ class App(SessionPart, PanelPart):
             ("<F4>", self.toggle_console),
             ("<Shift-F4>", self.toggle_osc),
             ("<F6>", self.toggle_controller),
-        ] + [(f"<Alt-Key-{n}>", lambda n=n: self.select_tab(n)) for n in range(1, 10)]
+        ] + [
+            (f"<Control-Key-{n}>", lambda n=n: self.select_tab(n)) for n in range(1, 10)
+        ] + [
+            (f"<Alt-Key-{n % 10}>", lambda n=n: self.launch(n)) for n in range(1, 11)
+        ]  # fmt: skip
 
     def _iso_left_tab(self) -> list[str]:
         """Shift+Tab is a key of its own on X11 (and XWayland)."""
@@ -1160,7 +1194,7 @@ class App(SessionPart, PanelPart):
             tab.text.focus_set()
 
     def select_tab(self, number: int) -> None:
-        """Alt+1 … Alt+9: that tab (1-based); 9 is the last, as in browsers."""
+        """Ctrl+1 … Ctrl+9: that tab (1-based); 9 is the last, as in browsers."""
         if self.tabs:
             self.notebook.select(
                 len(self.tabs) - 1 if number == 9 else min(number, len(self.tabs)) - 1
@@ -1525,7 +1559,7 @@ class App(SessionPart, PanelPart):
         tab.text.mark_set("learn_b", at(line, end))
         tab.text.mark_gravity("learn_a", "left")
         self._learning = tab
-        self.say("move a knob or fader (Esc cancels)")
+        self.say("move a knob or fader (Esc cancels)")  # on any device that can learn
 
         def learned(found: dict | None) -> None:
             if self._learning is not tab or tab not in self.tabs:
@@ -1535,18 +1569,22 @@ class App(SessionPart, PanelPart):
                 self.say("no control moved")
                 return
             code = self.backend.language.learn_code(
-                found["kind"], int(found["number"]), target[1] if target else None, text
+                found["kind"],
+                int(found["number"]),
+                target[1] if target else None,
+                text,
+                found.get("control"),
             )
             tab.text.delete("learn_a", "learn_b")
             tab.text.insert("learn_a", code)
             self.say(f"learned: {code}")
 
-        self.backend.controller_learn(learned)
+        self.backend.controller_learn(learned, self._controller_name or None)
 
     def tab_escape(self, tab: EditorTab) -> None:
         if self._learning is tab:
             self._learning = None
-            self.backend.controller_learn(None)
+            self.backend.controller_learn(None, self._controller_name or None)
             self.say("learn cancelled")
 
     # --- browsers and help -------------------------------------------------------
@@ -1899,6 +1937,7 @@ class App(SessionPart, PanelPart):
             if self.projection is not None and tab is self.tab:
                 self.projection.flash(block.first_line, block.last_line)
         tab.history.add(block.code)
+        self._note_clips(tab, block)
         ids = tab.slider_ids(block.first_line, block.last_line)
         self.backend.execute(
             self.backend.language.with_slider_ids(block.code, ids) if ids else block.code,
@@ -1910,6 +1949,9 @@ class App(SessionPart, PanelPart):
     def _exec_done(
         self, tab: EditorTab, block: Block, mark: str, quantize: str, result: ExecResult
     ) -> None:
+        # what the code made (a Group, a player) reaches the controllers'
+        # columns with the next launcher tick, even if the grid looks the same
+        self._lights_sent.clear()
         if tab not in self.tabs:  # closed in the meantime
             if not result.ok:
                 self.log(result.traceback or f"{result.error_type}: {result.message}")
@@ -2003,9 +2045,12 @@ class App(SessionPart, PanelPart):
         try:
             if dialog is None or not dialog.window.winfo_exists():
                 return False
-            dialog.window.deiconify()
-            dialog.window.lift()
-            dialog.window.focus_set()
+            if isinstance(dialog.window, tk.Toplevel):
+                dialog.window.deiconify()
+                dialog.window.lift()
+                dialog.window.focus_set()
+            else:  # docked: its keys work while it has the focus
+                getattr(dialog, "canvas", dialog.window).focus_set()
         except tk.TclError:
             return False
         return True
@@ -2051,7 +2096,7 @@ class App(SessionPart, PanelPart):
         for child in self.root.winfo_children():
             child.destroy()
         self.tabs, self.controller, self._controller_window = [], None, None
-        self._docked = None
+        self._docked, self._dock_up, self._windows = None, False, {}
         self.browser, self.palette, self.projection = None, None, None
         self.theme = theme
         self.theme_name.set(name)
@@ -2173,12 +2218,27 @@ class App(SessionPart, PanelPart):
 
     # --- about and settings ------------------------------------------------------
 
+    def toggle_keyboard(self) -> None:
+        """F9: the docked keyboard shows and hides; one in a window comes
+        to the front (its × or Escape closes it)."""
+        window = self.keyboard_window
+        if window is not None and window.docked:
+            try:
+                if window.window.winfo_exists():
+                    window.close()
+                    return
+            except tk.TclError:
+                pass
+        self.show_keyboard()
+
     def show_keyboard(self) -> KeyboardWindow | None:
         """A piano to play with the mouse or the computer keys, at once."""
         if not self.backend.capabilities.keyboard:
             self.say(f"{self.backend.name}: no keyboard")
             return None
         if not self._raised(self.keyboard_window):
+            docked = self._keyboard_docked()
+            self.detach_keyboard.set(not docked)
             self.keyboard_window = KeyboardWindow(
                 self.root,
                 self.theme,
@@ -2189,11 +2249,18 @@ class App(SessionPart, PanelPart):
                 self.toggle_recording,
                 scales=getattr(self.backend.language, "scales", None),
                 set_hold=self.backend.keyboard_hold,
+                dock=self.pane if docked else None,
             )
-            for sequence, direction in (("<Shift-F9>", 1), ("<Control-Shift-F9>", -1)):
-                self.keyboard_window.window.bind(
-                    sequence, breaking(lambda d=direction: self.step_live_synth(d))
-                )
+            if docked:  # under the editor, above the bottom dock, as the controller
+                below = self._dock_shown("bottom")
+                where = self.docks["bottom"] if below else "end"
+                self.pane.insert(where, self.keyboard_window.window, weight=0)
+            # its own keys, also docked, where the editor's bindings do not reach
+            keys = {self.keyboard_window.window, self.keyboard_window.canvas}
+            for widget in keys:
+                for sequence, direction in (("<Shift-F9>", 1), ("<Control-Shift-F9>", -1)):
+                    widget.bind(sequence, breaking(lambda d=direction: self.step_live_synth(d)))
+                widget.bind("<F9>", breaking(self.toggle_keyboard))
             if not getattr(self.backend.language, "scales", None):
                 self.backend.fetch("scales", self._keyboard_scales)
             self.keyboard_window.show_scale(self._clock_state)
@@ -2231,6 +2298,31 @@ class App(SessionPart, PanelPart):
 
     def _keyboard_closed(self) -> None:
         self.keyboard_window = None  # a recording goes on: REC on the controller ends it
+
+    def _keyboard_docked(self) -> bool:
+        """The keyboard's place: `LivePlay(dock=…)`, else the user's choice,
+        else a window (docking.py)."""
+        state = self._keyboard_state or {}
+        return docking.docked(state, self.settings.get("docked"), docking.KEYBOARD)
+
+    def _keyboard_placed(self) -> None:
+        """An open keyboard moves when its place changed (the code's `dock=`)."""
+        window = self.keyboard_window
+        if window is not None and window.docked != self._keyboard_docked():
+            window.close()
+            self.show_keyboard()
+
+    def _keyboard_detach_toggled(self) -> None:
+        """View > Arrange > Keyboard in a window: remembered; unless the code
+        says `dock=`."""
+        state = self._keyboard_state or {}
+        if docking.from_code(state):
+            self.detach_keyboard.set(not state.get("dock"))
+            self.say(f"dock={bool(state.get('dock'))} in the code")
+            return
+        self.settings.setdefault("docked", {})[docking.KEYBOARD] = not self.detach_keyboard.get()
+        self._save_settings_soon()
+        self._keyboard_placed()
 
     def toggle_recording(self) -> None:
         """Start recording the keyboard from the next bar, or stop it. The
@@ -2362,6 +2454,9 @@ class App(SessionPart, PanelPart):
         for tab in self.tabs:
             tab.auto_complete = self._complete_after()
         self.backend.configure(self.settings.get(self.backend.name) or {})
+        if "docked" in values:  # the devices page: panels move at once
+            self._place_controller()
+            self._keyboard_placed()
         if theme and theme != self.theme_name.get():
             self.set_theme(theme)  # saves the settings, too
             return

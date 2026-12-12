@@ -20,3 +20,17 @@ def test_a_missing_file_opens_its_folder_a_missing_folder_nothing(tmp_path):
     assert reveal.target(str(tmp_path / "no" / "gone.wav")) is None
     assert reveal.target("") is None
     assert reveal.show(str(tmp_path / "no" / "gone.wav")) is False
+
+
+def test_a_file_opens_in_its_program(tmp_path):
+    synth = tmp_path / "pads.scd"
+    synth.write_text("SynthDef(\\pads, {}).add;")
+    have = {"xdg-open", "gio"}.__contains__
+    assert reveal.open_commands(str(synth), "linux", lambda n: n if have(n) else None) == [
+        ["xdg-open", str(synth)],
+        ["gio", "open", str(synth)],
+    ]
+    assert reveal.open_commands(str(synth), "darwin") == [["open", str(synth)]]
+    assert reveal.open_commands(str(synth), "win32") == [["cmd", "/c", "start", "", str(synth)]]
+    assert reveal.open_commands(str(tmp_path / "gone.scd"), "linux") == []  # only a file
+    assert reveal.open_file("") is False

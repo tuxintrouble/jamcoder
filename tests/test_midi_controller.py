@@ -11,6 +11,17 @@ from test_nanokontrol2 import Clock, Player, TimeVar
 
 from jamcoder_agent import controllers, protocol
 
+APC_ONLY = {
+    "kind",
+    "faders",
+    "shift",
+    "columns",
+    "layout",
+    "auto",
+    "bound",
+    "mixer",
+}  # launch_grid.py
+
 REAL = "jamcoder_agent.controllers.midi_controller"
 
 
@@ -96,7 +107,7 @@ def test_snapshot_fits_the_controller_event(mc_module):
     l1.attr = {"lpf": knobs[1].f(0, 10)}
     Clock.playing = [l1]
     state = mc.snapshot()
-    assert set(state) | {"present"} == set(protocol.EVENTS["controller"])
+    assert set(state) | {"present", "name"} | APC_ONLY == set(protocol.EVENTS["controller"])
     assert state["mode"] == "custom" and state["strips"] == []
     first = state["groups"][0]
     assert set(first) == set(protocol.ITEMS["groups"])

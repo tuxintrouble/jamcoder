@@ -10,7 +10,9 @@ from pathlib import Path
 from tkinter import font as tkfont
 from tkinter import ttk
 
-from . import camera, capture, dialogs, panels, prompts, stage
+from jamcoder_agent.controllers import roles
+
+from . import camera, capture, dialogs, docking, panels, prompts, stage
 from .backends.base import Option, option_values
 from .controller_panel import Tooltip
 from .language import AUTO_CHARS, AUTO_CHOICES
@@ -301,6 +303,108 @@ def port_state(value: str, ports) -> str:
     return "found" if any(value in port.lower() for port in ports) else "not connected"
 
 
+class RoleList:
+    """What each MIDI input is for: a line per input, its role to choose."""
+
+    PLACES = ("docked", "window")
+
+    def __init__(self, form: _Form, parent, stored, ports, docked: dict | None = None) -> None:
+        self.form = form
+        self.frame = ttk.Frame(parent, style="Panel.TFrame")
+        self.roles: dict[str, tk.StringVar] = {}
+        # where each device's panel goes, as View > Arrange keeps it
+        self.docked = dict(docked or {})
+        self._before = dict(docked or {})
+        self.fill(stored, ports)
+
+    def fill(self, stored, ports) -> None:
+        """(Again) a line per input; what was chosen here stays chosen."""
+        chosen = {**roles.clean(stored), **self.get()}
+        self.docked.update(self.places())
+        for child in self.frame.winfo_children():
+            child.destroy()
+        self.roles = {}
+        self.place: dict[str, tk.StringVar] = {}
+        lines = roles.rows(chosen, list(ports or ()))
+        if not lines:
+            ttk.Label(self.frame, text="no MIDI inputs seen yet", style="Muted.TLabel").grid(
+                row=0, column=0, sticky="w"
+            )
+        for row, (key, name, role, connected, suggested) in enumerate(lines):
+            variable = tk.StringVar(value=roles.label(role))
+            self.roles[key] = variable
+            ttk.Label(self.frame, text=name).grid(row=row, column=0, sticky="w", pady=2)
+            ttk.Combobox(
+                self.frame,
+                textvariable=variable,
+                values=[roles.label(r) for r in roles.CHOICES],
+                state="readonly",
+                width=24,
+            ).grid(row=row, column=1, sticky="w", padx=(12, 8), pady=2)
+            place = tk.StringVar()
+            self.place[key] = place
+            where = ttk.Combobox(
+                self.frame, textvariable=place, values=self.PLACES, state="readonly", width=8
+            )
+            where.grid(row=row, column=2, sticky="w", padx=(0, 8), pady=2)
+            note = ttk.Label(self.frame, style="Muted.TLabel")
+            note.grid(row=row, column=3, sticky="w")
+
+            def placed(*_, variable=variable, place=place, where=where):
+                """Docked or a window, for a role with a panel of its own."""
+                at = docking.role_docked(roles.from_label(variable.get()), self.docked)
+                if at is None:
+                    where.grid_remove()
+                    place.set("")
+                else:
+                    place.set(self.PLACES[0 if at else 1])
+                    where.grid()
+
+            def moved(*_, variable=variable, place=place):
+                key = docking.ROLE_KEYS.get(docking.base_role(roles.from_label(variable.get())))
+                if key and place.get():
+                    self.docked[key] = place.get() == "docked"
+
+            variable.trace_add("write", placed)
+            placed()
+            place.trace_add("write", moved)
+
+            def show(*_, variable=variable, note=note, connected=connected, hint=suggested):
+                role = roles.from_label(variable.get())
+                if hint and not role:  # not used yet: a click takes it
+                    note.configure(text=f"looks like: {hint}", cursor="hand2")
+                else:
+                    note.configure(text="" if connected else "not connected", cursor="")
+
+            note.bind(
+                "<Button-1>",
+                lambda e, v=variable, hint=suggested: hint and v.set(roles.label(hint)),
+            )
+            variable.trace_add("write", show)
+            show()
+
+    def places(self) -> dict[str, bool]:
+        """{device key: docked} where a listed device's panel goes elsewhere
+        than before (View > Arrange, or the device's default)."""
+        out = {}
+        for key, variable in getattr(self, "roles", {}).items():
+            role = roles.from_label(variable.get())
+            device = docking.ROLE_KEYS.get(docking.base_role(role))
+            place = self.place.get(key)
+            if device and place is not None and place.get():
+                docked = place.get() == "docked"
+                if docked != docking.role_docked(role, self._before):
+                    out[device] = docked
+        return out
+
+    def get(self) -> dict[str, str]:
+        return {
+            key: roles.from_label(var.get())
+            for key, var in getattr(self, "roles", {}).items()
+            if roles.from_label(var.get())
+        }
+
+
 class FolderList:
     """Folders in a list, with add and remove."""
 
@@ -412,6 +516,8 @@ class SettingsDialog(_Form):
         self.fields: dict[str, tk.Variable | FolderList | CodeField] = {}
         self.port_labels: dict[str, tuple[ttk.Label, ttk.Combobox]] = {}
         stored = option_values(self.options, settings.get(backend_name))
+        docked = current.get("docked")
+        self._docked_before = dict(docked) if isinstance(docked, dict) else {}
         pages = {option.page for option in self.options}
 
         outer = self.body
@@ -584,6 +690,10 @@ class SettingsDialog(_Form):
             folders = FolderList(self, page, value)
             self.fields[option.key] = folders
             self.row(label, folders.frame, option.hint)
+        elif option.kind == "roles":
+            field = RoleList(self, page, value, option.choices, self._docked_before)
+            self.fields[option.key] = field
+            self.row(label, field.frame, option.hint)
         elif option.kind == "code":
             field = CodeField(self._text(page, 44, 5), str(value))
             self.fields[option.key] = field
@@ -638,6 +748,9 @@ class SettingsDialog(_Form):
         def show() -> None:
             try:
                 fresh = {o.key: o for o in self.refresh_options()}
+                for key, field in self.fields.items():
+                    if isinstance(field, RoleList) and key in fresh:
+                        field.fill({}, fresh[key].choices)
                 for key, (_, combo) in self.port_labels.items():
                     if key in fresh:
                         combo.configure(values=["", *fresh[key].choices])
@@ -700,6 +813,12 @@ class SettingsDialog(_Form):
         if self.options:
             raw = {key: field.get() for key, field in self.fields.items()}
             values[self.backend_name] = option_values(self.options, raw)
+        places = {}
+        for field in self.fields.values():
+            if isinstance(field, RoleList):
+                places.update(field.places())
+        if places:
+            values["docked"] = {**self._docked_before, **places}
         return values
 
     def _combo(self, parent, variable, values, width: int) -> ttk.Combobox:

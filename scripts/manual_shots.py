@@ -22,6 +22,14 @@ from jamcoder import blocks  # noqa: E402
 from jamcoder.app import App  # noqa: E402
 from jamcoder.backends.fake import FakeBackend  # noqa: E402
 
+
+class StagedBackend(FakeBackend):
+    """The offline backend dressed as a session with Renardo and the devices
+    plugged in: the pictures show JamCoder as it is used, not offline."""
+
+    staged = True
+
+
 OUT = PROJECT / "docs" / "images"
 SET = """\
 # ---- drums ----
@@ -84,6 +92,38 @@ nk[2].bind(b1)
 p1 >> pluck([0, 2, 4, 7], dur=1/4, amp=nk[3].amp, pan=nk[3].pan)
 nk[3].bind(p1)
 """
+
+GRID_SET = """\
+from apc_mini import ApcMini
+apc = ApcMini()
+
+d1 >> play("x   ", sample=2)  # [kick]
+
+d2 >> play("  - ", amp=0.4)  # [hat]
+
+b1 >> bass([0, 0, 0, -2], dur=2)  # [bass green]
+
+p1 >> pluck([0, 4, 7, 4], amp=0.3)  # [pluck cyan]
+
+d1 >> play("x-o-x-o-", sample=2)  # [groove]
+
+d2 >> play("[--]-[--]-", amp=0.5)  # [hats]
+
+b1 >> bass([0, 0, 3, 4], dur=1/2)  # [run green]
+
+p1 >> pluck([0, 2, 4, 7], dur=1/4)  # [arp cyan]
+
+d1 >> play("x       ", sample=2)  # [one orange]
+
+b1 >> bass([0, -3], dur=4)  # [drop orange]
+"""
+
+GROUP_SET = (
+    GRID_SET
+    + """
+drums = Group(d1, d2)  # [strip]
+"""
+)
 
 WALLPAPER = "neon"  # the README's picture of the projection
 SETLIST = """\
@@ -178,12 +218,90 @@ def browser_samples(app: App, tmp: Path) -> None:
     app.backend.samples = samples
 
 
+def devices_shot(app: App) -> None:
+    """Settings > devices: three MIDI inputs with their roles, the APC mini
+    mixing and the nanoKONTROL2 without its mixer, free for effects."""
+    from jamcoder.backends.base import Option
+
+    ports = (
+        "APC mini mk2:APC mini mk2 Control 24:0",
+        "nanoKONTROL2:nanoKONTROL2 _ CTRL 28:0",
+        "Keystation Mini 32 MK3:Keystation Mini 32 MK3 MIDI 1 32:0",
+    )
+    roles_option = Option(
+        "midi_roles", "MIDI devices", "roles", {},
+        "JamCoder starts them when they are plugged in; a set that makes its own takes its place",
+        ports, page="devices",
+    )  # fmt: skip
+    options = app.backend.options
+    app.backend.options = lambda: [*options(), roles_option]
+    try:
+        dialog = app.show_settings()
+        pump(app)
+        names = [dialog.pages.tab(i, "text") for i in range(dialog.pages.index("end"))]
+        dialog.pages.select(names.index("devices"))
+        chosen = {
+            "apc mini mk2": "APC mini",
+            "nanokontrol2": "nanoKONTROL2 (no mixer)",
+            "keystation mini 32 mk3": "keyboard",
+        }
+        for key, variable in dialog.fields["midi_roles"].roles.items():
+            role = next((r for k, r in chosen.items() if key.startswith(k)), "not used")
+            variable.set(role)
+        shot(app, "settings_devices", dialog.window)
+        dialog.close()
+    finally:
+        app.backend.options = options
+
+
+def grid_shots(app: App) -> None:
+    """The clip launcher: a set below which the APC mini's copy lights the
+    clips that play (docked), and the copy in a window of its own."""
+    app.backend.stop_all()
+    pump(app, 0.3)
+    tab = app.tab
+    tab.set_text(GRID_SET)
+    tab.lint_now()
+    app.root.geometry("1180x900+0+0")
+    app.settings.setdefault("docked", {})["APC mini mk2"] = True  # first below the code
+    app.show_controller.set(True)
+    app._controller_toggled()
+    for words in ("apc = ", "[groove]", "[hats]", "[bass green]", "[pluck cyan]"):
+        line = tab.text.search(words, "1.0").split(".")[0]
+        tab.text.mark_set("insert", f"{line}.0")
+        app.run(blocks.find_block)
+        pump(app, 0.3)
+    tab.text.mark_set("insert", "1.0")
+    pump(app, 1.0)
+    shot(app, "grid")
+    app.settings.setdefault("docked", {})["APC mini mk2"] = False
+    app._place_controller()
+    pump(app, 0.8)
+    found = app._windows.get("APC mini mk2")
+    if found is not None:
+        shot(app, "grid_window", found[0])
+    # a group column: d1 and d2 share a column, its fader and its stop button
+    app.backend.stop_all()
+    pump(app, 0.3)
+    tab.set_text(GROUP_SET)
+    tab.lint_now()
+    for words in ("apc = ", "[groove]", "[hats]", "drums = ", "[run green]", "[arp cyan]"):
+        line = tab.text.search(words, "1.0").split(".")[0]
+        tab.text.mark_set("insert", f"{line}.0")
+        app.run(blocks.find_block)
+        pump(app, 0.3)
+    pump(app, 1.0)
+    found = app._windows.get("APC mini mk2")
+    if found is not None:
+        shot(app, "grid_groups", found[0])
+
+
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(prefix="jamcoder-manual-"))
     root = tk.Tk()
     root.geometry("1180x720+0+0")
-    app = App(root, FakeBackend, autosave_dir=tmp / "autosave", config_dir=tmp / "config")
+    app = App(root, StagedBackend, autosave_dir=tmp / "autosave", config_dir=tmp / "config")
     pump(app)
     app.settings["name"] = "ada"  # not the name of whoever takes the pictures
     # the pictures show what they are about: no console (offline it only says
@@ -263,6 +381,7 @@ def main() -> None:
     dialog = app.show_settings()
     shot(app, "settings", dialog.window)
     dialog.close()
+    devices_shot(app)
 
     app.show_keyboard()
     shot(app, "keyboard", app.keyboard_window.window)
@@ -281,6 +400,9 @@ def main() -> None:
     app.toggle_controller()  # without a device it is hidden until F6
     pump(app, 0.8)
     shot(app, "controller")
+    if app.show_controller.get():
+        app.toggle_controller()
+    grid_shots(app)
     app.close(force=True)
     session_shot(tmp)
 
@@ -305,7 +427,7 @@ def session_shot(tmp: Path) -> None:
 
     def start(name: str) -> App:
         root = tk.Tk()
-        app = App(root, FakeBackend, autosave_dir=tmp / name / "a", config_dir=tmp / name / "c")
+        app = App(root, StagedBackend, autosave_dir=tmp / name / "a", config_dir=tmp / name / "c")
         root.geometry("700x400+0+0")
         app.settings["name"] = name
         app.toggle_console()  # the picture is about the text

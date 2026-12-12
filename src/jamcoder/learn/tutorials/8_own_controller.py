@@ -27,17 +27,17 @@ l1 >> pluck([0, 2, 4, 7], dur=1/2, lpf=knobs[1].hz(200, 8000), room=knobs[2].f(0
 l1 >> pluck([0, 2, 4, 7], dur=knobs[3].choice([1, 1/2, 1/4]), oct=knobs[4].oct(4, 6))
 
 # Pads and keys send notes. Most pads send on channel 10.
-pads = mc.pads(range(36, 40), channel=10)
+hits = mc.pads(range(36, 40), channel=10)
 
 # A pad can do something when it is hit ...
 d1 >> play("x-o-")
 
-pads[1].press(lambda: d1.stop())
-pads[2].press(lambda: d1 >> play("x-o-"))
+hits[1].press(lambda: d1.stop())
+hits[2].press(lambda: d1 >> play("x-o-"))
 
 # ... or mute a player and bring it back, hit by hit.
 b1 >> bass([0, 0, 3, 4], dur=1/2)
-pads[3].mute(b1)
+hits[3].mute(b1)
 
 # Buttons that send CC work the same; toggle=True keeps them on until pressed again.
 buttons = mc.buttons([20, 21], toggle=True)

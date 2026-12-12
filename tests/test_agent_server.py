@@ -47,16 +47,16 @@ class FakeRuntime:
     def set_value(self, target, value):
         self.calls.append(("value", target, value))
 
-    def controller_learn(self, func):
+    def controller_learn(self, func, device=None):
         self.learn = func
 
     def controller(self):
         return self.controller_state
 
-    def controller_control(self, kind, strip, value):
+    def controller_control(self, kind, strip, value, device=None):
         self.calls.append(("control", kind, strip, value))
 
-    def controller_button(self, button, pressed):
+    def controller_button(self, button, pressed, device=None):
         if button == "nope":
             raise KeyError(button)
         self.calls.append(("button", button, pressed))
@@ -172,6 +172,9 @@ def test_hello_requires_token(agent):
     assert hello["ok"] is True
     assert hello["protocol_version"] == p.PROTOCOL_VERSION
     assert hello["renardo_version"] == "fake" and hello["bpm"] == 120.0
+    from jamcoder_agent import stamp
+
+    assert hello["code"] == stamp.LOADED and len(hello["code"]) == 12
 
 
 def test_exec_ok_keeps_blank_lines(agent):
@@ -484,3 +487,21 @@ def test_clock_sleeps_until_just_before_the_beat():
     assert clock_sleep({"now": 3.99, "bpm": 120.0}) == CLOCK_POLL_SECONDS
     assert clock_sleep({"now": 3.0, "bpm": None}) == CLOCK_POLL_SECONDS
     assert clock_sleep({}) == CLOCK_POLL_SECONDS
+
+
+def test_an_event_per_controller_with_its_name(agent):
+    is_controller = lambda m: m.get("event") == "controller"  # noqa: E731
+    agent.runtime.controllers = lambda: dict(agent.runtime.devices)
+    agent.runtime.devices = {"nanoKONTROL2": {"name": "nanoKONTROL2", "mode": "mixer"}}
+    client = Client(agent.port, events=["controller"])
+    assert client.wait(is_controller)["name"] == "nanoKONTROL2"
+    agent.runtime.devices = {
+        "nanoKONTROL2": {"name": "nanoKONTROL2", "mode": "mixer"},
+        "APC mini mk2": {"name": "APC mini mk2", "kind": "grid"},
+    }
+    event = client.wait(is_controller)
+    assert (event["name"], event["kind"]) == ("APC mini mk2", "grid")  # only what changed
+    assert client.wait(is_controller, timeout=0.3) is None
+    agent.runtime.devices = {"APC mini mk2": {"name": "APC mini mk2", "kind": "grid"}}
+    gone = client.wait(is_controller)
+    assert (gone["present"], gone["name"]) == (False, "nanoKONTROL2")

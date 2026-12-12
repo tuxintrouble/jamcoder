@@ -1,0 +1,294 @@
+"""The agent-side APC mini mk2, without the device and without Renardo."""
+
+import pytest
+
+from jamcoder_agent import controllers, protocol
+from jamcoder_agent.controllers import apc_mini, launch_grid, launchpad_mini
+
+
+class Var:
+    def __init__(self, value):
+        self.value = value
+
+
+class Player:
+    def __init__(self):
+        self.attr = {}
+
+    def __setattr__(self, name, value):
+        if name == "attr":
+            object.__setattr__(self, name, value)
+        else:
+            self.attr[name] = value
+
+
+@pytest.fixture
+def apc(monkeypatch):
+    heard = []
+    monkeypatch.setattr(launch_grid, "_launch_hook", heard.append)
+    sent = []
+    device = apc_mini.ApcMini(auto_start=False, var=Var)
+    device._send = lambda *message: sent.append(message)
+    device.heard, device.sent = heard, sent
+    yield device
+    controllers.show(None)
+    apc_mini.ApcMini._active = None
+
+
+def test_decode_numbers(apc):
+    assert apc.decode("note_on", 0, 127) == ("pad", 1, 8, True)  # bottom left
+    assert apc.decode("note_on", 63, 127) == ("pad", 8, 1, True)  # top right
+    assert apc.decode("note_on", 9, 0) == ("pad", 2, 7, False)  # velocity 0: released
+    assert apc.decode("note_off", 0x64, 0) == ("track", 1, False)
+    assert apc.decode("note_on", 0x77, 127) == ("scene", 8, True)
+    assert apc.decode("note_on", 0x7A, 127) == ("shift", True)
+    assert apc.decode("control_change", 0x38, 127) == ("fader", 9, 1.0)
+    assert apc.decode("control_change", 7, 1) is None
+    assert apc.decode("pitchwheel", 0, 0) is None
+    for column in range(1, 9):
+        for row in range(1, 9):
+            note = apc.pad(column, row)[1]
+            assert apc.decode("note_on", note, 1)[1:3] == (column, row)
+
+
+def test_presses_go_to_the_ide(apc):
+    apc.press("pad 3 2")
+    apc.press("pad 3 2", False)  # a release does nothing
+    apc.press("shift")
+    apc.press("track 4")
+    apc.press("shift", False)
+    apc.press("scene 1")
+    assert apc.heard == [
+        {"pad": [3, 2], "other": False, "device": "APC mini mk2"},
+        {"track": 4, "other": True, "device": "APC mini mk2"},
+        {"scene": 1, "other": False, "device": "APC mini mk2"},
+    ]
+
+
+def test_faders_set_the_columns_volume(apc):
+    d1, b1 = Player(), Player()
+    apc.set_columns(["d1", "b1"], [d1, b1])
+    assert d1.attr["amplify"] is apc.amps[0] and b1.attr["amplify"] is apc.amps[1]
+    apc.set_control("fader", 1, 0.5)
+    assert apc.amps[0].value == 0.5
+    apc.set_control("fader", 9, 0.5)  # master
+    assert apc.amps[0].value == 0.25 and apc.amps[1].value == 0.4
+    assert apc.snapshot()["faders"][:2] == [0.5, 0.8]
+    assert apc.snapshot()["columns"][:3] == ["d1", "b1", ""]
+
+
+def test_lights_send_only_changes(apc):
+    apc.set_lights({(1, 1): ("playing", ""), (2, 3): ("clip", "")})
+    assert sorted(apc.sent) == [
+        ("note_on", 2, apc.pad(2, 3)[1], 21),  # there, not playing: half bright
+        ("note_on", 6, apc.pad(1, 1)[1], 21),
+    ]
+    apc.sent.clear()
+    apc.set_lights({(1, 1): ("playing", "blue")})  # colour changes, (2, 3) goes off
+    assert sorted(apc.sent) == [
+        ("note_on", 0, apc.pad(2, 3)[1], 0),
+        ("note_on", 6, apc.pad(1, 1)[1], 45),
+    ]
+
+
+def test_snapshot_fits_the_protocol(apc):
+    assert set(apc.snapshot()) <= set(protocol.EVENTS["controller"])
+    assert controllers.shown() is apc
+    assert set(protocol.EVENTS["launch"]) >= {"pad", "track", "scene", "other"}
+
+
+def test_a_launchpad_is_a_few_lines(monkeypatch):
+    heard = []
+    monkeypatch.setattr(launch_grid, "_launch_hook", heard.append)
+    lp = launchpad_mini.LaunchpadMini(auto_start=False, var=Var)
+    try:
+        assert lp.decode("note_on", 11, 100) == ("pad", 1, 8, True)  # bottom left
+        assert lp.decode("note_on", 88, 100) == ("pad", 8, 1, True)
+        assert lp.decode("control_change", 91, 127) == ("track", 1, True)  # above the pads
+        assert lp.decode("control_change", 89, 127) == ("scene", 1, True)
+        assert lp.decode("control_change", 19, 127) == ("shift", True)
+        assert lp.decode("control_change", 19, 0) == ("shift", False)
+        lp._handle(lp.decode("control_change", 19, 127))
+        lp._handle(lp.decode("note_on", 44, 1))
+        assert heard == [
+            {"pad": [4, 5], "other": True, "device": "Launchpad Mini MK3 (experimental)"}
+        ]
+        layout = lp.snapshot()["layout"]
+        assert layout["scenes"] == 7 and layout["tracks_at"] == "top" and layout["faders"] == 0
+        lp.set_columns(["d1"], [Player()])  # no faders: the volume stays the player's
+        assert lp.snapshot()["faders"] == []
+    finally:
+        controllers.show(None)
+        launchpad_mini.LaunchpadMini._active = None
+
+
+def test_own_class_in_live_code(monkeypatch):
+    class Tiny(launch_grid.GridController):
+        device, columns, rows, tracks, scenes = "tiny", 4, 2, 0, 0
+
+        def pad(self, column, row):
+            return ("note", 36 + (row - 1) * 4 + column - 1)
+
+    tiny = Tiny(auto_start=False, var=Var)
+    try:
+        assert tiny.decode("note_on", 36, 1) == ("pad", 1, 1, True)
+        assert tiny.decode("note_on", 43, 1) == ("pad", 4, 2, True)
+        assert tiny.decode("note_on", 44, 1) is None
+        sent = []
+        tiny._send = lambda *m: sent.append(m)
+        tiny.set_lights({(4, 2): ("playing", "red"), (5, 1): ("playing", "")})  # 5: no such column
+        assert sent == [("note_on", 6, 43, 5)]
+    finally:
+        controllers.show(None)
+
+
+def test_columns_bound_in_code(apc, monkeypatch):
+    d1, d2, b1 = Player(), Player(), Player()
+
+    class Group:
+        def __init__(self, *players):
+            self.__dict__["players"] = list(players)
+
+    drums = Group(d1, d2)
+    monkeypatch.setattr(controllers, "_namer", lambda thing: "drums" if thing is drums else "")
+    apc[3].bind(drums)
+    assert d1.attr["amplify"] is apc.amps[2] and d2.attr["amplify"] is apc.amps[2]
+    apc.set_columns(["b1", "-", "drums"], [b1, None, None])  # the IDE knows no Group object
+    assert apc.mix[2].player is drums and b1.attr["amplify"] is apc.amps[0]
+    state = apc.snapshot()
+    assert state["bound"] == {"3": "drums"} and state["auto"] is True
+    apc.strips(b1)
+    assert apc.snapshot()["bound"] == {"1": "", "3": "drums"}  # Player() has no id here
+    apc[3].unbind()
+    assert set(apc.bound) == {1}
+    assert apc[9].number == 9  # column 1 of the second page
+    with pytest.raises(IndexError):
+        apc[33]  # four pages of eight
+
+
+def test_launchpads_share_programmer_mode_and_novation_lights():
+    from jamcoder_agent.controllers import launchpad
+
+    lp = launchpad.LaunchpadX(auto_start=False, var=Var)
+    try:
+        sent = []
+        lp.sysex = lambda *data: sent.append(data)
+        lp._log = lambda text: None
+        lp.start_device()
+        assert sent == [(0x00, 0x20, 0x29, 0x02, 0x0C, 0x0E, 0x01)]
+        assert lp.light("playing", "blue") == (45, 0)  # lit
+        assert lp.light("starting", "blue") == (45, 1)  # flashing
+        assert lp.light("partly", "blue") == (45, 2)  # pulsing
+        assert lp.light("clip", "blue") == (47, 0)  # there, not playing: darker
+        assert lp.light("off") == (0, 0)
+        assert "experimental" in lp.snapshot()["device"]
+        assert launchpad_mini.LaunchpadMini.model_id == 0x0D  # the old import still works
+    finally:
+        controllers.show(None)
+        launchpad.LaunchpadX._active = None
+
+
+def test_several_devices_by_name():
+    from jamcoder_agent.controllers import launchpad
+
+    controllers.show(None)
+    apc = apc_mini.ApcMini(auto_start=False, var=Var)
+    lp = launchpad.LaunchpadX(auto_start=False, var=Var)
+    try:
+        assert list(controllers.devices()) == ["APC mini mk2", "Launchpad X (experimental)"]
+        assert controllers.shown() is lp and controllers.named(None) is lp
+        assert controllers.named("APC mini mk2") is apc and controllers.named("nope") is None
+        lp.close()
+        assert list(controllers.devices()) == ["APC mini mk2"] and controllers.shown() is apc
+        again = apc_mini.ApcMini(auto_start=False, var=Var)  # the line ran again
+        assert controllers.devices() == {"APC mini mk2": again}
+    finally:
+        controllers.show(None)
+        apc_mini.ApcMini._active = launchpad.LaunchpadX._active = None
+
+
+def test_a_group_column_from_the_text_has_its_fader_and_the_master(apc):
+    d1, d2, b1 = Player(), Player(), Player()
+
+    class Group:  # as Renardo's: its players in __dict__["players"]
+        def __init__(self, *players):
+            self.__dict__["players"] = list(players)
+
+    drums = Group(d1, d2)
+    apc.set_columns(["b1", "drums"], [b1, drums])  # `drums = Group(d1, d2)  # [strip]`
+    amp = apc.amps[1]
+    assert d1.attr["amplify"] is amp and d2.attr["amplify"] is amp
+    apc.set_control("fader", 2, 0.5)
+    assert amp.value == 0.5
+    apc.set_control("fader", 9, 0.5)  # master
+    assert amp.value == 0.25
+
+
+def test_pages_of_eight_columns_and_rows(apc):
+    players = [Player() for _ in range(10)]
+    names = [f"p{i}" for i in range(10)]
+    apc.set_columns(names, players)
+    cells = {(1, 1): ("playing", ""), (10, 1): ("playing", "red"), (2, 12): ("clip", "")}
+    apc.set_lights(cells)
+    assert set(apc.lit) == {(1, 1)}  # page 1: columns 1-8, rows 1-8
+    apc.press("shift")
+    apc.press("track 8")  # ▶ (shift with the fourth button from the right)
+    apc.press("shift", False)
+    assert apc.page == [1, 0] and set(apc.lit) == {(2, 1)}  # column 10 is the second here
+    assert apc.heard == []  # turning a page is no launch
+    apc.press("shift")
+    apc.press("track 8")  # no columns past 16 in this set: stays
+    apc.press("track 6")  # ▼ rows 9-16
+    apc.press("shift", False)
+    assert apc.page == [1, 1] and apc.lit == {}  # column 10, row 12: nothing
+    apc.press("shift")
+    apc.press("track 7")  # ◀
+    apc.press("shift", False)
+    assert set(apc.lit) == {(2, 4)}  # column 2, row 12
+    apc.press("pad 2 4")
+    apc.press("track 3")
+    apc.press("scene 4")
+    assert [{k: v for k, v in h.items() if k != "device"} for h in apc.heard] == [
+        {"pad": [2, 12], "other": False},
+        {"track": 3, "other": False},
+        {"scene": 12, "other": False},
+    ]
+    apc.press("shift")
+    apc.press("track 5")  # ▲
+    apc.press("track 8")  # ▶
+    apc.press("track 2")  # mute stays on the buttons 1-4: an event with other
+    apc.press("shift", False)
+    assert apc.page == [1, 0] and apc.heard[-1]["track"] == 10 and apc.heard[-1]["other"]
+    apc.set_control("fader", 2, 0.5)  # fader 2 is column 10 now
+    assert apc.amps[9].value == 0.5 and apc.amps[1].value != 0.5
+    assert apc.snapshot()["faders"][1] == 0.5 and apc.snapshot()["page"] == [1, 0]
+    apc.set_control("fader", 9, 0.5)  # the master: every page
+    assert apc.amps[0].value == 0.4 and apc.amps[9].value == 0.25
+
+
+def test_without_a_mixer_the_faders_are_free_and_learnable(monkeypatch):
+    monkeypatch.setattr(controllers, "midi_roles", {"apc mini mk2": "APC mini (no mixer)"})
+    apc = apc_mini.ApcMini(auto_start=False, var=Var)  # mixer=None: as the settings say
+    try:
+        assert apc.mixer is False and apc.snapshot()["mixer"] is False
+        d1 = Player()
+        apc.set_columns(["d1"], [d1])
+        assert "amplify" not in d1.attr  # the column's fader leaves its volume alone
+        heard = []
+        apc.learn(lambda *found: heard.append(found))
+        apc.set_control("fader", 3, 0.7)  # learned, not applied
+        assert heard == [("fader", 3, "apf[3]")] and apc.levels[2] == 0.0
+        apc.set_control("fader", 3, 0.7)
+        apc.set_control("fader", 9, 0.2)  # the master too is free
+        assert apc.levels[2] == 0.7 and apc.levels[8] == 0.2
+        assert apc.mix[0].amp is not None and all(not s.controls for s in apc.mix)
+    finally:
+        apc.close()
+        controllers.show(None)
+
+
+def test_with_its_mixer_an_apc_does_not_learn(apc):
+    heard = []
+    apc.learn(heard.append)
+    apc.set_control("fader", 1, 0.5)
+    assert heard == [] and apc.levels[0] == 0.5

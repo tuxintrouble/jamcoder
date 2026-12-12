@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from jamcoder_agent import protocol
+from jamcoder_agent.controllers.roles import clean as clean_roles
 
 from ..base import Backend, Capabilities, ExecResult, Option, option_values
 from .client import AgentClient
@@ -106,7 +107,7 @@ class RenardoBackend(Backend):
         self.sample_folders: list[str] = []
         self.startup = ""  # code run once a Renardo this IDE started is ready
         self.midi_port = ""  # part of the MIDI input's name; "" = the controller's default
-        self.keyboard_port = ""  # the same for the keyboard LivePlay listens to
+        self.midi_roles: dict[str, str] = {}  # port key -> role (controllers/roles.py)
         self.midi_ports: list[str] = []  # what the agent saw last
         self.forced = dict(forced or {})  # from the command line: stronger than settings
         self.command = command
@@ -171,21 +172,13 @@ class RenardoBackend(Backend):
             Option("sample_folders", "sample folders", "folders", [], "also searched for files",
                    page="samples"),
             Option(
-                "midi_port",
-                "MIDI controller",
-                "choice",
-                "",
-                "empty: nanoKONTROL2 · part of a name is enough",
+                "midi_roles",
+                "MIDI devices",
+                "roles",
+                {},
+                "JamCoder starts them when they are plugged in;"
+                " a set that makes its own takes its place",
                 tuple(self._midi_ports()),
-                page="devices",
-            ),
-            Option(
-                "keyboard_port",
-                "MIDI keyboard",
-                "choice",
-                "",
-                "empty: a Keystation, else the first other input",
-                tuple(self.midi_ports),
                 page="devices",
             ),
         ]  # fmt: skip
@@ -206,6 +199,7 @@ class RenardoBackend(Backend):
             self.midi_ports = [str(name) for name in reply.get("ports") or []]
 
     def configure(self, values: dict[str, Any]) -> None:
+        values_in = values
         values = {**option_values(self.options(), values), **self.forced}
         # "Copy as path" in Windows' Explorer adds quotes
         path = str(values["executable"]).strip().strip('"').strip()
@@ -214,12 +208,19 @@ class RenardoBackend(Backend):
         self.boot = bool(values["boot"])
         self.sc3_plugins = bool(values["sc3_plugins"])
         self.startup = str(values["startup"])
-        port, self.midi_port = self.midi_port, values["midi_port"]
+        stored = values_in if isinstance(values_in, dict) else {}
+        roles = dict(values["midi_roles"])
+        if "midi_roles" not in stored and str(stored.get("keyboard_port") or "").strip():
+            # settings of earlier versions: a keyboard port, now a role
+            roles = clean_roles({stored["keyboard_port"]: "keyboard"})
+        nano = next((k for k, role in roles.items() if role.startswith("nanoKONTROL2")), "")
+        port = self.midi_port
+        self.midi_port = nano or str(stored.get("midi_port") or "").strip()
         if self.midi_port != port and self._client.connected:
             self._client.request("controller_port", name=self.midi_port)
-        keys, self.keyboard_port = self.keyboard_port, values["keyboard_port"]
-        if self.keyboard_port != keys and self._client.connected:
-            self._client.request("keyboard_port", name=self.keyboard_port)
+        before, self.midi_roles = self.midi_roles, roles
+        if self.midi_roles != before and self._client.connected:
+            self._client.request("midi_roles", roles=self.midi_roles)
         folders, self.sample_folders = self.sample_folders, list(values["sample_folders"])
         if self.sample_folders != folders and self._client.connected:
             self._add_sample_folders()
@@ -349,6 +350,19 @@ class RenardoBackend(Backend):
             if not self._stop.is_set():
                 self._disown()  # nothing runs any more: another IDE may start it
 
+    def _check_code(self) -> None:
+        """Renardo runs the agent's code as it was when it started; if the
+        files changed since (or it is from before the stamp), say so."""
+        try:
+            from jamcoder_agent.stamp import code_stamp
+
+            running, here = str(self.info.get("code") or ""), code_stamp()
+        except Exception:
+            return
+        if running != here:
+            self._log("renardo: runs older JamCoder agent code; Engine > Restart loads the new")
+            self.post("stale", {"running": running, "files": here})
+
     def _hello(self, port: int, token: str) -> bool:
         try:
             self.info = self._client.connect(HOST, port, token)
@@ -357,12 +371,13 @@ class RenardoBackend(Backend):
             return False
         self._greeted = True
         self.pid = self.info.get("pid") or self.pid
+        self._check_code()
         self._client.request("list_synths", self._got_synths)
         self._client.request("list_attributes", self._got_attributes)
         self._subscribe()
         self._add_sample_folders()
         self._client.request("controller_port", name=self.midi_port)
-        self._client.request("keyboard_port", name=self.keyboard_port)
+        self._client.request("midi_roles", roles=self.midi_roles)
         self._client.request("midi_ports", self._got_midi_ports)
         return True
 
@@ -408,6 +423,8 @@ class RenardoBackend(Backend):
     def _got_attributes(self, reply: dict[str, Any]) -> None:
         if reply.get("ok"):
             self.language.set_attributes(reply.get("attributes") or [], reply.get("effects") or {})
+            self.language.effect_files = dict(reply.get("effect_files") or {})
+            self.language.effects_source = str(reply.get("effects_source") or "")
 
     def _got_synths(self, reply: dict[str, Any]) -> None:
         if reply.get("ok"):
@@ -616,18 +633,21 @@ class RenardoBackend(Backend):
     def set_value(self, target: str, value: float) -> None:
         self._client.request("set_value", self._report, target=target, value=value)
 
-    def controller_learn(self, on_done=None) -> None:
+    def controller_learn(self, on_done=None, device=None) -> None:
+        named = {"device": device} if device else {}
         if on_done is None:
-            self._client.request("controller_learn", cancel=True)
+            self._client.request("controller_learn", cancel=True, **named)
             return
 
         def reply(message: dict[str, Any]) -> None:
             if (message.get("error") or {}).get("type") == "Cancelled":
                 return
             found = {"kind": message.get("kind"), "number": message.get("number")}
+            if message.get("control"):
+                found["control"] = str(message["control"])
             self.post("call", {"fn": on_done, "arg": found if message.get("ok") else None})
 
-        self._client.request("controller_learn", reply)
+        self._client.request("controller_learn", reply, **named)
 
     def _report(self, reply: dict[str, Any], prefix: str = "renardo") -> None:
         """Log a failed request. A drag sends many: the same text only now and then."""
@@ -644,12 +664,25 @@ class RenardoBackend(Backend):
     def _report_controller(self, reply: dict[str, Any]) -> None:
         self._report(reply, "controller")
 
-    def controller_control(self, kind: str, strip: int, value: float) -> None:
+    def controller_control(self, kind: str, strip: int, value: float, device=None) -> None:
+        named = {"device": device} if device else {}
         self._client.request(
-            "controller_control", self._report_controller, kind=kind, strip=strip, value=value
+            "controller_control",
+            self._report_controller,
+            kind=kind,
+            strip=strip,
+            value=value,
+            **named,
         )
 
-    def controller_button(self, button: str, pressed: bool = True) -> None:
+    def controller_button(self, button: str, pressed: bool = True, device=None) -> None:
+        named = {"device": device} if device else {}
         self._client.request(
-            "controller_button", self._report_controller, button=button, pressed=pressed
+            "controller_button", self._report_controller, button=button, pressed=pressed, **named
         )
+
+    def launcher(self, columns: list[str], lights: list[list], device=None, members=None) -> None:
+        named = {"device": device} if device else {}
+        if members:
+            named["members"] = {k: list(v) for k, v in members.items()}
+        self._client.request("launcher", self._report, columns=columns, lights=lights, **named)
