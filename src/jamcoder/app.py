@@ -1626,14 +1626,15 @@ class App(SessionPart, PanelPart, LauncherPart):
         tab.text.mark_set("insert", at(line, cursor))
         tab.text.focus_set()
 
-    def insert_sample(self, char: str, index: int) -> None:
-        """Put a sample character at the cursor, with `sample=` where it fits."""
+    def insert_sample(self, char: str, index: int, pack: int = 0) -> None:
+        """Put a sample character at the cursor, with `spack=` and `sample=`
+        where they fit."""
         tab = self.tab
         if tab is None:
             return
         line, col = position(tab.text, "insert")
         old = tab.text.get(f"{line}.0", f"{line}.end")
-        new, cursor = library.insert_sample(old, col, char, index)
+        new, cursor = library.insert_sample(old, col, char, index, pack)
         tab.text.delete(f"{line}.0", f"{line}.end")
         tab.text.insert(f"{line}.0", new)
         tab.text.mark_set("insert", at(line, cursor))

@@ -201,8 +201,9 @@ class Backend(ABC):
         {"kind", "values", "length"} or {"error": text}."""
         self.post("call", {"fn": on_done, "arg": {"error": "not available"}})
 
-    def play_sample(self, char: str, index: int) -> None:
-        return None
+    def play_sample(self, char: str, index: int, pack: int = 0) -> None:
+        """A sample of a play-string character; `pack` is its `spack`."""
+        return
 
     def play_file(self, path: str) -> None:
         """A sample of a loop folder (list "samples": entries with "folder")."""

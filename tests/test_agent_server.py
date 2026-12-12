@@ -79,7 +79,7 @@ class FakeRuntime:
     def scales(self):
         return {"major": [0, 2, 4, 5, 7, 9, 11]}
 
-    def play_sample(self, char, index):
+    def play_sample(self, char, index, pack=0):
         self.calls.append(("sample", char, index))
 
     def play_synth(self, name, args):

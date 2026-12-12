@@ -364,7 +364,9 @@ class AgentServer:
         )
 
     def on_play_sample(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
-        self.runtime.play_sample(str(message.get("char")), int(message.get("index") or 0))
+        self.runtime.play_sample(
+            str(message.get("char")), int(message.get("index") or 0), int(message.get("pack") or 0)
+        )
         return protocol.result_ok(msg_id)
 
     def on_launcher(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:

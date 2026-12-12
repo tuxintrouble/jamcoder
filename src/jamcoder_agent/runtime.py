@@ -306,7 +306,7 @@ class RenardoRuntime:
         )
         out: dict[str, Any] = {}
         for char, description in sorted(buffers.DESCRIPTIONS.items()):
-            if self._bouncer is not None:  # with the JamCoder pack's, after Renardo's
+            if self._bouncer is not None:  # Renardo's, then the other packs'
                 paths = self._bouncer.files(char)
             else:
                 try:
@@ -315,20 +315,23 @@ class RenardoRuntime:
                 except OSError:
                     names = []
                 paths = [
-                    os.path.join(str(directory), n)
+                    (0, os.path.join(str(directory), n))
                     for n in names
                     if n.lower().endswith(extensions) and "Placeholder" not in n
                 ]
-            own_root = str(self._bouncer.root) + os.sep if self._bouncer is not None else None
-            files = [
-                {
-                    "index": index,
-                    "name": os.path.basename(path),
-                    "path": path,
-                    "own": bool(own_root) and path.startswith(own_root),
-                }
-                for index, path in enumerate(paths)
-            ]
+            counted: dict[int, int] = {}  # each pack counts from 0
+            files = []
+            for pack, path in paths:
+                index = counted[pack] = counted.get(pack, -1) + 1
+                files.append(
+                    {
+                        "index": index,
+                        "pack": pack,
+                        "name": os.path.basename(path),
+                        "path": path,
+                        "own": pack != 0,
+                    }
+                )
             out[char] = {
                 "description": str(description),
                 "files": files,
@@ -641,13 +644,13 @@ class RenardoRuntime:
         except Exception as exc:
             _report(exc)
 
-    def play_sample(self, char: str, index: int) -> None:
+    def play_sample(self, char: str, index: int, pack: int = 0) -> None:
         if len(char) != 1:
             raise ValueError("one character")
         self._preview(
-            "_player >> play(_char, sample=_index, dur=_now, sus=4, quantise=False)",
-            {"_char": char, "_index": int(index)},
-            SAMPLE_LOAD_SECONDS if self._load_sample(char, int(index)) else 0.0,
+            "_player >> play(_char, sample=_index, spack=_pack, dur=_now, sus=4, quantise=False)",
+            {"_char": char, "_index": int(index), "_pack": int(pack)},
+            SAMPLE_LOAD_SECONDS if self._load_sample(char, int(index), int(pack)) else 0.0,
         )
 
     def play_file(self, path: str) -> None:
@@ -664,7 +667,7 @@ class RenardoRuntime:
             SAMPLE_LOAD_SECONDS if fresh else 0.0,
         )
 
-    def _load_sample(self, char: str, index: int) -> bool:
+    def _load_sample(self, char: str, index: int, pack: int = 0) -> bool:
         """Start loading a sample SuperCollider does not have yet; True if
         it was not there (Renardo loads on first use and plays at once,
         before the buffer is read: the first note would be silent)."""
@@ -672,10 +675,8 @@ class RenardoRuntime:
         try:
             from renardo_lib.SynthDefManagement.BufferManagement import sample_path_from_symbol
 
-            if self._bouncer is not None:
-                files = self._bouncer.files(char)
-                path = files[index % len(files)] if files else None
-            else:
+            path = self._bouncer.pack_file(char, pack, index) if self._bouncer else None
+            if path is None:
                 folder = sample_path_from_symbol(char)
                 path = samples._findSample(folder, index) if folder is not None else None
             if path is None or path in samples._fn_to_buf:

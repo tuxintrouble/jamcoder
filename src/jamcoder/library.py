@@ -133,8 +133,13 @@ class Favorites:
         except (OSError, ValueError, TypeError):
             self.items = set()
 
-    def has(self, char: str, index: int) -> bool:
-        return f"{char}:{index}" in self.items
+    @staticmethod
+    def _sample(char: str, index: int, pack: int = 0) -> str:
+        """ "x:2", and "x:2@1" for one of sample pack 1."""
+        return f"{char}:{index}" + (f"@{pack}" if pack else "")
+
+    def has(self, char: str, index: int, pack: int = 0) -> bool:
+        return self._sample(char, index, pack) in self.items
 
     def chars(self) -> set[str]:
         return {item.rsplit(":", 1)[0] for item in self.items if ":" in item}
@@ -151,9 +156,9 @@ class Favorites:
         self._toggle(f"{kind}/{name}")
         return self.has_name(kind, name)
 
-    def toggle(self, char: str, index: int) -> bool:
-        self._toggle(f"{char}:{index}")
-        return self.has(char, index)
+    def toggle(self, char: str, index: int, pack: int = 0) -> bool:
+        self._toggle(self._sample(char, index, pack))
+        return self.has(char, index, pack)
 
     def _toggle(self, item: str) -> None:
         self.items ^= {item}
@@ -205,17 +210,28 @@ def piano_keys(octaves: int = 1) -> list[tuple[int, bool, float]]:
     return keys
 
 
-def insert_sample(line: str, col: int, char: str, index: int) -> tuple[str, int]:
+def sample_number(index: int, pack: int = 0) -> str:
+    """The browser's number of a sample: "2", or "1·0" for sample 0 of pack 1."""
+    return f"{pack}·{index}" if pack else str(index)
+
+
+def insert_sample(line: str, col: int, char: str, index: int, pack: int = 0) -> tuple[str, int]:
     """The line with the sample character put in at `col`, and the new column.
 
-    Inside a play string only the character goes in. A `sample=` argument is
-    added when the index is not 0 and the line's play call has none yet.
+    Inside a play string only the character goes in. `spack=` (a sample pack
+    other than Renardo's) and `sample=` (not 0) are added when the line's
+    play call has none yet.
     """
     line = line[:col] + char + line[col:]
-    if index and "play(" in line and "sample=" not in line:
+    if "play(" in line:
         close = line.rfind(")")
-        if close > col:
-            line = f"{line[:close]}, sample={index}{line[close:]}"
+        extra = ""
+        if pack and not re.search(r"\bspack\s*=", line):
+            extra += f", spack={pack}"
+        if index and not re.search(r"\bsample\s*=", line):
+            extra += f", sample={index}"
+        if extra and close > col:
+            line = f"{line[:close]}{extra}{line[close:]}"
     return line, col + 1
 
 

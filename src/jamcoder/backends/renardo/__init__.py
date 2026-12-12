@@ -612,8 +612,8 @@ class RenardoBackend(Backend):
 
         self._client.request("inspect", reply, code=code)
 
-    def play_sample(self, char: str, index: int) -> None:
-        self._client.request("play_sample", self._report, char=char, index=index)
+    def play_sample(self, char: str, index: int, pack: int = 0) -> None:
+        self._client.request("play_sample", self._report, char=char, index=index, pack=pack)
 
     def play_file(self, path: str) -> None:
         self._client.request("play_file", self._report, path=path)

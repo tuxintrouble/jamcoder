@@ -158,6 +158,8 @@ The status line warns when something is wrong, for example an unknown synth.
 
 The samples tab lists the characters of a play string first, then the folders `loop()` plays from: Renardo's loops, the sample folders set in the settings, and the JamCoder sample pack with its subfolders. Your own samples (bounced ones, those of your own folders) stand out in the accent colour and in italics, under their character too. The search finds characters, descriptions, folders and, from two letters on, file names. `insert` puts in `play("x", sample=n)` for a character and `loop("folder/name")` for a file of a folder; on an empty line a new player `l1 >> loop(…)`. A right click on a character or a file and *open folder* opens your file manager in the sample's folder, with the file selected where the system can do that.
 
+**Sample packs.** Renardo's samples are pack 0, the JamCoder pack is pack 1; `spack` picks the pack and `sample` counts from 0 in each: `play("x", spack=1, sample=0)`, also as a pattern (`spack=[0, 1]`). A pack has a folder per character as Renardo's does (`x/lower`, `x/upper`, `_/hyphen`); a character it lacks plays from Renardo's. More packs are folders `2_name`, `3_name` … next to Renardo's `0_foxdot_default` (`~/.config/renardo/samples` on Linux), as Renardo names them; should Renardo have a pack 1, the JamCoder pack takes the next free number. Renardo knows `spack` but does not act on it; JamCoder does, so a set with `spack` runs in Renardo alone too, with Renardo's pack. The browser numbers a pack's files `1·0`, `1·1` …, and `insert` writes `spack=` with `sample=`. Before packs, the JamCoder pack's files counted on after Renardo's; an old set's number past Renardo's files gets a hint in the log.
+
 In the synths tab, a right click on a synth offers *open file* and *open folder*: the SuperCollider file (`.scd`) it is built from, in the program your system has for it, or its folder. Only look, do not change it there: the file belongs to Renardo's installation. Synths without a file (`play`, synths made in Python) have the entries greyed out. The effects tab has the same menu: *open file* shows the `.scd` Renardo writes for the effect at every start (so changes there do not last), *open definition* the Python file in which Renardo defines all its effects.
 
 ### Bouncing players into samples
@@ -168,7 +170,7 @@ A loop only joins up if what is bounced comes round in `dur` beats. A bass of th
 
 The file goes to the JamCoder sample pack, `JamCoder/samples` in your music folder (`~/Music`, or as your desktop names it, such as `~/Musik`; without one `~/JamCoder/samples`; the variable `JAMCODER_SAMPLES` sets another folder). `path` says where inside it:
 
-- A single character of a play string, such as `"x"` or `"-"`: the sample joins that character, after Renardo's own. `play("x", sample=n)` and the browser count on into the pack's samples.
+- A single character of a play string, such as `"x"` or `"-"`: the sample joins that character in the JamCoder pack, sample pack 1: `play("x", spack=1, sample=n)`.
 - A folder name such as `"loops"`: `loop("loops/loop")` plays it.
 - An absolute folder: the file goes there.
 

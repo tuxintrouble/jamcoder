@@ -13,7 +13,7 @@ Rules:
 
 from __future__ import annotations
 
-__version__ = "0.0.7"
+__version__ = "0.0.8"
 
 _server = None
 

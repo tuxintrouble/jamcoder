@@ -183,19 +183,53 @@ def test_only_a_bounced_players_notes_get_the_tap(tmp_path, monkeypatch):
     assert len(p2.push_osc_to_server({}, 0)) == 2  # the others as ever
 
 
-def test_play_strings_find_the_packs_samples_after_renardos(tmp_path, monkeypatch):
+def test_spack_plays_from_a_sample_pack_and_0_stays_renardos(tmp_path, monkeypatch):
     bouncer, namespace, _ = fake_renardo(tmp_path, monkeypatch)
+    renardo = tmp_path / "renardo_samples"
+    (renardo / "0_foxdot_default").mkdir(parents=True)
+    extra = renardo / "2_extra" / "x" / "lower"
+    extra.mkdir(parents=True)
+    (extra / "b.wav").write_bytes(b"")
+    (extra / "a.wav").write_bytes(b"")
+    monkeypatch.setattr(bounce, "renardo_samples", lambda: renardo)
+    said = []
+    bouncer.log = lambda text, level: said.append(text)
     bouncer.nonalpha = NONALPHA
     bouncer._hook_samples()
     samples = namespace["Samples"]
-    assert samples.getBufferFromSymbol("x", 0, 1) == ("renardo", "x", 1)  # nothing of ours
     ours = tmp_path / "pack" / "x" / "lower"
     ours.mkdir(parents=True)
     (ours / "bounce.wav").write_bytes(b"")
-    assert samples.getBufferFromSymbol("x", 0, 1) == ("ours", str(ours / "bounce.wav"))
-    assert samples.getBufferFromSymbol("x", 0, 2)[1].endswith("0_kick.wav")  # round again
-    assert bouncer.files("x") == ["/renardo/x/lower/0_kick.wav", str(ours / "bounce.wav")]
+    assert samples.getBufferFromSymbol("x", 0, 0) == ("renardo", "x", 0)  # Renardo's own way
+    assert samples.getBufferFromSymbol("x", 1, 0) == ("ours", str(ours / "bounce.wav"))
+    assert samples.getBufferFromSymbol("x", 2.0, 1) == ("ours", str(extra / "b.wav"))
+    assert samples.getBufferFromSymbol("x", 2, 2)[1].endswith("a.wav")  # round again
+    assert samples.getBufferFromSymbol("o", 1, 0) == ("renardo", "o", 0)  # none of its own
+    assert samples.getBufferFromSymbol("x", 7, 0) == ("renardo", "x", 0)  # no such pack
+    assert bouncer.files("x") == [
+        (0, "/renardo/x/lower/0_kick.wav"),
+        (1, str(ours / "bounce.wav")),
+        (2, str(extra / "a.wav")),
+        (2, str(extra / "b.wav")),
+    ]
     assert samples._paths == [str(tmp_path / "pack")]  # loop() looks there too
+    samples.getBufferFromSymbol("x", 0, 1)  # an old set: its file counted on after Renardo's
+    samples.getBufferFromSymbol("x", 0, 1)
+    assert said == ["x: sample=1 is past Renardo's 1 files; yours are spack=1, sample=0 and on"]
+
+
+def test_the_jamcoder_pack_takes_the_next_number_renardo_leaves_free(tmp_path):
+    renardo = tmp_path / "samples"
+    for name in ("0_foxdot_default", "1_theirs", "2_more", "notes"):
+        (renardo / name).mkdir(parents=True)
+    (renardo / "3_file.txt").write_text("")
+    packs, own = bounce.pack_folders(renardo, tmp_path / "pack")
+    assert own == 3 and packs == {
+        1: renardo / "1_theirs",
+        2: renardo / "2_more",
+        3: tmp_path / "pack",
+    }
+    assert bounce.pack_folders(None, tmp_path / "pack") == ({1: tmp_path / "pack"}, 1)
 
 
 def test_loop_folders_for_the_browser(tmp_path):

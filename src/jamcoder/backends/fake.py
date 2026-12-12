@@ -430,8 +430,8 @@ class FakeBackend(Backend):
             result = {"error": "offline: lists and numbers only"}
         self.post("call", {"fn": on_done, "arg": result})
 
-    def play_sample(self, char: str, index: int) -> None:
-        self.previews.append(("sample", char, index))
+    def play_sample(self, char: str, index: int, pack: int = 0) -> None:
+        self.previews.append(("sample", char, index, pack) if pack else ("sample", char, index))
 
     def play_file(self, path: str) -> None:
         self.previews.append(("file", path))

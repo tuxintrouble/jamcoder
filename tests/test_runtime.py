@@ -327,3 +327,22 @@ def test_once_now_again_ends_what_the_player_still_sounds(runtime, monkeypatch):
     once(s1, now=True, cut=False)
     clock.queue.pop()()
     assert len(released) == 3  # nothing more ended
+
+
+def test_the_sample_list_counts_each_pack_from_0(runtime, monkeypatch):
+    buffers = types.ModuleType("renardo_lib.SynthDefManagement.BufferManagement")
+    buffers.DESCRIPTIONS = {"x": "Bass drum"}
+    package = types.ModuleType("renardo_lib.SynthDefManagement")
+    package.BufferManagement = buffers
+    monkeypatch.setitem(sys.modules, "renardo_lib.SynthDefManagement", package)
+    monkeypatch.setitem(sys.modules, "renardo_lib.SynthDefManagement.BufferManagement", buffers)
+    runtime._bouncer = types.SimpleNamespace(
+        files=lambda char: [(0, "/r/kick.wav"), (0, "/r/kick2.wav"), (1, "/own/hit.wav")]
+    )
+    monkeypatch.setattr(runtime, "_loop_folders", lambda: {})
+    files = runtime.samples()["x"]["files"]
+    assert [(f["pack"], f["index"], f["own"]) for f in files] == [
+        (0, 0, False),
+        (0, 1, False),
+        (1, 0, True),
+    ]

@@ -343,11 +343,15 @@ class Browser:
             self.files,
             [
                 (
-                    str(f["index"]),
-                    ("★" if self.favorites.has(char, f["index"]) else "", f["index"], f["name"]),
+                    str(row),  # the place in the list: numbers repeat across packs
+                    (
+                        "★" if self.favorites.has(char, f["index"], f.get("pack", 0)) else "",
+                        library.sample_number(f["index"], f.get("pack", 0)),
+                        f["name"],
+                    ),
                     ("own",) if f.get("own") else (),
                 )
-                for f in files
+                for row, f in enumerate(files)
             ],
         )
 
@@ -374,7 +378,7 @@ class Browser:
         if "loop" in entry:  # a file of a loop folder
             self.backend.play_file(entry.get("path") or "")
         else:
-            self.backend.play_sample(char, entry["index"])
+            self.backend.play_sample(char, entry["index"], entry.get("pack", 0))
         self._show_sample()
 
     def _show_sample(self) -> None:
@@ -388,7 +392,8 @@ class Browser:
         if "loop" in entry:
             hint = f'loop("{entry["loop"]}")'
         else:
-            hint = f'play("{char}", sample={entry["index"]})'
+            pack = f"spack={entry['pack']}, " if entry.get("pack") else ""
+            hint = f'play("{char}", {pack}sample={entry["index"]})'
         shape = library.peaks(entry.get("path") or "", WAVE_W // 2) if entry.get("path") else None
         self.wave.delete("all")
         if shape is None:
@@ -408,7 +413,7 @@ class Browser:
     def toggle_favorite(self) -> None:
         found = self.selected_sample()
         if found is not None:
-            self.favorites.toggle(found[0], found[1]["index"])
+            self.favorites.toggle(found[0], found[1]["index"], found[1].get("pack", 0))
             if self.favorites.error:
                 self.host.say(f"favourite not kept: {self.favorites.error}", error=True)
             row = self._selected(self.files)
@@ -478,7 +483,7 @@ class Browser:
         if found is not None and "loop" in found[1]:
             self.host.insert_loop(found[1]["loop"])
         elif found is not None:
-            self.host.insert_sample(found[0], found[1]["index"])
+            self.host.insert_sample(found[0], found[1]["index"], found[1].get("pack", 0))
 
     # --- synths -----------------------------------------------------------------------
 

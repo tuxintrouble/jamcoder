@@ -23,7 +23,7 @@ REQUESTS: dict[str, tuple[str, ...]] = {
     "list_samples": (),
     "list_scales": (),
     "inspect": ("code", "count"),
-    "play_sample": ("char", "index"),
+    "play_sample": ("char", "index", "pack"),
     "play_file": ("path",),
     "play_synth": ("synth", "args"),
     "stop_preview": (),

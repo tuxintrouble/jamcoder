@@ -43,7 +43,7 @@ Wer etwas ändert, ändert zuerst diese Listen. `tests/test_protocol.py` prüft 
 | `list_samples` | – | `samples: {char: {description, files: [{index, name, path}]}}` aus Renardos Sample-Verzeichnis; `index` ist der Wert für `sample=`. Die Wellenform liest die IDE selbst aus `path`. |
 | `list_scales` | – | `scales: {name: [Halbtöne]}` |
 | `inspect` | `code` (ein Ausdruck), `count` (Standard 16, höchstens 64) | `kind` (Typname), `values` (die ersten Werte; Akkorde als Listen, Sample-Zeichen als Text), `length` (`null` bei Zufalls-Patterns), bei TimeVars `dur`. Listen, Tupel und Strings zählen als das Pattern, das Renardo daraus macht. Ein Ausdruck mit `>>` wird abgelehnt (`ValueError`), weil er einen Player starten würde. |
-| `play_sample` | `char`, `index` | `ok`; spielt das Sample einmal zum Vorhören |
+| `play_sample` | `char`, `index`, `pack` | `ok`; spielt das Sample einmal zum Vorhören; `pack` ist sein `spack` (0: Renardos Paket) |
 | `play_file` | `path` | `ok`; spielt eine Datei eines Loop-Ordners einmal mit `loop()` |
 | `stop_preview` | – | `ok`; blendet aus, was ein Vorhören gerade spielt (50 ms); ein neues Vorhören tut das auch |
 | `play_synth` | `synth`, `args: {name: Zahl}` | `ok`; spielt eine kurze Tonfolge mit dem Synth. Beide Vorhör-Anfragen nutzen den versteckten Player `_ide_preview`, der nach einem Beat von selbst stoppt und weder in `players` noch in `notes` auftaucht. |

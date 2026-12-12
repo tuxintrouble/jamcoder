@@ -13,8 +13,17 @@ Where the file goes (`path`) is relative to the JamCoder sample pack, the
 folder `samples` next to the recordings (JamCoder/samples in the music folder):
 
 - a single character of a play string ("x", "X", "-"): the folder Renardo
-  would use for it, below the pack (x/lower, x/upper, _/hyphen). `play("x")`
-  then finds the sample after Renardo's own: `sample=n` counts on.
+  would use for it, below the pack (x/lower, x/upper, _/hyphen).
+  `play("x", spack=1)` then finds it: the pack is sample pack 1.
+
+Sample packs (`spack`): Renardo passes a player's `spack` down to
+`getBufferFromSymbol` but does not use it (0.9.13, and 1.0.0a22 on GitHub,
+2026-12). Its layout is there: packs are folders `<n>_<name>` in its samples
+folder, `n` the number (`0_foxdot_default`). We finish it: `spack=0` is
+Renardo's own way, untouched; another number plays from that pack, the
+JamCoder pack being 1 (or the next number Renardo's folder leaves free). A
+character a pack has no files for falls back to Renardo's, as Renardo's
+newer code looks through its packs.
 - anything else: a folder below the pack ("loops" -> pack/loops), which
   `loop("loops/name")` finds; an absolute path stays as it is.
 """
@@ -39,6 +48,8 @@ RECORD = "jamcoder_record"
 RECORD_NODE = 1_999_997  # next to synthcheck.PROBE_NODE
 NTP_OFFSET = 2_208_988_800  # seconds from 1900 (OSC time) to 1970 (Unix time)
 EXTENSIONS = ("wav", "wave", "aif", "aiff", "flac")  # Renardo's BufferManager._ext
+OWN_PACK = 1  # the JamCoder pack's spack, unless Renardo has a pack 1
+PACKS_FRESH = 2.0  # seconds the list of packs is kept before it is read again
 
 SCD = f"""(
 SynthDef(\\{TAP}, {{ |bus = 0, out = 0|
@@ -60,6 +71,39 @@ def pack_root(environ: dict[str, str] | None = None, home: Path | None = None) -
     if environ.get("JAMCODER_SAMPLES"):
         return Path(environ["JAMCODER_SAMPLES"]).expanduser()
     return userdirs.jamcoder_folder(environ, home) / "samples"
+
+
+def pack_folders(renardo: Path | None, own: Path) -> tuple[dict[int, Path], int]:
+    """{spack: pack folder} of the packs besides Renardo's pack 0, and the
+    JamCoder pack's number: Renardo's folders `<n>_<name>` (as its
+    SamplePackLibrary reads them), the JamCoder pack as OWN_PACK or, if that
+    number is taken, the next free one."""
+    import re
+
+    packs: dict[int, Path] = {}
+    try:
+        for folder in sorted(renardo.iterdir()) if renardo is not None else []:
+            found = re.match(r"(\d+)_", folder.name)
+            if found and folder.is_dir():
+                packs.setdefault(int(found.group(1)), folder)
+    except OSError:
+        pass
+    packs.pop(0, None)  # Renardo's own: its own way
+    number = OWN_PACK
+    while number in packs:
+        number += 1
+    packs[number] = own
+    return packs, number
+
+
+def renardo_samples() -> Path | None:
+    """Renardo's samples folder, the one its packs `<n>_<name>` lie in."""
+    try:
+        from renardo_gatherer.config_dir import SAMPLES_DIR_PATH
+
+        return Path(SAMPLES_DIR_PATH)
+    except Exception:
+        return None
 
 
 def symbol_folder(char: str, root: Path, nonalpha: dict[str, str]) -> Path | None:
@@ -388,6 +432,9 @@ class Bouncer:
         self._marked = False  # a bounced player's note is being made (clock thread)
         self.taps = 0  # notes tapped in this bounce: none, and no file is written
         self.nonalpha: dict[str, str] = {}
+        self._packs: tuple[dict[int, Path], int] | None = None
+        self._packs_at = 0.0
+        self._hinted: set[tuple[str, int]] = set()  # old sample numbers checked
 
     @property
     def server(self) -> Any:
@@ -475,10 +522,9 @@ class Bouncer:
 
         def getBufferFromSymbol(symbol, spack=0, index=0):  # noqa: N802 - Renardo's name
             try:
-                ours = sound_files(symbol_folder(str(symbol), self.root, self.nonalpha))
-                if ours:
-                    files = self.renardo_files(str(symbol)) + ours
-                    return samples._allocateAndLoad(files[int(index) % len(files)])
+                path = self.pack_file(str(symbol), spack, int(index))
+                if path is not None:
+                    return samples._allocateAndLoad(path)
             except Exception as exc:
                 self.report(exc)
             return original(symbol, spack, index)
@@ -490,16 +536,61 @@ class Bouncer:
         except Exception as exc:
             self.report(exc)
 
+    def packs(self) -> tuple[dict[int, Path], int]:
+        """{spack: folder} besides pack 0, and the JamCoder pack's number;
+        read again after PACKS_FRESH seconds (a pack may be added live)."""
+        now = time.monotonic()
+        if self._packs is None or now - self._packs_at > PACKS_FRESH:
+            self._packs, self._packs_at = pack_folders(renardo_samples(), self.root), now
+        return self._packs
+
+    def pack_file(self, char: str, spack: Any, index: int) -> str | None:
+        """The file `play(char, spack=…, sample=index)` plays, or None for
+        Renardo's own way (pack 0, or a pack without this character)."""
+        number = int(spack or 0)
+        if number == 0:
+            self._hint_old_number(char, index)
+            return None
+        packs, _ = self.packs()
+        files = (
+            sound_files(symbol_folder(char, packs[number], self.nonalpha))
+            if number in packs
+            else []
+        )
+        return files[index % len(files)] if files else None
+
+    def _hint_old_number(self, char: str, index: int) -> None:
+        """Before sample packs, the JamCoder pack's files counted on after
+        Renardo's: an old set's `sample=n` past Renardo's files now wraps
+        round to Renardo's. Said once per character and number."""
+        if index < 1 or (char, index) in self._hinted:
+            return
+        self._hinted.add((char, index))
+        packs, own = self.packs()
+        ours = sound_files(symbol_folder(char, packs[own], self.nonalpha))
+        theirs = len(self.renardo_files(char))
+        if ours and index >= theirs:
+            self.log(
+                f"{char}: sample={index} is past Renardo's {theirs} files; "
+                f"yours are spack={own}, sample=0 and on",
+                "normal",
+            )
+
     def renardo_files(self, char: str) -> list[str]:
         from renardo_lib.SynthDefManagement.BufferManagement import sample_path_from_symbol
 
         folder = sample_path_from_symbol(char)
         return sound_files(Path(folder) if folder is not None else None)
 
-    def files(self, char: str) -> list[str]:
-        """All samples of a character in the order `sample=n` counts them."""
-        ours = sound_files(symbol_folder(char, self.root, self.nonalpha))
-        return self.renardo_files(char) + ours
+    def files(self, char: str) -> list[tuple[int, str]]:
+        """All samples of a character: (spack, path), Renardo's first, then
+        each pack's, in the order `sample=n` counts them in its pack."""
+        packs, _ = self.packs()
+        out = [(0, path) for path in self.renardo_files(char)]
+        for number in sorted(packs):
+            folder = symbol_folder(char, packs[number], self.nonalpha)
+            out += [(number, path) for path in sound_files(folder)]
+        return out
 
     # --- bounce() ---
 

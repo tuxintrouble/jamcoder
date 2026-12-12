@@ -159,3 +159,22 @@ def test_names_are_found_by_name_or_text():
     assert filter_names(rows, "P") == ["pads", "pluck"]
     assert filter_names(rows, "saw") == ["bass"]  # the description too
     assert filter_names(rows, "", only={"bass"}) == ["bass"]
+
+
+def test_insert_sample_names_the_pack_of_another_pack():
+    line = 'd1 >> play("x-o-", amp=1)'
+    assert library.insert_sample(line, 13, "k", 0, 1)[0] == 'd1 >> play("xk-o-", amp=1, spack=1)'
+    assert library.insert_sample(line, 13, "k", 2, 1)[0] == (
+        'd1 >> play("xk-o-", amp=1, spack=1, sample=2)'
+    )
+    assert library.insert_sample('d1 >> play("x", spack=2)', 13, "k", 0, 1)[0] == (
+        'd1 >> play("xk", spack=2)'  # what is there stays
+    )
+    assert library.sample_number(2) == "2" and library.sample_number(0, 1) == "1·0"
+
+
+def test_favourite_samples_of_another_pack(tmp_path):
+    favorites = library.Favorites(tmp_path / "fav.json")
+    favorites.toggle("x", 0, 1)
+    assert favorites.has("x", 0, 1) and not favorites.has("x", 0)
+    assert favorites.chars() == {"x"}
