@@ -33,6 +33,16 @@ Clock.bpm = 132  # [faster orange]
 
 Clock.bpm = 120  # [slower]
 
+# A sound for a moment: once() plays the player's next sound one time, then
+# stops it. With now=True it does not wait for the bar: right for effects.
+# The blocks share player s1, so they lie in one column, and a pad pressed
+# again starts its sound over, as on a sampler (cut=False: they overlap).
+s1 >> play("!", amp=0.8)  # [yeah red]
+once(s1, now=True)
+
+s1 >> play("#", amp=0.7)  # [crash yellow]
+once(s1, now=True)
+
 # The buttons on the right start a whole row together, at the bar: a scene.
 # The buttons below the pads stop a column's player at the bar.
 # Shift with a pad stops its player; shift with one of the first four

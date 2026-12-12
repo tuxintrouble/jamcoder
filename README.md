@@ -12,7 +12,7 @@
 
 **A live coding music editor.** It plays [Renardo](https://renardo.org/), the Python library for making music with code (the successor of FoxDot). JamCoder helps you learn Renardo, play it on stage and jam with friends.
 
-> **New to live coding?** The free book *Live Coding Music with Renardo and JamCoder* takes you from your first line of code to the stage: [Learn-Live-Coding-1.1.pdf](docs/pdf/Learn-Live-Coding-1.1.pdf) (English) · [Lerne-Live-Coding-1.1.pdf](docs/pdf/Lerne-Live-Coding-1.1.pdf) (Deutsch)
+> **New to live coding?** The free book *Live Coding Music with Renardo and JamCoder* takes you from your first line of code to the stage: [Learn-Live-Coding-1.2.pdf](docs/pdf/Learn-Live-Coding-1.2.pdf) (English) · [Lerne-Live-Coding-1.2.pdf](docs/pdf/Lerne-Live-Coding-1.2.pdf) (Deutsch)
 
 ![The JamCoder window](docs/images/window.png)
 
@@ -142,8 +142,8 @@ JamCoder is developed on Linux and runs on Windows. macOS has not been tried yet
 
 | | |
 | --- | --- |
-| [Learn-Live-Coding-1.1.pdf](docs/pdf/Learn-Live-Coding-1.1.pdf) | **the book** *Live Coding Music with Renardo and JamCoder*, for beginners from about 15: the basics, sound design, recipes for techno, ambient, trance, jungle and synthwave, practising and performing |
-| [Lerne-Live-Coding-1.1.pdf](docs/pdf/Lerne-Live-Coding-1.1.pdf) | the same book in German (the original) |
+| [Learn-Live-Coding-1.2.pdf](docs/pdf/Learn-Live-Coding-1.2.pdf) | **the book** *Live Coding Music with Renardo and JamCoder*, for beginners from about 15: the basics, sound design, recipes for techno, ambient, trance, jungle and synthwave, practising and performing |
+| [Lerne-Live-Coding-1.2.pdf](docs/pdf/Lerne-Live-Coding-1.2.pdf) | the same book in German (the original) |
 | [User manual](docs/manual.md) ([PDF](docs/pdf/JamCoder-Manual.pdf)) | every part of the program and all its keys |
 | [Short tutorial](docs/tutorial.md) | the main ideas on a few pages |
 

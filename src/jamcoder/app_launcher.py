@@ -122,7 +122,9 @@ class LauncherPart:
         if what == "none":
             self.say(f"{item.label}: not playing")
             return
-        quantize = "now" if now else self.launch_quantize(item)
+        code = tab.text.get(f"{item.first_line}.0", f"{item.last_line}.end")
+        at_once = now or (what != "stop" and launcher.at_once(code))
+        quantize = "now" if at_once else self.launch_quantize(item)
         self._launch_follow(tab, item)
         if what == "stop":
             action = "stop_at_bar" if quantize == "bar" else "stop"
@@ -130,7 +132,6 @@ class LauncherPart:
                 self._sound(tab, "player_action", player=name, action=action)
             self.say(f"{item.label}: stop" + (" at the bar" if quantize == "bar" else ""))
             return
-        code = tab.text.get(f"{item.first_line}.0", f"{item.last_line}.end")
         self._run_block(tab, Block(item.first_line, item.last_line, code), quantize)
 
     def launch_quantize(self, item) -> str:

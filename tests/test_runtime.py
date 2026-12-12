@@ -1,6 +1,7 @@
 """RenardoRuntime against a stand-in for renardo_lib (the real one: `pytest -m renardo`)."""
 
 import sys
+import time
 import types
 
 import pytest
@@ -236,3 +237,93 @@ def test_an_effect_says_the_file_renardo_wrote_for_it(runtime, tmp_path):
         del Player.get_attributes, Player.get_fxs
     assert found["effect_files"] == {"mpf": str(scd)}
     assert set(found["effects"]) == {"mpf", "vib"}
+
+
+def test_once_plays_the_next_event_and_then_stops(runtime):
+    class Played:
+        """Player.__call__'s first lines: stop when the stop point has come."""
+
+        def __init__(self, start):
+            self.event_index, self.stopping, self.stop_point, self.sent = start, False, 0, []
+
+        def call(self, now, dur):
+            if self.stopping and now >= self.stop_point:
+                return False
+            self.sent.append(now)
+            self.event_index += dur
+            return True
+
+    once = runtime.namespace["once"]
+    p1 = Played(16.0)
+    assert once(p1) is p1  # once(p1 >> play("x")) gives the player back
+    assert p1.call(16.002, 4) and not p1.call(20.0, 4)  # a little late still plays
+    assert p1.sent == [16.002]
+    short = Played(8.0)
+    once(short)
+    assert short.call(8.0, 1 / 4) and not short.call(8.25, 1 / 4)
+    group = types.SimpleNamespace(players=[Played(4.0), Played(4.0)])
+    once(group)
+    assert all(p.stopping and p.stop_point > 4.0 for p in group.players)
+    once(object())  # no player: said, not raised
+
+
+def _once_now_setup(runtime, monkeypatch):
+    """The runtime's clock with a server, and a player that sends one note
+    per event through server.get_bundle, as Player.push_osc_to_server does."""
+    clock = runtime.namespace["Clock"]
+    block = types.SimpleNamespace(time=12.5)
+    clock.current_block, clock.solo = block, "anyone"
+    clock.server = types.SimpleNamespace(get_bundle=lambda synth, msg, timestamp: (synth, msg))
+    nodes = iter(range(100, 200))
+    monkeypatch.setattr(
+        runtime, "_hook_decode", lambda bundle, synth: (1, next(nodes), 7), raising=False
+    )
+    released = []
+    monkeypatch.setattr(runtime, "_release", lambda notes: released.append(list(notes)))
+
+    class Played:
+        metro, event_index, stopping, stop_point = clock, 12.0, False, 0
+
+        def __init__(self):
+            self.sent = []
+
+        def set_queue_block(self, block):
+            self.queue_block = block
+
+        def get_event(self):
+            self.event = {"dur": 1}
+
+        def send(self, timestamp, verbose):
+            self.sent.append((timestamp, verbose, self.queue_block))
+            clock.server.get_bundle("play1", {}, timestamp=timestamp)
+
+    return clock, block, Played, released
+
+
+def test_once_now_sends_one_event_at_the_next_tick_and_the_grid_call_stops(runtime, monkeypatch):
+    clock, block, Played, released = _once_now_setup(runtime, monkeypatch)
+    p1 = Played()
+    runtime.namespace["once"](p1, now=True)
+    assert len(clock.queue) == 1 and not p1.sent
+    clock.queue.pop()()  # the clock's next tick
+    ((stamp, verbose, queued),) = p1.sent
+    assert queued is block and not verbose  # solo is someone else
+    assert 0 < stamp - time.time() <= 0.05  # a pad: not Clock.latency ahead
+    assert p1.stopping and p1.stop_point <= p1.event_index  # its call at the bar stops it
+    assert not clock.items  # taken off the clock's list again
+
+
+def test_once_now_again_ends_what_the_player_still_sounds(runtime, monkeypatch):
+    clock, block, Played, released = _once_now_setup(runtime, monkeypatch)
+    s1, other = Played(), Played()
+    once = runtime.namespace["once"]
+    once(s1, now=True)
+    clock.queue.pop()()
+    once(other, now=True)
+    clock.queue.pop()()
+    once(s1, now=True)
+    clock.queue.pop()()
+    assert [note[:3] for note in released[-1]] == [(1, 100, 7)]  # s1's first, not other's
+    once(s1, now=True, cut=False)
+    clock.queue.pop()()
+    assert len(released) == 3  # nothing more ended

@@ -50,6 +50,7 @@ FOLLOW = ("cursor", "stage", "off")
 CODE = ""  # the name of the column for blocks without players
 GAP = "-"  # a column nothing is bound to (no player has this name)
 LABEL_CHARS = 16
+_AT_ONCE = re.compile(r"\bonce\([^#\n]*\bnow\s*=\s*True")
 _GROUP = re.compile(r"\s*([A-Za-z_]\w*)\s*=\s*Group\(([^)]*)\)")
 
 
@@ -193,6 +194,15 @@ def _code_name(code: str) -> str:
             found = _NAME.match(line)
             return found.group(0) if found else line[:LABEL_CHARS]
     return ""
+
+
+def at_once(code: str) -> bool:
+    """A block with `once(p1, now=True)` is a pad for a sound at once: it
+    does not wait for the bar like other blocks with players."""
+    return any(
+        _AT_ONCE.search(line if (at := comment_start(line)) is None else line[:at])
+        for line in code.split("\n")
+    )
 
 
 def _short(text: str) -> str:

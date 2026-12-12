@@ -113,6 +113,16 @@ class _StandIn:
         self.__dict__["players"] = list(players)
 
 
+# how far past its first event a player of once() stops, in beats: the
+# clock calls a player when its beat has come (the sound follows
+# Clock.latency later), a little late at most, never early
+ONCE_AFTER = 0.05
+# once(now=True) is a pad pressed now, not a note planned ahead: its sound
+# gets this lead (seconds) instead of Clock.latency (0.25, or 0.5 on "high"),
+# enough for the bundle to reach the server in time on this computer
+ONCE_LEAD = 0.03
+
+
 class RenardoRuntime:
     def __init__(self) -> None:
         from renardo_lib.Code.main_lib import FoxDotCode, clean
@@ -135,6 +145,11 @@ class RenardoRuntime:
         self._bouncer: bounce.Bouncer | None = None
         self._audio_in: audio_in.AudioIn | None = None
         self.namespace["slider"] = self.slider
+        self.namespace["once"] = self.once
+        self._once_local = threading.local()  # notes of a once(now=True) being sent
+        self._once_notes: dict[int, list[tuple[int, int | None, int | None, float]]] = {}
+        self._once_hooked = False
+        self._release_def_sent = False  # the release synth's def, once per run
         self.namespace.setdefault("Controller", controllers.Controller)
 
     # --- helpers --------------------------------------------------------------
@@ -446,6 +461,93 @@ class RenardoRuntime:
         else:
             start()
 
+    def once(self, player: Any, now: bool = False, cut: bool = True) -> Any:
+        """`once(p1)` after `p1 >> play("x")`: the player sounds its next event,
+        then stops. `once(p1 >> play("x"))` works too; the line of its own keeps
+        the player line as the editor and the launcher know it.
+
+        Uses Renardo's own way of stopping a player (Player.stop with bars):
+        `stopping` and `stop_point`, checked each time the clock calls it. The
+        first event (at `event_index`) comes before the stop point, the second
+        one finds the player stopped. A sample that is still sounding plays on.
+
+        `now=True`: at once, not on the player's grid (a new player waits for
+        the next bar). A function at the clock's next tick sends one event
+        through the clock's block, as Player.__call__ does; the player's own
+        call on its grid then finds the stop point passed. Its timestamp is
+        ONCE_LEAD ahead, not Clock.latency. `cut` (with `now`): what this
+        player still sounds from an earlier once(now=True) fades out first,
+        as a sampler's pad retriggers.
+        """
+        players = getattr(player, "players", None)
+        for one in players if players is not None else [player]:
+            try:
+                one.stopping = True
+                if now:
+                    clock = one.metro
+                    one.stop_point = float(clock.now())
+                    clock.schedule(self._once(self._fire(one, cut)), clock.now())
+                else:
+                    one.stop_point = float(one.event_index) + ONCE_AFTER
+            except Exception as error:  # the sound comes first
+                print(f"once: {error}", flush=True)
+        return player
+
+    def _fire(self, player: Any, cut: bool) -> Callable[[], None]:
+        """One event of `player` now, from inside the clock's running block."""
+
+        def fire() -> None:
+            try:
+                if cut:
+                    self._release(self._once_notes.pop(id(player), []))
+                self._hook_once()
+                clock = player.metro
+                block = clock.current_block
+                player.set_queue_block(block)  # its messages go out with the block
+                player.get_event()
+                self._once_local.notes = notes = []
+                try:
+                    stamp = time.time() + ONCE_LEAD  # a pad, not a planned note
+                    player.send(timestamp=stamp, verbose=clock.solo == player)
+                finally:
+                    self._once_local.notes = None
+                self._once_notes[id(player)] = notes
+            except Exception as error:
+                print(f"once: {error}", flush=True)
+
+        return fire
+
+    def _hook_once(self) -> None:
+        """Note down the notes a once(now=True) sends (server.get_bundle, the
+        way the preview player does), so the next one can end them."""
+        if self._once_hooked:
+            return
+        self._once_hooked = True
+        server = self._clock.server
+        make = server.get_bundle
+        local = self._once_local
+
+        def get_bundle(synthdef: Any, *args: Any, **kwargs: Any) -> Any:
+            bundle = make(synthdef, *args, **kwargs)
+            notes = getattr(local, "notes", None)
+            if notes is not None:
+                try:
+                    found = self._hook_decode(bundle, str(synthdef))
+                    notes.append((*found, float(kwargs.get("timestamp", 0) or 0)))
+                except Exception as exc:  # the note plays all the same
+                    _report(exc)
+            return bundle
+
+        server.get_bundle = get_bundle
+
+    def _hook_decode(self, bundle: Any, synth: str) -> tuple[int, int | None, int | None]:
+        """(group, node, bus) of a note bundle Renardo made."""
+        from renardo_lib.OSC3 import decodeOSC
+
+        from .controllers.live_play import note_nodes
+
+        return note_nodes(decodeOSC(bundle.getBinary()), synth)
+
     def _preview_player(self) -> Any:
         """The agent's own player for previews; its notes are noted down, so
         stop_preview() and the next preview can end them."""
@@ -502,14 +604,23 @@ class RenardoRuntime:
     def _silence_previews(self) -> None:
         """Fade out the notes of earlier previews; one not started yet is
         ended once it has (its bundle waits for the clock's latency)."""
-        from .controllers.live_play import message, quietly, release_packet
-
         with self._preview_lock:
             notes, self._preview_notes = self._preview_notes, []
+        self._release(notes)
+
+    def _release(self, notes: list[tuple[int, int | None, int | None, float]]) -> None:
+        """Fade out these notes; one not started yet is ended once it has
+        (its bundle waits for the clock's latency)."""
+        from .controllers.live_play import message, quietly, release_packet
+
         server = self._clock.server
         for group, node, bus, when in notes:
             if node is not None and bus is not None:
-                data = release_packet(node, bus, PREVIEW_FADE_SECONDS, with_def=True)
+                # the def goes along the first time; after that the release is
+                # quiet, for a note that has died away already (no "not found")
+                first = not self._release_def_sent
+                self._release_def_sent = True
+                data = release_packet(node, bus, PREVIEW_FADE_SECONDS, with_def=first)
             else:
                 data = quietly(message("/n_free", group))
             wait = when - time.time() + 0.02

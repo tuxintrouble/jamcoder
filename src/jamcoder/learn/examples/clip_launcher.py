@@ -1,9 +1,10 @@
-# Clip launcher: five players, three scenes
+# Clip launcher: five players, three scenes, three sounds
 #
 # A set for the APC mini (or its copy on screen, F6): five players in five
 # columns, each with three variations, one per scene. A scene button on the
-# right starts a whole row at the next bar; a pad switches one player. Run
-# the first two cards with Ctrl+Enter, then play from the grid.
+# right starts a whole row at the next bar; a pad switches one player. The
+# sixth column has sounds for a moment, played at once. Run the first two
+# cards with Ctrl+Enter, then play from the grid.
 
 Clock.bpm = 122
 Scale.default = Scale.minor
@@ -47,6 +48,17 @@ b1 >> bass([0, -3], dur=4, amp=0.7)  # [bass drop orange]
 p1 >> pluck([7, 4, 2, 0], dur=1/2, amp=0.4, lpf=linvar([800, 4000], 16))  # [sweep orange]
 
 k1 >> pads([(0, 2, 4)], dur=8, amp=0.5, room=0.9, mix=0.5)  # [wash orange]
+
+# ---- sounds: one each time, at once (rows 6 to 8, away from the scenes) ----
+
+s1 >> play("!", amp=0.8)  # [yeah red @6]
+once(s1, now=True)
+
+s1 >> play("#", amp=0.7)  # [crash yellow @7]
+once(s1, now=True)
+
+s1 >> play("/", amp=0.8)  # [reverse pink @8]
+once(s1, now=True)
 
 # Everything off.
 Clock.clear()

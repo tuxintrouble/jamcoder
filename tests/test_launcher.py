@@ -237,3 +237,10 @@ def test_bound_strips_and_auto():
     ]
     g = launcher.grid(text, players, fixed={2: "b1"}, auto=False)
     assert [c.players for c in g.clips] == [("b1",)]  # the others are off
+
+
+def test_a_block_with_once_now_does_not_wait_for_the_bar():
+    assert launcher.at_once('s1 >> play("*")\nonce(s1, now=True)')
+    assert launcher.at_once('once(s1 >> play("*"), now = True)  # [boom]')
+    assert not launcher.at_once('s1 >> play("*")\nonce(s1)')
+    assert not launcher.at_once('s1 >> play("*")  # once(s1, now=True)')

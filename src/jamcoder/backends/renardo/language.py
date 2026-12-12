@@ -55,6 +55,8 @@ NAME_HELP = {
     "rest": "rest(1): a pause of 1 beat in a dur pattern",
     "bounce": 'bounce(p1, dur=4, filename="loop.wav", path="x"): records players '
     "into a sample of exactly dur beats (inaudibly, from the bar after next)",
+    "once": "once(p1): p1 plays its next event once, then stops (a sample plays out); "
+    "once(p1, now=True): at once, not at the bar, and ends p1's last once sound (cut=False: not)",
     "Controller": 'Controller("MiniLab"): any MIDI controller; knobs([cc…]), pads([note…]), '
     "learn() names what you move",
 }
