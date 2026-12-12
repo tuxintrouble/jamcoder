@@ -267,7 +267,7 @@ You play with the letter keys, the mouse or a MIDI keyboard. A key you hold show
 
 ## 9. Projection
 
-![The projection window](images/projection.png)
+![The projection window: code, the OSC stream and a video behind them](images/projection_video.png)
 
 `F5` opens a second window for a projector or a stream. It shows the code in large letters over a wallpaper, a camera or a video, with tempo and bar.
 

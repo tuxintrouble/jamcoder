@@ -125,50 +125,6 @@ drums = Group(d1, d2)  # [strip]
 """
 )
 
-WALLPAPER = "neon"  # the README's picture of the projection
-SETLIST = """\
-# tonight
-
-1. **drums**: x-o-
-2. **bass**: four notes
-3. **chords**: pads
-4. *everyone joins in*
-"""
-
-
-def stage_shot(app: App, paper: str, name: str = "projection_2") -> None:
-    """The README's projection: one of our papers, the code in a wider
-    first column, the OSC stream over notes for the audience; something
-    selected."""
-    import dataclasses
-
-    from jamcoder import stage
-
-    projection = app.projection
-    projection.window.geometry("1280x720")
-    notes = Path(tempfile.mkdtemp(prefix="jamcoder-manual-")) / "tonight.md"
-    notes.write_text(SETLIST, encoding="utf-8")
-    look = dataclasses.replace(
-        app.look,
-        image=stage.OURS + paper,
-        panels=("code", ("osc", "markdown")),
-        area_markdown=str(notes),
-        split_across=62,
-        split_down=60,
-        logo="top right",
-    )
-    app.set_look(look)
-    tab = app.tab
-    tab.text.tag_remove("sel", "1.0", "end")
-    start = tab.text.search("[0, 0, 3, 4]", "1.0")
-    tab.text.tag_add("sel", start, f"{start}+12c")
-    tab.text.mark_set("insert", f"{start}+12c")
-    pump(app, 2.5)  # the OSC stream fills
-    shot(app, name, projection.window)
-    tab.text.tag_remove("sel", "1.0", "end")
-
-
-# what the browser shows offline is thin: a few of Renardo's characters for its picture
 BROWSER_SAMPLES = {
     "x": "Bass drum",
     "o": "Snare drum",
@@ -339,10 +295,6 @@ def main() -> None:
     shot(app, "slider", around=root)
     app.tab_escape(tab)
 
-    app.command_palette()
-    shot(app, "commands", app.palette.window)
-    app.palette.close()
-
     app.snippet_palette()
     app.palette.move(2)  # drums, with the whole list above and below
     pump(app, 0.2)
@@ -365,9 +317,10 @@ def main() -> None:
     shot(app, "scenes", app.palette.window)
     app.palette.close()
 
+    # the projection's picture is a real one (projection_video.png, with a
+    # video behind the code): only its settings are taken here
     app.toggle_projection()
     pump(app, 1.0)
-    shot(app, "projection", app.projection.window)
     root.geometry("1180x1000+0+0")  # a dialog is never taller than the main window
     pump(app)
     dialog = app.projection_settings()
@@ -375,7 +328,6 @@ def main() -> None:
     dialog.close()
     root.geometry("1180x720+0+0")
     pump(app)
-    stage_shot(app, WALLPAPER)
     app.toggle_projection()
 
     dialog = app.show_settings()
