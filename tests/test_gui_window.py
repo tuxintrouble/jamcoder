@@ -246,13 +246,15 @@ def test_settings_show_the_backends_options(app, tmp_path, monkeypatch):
     folders.box.selection_set(1)
     folders.remove()
     startup = dialog.fields["startup"].text
-    startup.focus_set()
-    startup.insert("1.0", "from nanokontrol2 import NanoKontrol2")
+    dialog.pages.select(4)  # the engine page: a field elsewhere does not get the keys
+    pump(app)
+    startup.focus_force()
+    pump(app)
+    startup.insert("1.0", "Clock.bpm = 100")
     startup.event_generate("<Return>")  # a new line, not save
-    startup.insert("end", "\nnk = NanoKontrol2()\n\n")
+    startup.insert("end", "Scale.default = Scale.minor\n\n")
     pump(app)
     assert dialog.window.winfo_exists()
-    dialog.pages.select(1)
     shot(app, "settings_backend", dialog.window)
     dialog.save()
     wanted = {
@@ -260,7 +262,7 @@ def test_settings_show_the_backends_options(app, tmp_path, monkeypatch):
         "arguments": "--pipe",
         "boot": False,
         "sample_folders": ["/home/x/loops", "/home/x/more"],
-        "startup": "from nanokontrol2 import NanoKontrol2\nnk = NanoKontrol2()",
+        "startup": "Clock.bpm = 100\nScale.default = Scale.minor",
     }
     assert app.backend.configured == wanted
     assert library.load_settings(tmp_path / "cfg")[app.backend.name] == wanted
@@ -462,7 +464,7 @@ def test_menus_open_with_alt_and_a_letter(app):
         for i in cascades
     ]
     assert titles == [
-        "File", "Edit", "Code", "Run", "View", "Tools", "Settings", "Engine", "Session", "Help"
+        "File", "Edit", "Code", "Run", "View", "Tools", "Session", "Help"
     ]  # fmt: skip
     assert letters[:7] == ["f", "e", "c", "r", "v", "t", "s"] and len(set(letters)) == len(letters)
     edit = app.root.nametowidget(menubar.entrycget(cascades[1], "menu"))
@@ -490,12 +492,12 @@ def test_menus_open_with_alt_and_a_letter(app):
 
 
 def test_settings_are_no_taller_than_a_small_main_window(app):
-    app.root.geometry("900x480")
-    until(app, lambda: app.root.winfo_height() == 480)
+    app.root.geometry("900x420")  # MIN_WINDOW: smaller does not shrink the form
+    until(app, lambda: app.root.winfo_height() == 420)
     dialog = app.show_settings()
     pump(app, 0.3)
     until(app, lambda: dialog.scrolls)
-    assert dialog.window.winfo_height() <= 480
+    assert dialog.window.winfo_height() <= 420
     assert dialog._canvas.yview()[0] == 0.0  # and start at the top
     save = [b for b in dialog._bar.winfo_children() if b.cget("text") == "save"][0]
     assert save.winfo_ismapped()  # the buttons do not scroll away
@@ -619,8 +621,6 @@ def test_settings_pages_apply_panel_places_at_once_and_restart_on_demand(app, mo
 
     options = [
         Option("executable", "Renardo", "path", "", "empty: not found", at_start=True),
-        Option("midi_port", "MIDI controller", "choice", "", "", ("nanoKONTROL2:0",),
-               page="devices"),
         Option("midi_roles", "MIDI devices", "roles", {}, "",
                ("APC mini mk2 24:0", "Keystation Mini 32 MK3 16:0"), page="devices"),
     ]  # fmt: skip
@@ -630,8 +630,17 @@ def test_settings_pages_apply_panel_places_at_once_and_restart_on_demand(app, mo
     dialog = app.show_settings()
     pump(app)
     names = [dialog.pages.tab(i, "text") for i in range(dialog.pages.index("end"))]
-    assert names == ["editor", "engine", "samples & recording", "devices", "session"]
-    assert dialog.pages.index("current") == 1  # Renardo not found: the engine page first
+    assert names == [
+        "general",
+        "editor",
+        "colours",
+        "player view",
+        "engine",
+        "samples & recording",
+        "devices",
+        "session",
+    ]
+    assert dialog.pages.index("current") == 4  # Renardo not found: the engine page first
     restart = dialog.groups["restart"]
     assert not any(w.winfo_ismapped() for w in restart)
     shot(app, "settings_engine", dialog.window)
@@ -643,14 +652,14 @@ def test_settings_pages_apply_panel_places_at_once_and_restart_on_demand(app, mo
     dialog.cancel()  # ... and back
     until(app, lambda: app.console_side == "right")
     assert app.backend.configured.get("executable") != "/opt/renardo"  # not saved
+    app.settings["loop_bars"] = 2
     dialog = app.show_settings()
     pump(app)
-    dialog.pages.select(3)
-    label, _ = dialog.port_labels["midi_port"]
-    dialog.fields["midi_port"].set("nano")
-    assert label.cget("text") == "found"
-    dialog.fields["midi_port"].set("launch")
-    assert label.cget("text") == "not connected"
+    dialog.pages.select(5)
+    pump(app)
+    shot(app, "settings_sounds", dialog.window)
+    assert dialog.values()["loop_bars"] == 2  # the looper's, kept as they are
+    dialog.pages.select(6)
     devices = dialog.fields["midi_roles"]
     assert list(devices.roles) == ["apc mini mk2", "keystation mini 32 mk3"]
     assert devices.get() == {}  # suggested only, nothing chosen
@@ -658,17 +667,24 @@ def test_settings_pages_apply_panel_places_at_once_and_restart_on_demand(app, mo
     assert note.cget("text") == "looks like: keyboard"
     note.event_generate("<Button-1>")  # takes the suggestion
     assert devices.get() == {"keystation mini 32 mk3": "keyboard"} and note.cget("text") == ""
-    devices.roles["keystation mini 32 mk3"].set("not used")
-    devices.roles["apc mini mk2"].set("APC mini")
+    devices.frame.grid_slaves(row=0, column=3)[0].event_generate("<Button-1>")
+    assert devices.get()["apc mini mk2"] == "Mixer + Launcher"  # its suggestion: modes ticked
+    kind, ticks = devices.roles["keystation mini 32 mk3"]
+    kind.set("not used")
+    kind, ticks = devices.roles["apc mini mk2"]
+    ticks["Mixer"].set(False)
+    ticks["Fixed"].set(True)
     pump(app)
+    assert devices.frame.grid_slaves(row=0, column=2)[0].winfo_ismapped()  # the modes, shown
+    assert not devices.frame.grid_slaves(row=1, column=2)  # not used: no modes
     shot(app, "settings_devices", dialog.window)
-    assert dialog.values()[app.backend.name]["midi_roles"] == {"apc mini mk2": "APC mini"}
-    place = devices.place["apc mini mk2"]
-    assert place.get() == "window"  # the APC mini's own default
+    assert dialog.values()[app.backend.name]["midi_roles"] == {"apc mini mk2": "Fixed + Launcher"}
+    # where panels go is on the page general, for each kind, with or without a device
+    window = dialog.panel_windows["pads"]
+    assert window.get() is True  # a pad controller's own default
     assert "docked" not in dialog.values()  # nothing moved: nothing stored
-    assert devices.frame.grid_slaves(row=1, column=2) == []  # not used: no place to choose
-    place.set("docked")
-    assert dialog.values()["docked"] == {"APC mini mk2": True}
+    window.set(False)
+    assert dialog.values()["docked"] == {"group:pads": True}
     stopped = []
     monkeypatch.setattr(app.backend, "stop", lambda keep_runtime=False: stopped.append(1))
     monkeypatch.setattr(app.backend, "restart", lambda: True)
@@ -717,7 +733,7 @@ def test_launcher_keys_run_marked_blocks(app):
     pump(app)
     assert app.backend.players == {}
 
-    app.settings["launcher_follow"] = "off"
+    app.settings["launcher_follow"] = "stage"
     tab.text.mark_set("insert", "1.0")
     app.launch(10)
     pump(app)
@@ -735,3 +751,90 @@ def test_launcher_waits_for_the_bar_only_with_players(app, monkeypatch):
     assert app.launch_quantize(Slot(2, 3, 3, 3, "Clock.bpm", ())) == "now"
     monkeypatch.setattr(type(app.backend), "capabilities", property(lambda s: Capabilities()))
     assert app.launch_quantize(Slot(1, 1, 1, 1, "d1", ("d1",))) == "now"  # cannot wait
+
+
+def test_after_a_theme_switch_the_bottom_shows_again(app):
+    """The window is built anew: the console and the controls under the
+    editor still come and go (they kept their old, destroyed widgets)."""
+    app.toggle_player_view()
+    app.set_theme("light")
+    pump(app)
+    assert app.player_view is not None and app.player_view.winfo_exists()  # open again
+    app.toggle_player_view()
+    assert app.player_view is None
+    app.toggle_player_view()
+    pump(app)
+    assert app.player_view.winfo_ismapped()
+    was = app._console_shown()
+    app.toggle_console()
+    pump(app)
+    assert app._console_shown() != was
+    app.toggle_console()
+    pump(app)
+    assert app._console_shown() == was
+
+
+def test_the_projection_measures_a_line_once_and_keeps_its_fonts(app):
+    from jamcoder.projection import _Font
+
+    app.toggle_projection()
+    pump(app, 0.2)
+    projection = app.projection
+    font = projection._font(family="Courier", size=-20)
+    assert projection._font(family="Courier", size=-20) is font and isinstance(font, _Font)
+    width = font.measure("d1 >> play('x-o-')")
+    assert font._widths["d1 >> play('x-o-')"] == width
+    app.toggle_projection()
+
+
+def test_every_menu_key_is_in_the_manuals_key_table(app):
+    from pathlib import Path
+
+    manual = Path(__file__).parent.parent / "docs" / "manual.md"
+    table = manual.read_text().split("## 14. Keys at a glance", 1)[1]
+    missing = []
+
+    def walk(items):
+        for item in items:
+            if item is None:
+                continue
+            if len(item) == 2:
+                walk(item[1])
+            elif item[1]:
+                arrows = {"Down": "↓", "Up": "↑", "PgUp": "PgUp", "PgDn": "PgDn"}
+                keys = []
+                for part in item[1].split(" / "):  # Ctrl+/ is one key
+                    plus = part.strip().split("+")
+                    keys.append("+".join(arrows.get(p, p) for p in plus) if plus[-1] else part)
+                if not all(f"`{key}`" in table for key in keys):
+                    missing.append(f"{item[1]} ({item[0]})")
+
+    for _menu, items in app._commands():
+        walk(items)
+    assert missing == [], "\n".join(missing)
+
+
+def test_run_all_full_screen_and_a_restart_key_that_asks(app):
+    type_text(app, "d1 >> play('x')\n\nb1 >> bass([0])")
+    app.tab.text.event_generate("<Control-Shift-Return>")
+    until(app, lambda: {"d1", "b1"} <= set(app.player_states))
+    restarted = []
+    app.restart_engine = lambda: restarted.append(True)
+    app.restart_key()
+    assert not restarted and "again" in app.status_msg.get()
+    app.restart_key()
+    assert restarted == [True]
+    app.toggle_fullscreen()
+    assert app.fullscreen
+    app.toggle_fullscreen()
+    assert not app.fullscreen
+
+
+def test_settings_open_with_values_edited_by_hand(app):
+    app.settings.update(
+        launcher_follow="nowhere", pv_order="?", launcher_mode=3, pv_fill=None, session_port="x"
+    )
+    dialog = app.show_settings()
+    pump(app)
+    assert dialog.window.winfo_exists()
+    dialog.close()

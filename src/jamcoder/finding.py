@@ -5,12 +5,16 @@ from __future__ import annotations
 import re
 
 
-def matches(text: str, query: str, case: bool = False) -> list[tuple[int, int]]:
-    """(start, end) of every place where `query` stands, not overlapping."""
+def matches(text: str, query: str, case: bool = False, word: bool = False) -> list[tuple[int, int]]:
+    """(start, end) of every place where `query` stands, not overlapping;
+    with `word` only where it is not part of a longer name (d1, not d12)."""
     if not query:
         return []
     flags = 0 if case else re.IGNORECASE
-    return [(m.start(), m.end()) for m in re.finditer(re.escape(query), text, flags)]
+    pattern = re.escape(query)
+    if word:
+        pattern = rf"(?<!\w){pattern}(?!\w)"
+    return [(m.start(), m.end()) for m in re.finditer(pattern, text, flags)]
 
 
 def pick(found: list[tuple[int, int]], cursor: int, direction: int) -> int | None:

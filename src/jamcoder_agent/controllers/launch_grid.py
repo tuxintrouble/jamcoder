@@ -45,7 +45,7 @@ from __future__ import annotations
 import threading
 from typing import Any
 
-from . import devices, find_port, hide, mixer, mixes, name_of, show
+from . import devices, find_port, hide, mixer, name_of, show
 from .mixer import MixerStrip
 
 _mixers = mixer  # the module, where a parameter `mixer` hides its name
@@ -68,10 +68,14 @@ COLOURS = {  # the launcher's colour names in that palette
     "red": 5,
     "orange": 9,
     "yellow": 13,
+    "lime": 17,
     "green": 21,
+    "mint": 29,
     "cyan": 33,
+    "sky": 41,
     "blue": 45,
     "purple": 49,
+    "magenta": 53,
     "pink": 57,
     "white": 3,
 }
@@ -94,9 +98,8 @@ class Strip:
     def __init__(self, controller: GridController, number: int):
         self.controller, self.number = controller, number
 
-    def bind(self, target, definition=None):
-        """This column is `target`, a player or a group, whatever the text
-        says (`definition` as for the nanoKONTROL2; not needed here)."""
+    def bind(self, target):
+        """This column is `target`, a player or a group, whatever the text says."""
         self.controller._bind_strip(self.number, target)
         return self
 
@@ -119,14 +122,16 @@ class GridController:
     scenes = 8  # scene buttons, one per row from the top (0: none)
     faders = 0  # faders, from the left
     master = False  # the last fader is the volume of all columns
-    role = ""  # its role in the IDE's settings (for "no mixer")
     free_name = "fader"  # what its faders are called without a mixer: apf[1] …
     lights = LIGHTS
     colours = COLOURS
-    pages = 4  # pages of columns and of rows, as the nanoKONTROL2's banks
+    pages = 4  # pages of columns and of rows
     # stop buttons that, with shift, turn the page: {button: "up", "down",
     # "left" or "right"} (their other shift meaning, mute, goes)
     page_buttons: dict[int, str] = {}
+    # stop buttons that, with shift, choose the faders' mode: {button: "mixer",
+    # "instrument", "fixed" or "launcher"} (one of the device's modes)
+    mode_buttons: dict[int, str] = {}
 
     # --- what the device sends: ("note", n) or ("cc", n), None for nothing ----------
 
@@ -165,41 +170,47 @@ class GridController:
         auto_start: bool = True,
         var=None,
         dock=None,
-        auto: bool = True,
         mixer: bool | None = None,
+        mix: Any = None,
+        modes: list[str] | None = None,
     ):
         """`port_name`: part of the MIDI port's name (default: the class's `port`).
         `dock`: the IDE shows it docked (True) or in a window (False); None
-        leaves it to the IDE. `auto`: the columns not bound in code
-        (`ctrl[3].bind(d1)`, `ctrl.strips(...)`) follow the text; without, they
-        stay empty. `var`: makes a volume TimeVar (for tests). `mixer=False`:
-        the faders mix nothing, they are free as `apf[1]` … (`free`, MIDI
-        learn); None: as the IDE's settings say."""
+        leaves it to the IDE. The columns not bound in code
+        (`ctrl[3].bind(d1)`, `ctrl.strips(...)`) follow the text. `var`:
+        makes a volume TimeVar (for tests). `modes`: what the device is
+        there for, as the IDE's settings say (mapped.MODES; default the
+        launcher and the mixer): the pads launch always, the faders follow
+        the mode, and mix only if "mixer" is one. `mixer=False`: the faders
+        mix nothing, they are free as `apf[1]` … (`free`, MIDI learn).
+        `mix`: the mixer its faders move (default: the one the IDE's mixer
+        view and every device share, jcmix.py)."""
+        from . import mapped
+
         self.dock = dock
-        self.mixer = mixes(self.role) if mixer is None else bool(mixer)
-        self.auto = bool(auto)
+        chosen = set(modes) if modes is not None else {"launcher", "mixer"}
+        if mixer is not None:
+            chosen = (chosen | {"mixer"}) if mixer else (chosen - {"mixer"})
+        self.modes = [m for m in mapped.MODES if m in chosen] or ["launcher"]
+        self.mode = "launcher" if "launcher" in self.modes else self.modes[0]
+        self.mixer = "mixer" in self.modes
+        self._control_takeover: dict[tuple[str, int], Any] = {}  # (mode, fader)
+        self._pages_shown: dict[str, tuple] = {}  # mode -> (player, page) its faders are
         if var is None:
-            from .nanokontrol2 import StateVar as var
+            from .controls import StateVar as var
+        self._var, self._mix_given = var, mix
+        self._takeover: dict[int, Any] = {}  # column -> mapped.Takeover of its fader
         self.wanted = port_name or self.port
         self.port_open = ""
         self.connected = False
         self.held_shift = False
         self.page = [0, 0]  # the page of columns and of rows the device shows
-        strips = self.faders - (1 if self.master else 0)
         self.master_level = 1.0
-        # a mixer strip per column of every page (mixer.py, as the
-        # nanoKONTROL2's channels); only columns with a fader touch their
-        # player's volume: the faders act on the page shown
+        # a strip per column of every page, for what is bound to it and for
+        # starting and stopping; the volume is the shared mixer's (jcmix.py),
+        # so the faders, the IDE's mixer view and other devices move the same
         self.width = self.columns * self.pages
-        self.mix = [
-            MixerStrip(
-                i,
-                START_VOLUME,
-                var=var,
-                controls=("amp",) if self.mixer and i % self.columns < strips else (),
-            )
-            for i in range(self.width)
-        ]
+        self.mix = [MixerStrip(i, START_VOLUME, var=var, controls=()) for i in range(self.width)]
         for strip in self.mix:
             strip.tag, strip.code = f"[{self.device}] column", "ctrl"
         self._free_at: list[float | None] = [None] * self.faders  # free faders' positions
@@ -220,6 +231,7 @@ class GridController:
         cls._active = self
         show(self)
         _mixers.register(self)
+        mapped.devices.add(self)  # it hears the pages of the player view and fixed controls
         if auto_start:
             self.start()
 
@@ -268,15 +280,24 @@ class GridController:
             return [float(v or 0.0) for v in self._free_at]
         strips = self.faders - (1 if self.master else 0)
         first = self.page[0] * self.columns
-        shown = [float(s.vol.value) for s in self.mix[first : first + strips]]
+        shown = [float(s.vol.value) for s in self.shared.strips[first : first + strips]]
         return shown + ([self.master_level] if self.master else [])
+
+    @property
+    def shared(self) -> Any:
+        """The mixer the faders move."""
+        if self._mix_given is None:
+            from .jcmix import shared
+
+            self._mix_given = shared(self._var)
+        return self._mix_given
 
     @property
     def free(self) -> Any:
         """The faders as free controls (without a mixer): `apf = apc.free`,
-        `apf[2].hz(200, 5000)`, like the nanoKONTROL2's nkf."""
+        `apf[2].hz(200, 5000)`, read like every control."""
         if self._free is None:
-            from .nanokontrol2 import Control  # loads Renardo's TimeVar
+            from .controls import Control  # loads Renardo's TimeVar
 
             controls = [Control(self.free_name, i + 1) for i in range(self.faders)]
             for control, at in zip(controls, self._free_at, strict=True):
@@ -288,7 +309,7 @@ class GridController:
     @property
     def amps(self) -> list:
         """The columns' volumes (amplify), as TimeVars."""
-        return [strip.amp for strip in self.mix]
+        return [strip.amp for strip in self.shared.strips[: self.width]]
 
     @property
     def bound(self) -> dict[int, Any]:
@@ -305,6 +326,15 @@ class GridController:
                 strip.by_code = False
             else:
                 strip.bind(target)
+            self._feed_mix()
+
+    def _feed_mix(self) -> None:
+        """The shared mixer's strips are this device's columns, those bound
+        in code included (the IDE sends the same with mixer_columns)."""
+        if not self.mixer:
+            return
+        names = [n or name_of(s.player) for n, s in zip(self.names, self.mix, strict=True)]
+        self.shared.set_columns(names, [s.player for s in self.mix])
 
     def decode(self, kind: str, number: int, value: int) -> tuple | None:
         """A MIDI message as ("pad", column, row, pressed), ("track", column,
@@ -338,8 +368,8 @@ class GridController:
                 "shift": self.held_shift,
                 "columns": list(self.names),
                 "page": list(self.page),
-                "auto": self.auto,
                 "mixer": self.mixer,
+                "mode": self.mode,
                 "bound": {str(n): name_of(t) for n, t in sorted(self.bound.items())},
                 "layout": {
                     "columns": self.columns,
@@ -386,9 +416,10 @@ class GridController:
                 if strip.by_code:
                     continue
                 if player is None:
-                    strip.player, strip.definition, strip.group = None, None, []
+                    strip.player, strip.group = None, []
                 elif strip.player is not player:
                     strip.bind(player, by_code=False)
+            self._feed_mix()
 
     def set_lights(self, cells: dict) -> None:
         """{(column, row): (state, colour)} from the IDE; off for the rest.
@@ -437,6 +468,9 @@ class GridController:
                 if kind == "track" and self.held_shift and event[1] in self.page_buttons:
                     self.turn(self.page_buttons[event[1]])
                     return
+                if kind == "track" and self.held_shift and event[1] in self.mode_buttons:
+                    self.choose_mode(self.mode_buttons[event[1]])
+                    return
                 left, top = self.page[0] * self.columns, self.page[1] * self.rows
                 if kind == "pad":
                     what = [event[1] + left, event[2] + top]
@@ -447,10 +481,63 @@ class GridController:
         except Exception as exc:  # the sound comes first
             self._log(f"{event}: {exc!r}")
 
+    # --- modes: what the faders do -------------------------------------------------
+
+    def choose_mode(self, mode: str) -> None:
+        """A mode button: the faders' mode, and the IDE shows its view."""
+        from . import mapped
+
+        if mode not in self.modes:
+            self._log(f"{mode}: not one of its modes ({' + '.join(self.modes)})")
+            return
+        with self._lock:
+            self.mode = mode
+        self._log(mode)
+        mapped.emit("nav", device=self._name(), action="mode", mode=mode, column="")
+
+    def follow_view(self, mode: str) -> None:
+        """The IDE shows the view of `mode`: the faders follow, if it is one of the device's."""
+        if mode in self.modes:
+            with self._lock:
+                self.mode = mode
+
+    def instrument_page(self, player: str, values: dict, mode: str = "instrument",
+                        page: int = 0) -> None:  # fmt: skip
+        """Where the faders stand in the player view or the fixed controls,
+        for soft takeover: {"fader": [units or None], …}, slot 1 first."""
+        from .mapped import Takeover
+
+        with self._lock:
+            fresh = self._pages_shown.get(mode) != (player, page)  # another player or page
+            self._pages_shown[mode] = (player, page)
+            for slot, unit in enumerate((values.get("fader") or [])[: self.columns], start=1):
+                control = self._control_takeover.setdefault((mode, slot), Takeover())
+                control.aim(None if unit is None else float(unit), fresh)
+
+    def _control_fader(self, mode: str, number: int, value: float) -> None:
+        """A fader in the mode *instrument* or *fixed*: as the fader row of
+        that view, the IDE writes it into the code."""
+        from . import mapped
+        from .mapped import Takeover
+
+        control = self._control_takeover.setdefault((mode, number), Takeover())
+        if not control.move(value):
+            return
+        if control.just_caught:
+            mapped.pickup(mode, "fader", number, self._name())
+        mapped.emit(
+            "instrument", device=self._name(), mode=mode, control="fader", slot=number, value=value
+        )
+
     def _fader(self, number: int, value: float) -> None:
         if not 1 <= number <= self.faders:
             return
         value = max(0.0, min(1.0, value))
+        last = self.master and number == self.faders
+        if self.mode in ("instrument", "fixed") and not last and number <= self.columns:
+            with self._lock:
+                self._control_fader(self.mode, number, value)
+            return
         with self._lock:
             if not self.mixer:  # a free fader: learn it, or drive what it maps
                 func, self._learn = self._learn, None
@@ -467,15 +554,30 @@ class GridController:
             strips = self.faders - (1 if self.master else 0)
             if self.master and number == self.faders:  # all columns, every page
                 self.master_level = value
-                touched = [s for s in self.mix if "amp" in s.controls]
-            else:
+                self.shared.master(value)
+            elif number <= strips:
                 column = self.page[0] * self.columns + number - 1
-                touched = [self.mix[column]] if number <= strips else []
-                for strip in touched:
-                    strip.vol.value = value
-            for strip in touched:
-                strip.gain = self.master_level
-                strip.update_amp()
+                strips = self.shared.strips
+                if column < len(strips) and strips[column].player is None:
+                    strips[column].vol.value = value  # no player yet: just its place
+                elif self._caught(column, value):
+                    self.shared.set(column, "vol", value)
+
+    def _caught(self, column: int, value: float) -> bool:
+        """Soft takeover against the strip's volume now (the mixer view or
+        another device may have moved it); a catch lights up on screen."""
+        from .mapped import Takeover, pickup
+
+        control = self._takeover.setdefault(column, Takeover())
+        strips = self.shared.strips
+        # a strip nobody has moved yet: the fader's place is the truth, at once
+        live = column < len(strips) and getattr(strips[column], "live", True)
+        control.aim(float(strips[column].vol.value) if live else None)
+        if not control.move(value):
+            return False
+        if control.just_caught:
+            pickup("mixer", "fader", column + 1, self._name())
+        return True
 
     def turn(self, direction: str) -> None:
         """Another page: "left", "right" (8 columns), "up", "down" (8 rows),
@@ -547,8 +649,11 @@ class GridController:
             finally:
                 self.connected, self.port_open = False, ""
                 out, self._out = self._out, None
-                if out is not None:
-                    out.close()
+                try:
+                    if out is not None:
+                        out.close()
+                except Exception as exc:  # a device pulled out: go on looking for it
+                    self._log(f"closing its output: {exc!r}")
 
     def _message(self, msg) -> None:
         try:
@@ -603,6 +708,9 @@ class GridController:
             self._light_pad(column, row, velocity, channel)
 
     def close(self) -> None:
+        from . import mapped
+
+        mapped.devices.discard(self)
         mixer._mixers.discard(self)
         hide(self)
         if type(self).__dict__.get("_active") is self:
@@ -613,6 +721,6 @@ class GridController:
 
 
 def _bank(items: list, name: str) -> Any:
-    from .nanokontrol2 import _Bank
+    from .controls import _Bank
 
     return _Bank(items, name)

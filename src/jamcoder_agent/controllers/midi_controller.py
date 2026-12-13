@@ -1,5 +1,5 @@
 """Any MIDI controller: knobs, faders and buttons, described in live code or
-in a profile, mapped like the nanoKONTROL2's controls.
+in a profile, read like every control (`.f()`, `.hz()` …).
 
     mc = Controller("MiniLab")                  # part of the port's name
     knobs = mc.knobs([74, 71, 76, 77])          # CC numbers, in the order of the device
@@ -28,10 +28,11 @@ import time
 from pathlib import Path
 
 import mido
+from renardo_lib.runtime import Clock
 
 from .. import userdirs
 from . import find_port, hide, show
-from .nanokontrol2 import Clock, Control, _Bank, _contains, _log, _player_name, _short
+from .controls import Control, _Bank, _contains, _log, _player_name, _short
 
 KINDS = ("knob", "fader", "button")
 BUILT_IN = Path(__file__).resolve().parent / "profiles"
@@ -184,7 +185,7 @@ class MidiController:
         leaves it to the IDE."""
         self.dock = dock
         if log is not None:
-            from .nanokontrol2 import _level_value, _log_state
+            from .controls import _level_value, _log_state
 
             _log_state["level"] = _level_value(log)
         self.groups: dict[str, Group] = {}
@@ -486,14 +487,7 @@ class MidiController:
                 "device": self.device,
                 "connected": bool(self.connected),
                 "port": self.port,
-                "mode": "custom",
                 "page": 1,
-                "bank": 1,
-                "pages": 1,
-                "strips": [],
-                "buttons": {},
-                "recording": False,
-                "bindings": {},
                 "groups": groups,
             }
 

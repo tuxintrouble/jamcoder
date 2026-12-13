@@ -76,7 +76,7 @@ def test_scheduled_functions_leave_the_clocks_list_again(runtime):
     assert clock.now_flag is False
 
 
-def test_mute_is_over_when_the_player_got_a_new_amplify(runtime):
+def test_a_mute_outlasts_a_stop_and_a_new_amplify(runtime):
     p1 = runtime.namespace["p1"] = Player("p1")
     runtime.player_action("p1", "mute")
     assert runtime._is_muted("p1", p1) and p1.attr["amplify"] == [0]
@@ -84,44 +84,17 @@ def test_mute_is_over_when_the_player_got_a_new_amplify(runtime):
     assert not runtime._is_muted("p1", p1) and p1.attr["amplify"] != [0]
 
     runtime.player_action("p1", "mute")
-    p1.amplify = 1  # what a stop and a new start do (Player.reset)
-    assert not runtime._is_muted("p1", p1) and runtime._muted == {}
-    runtime.player_action("p1", "mute")  # so one click mutes again
-    assert p1.attr["amplify"] == [0]
+    assert runtime.muted_names() == ["p1"]  # it does not play: its M stays lit
+    p1.amplify = 0.7  # what a stop and a new start do (Player.reset), or a strip
+    assert runtime._is_muted("p1", p1) and p1.attr["amplify"] == [0]  # still muted
+    runtime.player_action("p1", "mute")  # unmuted: what came in meanwhile
+    assert p1.attr["amplify"] != [0] and runtime.muted_names() == []
 
 
 def test_panic_frees_the_nodes_even_if_the_clock_fails(runtime):
     with pytest.raises(RuntimeError):
         runtime.panic()
     assert runtime.freed == [1]
-
-
-def test_a_player_on_a_controller_channel_is_muted_there(runtime, monkeypatch):
-    from jamcoder_agent import controllers
-
-    p1 = runtime.namespace["p1"] = Player("p1")
-    p2 = runtime.namespace["p2"] = Player("p2")
-    channel = types.SimpleNamespace(player=p1, mute=types.SimpleNamespace(value=False))
-    toggled = []
-
-    class Nano:
-        def channel_of(self, player):
-            return channel if player is p1 else None
-
-        def toggle_mute(self, ch):
-            toggled.append(ch)
-            ch.mute.value = not ch.mute.value
-
-    monkeypatch.setattr(controllers, "active", lambda: Nano())
-    runtime.player_action("p1", "mute")  # Ctrl+M: the channel's M, LED and panel along
-    assert toggled == [channel] and channel.mute.value and p1.attr["amplify"] == [1]
-    assert runtime._channel_muted(p1)
-    channel.mute.value = False  # M on the device
-    assert not runtime._channel_muted(p1)
-    runtime.player_action("p2", "mute")  # not bound: muted through amplify as before
-    assert runtime._is_muted("p2", p2) and toggled == [channel]
-    monkeypatch.setattr(controllers, "active", lambda: 1 / 0)
-    assert not runtime._channel_muted(p1)  # a broken controller hides nothing
 
 
 def test_recording_goes_to_the_sound_server(runtime, tmp_path):
@@ -146,16 +119,17 @@ def test_a_group_column_whose_line_has_not_run_gets_its_players(runtime):
     from test_apc_mini import Var
 
     from jamcoder_agent import controllers
-    from jamcoder_agent.controllers import apc_mini
+    from jamcoder_agent.controllers import apc_mini, jcmix
 
     controllers.show(None)
     d1, d2 = Player("d1"), Player("d2")
     runtime.namespace.update(d1=d1, d2=d2)
-    apc = apc_mini.ApcMini(auto_start=False, var=Var)
+    apc = apc_mini.ApcMini(auto_start=False, var=Var, mix=jcmix.Mix(var=Var))
     try:
         members = {"drums": ["d1", "d2"]}  # `drums = Group(d1, d2)  # [strip]`, not run
         runtime.launcher(["drums"], [], "APC mini mk2", members)
         amp = apc.amps[0]
+        apc.set_control("fader", 1, 1.0)
         assert d1.attr["amplify"] == [amp] and d2.attr["amplify"] == [amp]
         stand_in = apc.mix[0].player
         runtime.launcher(["drums"], [], "APC mini mk2", members)
@@ -175,7 +149,7 @@ def test_learn_listens_on_every_device_and_names_them(runtime, monkeypatch):
     from test_apc_mini import Var
 
     from jamcoder_agent import controllers
-    from jamcoder_agent.controllers import apc_mini, launch_grid
+    from jamcoder_agent.controllers import apc_mini, launch_grid, views
 
     class Keyboard:
         def learn(self, func):
@@ -194,16 +168,12 @@ def test_learn_listens_on_every_device_and_names_them(runtime, monkeypatch):
         assert heard == [("cc", 7, "kb.cc(7)")] and apc.levels[1] == 0.5
         assert keyboard.func is None
 
-        runtime.namespace["kb"] = Player("kb")  # Renardo has a player for every two letters
         runtime.name_devices()
-        assert runtime.namespace["kb"] is keyboard
-        runtime.namespace["kb"] = "the set's own"
+        assert runtime.namespace["jckey"] is views.jckey and "kb" not in runtime.namespace
+        assert type(runtime.namespace["jcmidi"]).__name__ == "Learned"
+        runtime.namespace["jckey"] = "the set's own"
         runtime.name_devices()
-        assert runtime.namespace["kb"] == "the set's own"  # never over the set's names
-        playing = runtime.namespace["kb"] = Player("kb")
-        runtime.namespace["Clock"].playing = [playing]
-        runtime.name_devices()
-        assert runtime.namespace["kb"] is playing  # a player that plays stays
+        assert runtime.namespace["jckey"] == "the set's own"  # never over the set's names
         assert runtime.namespace["apf"] == "the faders"
     finally:
         apc.close()
@@ -346,3 +316,62 @@ def test_the_sample_list_counts_each_pack_from_0(runtime, monkeypatch):
         (0, 1, False),
         (1, 0, True),
     ]
+
+
+def test_a_synths_arguments_come_from_its_scd_file():
+    from jamcoder_agent.runtime import scd_params
+
+    code = "SynthDef.new(\\bass, {|amp=1, sus=1, freqs=[1, 2], cutoff=4000, input|\nvar x;"
+    assert scd_params(code) == [
+        ["amp", 1.0],
+        ["sus", 1.0],
+        ["freqs", None],
+        ["cutoff", 4000.0],
+        ["input", None],
+    ]
+    assert scd_params("no synth here") == []
+
+
+def test_player_values_say_what_a_var_or_a_pattern_is_now(runtime):
+    class Var:  # a TimeVar: worked out at this beat
+        def now(self):
+            return 620.0
+
+    class Playing(Player):
+        def now(self, attr):
+            return {"lpf": Var(), "room": (0.3, 0.6), "chop": "x"}[attr]
+
+    p1 = Playing("p1")
+    p1.__dict__["attr"].update({"lpf": [Var()], "room": [(0.3, 0.6)], "chop": ["x"]})
+    runtime.namespace["p1"] = p1
+    runtime.namespace["Player"] = Player
+    values = runtime.player_values("p1", ["lpf", "room", "chop", "hpf"])
+    assert values == {"lpf": 620.0, "room": 0.3, "chop": None, "hpf": None}
+
+
+def test_an_earlier_preview_ends_where_the_next_is_heard(runtime, monkeypatch):
+    """A loop played again in the sample editor: the last round fades out
+    when the next one sounds (Clock.latency from now), not before."""
+    from jamcoder_agent import runtime as module
+
+    waits = []
+
+    class Timer:
+        def __init__(self, wait, func, args):
+            waits.append(wait)
+            self.daemon = False
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr(module.threading, "Timer", Timer)
+    runtime._clock.server = types.SimpleNamespace(addr="127.0.0.1", port=57110)
+    runtime._release_def_sent = True
+    sent = []
+    monkeypatch.setattr(runtime, "_send_server", lambda data, server: sent.append(data))
+    runtime._preview_notes = [(1, 2, 3, time.time() - 1.0)]  # sounding for a second
+    runtime._silence_previews(at=time.time() + 0.25)
+    assert len(waits) == 1 and 0.2 < waits[0] <= 0.25 and sent == []
+    runtime._preview_notes = [(1, 2, 3, time.time() - 1.0)]
+    runtime._silence_previews()  # ■: at once
+    assert len(sent) == 1

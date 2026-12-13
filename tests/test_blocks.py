@@ -1,4 +1,4 @@
-from jamcoder.blocks import find_block, line_at
+from jamcoder.blocks import Block, find_block, line_at, whole
 
 TEXT = "Clock.bpm = 120\n\nd1 >> play('x-o-')\nd2 >> play('  * ')\n\n   \nb1 >> acidbass([0,3])"
 
@@ -35,3 +35,10 @@ def test_from_block_to_block():
     assert neighbour_block(text, 8, -1) == 7  # inside a block: first to its start
     assert neighbour_block(text, 7, -1) == 5 and neighbour_block(text, 1, -1) is None
     assert block_starts("") == [] and neighbour_block("", 1, 1) is None
+
+
+def test_whole_is_all_of_the_text():
+    assert whole("d1 >> play('x')\n\nb1 >> bass()\n", 3) == Block(
+        1, 3, "d1 >> play('x')\n\nb1 >> bass()"
+    )
+    assert whole("\n  \n", 1) is None

@@ -1,25 +1,16 @@
 """The agent-side APC mini mk2, without the device and without Renardo."""
 
 import pytest
+from helpers import Player, Var
 
 from jamcoder_agent import controllers, protocol
-from jamcoder_agent.controllers import apc_mini, launch_grid, launchpad_mini
+from jamcoder_agent.controllers import apc_mini, jcmix, launch_grid, launchpad
 
 
-class Var:
-    def __init__(self, value):
-        self.value = value
-
-
-class Player:
-    def __init__(self):
-        self.attr = {}
-
-    def __setattr__(self, name, value):
-        if name == "attr":
-            object.__setattr__(self, name, value)
-        else:
-            self.attr[name] = value
+@pytest.fixture(autouse=True)
+def own_mixer(monkeypatch):
+    """Every test its own shared mixer (jcmix.shared), without Renardo."""
+    monkeypatch.setattr(jcmix, "_shared", jcmix.Mix(var=Var))
 
 
 @pytest.fixture
@@ -55,12 +46,12 @@ def test_presses_go_to_the_ide(apc):
     apc.press("pad 3 2")
     apc.press("pad 3 2", False)  # a release does nothing
     apc.press("shift")
-    apc.press("track 4")
+    apc.press("scene 4")
     apc.press("shift", False)
     apc.press("scene 1")
     assert apc.heard == [
         {"pad": [3, 2], "other": False, "device": "APC mini mk2"},
-        {"track": 4, "other": True, "device": "APC mini mk2"},
+        {"scene": 4, "other": True, "device": "APC mini mk2"},
         {"scene": 1, "other": False, "device": "APC mini mk2"},
     ]
 
@@ -68,13 +59,31 @@ def test_presses_go_to_the_ide(apc):
 def test_faders_set_the_columns_volume(apc):
     d1, b1 = Player(), Player()
     apc.set_columns(["d1", "b1"], [d1, b1])
-    assert d1.attr["amplify"] is apc.amps[0] and b1.attr["amplify"] is apc.amps[1]
-    apc.set_control("fader", 1, 0.5)
-    assert apc.amps[0].value == 0.5
-    apc.set_control("fader", 9, 0.5)  # master
-    assert apc.amps[0].value == 0.25 and apc.amps[1].value == 0.4
-    assert apc.snapshot()["faders"][:2] == [0.5, 0.8]
+    assert "amplify" not in d1.attr  # the shared mixer's strips: nothing till moved
+    apc.set_control("fader", 1, 0.5)  # nobody moved it yet: at once
+    assert d1.attr["amplify"] is apc.amps[0] and apc.amps[0].value == 0.5
+    assert apc.shared is jcmix.shared() and apc.shared.names[:2] == ["d1", "b1"]
+    apc.set_control("fader", 9, 0.5)  # master: the output's, no column's amplify
+    assert apc.shared.master_level == 0.5 and apc.amps[0].value == 0.5
+    assert apc.snapshot()["faders"][:2] == [0.5, 1.0]
     assert apc.snapshot()["columns"][:3] == ["d1", "b1", ""]
+
+
+def test_a_fader_catches_a_strip_the_view_moved(apc, monkeypatch):
+    from jamcoder_agent.controllers import mapped
+
+    heard = []
+    monkeypatch.setattr(mapped, "_hook", heard.append)
+    d1 = Player()
+    apc.set_columns(["d1"], [d1])
+    apc.set_control("fader", 1, 0.2)
+    apc.shared.set(0, "vol", 0.8)  # the mixer view
+    apc.set_control("fader", 1, 0.3)  # far from 0.8: not yet
+    assert apc.amps[0].value == 0.8 and heard == []
+    apc.set_control("fader", 1, 0.81)  # caught, and it lights up on screen
+    assert apc.amps[0].value == 0.81
+    assert heard == [{"event": "pickup", "device": "APC mini mk2", "mode": "mixer",
+                      "control": "fader", "slot": 1}]  # fmt: skip
 
 
 def test_lights_send_only_changes(apc):
@@ -100,7 +109,7 @@ def test_snapshot_fits_the_protocol(apc):
 def test_a_launchpad_is_a_few_lines(monkeypatch):
     heard = []
     monkeypatch.setattr(launch_grid, "_launch_hook", heard.append)
-    lp = launchpad_mini.LaunchpadMini(auto_start=False, var=Var)
+    lp = launchpad.LaunchpadMini(auto_start=False, var=Var)
     try:
         assert lp.decode("note_on", 11, 100) == ("pad", 1, 8, True)  # bottom left
         assert lp.decode("note_on", 88, 100) == ("pad", 8, 1, True)
@@ -119,7 +128,7 @@ def test_a_launchpad_is_a_few_lines(monkeypatch):
         assert lp.snapshot()["faders"] == []
     finally:
         controllers.show(None)
-        launchpad_mini.LaunchpadMini._active = None
+        launchpad.LaunchpadMini._active = None
 
 
 def test_own_class_in_live_code(monkeypatch):
@@ -152,11 +161,14 @@ def test_columns_bound_in_code(apc, monkeypatch):
     drums = Group(d1, d2)
     monkeypatch.setattr(controllers, "_namer", lambda thing: "drums" if thing is drums else "")
     apc[3].bind(drums)
+    apc.set_control("fader", 3, 0.5)
     assert d1.attr["amplify"] is apc.amps[2] and d2.attr["amplify"] is apc.amps[2]
     apc.set_columns(["b1", "-", "drums"], [b1, None, None])  # the IDE knows no Group object
-    assert apc.mix[2].player is drums and b1.attr["amplify"] is apc.amps[0]
+    apc.set_control("fader", 1, 0.5)
+    assert apc.mix[2].player is drums and apc.shared.strips[2].player is drums
+    assert b1.attr["amplify"] is apc.amps[0]
     state = apc.snapshot()
-    assert state["bound"] == {"3": "drums"} and state["auto"] is True
+    assert state["bound"] == {"3": "drums"}
     apc.strips(b1)
     assert apc.snapshot()["bound"] == {"1": "", "3": "drums"}  # Player() has no id here
     apc[3].unbind()
@@ -167,13 +179,11 @@ def test_columns_bound_in_code(apc, monkeypatch):
 
 
 def test_launchpads_share_programmer_mode_and_novation_lights():
-    from jamcoder_agent.controllers import launchpad
 
     lp = launchpad.LaunchpadX(auto_start=False, var=Var)
     try:
         sent = []
         lp.sysex = lambda *data: sent.append(data)
-        lp._log = lambda text: None
         lp.start_device()
         assert sent == [(0x00, 0x20, 0x29, 0x02, 0x0C, 0x0E, 0x01)]
         assert lp.light("playing", "blue") == (45, 0)  # lit
@@ -182,14 +192,12 @@ def test_launchpads_share_programmer_mode_and_novation_lights():
         assert lp.light("clip", "blue") == (47, 0)  # there, not playing: darker
         assert lp.light("off") == (0, 0)
         assert "experimental" in lp.snapshot()["device"]
-        assert launchpad_mini.LaunchpadMini.model_id == 0x0D  # the old import still works
     finally:
         controllers.show(None)
         launchpad.LaunchpadX._active = None
 
 
 def test_several_devices_by_name():
-    from jamcoder_agent.controllers import launchpad
 
     controllers.show(None)
     apc = apc_mini.ApcMini(auto_start=False, var=Var)
@@ -217,11 +225,11 @@ def test_a_group_column_from_the_text_has_its_fader_and_the_master(apc):
     drums = Group(d1, d2)
     apc.set_columns(["b1", "drums"], [b1, drums])  # `drums = Group(d1, d2)  # [strip]`
     amp = apc.amps[1]
-    assert d1.attr["amplify"] is amp and d2.attr["amplify"] is amp
     apc.set_control("fader", 2, 0.5)
+    assert d1.attr["amplify"] is amp and d2.attr["amplify"] is amp
     assert amp.value == 0.5
-    apc.set_control("fader", 9, 0.5)  # master
-    assert amp.value == 0.25
+    apc.set_control("fader", 9, 0.25)  # master: the output's
+    assert amp.value == 0.5 and apc.shared.master_level == 0.25
 
 
 def test_pages_of_eight_columns_and_rows(apc):
@@ -256,19 +264,18 @@ def test_pages_of_eight_columns_and_rows(apc):
     apc.press("shift")
     apc.press("track 5")  # ▲
     apc.press("track 8")  # ▶
-    apc.press("track 2")  # mute stays on the buttons 1-4: an event with other
+    apc.press("pad 2 1")  # with shift: an event with other, on the page shown
     apc.press("shift", False)
-    assert apc.page == [1, 0] and apc.heard[-1]["track"] == 10 and apc.heard[-1]["other"]
+    assert apc.page == [1, 0] and apc.heard[-1]["pad"] == [10, 1] and apc.heard[-1]["other"]
     apc.set_control("fader", 2, 0.5)  # fader 2 is column 10 now
     assert apc.amps[9].value == 0.5 and apc.amps[1].value != 0.5
     assert apc.snapshot()["faders"][1] == 0.5 and apc.snapshot()["page"] == [1, 0]
-    apc.set_control("fader", 9, 0.5)  # the master: every page
-    assert apc.amps[0].value == 0.4 and apc.amps[9].value == 0.25
+    apc.set_control("fader", 9, 0.75)  # the master: every page, the output's
+    assert apc.amps[9].value == 0.5 and apc.shared.master_level == 0.75
 
 
-def test_without_a_mixer_the_faders_are_free_and_learnable(monkeypatch):
-    monkeypatch.setattr(controllers, "midi_roles", {"apc mini mk2": "APC mini (no mixer)"})
-    apc = apc_mini.ApcMini(auto_start=False, var=Var)  # mixer=None: as the settings say
+def test_without_a_mixer_the_faders_are_free_and_learnable():
+    apc = apc_mini.ApcMini(auto_start=False, var=Var, modes=["launcher"])  # no "mixer"
     try:
         assert apc.mixer is False and apc.snapshot()["mixer"] is False
         d1 = Player()
@@ -288,7 +295,38 @@ def test_without_a_mixer_the_faders_are_free_and_learnable(monkeypatch):
 
 
 def test_with_its_mixer_an_apc_does_not_learn(apc):
+    apc.set_columns(["d1"], [Player()])
     heard = []
     apc.learn(heard.append)
     apc.set_control("fader", 1, 0.5)
     assert heard == [] and apc.levels[0] == 0.5
+
+
+def test_shift_and_a_stop_button_choose_the_faders_mode(apc, monkeypatch):
+    from jamcoder_agent.controllers import mapped
+
+    told = []
+    monkeypatch.setattr(mapped, "_hook", told.append)
+    apc.modes = ["mixer", "instrument", "fixed", "launcher"]
+    assert apc.mode_buttons == {1: "mixer", 2: "instrument", 3: "fixed", 4: "launcher"}
+    apc.press("shift")
+    apc.press("track 3")  # fixed
+    apc.press("shift", False)
+    assert apc.mode == "fixed" and told[-1]["action"] == "mode" and told[-1]["mode"] == "fixed"
+    apc.instrument_page("", {"fader": [0.5]}, mode="fixed")
+    told.clear()
+    apc.set_control("fader", 1, 0.0)  # stands for 0.5: not yet
+    apc.set_control("fader", 1, 0.6)  # crossed it: caught
+    assert [(t["event"], t["mode"], t["slot"]) for t in told] == [
+        ("pickup", "fixed", 1),
+        ("instrument", "fixed", 1),
+    ]
+    apc.set_control("fader", 9, 0.4)  # the master stays the master
+    assert apc.shared.master_level == 0.4
+    apc.modes = ["launcher"]
+    apc.press("shift")
+    apc.press("track 1")  # mixer: not one of its modes now
+    apc.press("shift", False)
+    assert apc.mode == "fixed" and apc.heard == []
+    apc.follow_view("launcher")
+    assert apc.mode == "launcher"

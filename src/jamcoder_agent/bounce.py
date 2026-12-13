@@ -34,6 +34,7 @@ import math
 import os
 import socket
 import struct
+import threading
 import time
 from collections.abc import Callable, Iterable
 from fractions import Fraction
@@ -429,7 +430,7 @@ class Bouncer:
         self.tapping: set[int] = set()  # id() of the players being bounced
         self.busy = False
         self.bus: int | None = None
-        self._marked = False  # a bounced player's note is being made (clock thread)
+        self._making = threading.local()  # a bounced player's note is made in this thread
         self.taps = 0  # notes tapped in this bounce: none, and no file is written
         self.nonalpha: dict[str, str] = {}
         self._packs: tuple[dict[int, Path], int] | None = None
@@ -487,15 +488,15 @@ class Bouncer:
         def push_osc_to_server(player, *args, **kwargs):
             if id(player) not in self.tapping:
                 return push(player, *args, **kwargs)
-            self._marked = True
+            self._making.marked = True
             try:
                 return push(player, *args, **kwargs)
             finally:
-                self._marked = False
+                self._making.marked = False
 
         def get_bundle(*args, **kwargs):
             result = make(*args, **kwargs)
-            if self._marked and self.bus is not None:
+            if getattr(self._making, "marked", False) and self.bus is not None:
                 try:
                     self._add_tap(result)
                 except Exception as exc:  # the note sounds anyway
@@ -618,7 +619,7 @@ class Bouncer:
         args = (float(dur), targets, target, ", ".join(names), cycle)
         import threading
 
-        threading.Thread(target=self._run, args=args, name="ide-agent-bounce", daemon=True).start()
+        threading.Thread(target=self._run, args=args, name="caw-agent-bounce", daemon=True).start()
         return str(target)
 
     def _cycle_hint(self, targets: list[Any], names: str, beats: float) -> Fraction | None:

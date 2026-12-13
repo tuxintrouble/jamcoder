@@ -1,64 +1,72 @@
-# Clip launcher: five players, three scenes, three sounds
+# Clip launcher: six players, three scenes, three sounds, a function
 #
-# A set for the APC mini (or its copy on screen, F6): five players in five
-# columns, each with three variations, one per scene. A scene button on the
-# right starts a whole row at the next bar; a pad switches one player. The
-# sixth column has sounds for a moment, played at once. Run the first two
-# cards with Ctrl+Enter, then play from the grid.
+# F8 shows the launcher. Each heading "# [scene name]" is a row of pads, each
+# player a column. A scene button on the right starts its whole row at the
+# next bar and stops what the scene has no block for: the loop has no pad in
+# "groove", so that scene stops it and "break" brings it back. "keep" lets a
+# player play on. A pad switches one player. The column "fx" has sounds for a
+# moment, played at once; the column "code" calls a function of your own.
+# Run the first card with Ctrl+Enter, then play from the grid.
 
 Clock.bpm = 122
 Scale.default = Scale.minor
 Root.default = "A"
+def lift(key="C", bars=4):
+    """Everything in another key for a few bars, then back to A."""
+    Root.default = key
+    Clock.future(bars * 4, lambda: Root.default.set("A"))
 
-from apc_mini import ApcMini
-apc = ApcMini()
 
-# ---- scene 1: intro ----
-
+# [scene intro]
 d1 >> play("x   ", sample=2, amp=0.9)  # [kick]
 
 d2 >> play("  - ", amp=0.4)  # [hat]
 
-b1 >> bass([0, 0, 0, -2], dur=2, amp=0.6)  # [bass long green]
+b1 >> bass([0, 0, 0, -2], dur=2, amp=0.6)  # [bass long]
 
-p1 >> pluck([0, 4, 7, 4], dur=1, amp=0.3, room=0.6)  # [pluck slow cyan]
+l1 >> pluck([0, 4, 7, 4], dur=1, amp=0.3, room=0.6)  # [pluck slow]
 
-k1 >> pads([(0, 2, 4)], dur=8, amp=0.4)  # [pad blue]
+p1 >> pads([(0, 2, 4)], dur=8, amp=0.4)  # [pad]
 
-# ---- scene 2: groove ----
+lo >> loop("foxdot", dur=12, lpf=1200, amp=0.5, room=0.5, mix=0.4)  # [voice]
 
+
+# [scene groove]
 d1 >> play("x-o-x-o-", sample=2, amp=1)  # [groove]
 
 d2 >> play("[--]-[--]-", amp=0.5, pan=[-0.4, 0.4])  # [hats]
 
-b1 >> bass([0, 0, 3, 4, 0, 0, 5, 4], dur=1/2, amp=0.8)  # [bass run green]
+b1 >> bass([0, 0, 3, 4, 0, 0, 5, 4], dur=1/2, amp=0.8)  # [bass run]
 
-p1 >> pluck([0, 2, 4, 7, 4, 2], dur=1/4, amp=0.4)  # [arp cyan]
+l1 >> pluck([0, 2, 4, 7, 4, 2], dur=1/4, amp=0.4)  # [arp]
 
-k1 >> pads([(0, 2, 4), (3, 5, 7)], dur=4, amp=0.4)  # [chords blue]
+p1 >> pads([(0, 2, 4), (3, 5, 7)], dur=4, amp=0.4)  # [chords]
 
-# ---- scene 3: break ----
 
-d1 >> play("x       ", sample=2, amp=0.7)  # [one orange]
+# [scene break keep p1]
+d1 >> play("x       ", sample=2, amp=0.7)  # [one]
 
-d2 >> play("        [--]----", amp=0.5)  # [roll orange]
+d2 >> play("        [--]----", amp=0.5)  # [roll]
 
-b1 >> bass([0, -3], dur=4, amp=0.7)  # [bass drop orange]
+b1 >> bass([0, -3], dur=4, amp=0.7)  # [bass drop]
 
-p1 >> pluck([7, 4, 2, 0], dur=1/2, amp=0.4, lpf=linvar([800, 4000], 16))  # [sweep orange]
+l1 >> pluck([7, 4, 2, 0], dur=1/2, amp=0.4, lpf=linvar([800, 4000], 16))  # [sweep]
 
-k1 >> pads([(0, 2, 4)], dur=8, amp=0.5, room=0.9, mix=0.5)  # [wash orange]
+lo >> loop("foxdot", P[0, 2, 4, 6], dur=2, sus=1, amp=0.5, lpf=2000)  # [voice chops]
 
-# ---- sounds: one each time, at once (rows 6 to 8, away from the scenes) ----
 
-s1 >> play("!", amp=0.8)  # [yeah red @6]
-once(s1, now=True)
+# Sounds: one each time, at once, in rows of their own (@6 to @8), in no scene.
+fx >> play("!", amp=0.8)  # [yeah @6]
+once(fx, now=True)
 
-s1 >> play("#", amp=0.7)  # [crash yellow @7]
-once(s1, now=True)
+fx >> play("#", amp=0.7)  # [crash @7]
+once(fx, now=True)
 
-s1 >> play("/", amp=0.8)  # [reverse pink @8]
-once(s1, now=True)
+fx >> play("/", amp=0.8)  # [reverse @8]
+once(fx, now=True)
+
+# A block without players gets a pad only when marked; it runs at once.
+lift("C")  # [lift @6]
 
 # Everything off.
 Clock.clear()

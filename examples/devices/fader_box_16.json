@@ -1,0 +1,14 @@
+{
+  "device": "Fader Box 16",
+  "port": "FaderBox",
+  "about": "A home-made box: 16 knobs over 16 faders, 16 buttons below, 4 buttons to move around. Everything on MIDI channel 1.",
+  "columns": 16,
+  "controls": {
+    "knob":   {"type": "knob",   "cc": {"first": 20, "count": 16}},
+    "fader":  {"type": "fader",  "cc": {"first": 40, "count": 16}},
+    "button": {"type": "button", "cc": {"first": 60, "count": 16}}
+  },
+  "mixer": {"fader": "fader", "pan": "knob", "start": "button"},
+  "instrument": {"rows": ["knob", "fader"]},
+  "nav": {"mode": 100, "track_prev": 101, "track_next": 102, "page_next": 103}
+}

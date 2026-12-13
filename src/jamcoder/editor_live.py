@@ -153,6 +153,25 @@ class LivePart:
             self.after_cancel(self._live_job)
         self._live_job = self.after(LIVE_DELAY_MS, lambda: self._live(line, start))
 
+    def set_param(
+        self,
+        line: int,
+        start: int,
+        end: int,
+        new: str,
+        number_col: int,
+        number_line: int | None = None,
+    ) -> None:
+        """The player view moved a control: its number in place (start == end
+        inserts `name=value`), the cursor stays where it is, one drag one undo
+        step; a running player hears it as from Alt+Up (number_col: where the
+        number stands afterwards, on `number_line` if `new` breaks the line)."""
+        self._replace(at(line, start), at(line, end), new, merge=True)
+        self._scan_sliders()
+        self._live_at = (number_line or line, number_col)  # the number the waiting job sends
+        if self._live_job is None:  # while it turns: every LIVE_DELAY_MS, the value then
+            self._live_job = self.after(LIVE_DELAY_MS, lambda: self._live(*self._live_at))
+
     def _live(self, line: int, col: int) -> None:
         self._live_job = None
         self.host.tab_live(self, line, col)

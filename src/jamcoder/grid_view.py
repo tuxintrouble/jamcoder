@@ -14,21 +14,13 @@ from __future__ import annotations
 import tkinter as tk
 from collections.abc import Callable
 
+from . import track_colours
+
 BLINK_MS = 250
 PAD_CHARS = 9
 
 # the launcher's colour names (launcher.COLOURS) on screen
-COLOURS = {
-    "red": "#e0533d",
-    "orange": "#f0a030",
-    "yellow": "#e8d44d",
-    "green": "#5cc96b",
-    "cyan": "#4dc8d8",
-    "blue": "#4d8ef0",
-    "purple": "#a06ae0",
-    "pink": "#e06ab4",
-    "white": "#d8d8d8",
-}
+COLOURS = track_colours.PALETTE
 DEFAULT_COLOUR = "green"
 
 
@@ -221,7 +213,7 @@ class GridView(tk.Frame):
 
     def show(self, state: dict, device_text: str) -> None:
         """A `controller` event of kind grid."""
-        raw = state.get("page")  # a grid's [columns, rows]; the nanoKONTROL2's is a number
+        raw = state.get("page")  # a grid's [columns, rows]
         ok = isinstance(raw, (list, tuple)) and len(raw) == 2
         page = (int(raw[0]), int(raw[1])) if ok else (0, 0)
         if page != self.page:  # shift with an arrow on the device (or here)

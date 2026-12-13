@@ -33,6 +33,9 @@ class FakeRuntime:
     def player_states(self):
         return self.states
 
+    def muted_names(self):
+        return []
+
     def server_status(self):
         return self.status
 
@@ -44,14 +47,17 @@ class FakeRuntime:
     def set_attr(self, name, attr, value):
         self.calls.append(("attr", name, attr, value))
 
+    def player_values(self, name, attrs):
+        return {attr: 0.5 for attr in attrs}
+
     def set_value(self, target, value):
         self.calls.append(("value", target, value))
 
     def controller_learn(self, func, device=None):
         self.learn = func
 
-    def controller(self):
-        return self.controller_state
+    def controllers(self):
+        return {} if self.controller_state is None else {"": self.controller_state}
 
     def controller_control(self, kind, strip, value, device=None):
         self.calls.append(("control", kind, strip, value))
@@ -222,6 +228,19 @@ def test_stop_all_cancels_scheduled_exec(agent):
     assert client.result(msg_id)["error"]["type"] == "Cancelled"
 
 
+def test_one_block_waiting_for_the_bar_can_be_cancelled(agent):
+    client = Client(agent.port)
+    msg_id = client.send("exec", code="z = 5", quantize="bar")
+    other = client.send("exec", code="y = 1", quantize="bar")
+    assert client.request("cancel_exec", exec=msg_id)["cancelled"] is True
+    assert client.result(msg_id)["error"]["type"] == "Cancelled"
+    for run in agent.runtime.scheduled:  # the bar comes: only the other runs
+        run()
+    assert client.result(other)["ok"] is True
+    assert "z" not in agent.runtime.namespace and agent.runtime.namespace["y"] == 1
+    assert client.request("cancel_exec", exec=other)["cancelled"] is False  # too late
+
+
 def test_panic_and_players(agent):
     client = Client(agent.port)
     assert client.request("panic")["ok"] is True
@@ -261,7 +280,7 @@ def test_no_events_without_subscription(agent):
 
 def test_log_goes_to_ide_when_connected(agent, capsys):
     agent.log("before")
-    assert "[ide-agent] before" in capsys.readouterr().out
+    assert "[caw-agent] before" in capsys.readouterr().out
     client = Client(agent.port, events=["log"])
     agent.log("hi", level="verbose")
     event = client.wait(lambda m: m.get("event") == "log")
@@ -505,3 +524,10 @@ def test_an_event_per_controller_with_its_name(agent):
     agent.runtime.devices = {"APC mini mk2": {"name": "APC mini mk2", "kind": "grid"}}
     gone = client.wait(is_controller)
     assert (gone["present"], gone["name"]) == (False, "nanoKONTROL2")
+
+
+def test_player_values_for_the_knobs_that_follow(agent):
+    client = Client(agent.port)
+    answer = client.request("player_values", player="d1", attrs=["lpf", "room"])
+    assert answer["ok"] is True and answer["values"] == {"lpf": 0.5, "room": 0.5}
+    assert client.request("player_values", player="d1")["error"]["type"] == "ProtocolError"

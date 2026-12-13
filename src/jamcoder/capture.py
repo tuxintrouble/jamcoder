@@ -18,7 +18,6 @@ import os
 import shutil
 import subprocess
 import sys
-import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -262,11 +261,3 @@ def finish(
                 return
             wav.unlink(missing_ok=True)
         report(f"recording: {sound_out}")
-
-
-def finish_later(*args, **kwargs) -> threading.Thread:
-    thread = threading.Thread(
-        target=finish, args=args, kwargs=kwargs, name="ide-recording", daemon=True
-    )
-    thread.start()
-    return thread

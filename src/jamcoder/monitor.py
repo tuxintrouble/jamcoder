@@ -38,6 +38,23 @@ def monitor_text(system: dict | None, server: dict | None) -> tuple[str, bool]:
     return "  ".join(parts), overload
 
 
+def meters(system: dict | None, server: dict | None) -> list[tuple[str, float | None, bool]]:
+    """The toolbar's bars: (name, percent or None, too high) for CPU, RAM
+    and SC (scsynth's average load; too high by its peak)."""
+    system = system or {}
+    cpu, ram = system.get("cpu"), system.get("ram")
+    if server:
+        sc, sc_warn = server.get("avg_cpu", 0.0), server.get("peak_cpu", 0.0) >= SERVER_WARN
+    else:
+        sc = system.get("sc_cpu")
+        sc_warn = False
+    return [
+        ("CPU", cpu, cpu is not None and cpu >= CPU_WARN),
+        ("RAM", ram, ram is not None and ram >= RAM_WARN),
+        ("SC", sc, sc_warn),
+    ]
+
+
 class Monitor:
     def __init__(self, post) -> None:
         self.post = post
@@ -94,6 +111,6 @@ class Monitor:
             except Exception as exc:  # one bad reading must not end the display for good
                 failures += 1
                 if failures == 1:
-                    self.post("log", {"text": f"ide: monitor: {exc!r}\n"})
+                    self.post("log", {"text": f"caw: monitor: {exc!r}\n"})
                 if failures >= MAX_FAILURES:
                     return

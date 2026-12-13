@@ -2,6 +2,7 @@
 JamCoder starts by itself."""
 
 import pytest
+from helpers import Var
 
 from jamcoder_agent import controllers
 from jamcoder_agent.controllers import apc_mini, launch_grid, roles
@@ -11,26 +12,21 @@ NANO = "nanoKONTROL2:nanoKONTROL2 nanoKONTROL2 _ CTRL 28:0"
 KEYS = "Keystation Mini 32 MK3:Keystation Mini 32 MK3 MIDI 1 16:0"
 
 
-class Var:
-    def __init__(self, value):
-        self.value = value
-
-
 def test_a_port_suggests_its_role():
-    assert roles.suggest(APC) == "APC mini"
-    assert roles.suggest(NANO) == "nanoKONTROL2"
+    assert roles.suggest(APC) == "Mixer + Launcher"
+    assert roles.suggest(NANO) == "Mixer + Instrument + Fixed"
     assert roles.suggest(KEYS) == "keyboard"
-    assert roles.suggest("LPMiniMK3 MIDI 20:1") == "Launchpad Mini"
+    assert roles.suggest("LPMiniMK3 MIDI 20:1") == "Launcher"
     assert roles.suggest("Midi Through:Midi Through Port-0 14:0") == ""
     assert roles.suggest("Some Synth 30:0") == ""
 
 
 def test_stored_by_name_without_the_numbers_and_listed_for_the_page():
-    stored = roles.clean({APC: "APC mini", KEYS: "", "Gone Device 9:0": "keyboard", NANO: "x"})
-    assert stored == {roles.port_key(APC): "APC mini", "gone device": "keyboard"}
+    stored = roles.clean({APC: "Launcher", KEYS: "", "Gone Device 9:0": "keyboard", NANO: "x"})
+    assert stored == {roles.port_key(APC): "Launcher", "gone device": "keyboard"}
     rows = roles.rows(stored, [APC, KEYS])
     assert [(r[2], r[3], r[4]) for r in rows] == [
-        ("APC mini", True, "APC mini"),
+        ("Launcher", True, "Mixer + Launcher"),
         ("", True, "keyboard"),  # not used yet: only suggested
         ("keyboard", False, ""),  # chosen once, not plugged in now
     ]
@@ -61,11 +57,11 @@ def started(monkeypatch):
 
 
 def test_a_device_with_a_role_starts_once_it_is_plugged_in(started):
-    controllers.set_roles({APC: "APC mini"})
+    controllers.set_roles({APC: "Launcher"})
     controllers.plug_tick([KEYS])
     assert started == []  # not plugged in
     controllers.plug_tick([KEYS, APC.replace("24:0", "32:0")])  # other numbers
-    assert [(r, p) for r, p, _ in started] == [("APC mini", APC.replace("24:0", "32:0"))]
+    assert [(r, p) for r, p, _ in started] == [("Launcher", APC.replace("24:0", "32:0"))]
     controllers.plug_tick([APC])
     assert len(started) == 1  # once
     device = started[0][2]
@@ -76,7 +72,7 @@ def test_a_device_with_a_role_starts_once_it_is_plugged_in(started):
 
 def test_a_device_the_code_made_stays(started):
     mine = apc_mini.ApcMini(auto_start=False, var=Var)  # the set's own
-    controllers.set_roles({APC: "APC mini"})
+    controllers.set_roles({APC: "Launcher"})
     controllers.plug_tick([APC])
     assert started == [] and controllers.devices() == {"APC mini mk2": mine}
     mine.close()
@@ -84,7 +80,7 @@ def test_a_device_the_code_made_stays(started):
 
 
 def test_code_takes_the_place_of_a_started_device(started):
-    controllers.set_roles({APC: "APC mini"})
+    controllers.set_roles({APC: "Launcher"})
     controllers.plug_tick([APC])
     mine = apc_mini.ApcMini(auto_start=False, var=Var)  # the set runs later
     assert controllers.devices() == {"APC mini mk2": mine}
@@ -101,46 +97,85 @@ def test_the_keyboard_role_sets_the_keyboard_port(monkeypatch):
     assert controllers.keyboard_port == ""
 
 
-def test_a_role_with_a_panel_is_docked_or_in_a_window():
-    from jamcoder import docking
-    from jamcoder_agent.controllers import launchpad
-
-    # the keys are the names the devices go by in their states
-    assert docking.ROLE_KEYS["APC mini"] == apc_mini.ApcMini.device
-    assert docking.ROLE_KEYS["Launchpad X"] == launchpad.LaunchpadX.device
-    assert docking.ROLE_KEYS["Launchpad Mini"] == launchpad.LaunchpadMini.device
-    assert set(docking.ROLE_KEYS) == set(roles.ROLES) - {"", roles.CONTROLLER}
-    assert docking.role_docked("nanoKONTROL2", {}) is True  # flat: docked
-    assert docking.role_docked("APC mini", {}) is False  # big: a window
-    assert docking.role_docked("keyboard", {"keyboard": True}) is True  # chosen
-    assert docking.role_docked("controller", {}) is None  # no panel of its own here
-    # the same as for the device's own state, once it is there
-    assert docking.docked({"device": "APC mini mk2", "kind": "grid"}, {}) is False
+def test_a_role_is_the_modes_a_device_is_there_for():
+    assert roles.modes("launcher + MIXER") == ["Mixer", "Launcher"]
+    assert roles.join(["fixed", "Mixer"]) == "Mixer + Fixed"
+    assert roles.kind("Fixed") == "device" and roles.kind("keyboard") == "keyboard"
+    assert roles.kind("x") == "" and roles.kind("") == ""
+    assert roles.clean({APC: "launcher+mixer", NANO: "APC mini", KEYS: "controller"}) == {
+        roles.port_key(APC): "Mixer + Launcher",
+        roles.port_key(KEYS): "controller",
+    }  # stored in one way; no such role: gone
 
 
-def test_a_device_can_have_its_role_without_the_mixer(monkeypatch):
-    from jamcoder import docking
+def test_a_device_file_with_a_launcher_part_starts_as_launcher(monkeypatch):
+    from jamcoder_agent.controllers import file_grid
 
-    assert "APC mini (no mixer)" in roles.CHOICES and "nanoKONTROL2 (no mixer)" in roles.CHOICES
-    assert "Launchpad X (no mixer)" not in roles.CHOICES  # no faders to free
-    assert roles.split("APC mini (no mixer)") == ("APC mini", False)
-    assert roles.split("APC mini") == ("APC mini", True)
-    assert list(roles.clean({APC: "APC mini (no mixer)"}).values()) == ["APC mini (no mixer)"]
-    assert docking.role_docked("APC mini (no mixer)", {}) is False  # its panel as ever
-    made = []
+    monkeypatch.setattr(launch_grid.GridController, "start", lambda self: None)
+    made = lambda self, **how: launch_grid.GridController.__init__(self, var=Var, **how)  # noqa: E731
+    monkeypatch.setattr(file_grid.FileGrid, "__init__", made)
+    grid = roles._make("Launcher + Fixed", APC)  # no mixer: free faders
+    try:
+        assert grid.device == "APC mini mk2" and grid.mixer is False
+        assert grid.modes == ["fixed", "launcher"] and grid.mode == "launcher"
+        assert grid.pad(1, 8) == ("note", 0) and grid.free_name == "apf"
+    finally:
+        grid.close()
+    from jamcoder_agent.controllers import jcmix, mapped
 
-    class Fake:
-        def __init__(self, **how):
-            made.append(how)
+    monkeypatch.setattr(jcmix, "shared", lambda *args: None)  # no Renardo here
+    monkeypatch.setattr(mapped.MappedDevice, "start", lambda self: None)
+    nano = roles._make("Mixer + Fixed", NANO)  # its device file has no pads: controls
+    try:
+        assert nano.modes == ["mixer", "fixed"]
+    finally:
+        nano.close()
+    with pytest.raises(LookupError, match="no device file"):
+        roles._make("Launcher", KEYS)
 
-    monkeypatch.setattr(roles.importlib, "import_module", lambda name: Fake)
-    monkeypatch.setattr(roles, "getattr", lambda module, name: Fake, raising=False)
-    roles._make("APC mini (no mixer)", APC)
-    roles._make("APC mini", APC)
-    assert made == [
-        {"port_name": APC, "auto": True, "mixer": False},
-        {"port_name": APC, "auto": True},
-    ]
-    controllers.set_roles({APC: "APC mini (no mixer)"})
-    assert controllers.mixes("APC mini") is False and controllers.mixes("nanoKONTROL2") is True
-    controllers.set_roles({})
+
+def test_a_saved_device_file_starts_its_device_anew(started, monkeypatch, tmp_path):
+    import os
+
+    from jamcoder_agent.controllers import mapped
+
+    monkeypatch.setattr(mapped, "user_devices", lambda: tmp_path)
+    controllers.set_roles({APC: "Launcher"})
+    controllers.plug_tick([APC])
+    controllers.plug_tick([APC])
+    assert len(started) == 1  # nothing changed: once
+    mine = tmp_path / "my_pads.json"
+    mine.write_text('{"device": "Mine", "port": "nothing here", "controls": {}}')
+    controllers.plug_tick([APC])
+    assert len(started) == 2  # a file came: the device starts anew
+    os.utime(mine, (1, 1))
+    controllers.plug_tick([APC])
+    assert len(started) == 3  # saved again
+    roles._watch("other", "controller")  # a role that comes from no file
+    assert "other" not in roles._watched
+    controllers.set_roles({})  # the role went: nothing to watch
+    assert roles._watched == {}
+
+
+def test_a_device_with_controls_closes_when_its_role_changes(monkeypatch):
+    """The nanoKONTROL2 given the mode Fixed: the device started before
+    (without it) closes, or it would go on reading the port beside the new one."""
+    from jamcoder_agent.controllers import jcmix, mapped
+
+    monkeypatch.setattr(jcmix, "shared", lambda *args: None)  # no Renardo here
+    monkeypatch.setattr(mapped.MappedDevice, "start", lambda self: None)
+    key = controllers.port_key(NANO)
+    try:
+        controllers.set_roles({key: "Mixer + Instrument"})
+        controllers.plug_tick([NANO])
+        first = roles._started[key]
+        assert first in mapped.devices and first.modes == ["mixer", "instrument"]
+        controllers.set_roles({key: "Mixer + Instrument + Fixed"})
+        assert first not in mapped.devices and first._stop.is_set()
+        controllers.plug_tick([NANO])
+        second = roles._started[key]
+        assert second is not first and second.modes == ["mixer", "instrument", "fixed"]
+        assert [d for d in mapped.devices if d.wanted == NANO] == [second]
+    finally:
+        controllers.set_roles({})
+        roles.reset()

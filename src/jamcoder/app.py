@@ -8,7 +8,6 @@ in app_session and app_panels.
 
 from __future__ import annotations
 
-import datetime
 import getpass
 import queue
 import re
@@ -22,59 +21,84 @@ from pathlib import Path
 from tkinter import ttk
 
 from . import (
-    blocks,
-    bookmarks,
     collab,
     combo_jump,
-    dialogs,
     docking,
     documents,
-    keys,
     learn,
     library,
-    menu_guard,
     numbers,
     panels,
     prompts,
     recording,
-    scenes,
     session,
     shared,
-    snippets,
-    stage,
 )
 from . import theme as themes
 from .about import HOME, AboutDialog
+from .app_commands import CommandsPart
+from .app_files import FilesPart
+from .app_fixed import FixedViewPart
 from .app_launcher import LAUNCH_TICK_MS, LauncherPart
+from .app_looper import LooperPart
+from .app_mixer import MixerViewPart
+from .app_palettes import PalettesPart
 from .app_panels import PanelPart
+from .app_player import PlayerViewPart
+from .app_sample import SampleEditorPart
 from .app_session import SessionPart
+from .app_stage import StagePart
 from .backends.base import Backend, ExecResult
-from .blocks import Block, find_block, line_at
+from .blocks import Block
 from .browser import Browser
-from .controller_panel import ControllerPanel
+from .controller_panel import ControllerPanel, Tooltip
 from .documents import Document
 from .editor import EditorTab
 from .keyboard_window import KeyboardWindow
 from .keys import breaking
-from .language import AUTO_CHARS, PlayerLine
-from .monitor import Monitor, monitor_text
+from .language import PlayerLine
+from .meters import Meter
+from .monitor import Monitor, meters, monitor_text
 from .osc_window import OscView, OscWindow, format_payload
 from .popups import Palette
 from .projection import Projection
 from .recorder import Recorder
-from .settings_dialog import LIVE_KEYS, ProjectionDialog, SettingsDialog, complete_after
-from .theme import FONT_FAMILY, UI_FONT_SIZE
-from .tkindex import at, position
+from .settings_dialog import LIVE_KEYS, SettingsDialog, ruler
+from .theme import FONT_FAMILY, UI_FONT_SIZE, blend
+from .tkindex import at
 
 OSC_KEPT = 300  # OSC lines kept for the projection
 SIZE = "1200x800"  # of the main window at the start
-SAVE_DELAY_MS = 500  # settings are written this long after the last change
 SASH = 7  # height of the handle between editor and panels
 HOVER_MS = 100  # how often the pointer is looked at for auto-hide
 DRAIN_MS = 15
 LIVE_PICK_SECONDS = 2.0  # Shift+F9 again within this counts on from our own pick
+LOG_HINT = "Renardo's messages and errors · F4 hides"
 LOG_MAX_LINES = 5000
-FILETYPES = [("Python", "*.py"), ("Text", "*.txt *.md"), ("All files", "*")]
+
+
+DEFAULT_FONTS = ("TkDefaultFont", "TkFixedFont", "TkTextFont", "TkMenuFont", "TkHeadingFont")
+
+
+def hold_default_fonts(root: tk.Misc) -> None:
+    """Tk makes every new widget with its class's default font first and lets
+    it go when `font=` replaces it; if no widget keeps it, each widget looks it
+    up again through fontconfig, some 3 ms (the player view's hundreds of
+    labels: seconds). One unseen label per default font keeps them."""
+    held = getattr(root, "_jc_fonts", None)
+    if held and all(label.winfo_exists() for label in held):
+        return
+    root._jc_fonts = [tk.Label(root, font=name) for name in DEFAULT_FONTS]
+
+
+def sash_hover(event) -> None:
+    """A paned window lights its handles while the mouse is on one (audit U29)."""
+    widget = event.widget
+    try:
+        on = widget.identify(event.x, event.y) != ""
+        widget.state(["active" if on else "!active"])
+    except (tk.TclError, AttributeError):
+        return
 
 
 def documents_number(line: str, col: int) -> tuple[int, int]:
@@ -90,7 +114,7 @@ def keys_text(state: dict | None) -> str:
     return (f"keys: {state.get('synth') or '?'}" + (f" · {port}" if port else ""))[:40]
 
 
-STATUS_PADY = (3, 3)  # above and below the two lines of the status bar
+STATUS_PADY = (3, 3)  # above and below the line of the status bar
 MESSAGE_CHARS = (16, 70)  # the status message's width: at least, at most
 
 
@@ -98,15 +122,6 @@ def message_width(text: str) -> int:
     """Characters for the status message: as many as it has, within MESSAGE_CHARS."""
     low, high = MESSAGE_CHARS
     return max(low, min(len(text) + 1, high))
-
-
-def two_lines(text: str, marker: str) -> tuple[str, str]:
-    """A status text in two lines for the status bar: the second starts at
-    `marker` ("120 BPM  bar 3 ●○○○" at "bar ": "120 BPM", "bar 3 ●○○○")."""
-    at = text.find(marker)
-    if at <= 0:
-        return text, ""
-    return text[:at].rstrip(), text[at:].strip()
 
 
 def status_text(payload: dict) -> str:
@@ -118,10 +133,20 @@ def status_text(payload: dict) -> str:
     return f"{backend}: {state}"
 
 
-PANIC_KEYS = ("<Control-Shift-period>", "<Control-colon>", "<Control-greater>")
-
-
-class App(SessionPart, PanelPart, LauncherPart):
+class App(
+    SessionPart,
+    PanelPart,
+    LauncherPart,
+    PlayerViewPart,
+    MixerViewPart,
+    FixedViewPart,
+    LooperPart,
+    SampleEditorPart,
+    CommandsPart,
+    FilesPart,
+    PalettesPart,
+    StagePart,
+):
     def __init__(
         self,
         root: tk.Tk,
@@ -158,6 +183,7 @@ class App(SessionPart, PanelPart, LauncherPart):
         self._update_from = 0
         self.host_players: dict[str, dict] = {}  # as a guest: what plays at the host
         self._conn_good = False
+        self._conn_offline = False
         self._conn_text = ""
         self.font_size = documents.FONT_DEFAULT
         self.keep_runtime = tk.BooleanVar(
@@ -192,6 +218,8 @@ class App(SessionPart, PanelPart, LauncherPart):
         self._controller_name: str | None = None
         self._players_sent: list[dict] | None = None  # last player list sent to members
         self.show_console = tk.BooleanVar(value=bool(self.settings.get("console", True)))
+        # the players' buttons left of the line numbers (View menu)
+        self.show_player_strip = tk.BooleanVar(value=bool(self.settings.get("player_strip", True)))
         self.console_place = tk.StringVar(
             value=panels.console_side(self.settings.get("console_side"))
         )
@@ -215,15 +243,17 @@ class App(SessionPart, PanelPart, LauncherPart):
             and not self.auto_hide["bottom"].get()
         )
         self._run_id = 0
-        self.launcher_tab: EditorTab | None = None  # pinned; None: the current tab
+        # blocks that wait for the bar: mark -> (tab, the backend's run id, players)
+        self._waiting: dict[str, tuple] = {}
         self._lights_sent: dict = {}  # device name -> the grid it was sent last
         self._info_shown = False
         self.palette: Palette | None = None
         self.player_states: dict[str, dict] = {}
+        self.muted_names: set[str] = set()  # muted players that do not play
         self.bindings: dict[str, int] = {}
         self._system: dict | None = None
         self._server: dict | None = None
-        self._learning: EditorTab | None = None
+        self._learning: EditorTab | str | None = None  # a tab's number, or "master"
         self.monitor = Monitor(self.post) if monitor else None
         self._closed = False
         self._load_presets()
@@ -236,6 +266,7 @@ class App(SessionPart, PanelPart, LauncherPart):
         self.root.after(DRAIN_MS, self._drain)
         self.root.after(HOVER_MS, self._hover_tick)
         self.root.after(LAUNCH_TICK_MS, self._launcher_tick)
+        self.root.after(LAUNCH_TICK_MS, self._mixer_tick)  # the shared mixer's columns
         self.root.bind_all("<Motion>", self._mouse_moved, add="+")
         self.root.bind("<Leave>", self._mouse_left, add="+")
         self.root.after(documents.AUTOSAVE_SECONDS * 1000, self._autosave)
@@ -258,7 +289,7 @@ class App(SessionPart, PanelPart, LauncherPart):
                 try:
                     self._dispatch(name, payload)
                 except Exception as exc:  # one bad event must not stop the queue
-                    self.log(f"ide: {name}: {exc!r}")
+                    self.log(f"caw: {name}: {exc!r}")
         except queue.Empty:
             pass
         finally:  # whatever happened: the queue must keep moving
@@ -293,15 +324,15 @@ class App(SessionPart, PanelPart, LauncherPart):
                 self.status_conn.set(self._conn_text)
             offline = payload.get("backend") == "offline"
             good = bool(payload.get("connected") or offline)
-            self._conn_good = good
+            self._conn_good, self._conn_offline = good, offline
             if self._guest():
                 return  # the host has the sound; the own runtime is not shown
-            # green means sound: offline is fine, but silent
-            colour = "muted" if offline else ("ok" if good else "warn")
-            self.conn_label.configure(fg=self.theme[colour])
+            self.conn_label.configure(fg=self.theme[self._conn_colour()])
             if offline and not self._said_offline:
                 self._said_offline = True
-                self.log("ide: offline, no sound (start without --offline to play with Renardo)\n")
+                self.log("caw: offline, no sound (start without --offline to play with Renardo)\n")
+            if good and payload.get("connected"):
+                self.master_restore()  # a new runtime: the master's control again
             if not good:
                 self.status_clock.set("")
                 self._server = None
@@ -319,17 +350,16 @@ class App(SessionPart, PanelPart, LauncherPart):
         elif name == "log":
             self.log(payload.get("text", ""))
         elif name == "stale":  # Renardo runs the agent's code of before a change
-            self.say("agent code changed: Engine > Restart", error=True)
+            self.say("agent code changed: Run > Restart engine", error=True)
         elif name == "synths":
             self._set_synths(payload.get("synths") or [])
         elif name == "controller":
             self._controller_event(payload)
-            bindings = dict(payload.get("bindings") or {})
-            if bindings != self.bindings:  # most controller events only move a value
-                self.bindings = bindings
-                self._players_changed()
         elif name == "players":
             self.player_states = {p["name"]: p for p in payload.get("players") or []}
+            self.muted_names = set(payload.get("muted") or [])  # muted, not playing
+            self.player_view_follow()
+            self.mixer_players_changed()
             self._players_changed()
         elif name == "notes":
             delay = int(float(payload.get("latency") or 0) * 1000)
@@ -337,6 +367,8 @@ class App(SessionPart, PanelPart, LauncherPart):
         elif name == "server":
             self._server = payload
             self._show_load()
+        elif name == "levels":
+            self.levels_event(payload.get("levels") or {})
         elif name == "monitor":
             self._system = payload
             self._show_load()
@@ -348,8 +380,27 @@ class App(SessionPart, PanelPart, LauncherPart):
                     view.add(payload)
         elif name == "recorded":
             self._recorded(payload)
+        elif name == "loop_record":
+            self.loop_event(payload)
         elif name == "launch":
             self._launch_event(payload)
+        elif name == "mixer":
+            self.mixer_bound(payload.get("bound") or {})
+            self.show_mixer(payload.get("columns") or [], payload.get("master"))
+            self._strips_of(payload.get("columns") or [])
+        elif name == "instrument":
+            if payload.get("mode") == "fixed":
+                self.device_fixed(payload)
+            else:
+                self.device_instrument(payload)
+        elif name == "nav":
+            self.device_nav(payload)
+        elif name == "pickup":
+            view = {"mixer": self.mixer_view, "fixed": self.fixed_view}.get(
+                str(payload.get("mode")), self.player_view
+            )
+            if view is not None:
+                view.pickup(str(payload.get("control")), int(payload.get("slot") or 0))
         elif name == "keyboard":
             self._keyboard_state = payload if payload.get("present") else None
             self.status_keys.set(keys_text(self._keyboard_state))
@@ -361,6 +412,7 @@ class App(SessionPart, PanelPart, LauncherPart):
 
     def _build(self) -> None:
         theme, root = self.theme, self.root
+        hold_default_fonts(root)
         root.title("JamCoder")
         root.geometry(SIZE)
         root.configure(bg=theme["bg"])
@@ -397,10 +449,13 @@ class App(SessionPart, PanelPart, LauncherPart):
             sashthickness=SASH,
             gripcount=6,
             background=theme["panel"],
-            bordercolor=theme["panel"],
-            lightcolor=theme["gutter"],
+            bordercolor=blend(theme["panel"], theme["fg"], 0.18),
+            lightcolor=blend(theme["panel"], theme["fg"], 0.3),
             darkcolor=theme["panel"],
         )
+        hover = blend(theme["panel"], theme["fg"], 0.12)  # under the mouse: grab me
+        style.map("Sash", background=[("active", hover)])
+        style.map("TPanedwindow", background=[("active", hover)])
         scroll = {
             "background": theme["scroll"],
             "troughcolor": theme["bg"],
@@ -412,12 +467,40 @@ class App(SessionPart, PanelPart, LauncherPart):
             "borderwidth": 0,
         }
         style.configure("Vertical.TScrollbar", **scroll)
+        style.configure("Horizontal.TScrollbar", **scroll, arrowsize=10)
         themes.apply_widgets(style, theme, ui_font)
         themes.combobox_colours(root, theme, ui_font)
         style.map("Vertical.TScrollbar", background=[("active", theme["gutter"])])
+        style.map("Horizontal.TScrollbar", background=[("active", theme["gutter"])])
 
         self._build_menu()
 
+        # the load as thin bars, then panic: at the right of the tabs' row (placed
+        # there once the notebook is built), no row of their own
+        self.toolbar = toolbar = tk.Frame(root, bg=theme["panel"])
+        panic = tk.Label(
+            toolbar,
+            text="panic",
+            bg=theme["error_bg"],
+            fg=theme["error"],
+            font=ui_font,
+            padx=8,
+            cursor="hand2",
+        )
+        panic.pack(side=tk.RIGHT, padx=(16, 14), pady=1)
+        panic.bind("<Button-1>", lambda e: self.panic())
+        self.panic_button = panic
+        self.status_load = tk.StringVar(value="")  # the whole load as text, a tooltip
+        self.meters = {}
+        for name in ("SC", "RAM", "CPU"):  # right-aligned: from the right edge
+            meter = Meter(toolbar, name, theme, ui_font)
+            meter.pack(side=tk.RIGHT, padx=(14, 0))
+            Tooltip(meter, self.status_load.get, theme, ui_font)
+            self.meters[name] = meter
+        self.load_labels = [m.label for m in self.meters.values()]
+
+        # the status bar: one line. At the left recording, MIDI and the
+        # keyboard; at the right the message, the clock, session and connection
         self.bar = bar = tk.Frame(root, bg=theme["panel"])
         bar.pack(side=tk.BOTTOM, fill=tk.X)
         self.status_msg = tk.StringVar(value="ready")
@@ -425,37 +508,33 @@ class App(SessionPart, PanelPart, LauncherPart):
         self.status_clock = tk.StringVar(value="")
         self.status_conn = tk.StringVar(value="")
         self.status_session = tk.StringVar(value="")
-        # Two lines, grouped. At the right: connection and session above the
-        # message, panic, the clock; at the left: the load, MIDI and keyboard.
-        # Packed in that order: in a narrow window the last give way first.
-        right = tk.Frame(bar, bg=theme["panel"])
-        # as far from the edge as the left side; all groups at the top, so their
-        # lines are level (the message's Entry is a little higher than a Label)
-        right.pack(side=tk.RIGHT, padx=(12, 18), pady=STATUS_PADY, anchor=tk.N)
-        top = tk.Frame(right, bg=theme["panel"])
-        top.pack(side=tk.TOP, anchor=tk.E)
+
+        def label(var: tk.StringVar, side: str, fg: str = "muted", **pack) -> tk.Label:
+            found = tk.Label(
+                bar, textvariable=var, bg=theme["panel"], fg=theme[fg], font=ui_font,
+                padx=0, pady=0, borderwidth=0, highlightthickness=0,
+            )  # fmt: skip
+            found.pack(side=side, pady=STATUS_PADY, **pack)
+            return found
+
+        self.conn_label = label(self.status_conn, tk.RIGHT, padx=(12, 18))
         session_label = tk.Label(
-            top, textvariable=self.status_session, bg=theme["panel"], fg=theme["knob"],
+            bar, textvariable=self.status_session, bg=theme["panel"], fg=theme["knob"],
             font=ui_font, padx=0, pady=0, borderwidth=0, highlightthickness=0,
         )  # fmt: skip
-        # shown only with a session: empty, it would still push the line aside
 
-        def show_session(*_args) -> None:
+        def show_session(*_args) -> None:  # empty, it would still take room
             if self.status_session.get():
-                session_label.pack(side=tk.RIGHT, padx=(8, 0), before=self.conn_label)
+                session_label.pack(side=tk.RIGHT, padx=(12, 0), after=self.conn_label)
             else:
                 session_label.pack_forget()
 
         self.status_session.trace_add("write", show_session)
-        self.conn_label = tk.Label(
-            top, textvariable=self.status_conn, bg=theme["panel"], fg=theme["muted"],
-            font=ui_font, padx=0, pady=0, borderwidth=0, highlightthickness=0,
-        )  # fmt: skip
-        self.conn_label.pack(side=tk.RIGHT)
         show_session()
+        label(self.status_clock, tk.RIGHT, padx=(12, 0))
         # an Entry so the text can be copied; as wide as its text, up to a limit
         self.msg_label = tk.Entry(
-            right,
+            bar,
             textvariable=self.status_msg,
             state="readonly",
             readonlybackground=theme["panel"],
@@ -468,26 +547,12 @@ class App(SessionPart, PanelPart, LauncherPart):
             justify=tk.RIGHT,
             width=message_width(self.status_msg.get()),
         )
-        self.msg_label.pack(side=tk.TOP, anchor=tk.E)
+        self.msg_label.pack(side=tk.RIGHT, pady=STATUS_PADY)
         self.status_msg.trace_add(
             "write",
             lambda *a: self.msg_label.configure(width=message_width(self.status_msg.get())),
         )
         self._copy_menu(self.msg_label, self.status_msg.get)
-        panic = tk.Label(
-            bar,
-            text="panic",
-            bg=theme["error_bg"],
-            fg=theme["error"],
-            font=ui_font,
-            padx=8,
-            cursor="hand2",
-        )
-        # as high as the bar, apart from the rest: not hit by accident
-        panic.pack(side=tk.RIGHT, padx=(14, 6), pady=4, fill=tk.Y)
-        panic.bind("<Button-1>", lambda e: self.panic())
-        self.panic_button = panic
-        self._status_pair(bar, *self._split_var(self.status_clock, "bar "))
         self.status_rec = tk.StringVar(value="")
         # while recording: a stop button at the far left, red like panic; else nothing
         self.rec_button = tk.Label(
@@ -497,20 +562,18 @@ class App(SessionPart, PanelPart, LauncherPart):
         self.rec_button.pack(side=tk.LEFT, padx=(6, 0), pady=2)
         self.rec_button.bind("<Button-1>", lambda e: self.recorder.stop())
         self.recorder.show()  # after a theme change: still there if a recording runs
-        self.status_load = tk.StringVar(value="")
-        self.load_labels = self._status_pair(
-            bar, *self._split_var(self.status_load, "sc "), side=tk.LEFT
-        )
         self.status_midi = tk.StringVar(value="")
         self.status_keys = tk.StringVar(value=keys_text(self._keyboard_state))
-        self.midi_label, keys_label = self._status_pair(
-            bar, self.status_midi, self.status_keys, side=tk.LEFT
-        )
+        self.midi_label = label(self.status_midi, tk.LEFT, padx=(12, 0))
+        keys_label = label(self.status_keys, tk.LEFT, fg="muted", padx=(12, 0))
+        for found in (self.midi_label, keys_label):  # too narrow: cut at the end, not both
+            found.configure(anchor="w")
         self.midi_label.configure(cursor="hand2")
         self.midi_label.bind("<Button-1>", lambda e: self.toggle_controller())
-        keys_label.configure(fg=theme["knob"], cursor="hand2")
+        keys_label.configure(cursor="hand2")
         keys_label.bind("<Button-1>", lambda e: self.show_keyboard())
         self._show_midi()
+        self._show_load()
 
         self.pane = pane = ttk.PanedWindow(root, orient=tk.VERTICAL)
         pane.pack(fill=tk.BOTH, expand=True)
@@ -522,6 +585,8 @@ class App(SessionPart, PanelPart, LauncherPart):
         self.notebook.bind("<ButtonPress-2>", lambda e: self._tab_pressed(e, anywhere=True))
         split.add(self.notebook, weight=1)
         pane.add(split, weight=1)
+        self.toolbar.place(in_=self.notebook, relx=1.0, y=1, anchor="ne")
+        self.toolbar.lift()
         # the docks: at the right their panels are stacked, at the bottom side by side
         self.docks = {
             "right": ttk.PanedWindow(split, orient=tk.VERTICAL),
@@ -532,6 +597,8 @@ class App(SessionPart, PanelPart, LauncherPart):
         self._place_osc()
         for paned in (pane, split, *self.docks.values()):
             paned.bind("<ButtonRelease-1>", lambda e: self._remember_size(), add=True)
+            paned.bind("<Motion>", sash_hover, add=True)
+            paned.bind("<Leave>", lambda e: e.widget.state(["!active"]), add=True)
         for sequence, command in self._panel_keys():
             root.bind(sequence, breaking(command))
 
@@ -564,6 +631,12 @@ class App(SessionPart, PanelPart, LauncherPart):
             selectforeground=theme["fg"],
             inactiveselectbackground=theme["select"],
         )
+        # while empty: what it is for, in grey, not in the text
+        self.log_hint = tk.Label(
+            self.logbox, text=LOG_HINT, bg=theme["panel"], fg=theme["gutter"],
+            font=(FONT_FAMILY, UI_FONT_SIZE), padx=0, pady=0,
+        )  # fmt: skip
+        self._log_hint()
         # read-only, but it takes the focus so that Ctrl+C and Ctrl+A work
         self.logbox.bind("<Button-1>", lambda e: self.logbox.focus_set(), add=True)
         self.logbox.bind("<Control-a>", breaking(self._select_log))
@@ -639,420 +712,6 @@ class App(SessionPart, PanelPart, LauncherPart):
             bg=theme["error_bg"] if text else theme["panel"], padx=8 if text else 0
         )
 
-    def _status_pair(
-        self, bar: tk.Frame, top: tk.StringVar, bottom: tk.StringVar, side: str = tk.RIGHT
-    ) -> tuple[tk.Label, tk.Label]:
-        """Two status texts one above the other, at one side of the bar."""
-        group = tk.Frame(bar, bg=self.theme["panel"])
-        group.pack(side=side, padx=12, pady=STATUS_PADY, anchor=tk.N)
-        labels = []
-        for var in (top, bottom):
-            label = tk.Label(
-                group,
-                textvariable=var,
-                bg=self.theme["panel"],
-                fg=self.theme["muted"],
-                font=(FONT_FAMILY, UI_FONT_SIZE),
-                anchor=tk.W,
-                padx=0,
-                pady=0,
-                borderwidth=0,
-                highlightthickness=0,
-            )
-            label.pack(side=tk.TOP, fill=tk.X)
-            labels.append(label)
-        return labels[0], labels[1]
-
-    def _split_var(self, var: tk.StringVar, marker: str) -> tuple[tk.StringVar, tk.StringVar]:
-        """Two variables that show `var` in two lines (see two_lines)."""
-        top, bottom = tk.StringVar(), tk.StringVar()
-
-        def follow(*_args) -> None:
-            first, second = two_lines(var.get(), marker)
-            top.set(first)
-            bottom.set(second)
-
-        var.trace_add("write", follow)
-        follow()
-        return top, bottom
-
-    def _commands(self) -> list[tuple[str, list[tuple]]]:
-        """Menus as (label, accelerator text, key sequences, command); None = separator."""
-        caps = self.backend.capabilities
-        run = [
-            ("Run block", "Ctrl+Enter", ["<Control-Return>"], lambda: self.run(find_block)),
-            ("Run line", "Alt+Enter", ["<Alt-Return>"], lambda: self.run(line_at)),
-        ]
-        if caps.quantized_execute:
-            run.append(
-                (
-                    "Run block at next bar",
-                    "Ctrl+Alt+Enter",
-                    ["<Control-Alt-Return>"],
-                    lambda: self.run(find_block, quantize="bar"),
-                )
-            )
-        if caps.players:
-            run += [
-                None,
-                ("Mute player", "Ctrl+M", ["<Control-m>"], lambda: self.player_key("M")),
-                ("Solo player", "Ctrl+Shift+M", ["<Control-M>"], lambda: self.player_key("solo")),
-                ("Stop / start player", "F8", ["<F8>"], lambda: self.player_key("S")),
-                (
-                    "Stop / start player at bar",
-                    "Shift+F8",
-                    ["<Shift-F8>"],
-                    lambda: self.player_key("R"),
-                ),
-            ]
-        run += [
-            None,
-            ("Stop all", "Ctrl+.", ["<Control-period>"], self.stop_all),
-            # Shift turns the period into ':' (German layout) or '>' (US)
-            ("Panic", "Ctrl+Shift+.", [*PANIC_KEYS], self.panic),
-        ]
-        return [
-            (
-                "File",
-                [
-                    ("New", "Ctrl+N", ["<Control-n>"], self.new_file),
-                    ("New text file", "Ctrl+Shift+N", ["<Control-N>"], self.new_text_file),
-                    ("Open…", "Ctrl+O", ["<Control-o>"], self.open_dialog),
-                    ("Save", "Ctrl+S", ["<Control-s>"], self.save),
-                    ("Save as…", "Ctrl+Shift+S", ["<Control-S>"], self.save_as),
-                    ("Restore autosave", "", [], self.restore_autosave),
-                    None,
-                    ("Save scene", "Ctrl+Alt+S", ["<Control-Alt-s>"], self.save_scene),
-                    ("Scenes…", "", [], self.scene_palette),
-                    None,
-                    ("Record sound", "F12", ["<F12>"], self.recorder.toggle_sound),
-                    ("Record video", "Shift+F12", ["<Shift-F12>"], self.recorder.toggle_video),
-                    None,
-                    ("Close tab", "Ctrl+W", ["<Control-w>"], self.close_tab),
-                    ("Quit", "Ctrl+Q", ["<Control-q>"], self.close),
-                ],
-            ),
-            (
-                "Edit",
-                [
-                    ("Undo", "Ctrl+Z", ["<Control-z>"], lambda: self._text_event("<<Undo>>")),
-                    (
-                        "Redo",
-                        "Ctrl+Shift+Z",
-                        ["<Control-Z>", "<Control-y>"],
-                        lambda: self._text_event("<<Redo>>"),
-                    ),
-                    None,
-                    ("Cut", "Ctrl+X", [], lambda: self._text_event("<<Cut>>")),
-                    ("Copy", "Ctrl+C", [], lambda: self._text_event("<<Copy>>")),
-                    ("Paste", "Ctrl+V", [], lambda: self._text_event("<<Paste>>")),
-                    ("Select all", "Ctrl+A", ["<Control-a>"], self.select_all),
-                    None,
-                    (
-                        "Find",
-                        [
-                            ("Find…", "Ctrl+F", ["<Control-f>"], lambda: self._find(False)),
-                            ("Replace…", "Ctrl+H", ["<Control-h>"], lambda: self._find(True)),
-                            ("Find next", "Ctrl+G", ["<Control-g>"], lambda: self._find_next(1)),
-                            (
-                                "Find previous",
-                                "Ctrl+Shift+G",
-                                ["<Control-G>"],
-                                lambda: self._find_next(-1),
-                            ),
-                            None,
-                            ("Go to line…", "Alt+G", ["<Alt-g>"], self.goto_line),
-                        ],
-                    ),
-                    None,
-                    ("Indent", "Ctrl+I", ["<Control-i>"], lambda: self._shift(False)),
-                    ("Unindent", "Ctrl+Shift+I", ["<Control-I>"], lambda: self._shift(True)),
-                    (
-                        "Comment lines in / out",
-                        "Ctrl+/",
-                        ["<Control-slash>", "<Control-numbersign>"],
-                        self.comment_line,
-                    ),
-                    ("Duplicate block", "Ctrl+D", ["<Control-d>"], self.duplicate_block),
-                    ("Next block", "Ctrl+Down", ["<Control-Down>"], lambda: self.goto_block(1)),
-                    ("Previous block", "Ctrl+Up", ["<Control-Up>"], lambda: self.goto_block(-1)),
-                    None,
-                    (
-                        "Bookmarks",
-                        [
-                            ("Toggle bookmark", "Ctrl+B", ["<Control-b>"], self.toggle_bookmark),
-                            ("Next bookmark", "F7", ["<F7>"], lambda: self.goto_bookmark(1)),
-                            (
-                                "Previous bookmark",
-                                "Shift+F7",
-                                ["<Shift-F7>"],
-                                lambda: self.goto_bookmark(-1),
-                            ),
-                            ("Bookmarks…", "", [], self.bookmark_palette),
-                            ("Clear bookmarks", "", [], self.clear_bookmarks),
-                        ],
-                    ),
-                ],
-            ),
-            (
-                "Code",
-                [
-                    ("Complete", "Ctrl+Space", ["<Control-space>"], self.complete),
-                    ("Inspect pattern", "Alt+I", ["<Alt-i>"], self.inspect),
-                    None,
-                    (
-                        "Snippets",
-                        [
-                            ("Insert snippet…", "Ctrl+K", ["<Control-k>"], self.snippet_palette),
-                            ("New snippet…", "", [], self.new_snippet),
-                            ("Edit snippet…", "", [], self.edit_snippet),
-                        ],
-                    ),
-                    ("Insert banner…", "", [], self.insert_banner),
-                    None,
-                    ("Number up", "Alt+Up", [], lambda: self._step(1)),
-                    ("Number down", "Alt+Down", [], lambda: self._step(-1)),
-                    ("Value slider", "Ctrl+E", ["<Control-e>"], self.value_slider),
-                    ("MIDI learn", "Ctrl+L", ["<Control-l>"], self.midi_learn),
-                    None,
-                    (
-                        "Older version of block",
-                        "Alt+PgUp",
-                        ["<Alt-Prior>"],
-                        lambda: self.block_version(-1),
-                    ),
-                    (
-                        "Newer version of block",
-                        "Alt+PgDn",
-                        ["<Alt-Next>"],
-                        lambda: self.block_version(1),
-                    ),
-                ],
-            ),
-            ("Run", run),
-            (
-                "View",
-                [
-                    (
-                        "Larger font",
-                        "Ctrl++",
-                        ["<Control-plus>", "<Control-equal>", "<Control-KP_Add>"],
-                        lambda: self.set_font_size(self.font_size + 1),
-                    ),
-                    (
-                        "Smaller font",
-                        "Ctrl+-",
-                        ["<Control-minus>", "<Control-KP_Subtract>"],
-                        lambda: self.set_font_size(self.font_size - 1),
-                    ),
-                    (
-                        "Reset font",
-                        "Ctrl+0",
-                        ["<Control-Key-0>"],
-                        lambda: self.set_font_size(documents.FONT_DEFAULT),
-                    ),
-                    None,
-                    (
-                        "Next tab",
-                        "Ctrl+Tab",
-                        ["<Control-Tab>", "<Control-Next>"],
-                        lambda: self.cycle_tab(1),
-                    ),
-                    (
-                        "Previous tab",
-                        "Ctrl+Shift+Tab",
-                        ["<Control-Shift-Tab>", *self._iso_left_tab(), "<Control-Prior>"],
-                        lambda: self.cycle_tab(-1),
-                    ),
-                ],
-            ),
-            (
-                "Tools",
-                [
-                    ("Commands…", "Ctrl+P", ["<Control-p>"], self.command_palette),
-                    None,
-                    ("Browser", "F2", ["<F2>"], self.show_browser),
-                    ("Sample browser", "", [], lambda: self.show_browser("Samples")),
-                    ("Synth browser", "", [], lambda: self.show_browser("Synths")),
-                    ("Effect browser", "", [], lambda: self.show_browser("Effects")),
-                    ("Scale browser", "", [], lambda: self.show_browser("Scales")),
-                    None,
-                    ("Keyboard", "F9", ["<F9>"], self.toggle_keyboard),
-                    (
-                        "Next live synth",
-                        "Shift+F9",
-                        ["<Shift-F9>"],
-                        lambda: self.step_live_synth(1),
-                    ),
-                    (
-                        "Previous live synth",
-                        "Ctrl+Shift+F9",
-                        ["<Control-Shift-F9>"],
-                        lambda: self.step_live_synth(-1),
-                    ),
-                    None,
-                    ("Projection", "F5", ["<F5>"], self.toggle_projection),
-                    (
-                        "Projection fullscreen",
-                        "Shift+F5",
-                        ["<Shift-F5>"],
-                        self.projection_fullscreen,
-                    ),
-                ],
-            ),
-            (
-                "Settings",
-                [
-                    ("Settings…", "Ctrl+,", ["<Control-comma>"], self.show_settings),
-                    ("Projection settings…", "", [], self.projection_settings),
-                ],
-            ),
-            (
-                "Help",
-                [
-                    ("Help for word", "F1", ["<F1>"], self.show_help),
-                    ("Keys…", "", [], self.key_palette),
-                    None,
-                    ("Tutorials…", "", [], lambda: self.lesson_palette("tutorials")),
-                    ("Examples…", "", [], lambda: self.lesson_palette("examples")),
-                    ("Cheat sheet", "", [], lambda: self.open_lesson(learn.CHEATSHEET)),
-                    None,
-                    ("JamCoder on GitHub", "", [], self.open_home),
-                    ("About JamCoder", "", [], self.show_about),
-                ],
-            ),
-        ]
-
-    def _build_menu(self) -> None:
-        theme = self.theme
-        colors = {
-            "bg": theme["panel"],
-            "fg": theme["fg"],
-            "activebackground": theme["select"],
-            "activeforeground": theme["fg"],
-            "borderwidth": 0,
-            "font": (FONT_FAMILY, UI_FONT_SIZE),
-        }
-        menubar = tk.Menu(self.root, **colors)
-        self._bindings: list[tuple[str, object]] = []
-        menus: dict[str, tk.Menu] = {}
-
-        def fill(menu: tk.Menu, items: list) -> None:
-            for item in items:
-                if item is None:
-                    menu.add_separator()
-                elif len(item) == 2:  # (label, items): a submenu
-                    sub = tk.Menu(menu, tearoff=False, **colors)
-                    fill(sub, item[1])
-                    menu.add_cascade(label=item[0], menu=sub)
-                else:
-                    label, accelerator, sequences, command = item
-                    menu.add_command(label=label, accelerator=accelerator, command=command)
-                    self._bindings += [(sequence, command) for sequence in sequences]
-
-        for title, items in self._commands():
-            menu = tk.Menu(menubar, tearoff=False, **colors)
-            fill(menu, items)
-            if title != "Help":  # that one comes last, after the menus built below
-                menubar.add_cascade(label=title, menu=menu)
-            menus[title] = menu
-        recent = tk.Menu(menus["File"], tearoff=False, **colors)
-        recent.configure(postcommand=lambda: self._fill_recent(recent))
-        menus["File"].insert_cascade(2, label="Open recent", menu=recent)
-        view = menus["View"]
-        check = {"selectcolor": theme["fg"]}
-        view.add_separator()
-        shows = [
-            ("Console", "F4", self.show_console, self._console_toggled),
-            ("OSC stream", "Shift+F4", self.osc_on, self._osc_toggled),
-        ]
-        if self.backend.capabilities.controller:
-            shows.append(("Controller", "F6", self.show_controller, self._controller_toggled))
-        for label, accelerator, variable, command in shows:
-            view.add_checkbutton(
-                label=label, accelerator=accelerator, variable=variable, command=command, **check
-            )
-        arrange = tk.Menu(view, tearoff=False, **colors)
-        places = [
-            ("Console", self.console_place, panels.SIDES, self.set_console_side),
-            ("OSC stream", self.osc_place, panels.OSC_SIDES, self.set_osc_side),
-        ]
-        for n, (name, variable, sides, setter) in enumerate(places):
-            if n:
-                arrange.add_separator()
-            for side in sides:
-                arrange.add_radiobutton(
-                    label=f"{name} {'in a window' if side == 'window' else f'at the {side}'}",
-                    variable=variable,
-                    value=side,
-                    command=lambda setter=setter, side=side: setter(side),
-                    **check,
-                )
-        if self.backend.capabilities.controller:
-            arrange.add_separator()
-            arrange.add_checkbutton(
-                label="Controller in a window",
-                variable=self.detach_controller,
-                command=self._detach_toggled,
-                **check,
-            )
-        if self.backend.capabilities.keyboard:
-            arrange.add_checkbutton(
-                label="Keyboard in a window",
-                variable=self.detach_keyboard,
-                command=self._keyboard_detach_toggled,
-                **check,
-            )
-        arrange.add_separator()
-        for edge in ("right", "bottom"):
-            arrange.add_checkbutton(
-                label=f"Auto-hide at the {edge}",
-                variable=self.auto_hide[edge],
-                command=lambda edge=edge: self._auto_hide_toggled(edge),
-                **check,
-            )
-        view.add_cascade(label="Arrange", menu=arrange)
-        view.add_command(label="Clear log", command=self.clear_log)
-        self._bindings += self._panel_keys()
-        runtime = tk.Menu(menubar, tearoff=False, **colors)
-        runtime.add_checkbutton(
-            label="Keep running on quit",
-            variable=self.keep_runtime,
-            selectcolor=theme["fg"],
-            command=self._keep_runtime_toggled,
-        )
-        runtime.add_command(label="Restart", command=self.restart_engine)  # stops the music
-        menubar.add_cascade(label="Engine", menu=runtime)  # its state is in the status line
-        together = tk.Menu(menubar, tearoff=False, **colors)
-        together.add_command(label="Host session", command=self.host_dialog)
-        together.add_command(label="Join session…", command=self.join_dialog)
-        together.add_command(label="Leave session", command=self.leave_session)
-        menubar.add_cascade(label="Session", menu=together)
-        menubar.add_cascade(label="Help", menu=menus["Help"])
-        self._underline(menubar)  # Alt+letter opens a menu, a letter picks an entry
-        self.root.configure(menu=menubar)
-        menu_guard.install(self.root)  # Wayland: a menu left open over another program
-
-    @classmethod
-    def _underline(cls, menu: tk.Menu) -> None:
-        """Every entry gets its letter, in submenus too."""
-        last = menu.index("end")
-        entries = range(0 if last is None else last + 1)
-        labels = [
-            None if menu.type(i) in ("separator", "tearoff") else menu.entrycget(i, "label")
-            for i in entries
-        ]
-        for i, index in zip(entries, keys.underlines(labels), strict=True):
-            if index >= 0:
-                menu.entryconfigure(i, underline=index)
-            if menu.type(i) == "cascade":
-                cls._underline(menu.nametowidget(menu.entrycget(i, "menu")))
-
-    def _bind_keys(self, widget: tk.Misc) -> None:
-        """Bind shortcuts on the Text itself, so they beat its default bindings."""
-        for sequence, command in self._bindings:
-            widget.bind(sequence, breaking(command))
-
     # --- log and status ---------------------------------------------------------
 
     def _select_log(self) -> None:
@@ -1094,12 +753,20 @@ class App(SessionPart, PanelPart, LauncherPart):
         if at_end:
             box.see("end")
         box.configure(state="disabled")
+        self._log_hint()
+
+    def _log_hint(self) -> None:
+        if self.logbox.compare("end-1c", "==", "1.0"):
+            self.log_hint.place(x=8, y=4)
+        else:
+            self.log_hint.place_forget()
 
     def clear_log(self) -> None:
         self.log_serial += 1
         self.logbox.configure(state="normal")
         self.logbox.delete("1.0", "end")
         self.logbox.configure(state="disabled")
+        self._log_hint()
 
     def say(self, text: str, error: bool = False) -> None:
         self._info_shown = False
@@ -1110,12 +777,37 @@ class App(SessionPart, PanelPart, LauncherPart):
         """Status line after a file operation went wrong, e.g. "cannot save: …"."""
         self.say(f"{what}: {exc.strerror or exc}", error=True)
 
+    def _player_strip_toggled(self) -> None:
+        """View > Player buttons: the ○ S M R left of the line numbers, in every tab."""
+        shown = self.show_player_strip.get()
+        for tab in self.tabs:
+            tab.set_gutter(strip=shown)
+        self.settings["player_strip"] = shown
+        self._save_settings()
+
+    def toggle_fullscreen(self) -> None:
+        """F11: the main window over the whole screen, for the stage."""
+        self.fullscreen = not getattr(self, "fullscreen", False)
+        self.root.attributes("-fullscreen", self.fullscreen)
+
     def _panel_keys(self) -> list[tuple[str, Callable]]:
-        """F4, Shift+F4 and F6 work everywhere: window, editor and log."""
+        """F4, Shift+F4, F6 to F9, Shift+F6, Shift+F7, Shift+F9, F11 and Shift+F11 work everywhere:
+        window, editor, log and the views."""
         return [
             ("<F4>", self.toggle_console),
             ("<Shift-F4>", self.toggle_osc),
-            ("<F6>", self.toggle_controller),
+            ("<F6>", lambda: self.toggle_view("mixer")),
+            ("<F7>", lambda: self.toggle_view("player")),
+            ("<Shift-F7>", lambda: self.toggle_view("fixed")),
+            ("<F8>", lambda: self.toggle_view("launcher")),
+            ("<Shift-F6>", self.switch_control_view),
+            ("<F9>", self.toggle_keyboard),
+            ("<Shift-F9>", lambda: self.step_live_synth(1)),
+            ("<Control-Shift-F9>", lambda: self.step_live_synth(-1)),
+            ("<F11>", self.toggle_fullscreen),
+            ("<Shift-F11>", self.toggle_loop_record),  # else <F11> takes it, Shift or not
+            ("<Shift-F8>", self.open_sample_editor),
+            ("<Control-R>", self.restart_key),
         ] + [
             (f"<Control-Key-{n}>", lambda n=n: self.select_tab(n)) for n in range(1, 10)
         ] + [
@@ -1134,315 +826,17 @@ class App(SessionPart, PanelPart, LauncherPart):
         used = [t.document.number for t in self.tabs if t.document.path is None]
         return Document(number=documents.next_untitled(used))
 
-    # --- tabs and files ----------------------------------------------------------
-
-    @property
-    def tab(self) -> EditorTab | None:
-        try:
-            return self.tabs[self.notebook.index("current")]
-        except (tk.TclError, IndexError):
-            return None
-
-    def _complete_after(self) -> int:
-        return complete_after(self.settings.get("complete_after", AUTO_CHARS))
-
-    def _add_tab(self, document: Document, text: str = "", dirty: bool = False) -> EditorTab:
-        tab = EditorTab(
-            self.notebook,
-            document,
-            self.font_size,
-            self._tab_edited,
-            self.theme,
-            self.backend.language,
-            self._tab_info,
-            self,
-        )
-        tab.auto_complete = self._complete_after()
-        tab.history = scenes.History()
-        tab.set_players(self._states(tab), self.bindings)
-        tab.highlighter.set_synths(s["name"] for s in self.backend.synths())
-        path = document.path
-        if path is not None and path.parent == self.snippet_dir.resolve():
-            tab.linting = False  # ${1:…} is not Python: no warnings (also after a theme change)
-        tab.set_text(text, dirty=dirty)
-        self._bind_keys(tab.text)
-        self.tabs.append(tab)
-        self.notebook.add(tab, text=document.title)
-        self.notebook.select(tab)
-        tab.text.focus_set()
-        return tab
-
-    def _tab_edited(self, tab: EditorTab) -> None:
-        self.notebook.tab(tab, text=tab.document.title)
-
-    def _tab_info(self, tab: EditorTab, text: str, warn: bool) -> None:
-        """Hint or warning for the cursor position; never hides a fresh message."""
-        if tab is not self.tab:
-            return
-        if text:
-            self.status_msg.set(text)
-            self.msg_label.configure(fg=self.theme["warn" if warn else "muted"])
-            self._info_shown = True
-        elif self._info_shown:
-            self.status_msg.set("")
-            self._info_shown = False
-
-    def _tab_changed(self) -> None:
-        tab = self.tab
-        if tab is not None:
-            self.root.title(f"{tab.document.name} – JamCoder")
-            tab.text.focus_set()
-
-    def select_tab(self, number: int) -> None:
-        """Ctrl+1 … Ctrl+9: that tab (1-based); 9 is the last, as in browsers."""
-        if self.tabs:
-            self.notebook.select(
-                len(self.tabs) - 1 if number == 9 else min(number, len(self.tabs)) - 1
-            )
-
-    def cycle_tab(self, step: int) -> None:
-        if self.tabs:
-            current = self.notebook.index("current")
-            self.notebook.select((current + step) % len(self.tabs))
-
-    def new_text_file(self) -> EditorTab:
-        """A new tab of plain text: messages for a projection panel, notes."""
-        document = self._untitled()
-        document.text = True
-        return self._add_tab(document, "")
-
-    def new_file(self) -> EditorTab:
-        """A new tab, starting with the header from the settings."""
-        document = self._untitled()
-        header = documents.header_text(
-            str(self.settings.get("new_file_header") or ""),
-            datetime.datetime.now(),
-            str(self.settings.get("name") or ""),
-            document.name,
-        )
-        tab = self._add_tab(document, header)
-        if header:
-            tab.text.mark_set("insert", "end-1c")
-            tab.text.edit_reset()  # the header is not an edit to undo
-        return tab
-
-    def open_dialog(self) -> None:
-        tab = self.tab
-        start = tab.document.path.parent if tab and tab.document.path else Path.cwd()
-        for name in dialogs.open_files(self.root, start, FILETYPES):
-            self.open_file(Path(name))
-
-    def open_file(self, path: Path) -> EditorTab | None:
-        path = Path(path).resolve()
-        for tab in self.tabs:
-            if tab.document.path == path:
-                self.notebook.select(tab)
-                return tab
-        try:
-            document, text = documents.read_document(path)
-        except OSError as exc:
-            self._failed("cannot open", exc)
-            return None
-        current = self.tab
-        if current is not None and len(self.tabs) == 1 and self._is_blank(current):
-            self._forget(current)  # replace the empty start tab
-        tab = self._add_tab(document, text)
-        self._note_recent(path)
-        tab.set_bookmarks(bookmarks.stored(self.settings, str(path)))
-        if documents.load_backup(tab.document, text, self._backup_dir(tab.document)) is not None:
-            self.say("autosave found: File > Restore autosave")
-            self.log(f"ide: unsaved changes found for {path.name} (File > Restore autosave)")
-        return tab
-
-    def _note_recent(self, path: Path) -> None:
-        recent = documents.recent_files(self.settings.get("recent_files"), str(path))
-        if recent != self.settings.get("recent_files"):
-            self.settings["recent_files"] = recent
-            self._save_settings_soon()
-
-    def _fill_recent(self, menu: tk.Menu) -> None:
-        """File > Open recent, filled when it opens: what is there right now."""
-        menu.delete(0, "end")
-        paths = documents.recent_files(self.settings.get("recent_files"))
-        for path in paths:
-            menu.add_command(label=path, command=lambda path=path: self.open_file(Path(path)))
-        if not paths:
-            menu.add_command(label="nothing yet", state="disabled")
-
-    def goto_block(self, direction: int) -> None:
-        tab = self.tab
-        if tab is None:
-            return
-        line = int(tab.text.index("insert").split(".")[0])
-        target = blocks.neighbour_block(tab.get_text(), line, direction)
-        if target is None:
-            self.say("no block further down" if direction > 0 else "no block further up")
-            return
-        tab.text.tag_remove("sel", "1.0", "end")
-        tab.text.mark_set("insert", f"{target}.0")
-        tab.text.see("insert")
-
-    def goto_line(self) -> None:
-        tab = self.tab
-        if tab is None:
-            return
-        last = int(tab.text.index("end-1c").split(".")[0])
-        answer = prompts.ask_text(self.root, "Go to line", f"line (1–{last})", self.theme, ok="go")
-        line = documents.line_number(answer, last) if answer is not None else None
-        if line is not None:
-            tab.text.mark_set("insert", f"{line}.0")
-            tab.text.see("insert")
-            tab.text.focus_set()
-
-    def _is_blank(self, tab: EditorTab) -> bool:
-        return tab.document.path is None and not tab.document.dirty and not tab.get_text()
-
-    def restore_autosave(self) -> None:
-        tab = self.tab
-        if tab is None:
-            return
-        backup = documents.load_backup(tab.document, tab.get_text(), self._backup_dir(tab.document))
-        if backup is None:
-            self.say("no autosave")
-            return
-        tab.set_text(backup, dirty=True)
-        self._tab_edited(tab)
-        self.say("autosave restored")
-
-    def save(self, tab: EditorTab | None = None) -> bool:
-        tab = tab or self.tab
-        if tab is None:
-            return False
-        if tab.document.path is None:
-            return self.save_as(tab)
-        return self._write(tab, tab.document.path)
-
-    def save_as(self, tab: EditorTab | None = None) -> bool:
-        tab = tab or self.tab
-        if tab is None:
-            return False
-        doc = tab.document
-        name = dialogs.save_file(
-            self.root,
-            doc.path.parent if doc.path else Path.cwd(),
-            doc.path.name if doc.path else "",
-            FILETYPES if not tab.plain else [FILETYPES[1], FILETYPES[0], FILETYPES[2]],
-            ".txt" if tab.plain else ".py",
-            confirm=self._confirm_overwrite,
-        )
-        return bool(name) and self._write(tab, Path(name).resolve())
-
-    def _confirm_overwrite(self, path: str) -> bool:
-        answer = prompts.choose(
-            self.root, "Save as", f"{Path(path).name} exists.", ["overwrite", "cancel"], self.theme
-        )
-        return answer == "overwrite"
-
-    def _write(self, tab: EditorTab, path: Path) -> bool:
-        try:
-            document = tab.document
-            documents.write_file(path, tab.get_text(), document.encoding, document.newline)
-        except OSError as exc:
-            self._failed("cannot save", exc)
-            return False
-        documents.remove_backup(document, self._backup_dir(document))  # old name's backup
-        tab.document.path = path
-        tab.mark_saved()
-        tab.kind_changed()  # saved as .txt: plain text from now on
-        self._tab_edited(tab)
-        self._tab_changed()
-        self._keep_bookmarks(tab)
-        self._note_recent(path)
-        self.say(f"saved {path.name}")
-        return True
-
-    def _confirm_discard(self, tabs: list[EditorTab]) -> bool:
-        """Ask about unsaved tabs. True = go on (saved or discarded)."""
-        for tab in tabs:
-            if not tab.document.dirty:
-                continue
-            self.notebook.select(tab)
-            answer = prompts.choose(
-                self.root,
-                "JamCoder",
-                f"Save {tab.document.name}?",
-                ["save", "discard", "cancel"],
-                self.theme,
-            )
-            if answer in (None, "cancel") or (answer == "save" and not self.save(tab)):
-                return False
-        return True
-
-    def _forget(self, tab: EditorTab) -> None:
-        if tab is self.session_tab:
-            self.leave_session()  # the shared text goes with its tab
-        documents.remove_backup(tab.document, self._backup_dir(tab.document))
-        self.tabs.remove(tab)
-        self.notebook.forget(tab)
-        tab.destroy()
-
-    def close_tab(self, tab: EditorTab | None = None) -> None:
-        tab = tab or self.tab
-        if tab is None or not self._confirm_discard([tab]):
-            return
-        self._forget(tab)
-        if not self.tabs:
-            self.new_file()
-
-    def _backup_dir(self, document: Document) -> Path:
-        """Untitled documents are backed up in this IDE's own folder."""
-        return self.instance.dir if document.path is None else self.autosave_dir
-
-    def _recover_untitled(self) -> None:
-        for path in self.instance.orphans():
-            try:
-                text = documents.read_file(path)
-            except OSError:
-                continue
-            document = self._untitled()
-            self._add_tab(document, text, dirty=True)
-            document.backed_up = False
-            try:  # ours now: first into our folder, then the old one goes
-                documents.write_backup(document, text, self._backup_dir(document))
-                self.instance.discard(path)
-            except OSError:
-                pass
-            self.log(f"ide: recovered {document.name}\n")
-
-    def _autosave(self) -> None:
-        if self._closed:
-            return
-        try:
-            for tab in self.tabs:
-                if not tab.document.dirty or tab.document.backed_up:
-                    continue  # nothing new: do not even fetch the text
-                try:
-                    documents.write_backup(
-                        tab.document, tab.get_text(), self._backup_dir(tab.document)
-                    )
-                except OSError as exc:
-                    self._failed("autosave failed", exc)
-        except Exception as exc:  # backups must go on after any surprise
-            self.log(f"ide: autosave: {exc!r}\n")
-        finally:
-            self._again(documents.AUTOSAVE_SECONDS * 1000, self._autosave)
-
-    def set_font_size(self, size: int) -> None:
-        self.font_size = documents.clamp_font(size)
-        for tab in self.tabs:
-            tab.set_font_size(self.font_size)
-        self.say(f"font {self.font_size}")
-
-    def _set_synths(self, synths: list[dict]) -> None:
-        names = [s["name"] for s in synths]
-        for tab in self.tabs:
-            tab.set_synths(names)
-        if self.browser is not None:  # opened before the runtime was there
-            self.browser.refresh()
-        if self.keyboard_window is not None:
-            self.keyboard_window.synth_box.configure(values=self.backend.live_synths())
-
     # --- players, notes, live values (called by the tabs) ---------------------------
+
+    def _strips_of(self, columns: list) -> None:
+        """The editor's gutter shows the mixer strip each player is in."""
+        bindings = {}
+        for column in columns:
+            for player in column.get("players") or []:
+                bindings.setdefault(str(player), int(column.get("strip") or 0))
+        if bindings != self.bindings:  # most mixer events only move a value
+            self.bindings = bindings
+            self._players_changed()
 
     def _players_changed(self) -> None:
         for tab in self.tabs:
@@ -1460,14 +854,22 @@ class App(SessionPart, PanelPart, LauncherPart):
         if tab is not None:
             tab.show_notes(items)
 
+    def _conn_colour(self) -> str:
+        """Green means sound: a guest has the host's, offline is fine but silent."""
+        if self._guest():
+            return "ok"
+        if self._conn_offline:
+            return "muted"
+        return "ok" if self._conn_good else "warn"
+
     def _show_load(self) -> None:
-        text, overload = monitor_text(self._system, self._server)
+        text, _overload = monitor_text(self._system, self._server)
         self.status_load.set(text)
-        for label in self.load_labels:
-            label.configure(fg=self.theme["error" if overload else "muted"])
+        for name, percent, warn in meters(self._system, self._server):
+            self.meters[name].show(percent, warn)
 
     def tab_failed(self, tab: EditorTab, text: str) -> None:
-        self.log(f"ide: {tab.document.title}: {text}")
+        self.log(f"caw: {tab.document.title}: {text}")
 
     def tab_player(self, tab: EditorTab, player: PlayerLine, letter: str) -> None:
         """S: stop / start now. R: stop / start at the bar. M: mute. solo: solo."""
@@ -1478,6 +880,9 @@ class App(SessionPart, PanelPart, LauncherPart):
             action = "solo"
         elif running:
             action = "stop" if letter == "S" else "stop_at_bar"
+        elif letter in ("S", "R") and self.cancel_waiting(tab, {player.name}):
+            self.say(f"{player.name}: start cancelled")  # it waited for the bar
+            return
         else:  # start: run its statement, the text is the definition
             quantize = (
                 "bar" if letter == "R" and self.backend.capabilities.quantized_execute else "now"
@@ -1521,6 +926,11 @@ class App(SessionPart, PanelPart, LauncherPart):
     def _step(self, direction: int) -> None:
         if self.tab is not None:
             self.tab.step_number(direction)
+
+    def _on_tab(self, method: str, *args) -> None:
+        """A command for the editor of the current tab, if there is one."""
+        if self.tab is not None:
+            getattr(self.tab, method)(*args)
 
     def duplicate_block(self) -> None:
         if self.tab is not None:
@@ -1582,319 +992,10 @@ class App(SessionPart, PanelPart, LauncherPart):
         self.backend.controller_learn(learned, self._controller_name or None)
 
     def tab_escape(self, tab: EditorTab) -> None:
-        if self._learning is tab:
+        if self._learning is tab or self._learning == "master":
             self._learning = None
             self.backend.controller_learn(None, self._controller_name or None)
             self.say("learn cancelled")
-
-    # --- browsers and help -------------------------------------------------------
-
-    def _load_presets(self) -> None:
-        language = self.backend.language
-        if hasattr(language, "presets"):
-            language.presets = library.load_presets(self.config_dir / "presets")
-
-    def show_browser(self, tab: str | None = None) -> None:
-        """The browser at a tab, or (F2) at the one it showed last."""
-        if self.browser is None or not self.browser.open:
-            self.browser = Browser(self, self.theme)
-        self.browser.show(tab or str(self.settings.get("browser_tab") or ""))
-
-    def browser_tab_shown(self, tab: str) -> None:
-        if self.settings.get("browser_tab") != tab:
-            self.settings["browser_tab"] = tab
-            self._save_settings_soon()
-
-    def show_help(self) -> None:
-        if self.tab is not None and not self.tab.show_help():
-            self.say("no help for this word")
-
-    def insert_text(self, text: str) -> None:
-        if self.tab is not None:
-            self.tab.insert_text(text)
-
-    def insert_loop(self, name: str) -> None:
-        """A file of a loop folder at the cursor: loop("name")."""
-        tab = self.tab
-        if tab is None:
-            return
-        line, col = position(tab.text, "insert")
-        old = tab.text.get(f"{line}.0", f"{line}.end")
-        new, cursor = library.insert_loop(old, col, name, tab.get_text())
-        tab.text.delete(f"{line}.0", f"{line}.end")
-        tab.text.insert(f"{line}.0", new)
-        tab.text.mark_set("insert", at(line, cursor))
-        tab.text.focus_set()
-
-    def insert_sample(self, char: str, index: int, pack: int = 0) -> None:
-        """Put a sample character at the cursor, with `spack=` and `sample=`
-        where they fit."""
-        tab = self.tab
-        if tab is None:
-            return
-        line, col = position(tab.text, "insert")
-        old = tab.text.get(f"{line}.0", f"{line}.end")
-        new, cursor = library.insert_sample(old, col, char, index, pack)
-        tab.text.delete(f"{line}.0", f"{line}.end")
-        tab.text.insert(f"{line}.0", new)
-        tab.text.mark_set("insert", at(line, cursor))
-        tab.text.focus_set()
-
-    def insert_player(self, synth: str, template: str) -> None:
-        """A new player line for a synth, on its own line, with tab stops."""
-        tab = self.tab
-        if tab is None:
-            return
-        name = self.backend.language.player_name(synth, tab.get_text())
-        if tab.text.get("insert linestart", "insert lineend").strip():
-            tab.text.mark_set("insert", "insert lineend")
-            tab.text.insert("insert", "\n\n")
-        tab.insert_snippet(f"{name} >> {synth}{template}")
-
-    def save_preset(self, name: str) -> bool:
-        """Keep the player statement at the cursor as a preset of its synth."""
-        tab = self.tab
-        player = tab.player_at_cursor() if tab is not None else None
-        found = library.preset_from_statement(tab.statement(player).code) if player else None
-        if found is None:
-            self.say("put the cursor on a player line")
-            return False
-        try:
-            path = library.save_preset(self.config_dir / "presets", found[0], name, found[1])
-        except OSError as exc:
-            self._failed("preset not saved", exc)
-            return False
-        self._load_presets()
-        self.say(f"preset saved: {found[0]}/{path.stem}")
-        return True
-
-    # --- completion and palettes ------------------------------------------------
-
-    def complete(self) -> None:
-        if self.tab is not None:
-            self.tab.complete()
-
-    def _text_event(self, name: str) -> None:
-        """Let the editor's own binding do it (undo, redo)."""
-        if self.tab is not None:
-            self.tab.text.event_generate(name)
-
-    def _find(self, replace: bool) -> None:
-        if self.tab is not None:
-            self.tab.show_find(replace)
-
-    def _find_next(self, direction: int) -> None:
-        if self.tab is not None:
-            self.tab.find_next(direction)
-
-    def _shift(self, out: bool) -> None:
-        if self.tab is not None:
-            self.tab.shift_lines(out)
-
-    def value_slider(self) -> None:
-        """A slider for the parameter at the cursor (lpf=800): drag it or use ↑ ↓."""
-        tab = self.tab
-        if tab is not None and not tab.open_slider():
-            self.say("no parameter here (e.g. lpf=800)")
-
-    def select_all(self) -> None:
-        tab = self.tab
-        if tab is not None:
-            tab.text.tag_add("sel", "1.0", "end-1c")
-            tab.text.mark_set("insert", "end-1c")
-
-    # --- bookmarks ---------------------------------------------------------------
-
-    def toggle_bookmark(self) -> None:
-        tab = self.tab
-        if tab is None:
-            return
-        on = tab.toggle_bookmark()
-        self.say(f"bookmark {tab.cursor_line}" if on else "bookmark off")
-        self._keep_bookmarks(tab)
-
-    def goto_bookmark(self, direction: int) -> None:
-        tab = self.tab
-        if tab is not None and tab.goto_bookmark(direction) is None:
-            self.say("no bookmarks (Ctrl+B)")
-
-    def bookmark_palette(self) -> None:
-        tab = self.tab
-        if tab is None:
-            return
-        entries = [
-            (f"{line:>4}  {tab.text.get(f'{line}.0', f'{line}.0 lineend').strip()}", line)
-            for line in tab.bookmarks()
-        ]
-        if not entries:
-            self.say("no bookmarks (Ctrl+B)")
-            return
-        self._open_palette("Bookmarks", entries, lambda line: self._jump_to(tab, line))
-
-    def _jump_to(self, tab: EditorTab, line: int) -> None:
-        tab.text.mark_set("insert", f"{line}.0")
-        tab.text.see("insert")
-        tab.text.focus_set()
-
-    def clear_bookmarks(self) -> None:
-        tab = self.tab
-        if tab is not None:
-            tab.set_bookmarks([])
-            self._keep_bookmarks(tab)
-            self.say("bookmarks cleared")
-
-    def _keep_bookmarks(self, tab: EditorTab) -> None:
-        """Bookmarks of a saved file come back when it is opened again."""
-        if tab.document.path is not None:
-            bookmarks.store(self.settings, str(tab.document.path), tab.bookmarks())
-            self._save_settings()
-
-    def _open_palette(
-        self,
-        title: str,
-        entries: list[tuple[str, object]],
-        on_pick,
-        actions=None,
-        hint="",
-        preview=None,
-    ) -> None:
-        if self.palette is not None:
-            self.palette.close()
-        self.palette = Palette(
-            self.root, title, entries, on_pick, self.theme, actions, hint, preview
-        )
-
-    def key_palette(self) -> None:
-        """Help > Keys: every command that has a key, to search and to run."""
-        self.command_palette(keys_only=True)
-
-    def command_palette(self, keys_only: bool = False) -> None:
-        entries = []
-
-        def add(menu: str, items: list) -> None:
-            for item in items:
-                if item is None:
-                    continue
-                if len(item) == 2:
-                    add(menu, item[1])
-                elif item[3] not in (self.command_palette, self.key_palette):
-                    label, accelerator, _, command = item
-                    if keys_only and accelerator:
-                        entries.append((f"{accelerator:<15}{menu}: {label.rstrip('…')}", command))
-                    elif not keys_only:
-                        shortcut = f"   {accelerator}" if accelerator else ""
-                        entries.append((f"{menu}: {label.rstrip('…')}{shortcut}", command))
-
-        for menu, items in self._commands():
-            add(menu, items)
-        panel = [
-            ("View: Console", "F4", self.toggle_console),
-            ("View: OSC stream", "Shift+F4", self.toggle_osc),
-            ("View: Controller", "F6", self.toggle_controller),
-            ("View: Clear log", "", self.clear_log),
-        ]
-        for label, key, command in panel:
-            if keys_only and key:
-                entries.append((f"{key:<15}{label}", command))
-            elif not keys_only:
-                entries.append((f"{label}   {key}".rstrip(), command))
-        self._open_palette("Keys" if keys_only else "Commands", entries, lambda command: command())
-
-    def snippet_dirs(self) -> list[Path]:
-        return [snippets.BUILTIN_DIR, *self.backend.language.snippet_dirs, self.snippet_dir]
-
-    def snippet_palette(self) -> None:
-        found = snippets.load(self.snippet_dirs())
-        width = max((len(s.name) for s in found), default=0)
-        entries = [
-            (f"{s.name:<{width}}  {s.description}" if s.description else s.name, s.body)
-            for s in found
-        ]
-        self._open_palette(
-            "Snippets",
-            entries,
-            self._insert_snippet,
-            preview=lambda body: snippets.expand(str(body))[0],
-        )
-
-    def new_snippet(self, name: str | None = None) -> EditorTab | None:
-        """A snippet of one's own from the selection (or a small example),
-        opened as a file: saving it is all it takes."""
-        if name is None:
-            name = prompts.ask_text(self.root, "New snippet", "name", self.theme, ok="create")
-        if not name or not name.strip():
-            return None
-        body = self.tab.text.get("sel.first", "sel.last") if self._has_selection() else ""
-        try:
-            path = snippets.create(self.snippet_dir, name, body)
-        except OSError as exc:
-            self._failed("snippet not created", exc)
-            return None
-        return self._open_snippet(path)
-
-    def _has_selection(self) -> bool:
-        return self.tab is not None and bool(self.tab.text.tag_ranges("sel"))
-
-    def edit_snippet(self) -> None:
-        """Pick a snippet and open its file; a built-in one is copied first."""
-        own = self.snippet_dir.resolve()
-        entries = []
-        for snippet in snippets.load(self.snippet_dirs()):
-            mine = snippet.path is not None and snippet.path.parent.resolve() == own
-            label = snippet.name if mine else f"{snippet.name}   (built-in: edits a copy)"
-            entries.append((label, snippet))
-        self._open_palette("Edit snippet", entries, self._edit_snippet)
-
-    def _edit_snippet(self, snippet: snippets.Snippet) -> EditorTab | None:
-        try:
-            return self._open_snippet(snippets.own_copy(snippet, self.snippet_dir))
-        except OSError as exc:
-            self._failed("snippet not opened", exc)
-            return None
-
-    def _open_snippet(self, path: Path) -> EditorTab | None:
-        tab = self.open_file(path)
-        if tab is not None:
-            self.say("snippet: ${1:text} is a tab stop, $0 the end; save to use it")
-        return tab
-
-    def insert_banner(self, comment: str | None = None) -> None:
-        """Big letters as comment lines, above the cursor's line (one undo
-        step). Without `comment` a dialog asks for text, font and frame."""
-        tab = self.tab
-        if tab is None:
-            return
-        if comment is None:
-            selected = tab.text.get("sel.first", "sel.last") if tab.text.tag_ranges("sel") else ""
-            comment = prompts.ask_banner(self.root, self.theme, selected.strip()[:40])
-        if not comment:
-            return
-        line = tab.cursor_line
-        tab._replace(f"{line}.0", f"{line}.0", comment)
-        tab.text.mark_set("insert", f"{line + comment.count(chr(10))}.0")
-        tab.text.see("insert")
-        tab.text.focus_set()
-
-    def _insert_snippet(self, body: str) -> None:
-        if self.tab is not None:
-            self.tab.insert_snippet(body)
-
-    def _save_settings(self) -> bool:
-        if self._save_job is not None:
-            self.root.after_cancel(self._save_job)
-            self._save_job = None
-        try:
-            library.save_settings(self.config_dir, self.settings)
-        except OSError as exc:
-            self._failed("settings not saved", exc)
-            return False
-        return True
-
-    def _save_settings_soon(self) -> None:
-        """Save once things have been quiet for a moment, not on every step."""
-        if self._save_job is not None:
-            self.root.after_cancel(self._save_job)
-        self._save_job = self.root.after(SAVE_DELAY_MS, self._save_settings)
 
     # --- execution --------------------------------------------------------------
 
@@ -1938,14 +1039,34 @@ class App(SessionPart, PanelPart, LauncherPart):
             if self.projection is not None and tab is self.tab:
                 self.projection.flash(block.first_line, block.last_line)
         tab.history.add(block.code)
+        names = frozenset(
+            p.name for p in tab.current_players() if block.first_line <= p.line <= block.last_line
+        )
+        if quantize == "bar" and names:  # a newer launch of a player replaces its waiting one
+            self.cancel_waiting(tab, names)
         self._note_clips(tab, block)
         ids = tab.slider_ids(block.first_line, block.last_line)
-        self.backend.execute(
+        run = self.backend.execute(
             self.backend.language.with_slider_ids(block.code, ids) if ids else block.code,
             block.first_line,
             quantize=quantize,
             on_done=lambda result: self._exec_done(tab, block, mark, quantize, result),
         )
+        if quantize == "bar" and run is not None:
+            self._waiting[mark] = (tab, run, names)
+
+    def cancel_waiting(self, tab: EditorTab, names) -> bool:
+        """Blocks of these players that still wait for the bar do not run:
+        a stop pressed before the bar. True if there was one."""
+        found = [
+            (mark, run)
+            for mark, (owner, run, players) in list(self._waiting.items())
+            if owner is tab and players & set(names)
+        ]
+        for mark, run in found:
+            del self._waiting[mark]
+            self.backend.cancel(run)
+        return bool(found)
 
     def _exec_done(
         self, tab: EditorTab, block: Block, mark: str, quantize: str, result: ExecResult
@@ -1954,9 +1075,11 @@ class App(SessionPart, PanelPart, LauncherPart):
         # columns with the next launcher tick, even if the grid looks the same
         self._lights_sent.clear()
         if tab not in self.tabs:  # closed in the meantime
+            self._waiting.pop(mark, None)
             if not result.ok:
                 self.log(result.traceback or f"{result.error_type}: {result.message}")
             return
+        self._waiting.pop(mark, None)
         first = tab.block_line(mark, block.first_line)  # the block may have moved
         last = first + block.last_line - block.first_line
         if quantize == "bar":
@@ -1966,8 +1089,7 @@ class App(SessionPart, PanelPart, LauncherPart):
         if result.ok:
             self.say("ok")
             return
-        if result.error_type == "Cancelled":
-            self.say("cancelled")
+        if result.error_type == "Cancelled":  # whoever cancelled it said so
             return
         line = first + (result.line or 1) - 1
         if result.line:
@@ -1991,239 +1113,13 @@ class App(SessionPart, PanelPart, LauncherPart):
         self._tell_host("panic")
         self.say("panic")
 
-    # --- stage: projection, themes, scenes, block history -------------------------
-
-    @property
-    def theme_dir(self) -> Path:
-        return self.config_dir / "themes"
-
-    @property
-    def scene_dir(self) -> Path:
-        return self.config_dir / "scenes"
-
-    def toggle_projection(self) -> None:
-        if self.projection is not None:
-            self.projection.close()
-            return
-        self.projection = Projection(self, self.theme, self._projection_closed, self.look)
-        if self.tab is not None:
-            self.tab.text.focus_set()
-
-    def projection_fullscreen(self) -> None:
-        """Fullscreen on and off; opens the projection if it is closed."""
-        if self.projection is None:
-            self.toggle_projection()
-            self.projection.set_fullscreen(True)
-        else:
-            self.projection.toggle_fullscreen()
-        self.say("projection fullscreen" if self.projection.fullscreen else "projection window")
-
-    def _projection_closed(self) -> None:
-        self.projection = None
-
-    @property
-    def look(self) -> stage.Look:
-        """The projection's settings; a theme's own picture is the default."""
-        stored = self.settings.get("projection")
-        return stage.look_from(stored if stored else {"image": self.theme.get("image")})
-
-    def projection_settings(self) -> ProjectionDialog:
-        if not self._raised(self.projection_dialog):
-            self.projection_dialog = ProjectionDialog(
-                self.root,
-                self.look,
-                self.set_look,
-                self.theme,
-                tabs=lambda: [t.document.name for t in self.tabs],
-                presets=self.settings.get("projection_presets"),
-                save_presets=self._save_look_presets,
-            )
-        return self.projection_dialog
-
-    def _raised(self, dialog) -> bool:
-        """Bring a dialog that is still open to the front. A second one of
-        its kind would start from old values and write them over the first's."""
-        try:
-            if dialog is None or not dialog.window.winfo_exists():
-                return False
-            if isinstance(dialog.window, tk.Toplevel):
-                dialog.window.deiconify()
-                dialog.window.lift()
-                dialog.window.focus_set()
-            else:  # docked: its keys work while it has the focus
-                getattr(dialog, "canvas", dialog.window).focus_set()
-        except tk.TclError:
-            return False
-        return True
-
-    def _save_look_presets(self, presets: dict) -> None:
-        self.settings["projection_presets"] = presets
-        self._save_settings_soon()
-
-    def set_look(self, look: stage.Look) -> None:
-        self.settings["projection"] = look.as_dict()
-        if self.projection is not None:
-            self.projection.set_look(look)
-        self._save_settings_soon()  # a slider sends this for every step
-
-    def set_theme(self, name: str) -> None:
-        """Switch colours by building the window again; the sound is not touched.
-
-        Text, cursor and block history survive, the undo history does not.
-        """
-        rejected: list[str] = []
-        theme = themes.load(name, self.theme_dir, rejected)  # before anything is torn down
-        self.leave_session()  # the session's tab is about to be rebuilt
-        kept = [
-            (
-                t.document,
-                t.get_text(),
-                t.text.index("insert"),
-                t.document.backed_up,
-                t.history,
-                t.bookmarks(),
-            )
-            for t in self.tabs
-        ]
-        current = self.notebook.index("current") if self.tabs else 0
-        status = (self.status_msg.get(), self.status_clock.get(), self.status_conn.get())
-        projecting = self.projection is not None
-        fullscreen = projecting and self.projection.fullscreen
-        self._drop_osc()  # built again with the window, if it is on
-        windows = [w for w in (self.keyboard_window,) if w is not None]
-        reopen = [type(w) for w in windows]
-        for window in windows:  # properly: the OSC stream stops, held notes end
-            window.close()
-        for child in self.root.winfo_children():
-            child.destroy()
-        self.tabs, self.controller, self._controller_window = [], None, None
-        self._docked, self._dock_up, self._windows = None, False, {}
-        self.browser, self.palette, self.projection = None, None, None
-        self.theme = theme
-        self.theme_name.set(name)
-        try:
-            self._build()
-        except (tk.TclError, ValueError, KeyError, TypeError) as exc:
-            # never leave an empty window: the texts live only in `kept` now
-            for child in self.root.winfo_children():
-                child.destroy()
-            self.tabs = []
-            self.theme, name, problem = themes.merged({}), themes.DEFAULT, exc
-            self.theme_name.set(name)
-            self._build()
-            self.log(f"ide: theme not usable ({problem}), back to {name}\n")
-        for document, text, cursor, backed_up, history, marked in kept:
-            tab = self._add_tab(document, text, dirty=document.dirty)
-            document.backed_up = backed_up
-            tab.history = history
-            tab.set_bookmarks(marked)
-            tab.text.mark_set("insert", cursor)
-            tab.text.see(cursor)
-        if kept:
-            self.notebook.select(current)
-        for var, value in zip(
-            (self.status_msg, self.status_clock, self.status_conn), status, strict=True
-        ):
-            var.set(value)
-        self.conn_label.configure(fg=self.theme["ok" if self._conn_good else "warn"])
-        self._show_load()
-        self._place_controller()
-        if projecting:
-            self.toggle_projection()
-            self.projection.set_fullscreen(fullscreen)
-        if KeyboardWindow in reopen:
-            self.show_keyboard()
-        self.settings["theme"] = name
-        if self._save_settings():
-            self.say(f"theme {name}")
-        self._report_theme(rejected)
-
-    def _report_theme(self, rejected: list[str]) -> None:
-        files = [r for r in rejected if r.endswith(".json")]
-        colours = [r for r in rejected if not r.endswith(".json")]
-        if files:
-            self.log(f"ide: theme file unreadable, dark theme used: {', '.join(files)}\n")
-        if colours:
-            self.log(f"ide: theme colours must be #rrggbb, ignored: {', '.join(colours)}\n")
-
-    def save_scene(self) -> None:
-        tab = self.tab
-        if tab is None:
-            return
-        try:
-            scene = scenes.save_scene(self.scene_dir, tab.document.name, tab.get_text())
-        except OSError as exc:
-            self._failed("scene not saved", exc)
-            return
-        self.say(f"scene saved: {scene.label}")
-
-    def scene_palette(self) -> None:
-        entries = [(scene.label, scene) for scene in scenes.list_scenes(self.scene_dir)]
-        if not entries:
-            self.say("no scenes yet (Ctrl+Alt+S)")
-            return
-        self._open_palette(
-            "Scenes",
-            entries,
-            self.open_scene,
-            {"F2": self.rename_scene, "Delete": self.delete_scene},
-            "Enter open · F2 rename · Del delete",
-        )
-
-    def rename_scene(self, scene: scenes.Scene) -> None:
-        name = prompts.ask_text(self.root, "Rename scene", "name", self.theme, scene.name)
-        if name and name.strip():
-            try:
-                scene = scenes.rename_scene(scene, name)
-            except OSError as exc:
-                self._failed("scene not renamed", exc)
-            else:
-                self.say(f"scene: {scene.label}")
-        self.scene_palette()
-
-    def delete_scene(self, scene: scenes.Scene) -> None:
-        text = f"Delete the scene {scene.label}?"
-        if prompts.choose(self.root, "Delete scene", text, ["delete", "cancel"], self.theme) == (
-            "delete"
-        ):
-            try:
-                scenes.delete_scene(scene)
-            except OSError as exc:
-                self._failed("scene not deleted", exc)
-            else:
-                self.say(f"scene deleted: {scene.label}")
-        if scenes.list_scenes(self.scene_dir):
-            self.scene_palette()
-
-    def open_scene(self, scene: scenes.Scene) -> None:
-        """A snapshot comes back as a new unsaved tab; nothing is overwritten."""
-        try:
-            text = documents.read_file(scene.path)
-        except OSError as exc:
-            self._failed("cannot open", exc)
-            return
-        self._add_tab(self._untitled(), text, dirty=True)
-        self.say(f"scene: {scene.label}")
-
-    def block_version(self, direction: int) -> None:
-        tab = self.tab
-        block = find_block(tab.get_text(), tab.cursor_line) if tab is not None else None
-        if block is None:
-            return
-        code = tab.history.step(block.code, direction)
-        if code is None:
-            self.say("no older version" if direction < 0 else "no newer version")
-            return
-        tab.replace_block(block, code)
-        self.say("older version" if direction < 0 else "newer version")
-
     # --- about and settings ------------------------------------------------------
 
     def toggle_keyboard(self) -> None:
-        """F9: the docked keyboard shows and hides; one in a window comes
-        to the front (its × or Escape closes it)."""
+        """F9: the keyboard shows and hides, docked or in a window, as the
+        views do (its ×, or Escape in a window, close it too)."""
         window = self.keyboard_window
-        if window is not None and window.docked:
+        if window is not None:
             try:
                 if window.window.winfo_exists():
                     window.close()
@@ -2256,12 +1152,12 @@ class App(SessionPart, PanelPart, LauncherPart):
                 below = self._dock_shown("bottom")
                 where = self.docks["bottom"] if below else "end"
                 self.pane.insert(where, self.keyboard_window.window, weight=0)
-            # its own keys, also docked, where the editor's bindings do not reach
+            # F4, F6 to F9 and the rest, also docked, where the editor's bindings
+            # do not reach (before its own <KeyPress>, which plays notes)
             keys = {self.keyboard_window.window, self.keyboard_window.canvas}
             for widget in keys:
-                for sequence, direction in (("<Shift-F9>", 1), ("<Control-Shift-F9>", -1)):
-                    widget.bind(sequence, breaking(lambda d=direction: self.step_live_synth(d)))
-                widget.bind("<F9>", breaking(self.toggle_keyboard))
+                for sequence, command in self._panel_keys():
+                    widget.bind(sequence, breaking(command))
             if not getattr(self.backend.language, "scales", None):
                 self.backend.fetch("scales", self._keyboard_scales)
             self.keyboard_window.show_scale(self._clock_state)
@@ -2429,6 +1325,17 @@ class App(SessionPart, PanelPart, LauncherPart):
         self.settings["keep_runtime"] = self.keep_runtime.get()
         self._save_settings()
 
+    def restart_key(self) -> None:
+        """Ctrl+Shift+R: the music stops, so only the second press within 2 s
+        restarts (the menu entry goes through at once)."""
+        now = time.monotonic()
+        if now - getattr(self, "_restart_asked", -9.0) < 2.0:
+            self._restart_asked = -9.0
+            self.restart_engine()
+        else:
+            self._restart_asked = now
+            self.say("Ctrl+Shift+R again: restart (the music stops)")
+
     def restart_engine(self, tries: int = 50) -> None:
         """Stop the runtime and start it again (the music stops)."""
         self.backend.stop()
@@ -2440,7 +1347,7 @@ class App(SessionPart, PanelPart, LauncherPart):
             elif left > 0:
                 self.root.after(100, again, left - 1)
             else:
-                self.say("could not start again: Engine › Restart", error=True)
+                self.say("could not start again: Run › Restart engine", error=True)
 
         self.root.after(100, again, tries)
 
@@ -2452,9 +1359,17 @@ class App(SessionPart, PanelPart, LauncherPart):
         self.comment_stops.set(bool(self.settings.get("comment_stops", True)))
         self.keep_runtime.set(bool(self.settings.get("keep_runtime", self.keep_runtime.get())))
         self.apply_live(live)
+        self._launcher_shown = self._block_colours_key = None  # the colours may have changed
+        self.mixer_players_changed()
+        self.player_view_follow()  # the controls' order may have changed
         for tab in self.tabs:
             tab.auto_complete = self._complete_after()
+            tab.auto_pair = bool(self.settings.get("auto_pair", True))
+            tab.set_ruler(ruler(self.settings.get("ruler", 80)))
+            tab.set_gutter(numbers=bool(self.settings.get("line_numbers", True)))
         self.backend.configure(self.settings.get(self.backend.name) or {})
+        if self._control_view_shown() and self._views_window_wanted() != self._views_in_window():
+            self.show_control_view(self._view_mode, again=True)  # into its new place
         if "docked" in values:  # the devices page: panels move at once
             self._place_controller()
             self._keyboard_placed()

@@ -3,7 +3,7 @@ large font on a canvas over a picture, a camera or a video, tempo and bar.
 
 Thin Tk layer over `stage`. It polls the active tab instead of being told
 about every edit, so the editor does not know it exists. How it looks comes
-from a `stage.Look` (Settings > Projection settings…).
+from a `stage.Look` (Tools > Projection settings…).
 """
 
 from __future__ import annotations
@@ -20,6 +20,8 @@ from .theme import DARK, FONT_FAMILY, blend
 from .tkindex import position
 
 TICK_MS = 33
+FONTS_MAX = 64  # fonts kept; a frame uses a handful
+WIDTHS_MAX = 20000  # measured widths kept per font; a set has a few thousand pieces
 WALLPAPER_LOGO = icon.ASSETS / "wallpaper_logo.png"
 RESIZE_REST = 0.2  # seconds without a new size before the picture is scaled again
 LINE_FILL = 0.72  # letter height as a part of the line height
@@ -38,6 +40,23 @@ def pillow():
 
 ROWS_MIN, ROWS_MAX, ROWS_DEFAULT = 4, 40, 14
 MARGIN = 0.04  # of the window, on every side
+
+
+class _Font(tkfont.Font):
+    """A font that remembers what it measured: each measure asks Tk, and
+    fitting the code measures every line many times a frame."""
+
+    def __init__(self, **options) -> None:
+        super().__init__(**options)
+        self._widths: dict[str, int] = {}
+
+    def measure(self, text: str, displayof=None) -> int:
+        width = self._widths.get(text)
+        if width is None:
+            if len(self._widths) >= WIDTHS_MAX:
+                self._widths.clear()
+            width = self._widths[text] = super().measure(text, displayof)
+        return width
 
 
 class Projection:
@@ -91,6 +110,8 @@ class Projection:
         self._family_for = ("", FONT_FAMILY)
         self._feed: camera.Feed | None = None  # reads the camera while it is shown
         self._camera_photo = None  # the Tk image the camera's pictures go into
+        self._fonts: dict[tuple, _Font] = {}  # by their options: made once, not each frame
+        self._publics: dict[tuple, list] = {}  # tokenized texts, see _public
         self._camera_round = False  # cut to the panel's round corners
         self._copies: videocopy.Copies | None = None  # light copies of videos
         self._video_for: tuple | None = None  # (asked, the file to play, ask again after)
@@ -304,9 +325,29 @@ class Projection:
         self._image = self._source = self._fitted = self._logo = self._fade = None
         self._area_source = self._area_image = self._area_frame = self._area_fade = None
         self._camera_photo = None
+        self._fonts.clear()  # Tk fonts too are freed here, in the GUI thread
         self.window.destroy()
         if self.on_close is not None:
             self.on_close()
+
+    def _public(self, text: str, synths) -> list:
+        """The tokenized lines of a text; a cursor move keeps the text, so the
+        last few are kept (one per tab shown). Nobody may change them."""
+        key = (text, frozenset(synths))
+        if key not in self._publics:
+            if len(self._publics) >= 8:
+                self._publics.clear()
+            self._publics[key] = stage.public_lines(text, synths)
+        return self._publics[key]
+
+    def _font(self, **options) -> _Font:
+        """The font with these options, made the first time it is asked for."""
+        key = tuple(sorted(options.items()))
+        if key not in self._fonts:
+            if len(self._fonts) >= FONTS_MAX:  # resizing the window makes new sizes
+                self._fonts.clear()
+            self._fonts[key] = _Font(**options)
+        return self._fonts[key]
 
     # --- input from the app -------------------------------------------------------
 
@@ -338,7 +379,7 @@ class Projection:
                 return
             if not self._failed:  # once: this may repeat 30 times a second
                 self._failed = True
-                self.host.log(f"ide: projection: {exc!r}\n")
+                self.host.log(f"caw: projection: {exc!r}\n")
         try:
             self.window.after(TICK_MS, self._tick)
         except tk.TclError:
@@ -393,7 +434,7 @@ class Projection:
         if seen != self._seen:
             self._seen, self._seen_lit, self._seen_clock = seen, lit, clock
             publics = {
-                id(t): stage.public_lines(text if t is tab else t.get_text(), t.highlighter.synths)
+                id(t): self._public(text if t is tab else t.get_text(), t.highlighter.synths)
                 for t in shown
             }
             for t in shown:  # a text file: in the text colour, no syntax colours
@@ -496,9 +537,7 @@ class Projection:
         """Whose area it is: their short tag at the top right of the panel."""
         x, y, w, h = box
         pad = max(8, int(min(w, h) * 0.03))
-        small = tkfont.Font(
-            family=self.family, size=-max(10, int(min(w, h) * 0.035)), weight="bold"
-        )
+        small = self._font(family=self.family, size=-max(10, int(min(w, h) * 0.035)), weight="bold")
         self._line_fonts["owner"] = small
         width = small.measure(person.short) + 12
         height = small.metrics("linespace") + 2
@@ -558,13 +597,13 @@ class Projection:
     def _markdown_fonts(self, base: int) -> dict:
         family = self.family
         fonts = {
-            "h1": tkfont.Font(family=family, size=-int(base * 1.9), weight="bold"),
-            "h2": tkfont.Font(family=family, size=-int(base * 1.5), weight="bold"),
-            "h3": tkfont.Font(family=family, size=-int(base * 1.2), weight="bold"),
-            "p": tkfont.Font(family=family, size=-base),
-            "b": tkfont.Font(family=family, size=-base, weight="bold"),
-            "i": tkfont.Font(family=family, size=-base, slant="italic"),
-            "code": tkfont.Font(family=FONT_FAMILY, size=-int(base * 0.9)),
+            "h1": self._font(family=family, size=-int(base * 1.9), weight="bold"),
+            "h2": self._font(family=family, size=-int(base * 1.5), weight="bold"),
+            "h3": self._font(family=family, size=-int(base * 1.2), weight="bold"),
+            "p": self._font(family=family, size=-base),
+            "b": self._font(family=family, size=-base, weight="bold"),
+            "i": self._font(family=family, size=-base, slant="italic"),
+            "code": self._font(family=FONT_FAMILY, size=-int(base * 0.9)),
         }
         self._line_fonts.update({f"md_{k}": f for k, f in fonts.items()})  # kept alive
         return fonts
@@ -633,7 +672,7 @@ class Projection:
             return
         text = source()
         pixels = max(10, int(min(self._size) * 0.02))
-        font = tkfont.Font(family=self.family, size=-pixels)
+        font = self._font(family=self.family, size=-pixels)
         self._line_fonts[tag] = font  # kept: Tk drops a font nobody holds
         line_height = font.metrics("linespace")
         for x, y, w, h in boxes:
@@ -955,13 +994,13 @@ class Projection:
         if self.look.font_size:
             line_height = self.look.font_size / LINE_FILL
         pixels = max(6, int(line_height * LINE_FILL))
-        font = tkfont.Font(family=family, size=-pixels)
+        font = self._font(family=family, size=-pixels)
         for _ in range(6):  # shrink until the widest line fits (more lines may come in)
             widest = max(font.measure(line.text) for line in lines) or 1
             if widest <= usable_w or pixels <= 6:
                 break
             pixels = max(6, int(pixels * usable_w / widest))
-            font = tkfont.Font(family=family, size=-pixels)
+            font = self._font(family=family, size=-pixels)
             # smaller letters keep their line spacing, and more lines fit
             line_height = pixels / LINE_FILL
             rows = stage.rows_for(usable_h, int(line_height) + 1)
@@ -1057,9 +1096,7 @@ class Projection:
             return
         canvas, theme = self.canvas, self.theme
         left, top, line_height, font = layout
-        small = tkfont.Font(
-            family=self.family, size=-max(9, int(self.pixels * 0.42)), weight="bold"
-        )
+        small = self._font(family=self.family, size=-max(9, int(self.pixels * 0.42)), weight="bold")
         self._cursor_font = small
         rows = {line.number: (row, line.text) for row, line in enumerate(lines)}
         for person in everyone:
@@ -1133,8 +1170,8 @@ class Projection:
             return
         names = dict(people)
         left, top = int(width * MARGIN), int(height * MARGIN)
-        font = tkfont.Font(family=self.family, size=-max(12, height // 36))
-        bold = tkfont.Font(family=self.family, size=-max(12, height // 36), weight="bold")
+        font = self._font(family=self.family, size=-max(12, height // 36))
+        bold = self._font(family=self.family, size=-max(12, height // 36), weight="bold")
         self._people_fonts = (font, bold)
         size, x, y = font.metrics("linespace"), left, height - top // 2 - 4
         for person in everyone:

@@ -120,17 +120,16 @@ def apply_widgets(style, theme: dict, font) -> None:
         foreground=fg,
         font=font,
         padding=(12, 5),
-        borderwidth=0,
-        relief="flat",
+        borderwidth=1,  # an edge: buttons side by side stay apart
+        relief="solid",
         focuscolor=raised,
-        bordercolor=raised,
+        bordercolor=blend(panel, fg, 0.38),
         lightcolor=raised,
         darkcolor=raised,
     )
     hot = [("pressed", theme["flash"]), ("active", theme["select"])]
-    style.map(
-        "TButton", **{k: hot for k in ("background", "bordercolor", "lightcolor", "darkcolor")}
-    )
+    style.map("TButton", **{k: hot for k in ("background", "lightcolor", "darkcolor")})
+    style.map("TButton", bordercolor=[("active", theme["knob"])])
     style.map("TButton", focuscolor=hot, foreground=[("disabled", theme["muted"])])
     style.configure("Small.TButton", padding=(10, 3), width=0)
     accent = {k: theme["select"] for k in ("background", "bordercolor", "lightcolor", "darkcolor")}

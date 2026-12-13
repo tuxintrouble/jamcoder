@@ -8,48 +8,46 @@ stored by `port_key` (its name without ALSA's changing numbers).
 from __future__ import annotations
 
 import importlib
+import os
+import threading
 from typing import Any
 
 from . import ALIASES, _devices, find_port, port_key
 
 KEYBOARD = "keyboard"
 CONTROLLER = "controller"  # any device with a profile (midi_controller.py)
-NO_MIXER = " (no mixer)"  # after a role: its faders mix nothing, they are free
-
-# role -> (module alias, class, how it is made): the devices JamCoder can
-# start by itself; they map the players of the text by themselves (auto)
-DEVICES = {
-    "nanoKONTROL2": ("nanokontrol2", "NanoKontrol2", {"auto": True}),
-    "APC mini": ("apc_mini", "ApcMini", {"auto": True}),
-    "Launchpad X": ("launchpad", "LaunchpadX", {"auto": True}),
-    "Launchpad Mini": ("launchpad", "LaunchpadMini", {"auto": True}),
-}
-
-ROLES = ("", KEYBOARD, *DEVICES, CONTROLLER)  # "" = not used
-MIXERS = ("nanoKONTROL2", "APC mini")  # roles whose faders can mix (or not)
+# what a device with a device file (device_files.py) is there for, any of
+# them: its mode button goes round them in this order (mapped.py). A pad
+# controller's pads launch always; its faders follow the mode (launch_grid.py).
+MODES = ("Mixer", "Instrument", "Fixed", "Launcher")
+LAUNCHER = "Launcher"
+DEVICE = "device"  # the settings' kind for a device file: modes to tick
+KINDS = ("", KEYBOARD, DEVICE, CONTROLLER)  # "" = not used
 
 
-def split(role: str) -> tuple[str, bool]:
-    """("APC mini", False) for "APC mini (no mixer)": the role and its mixer."""
-    role = str(role or "")
-    if role.endswith(NO_MIXER) and role[: -len(NO_MIXER)] in MIXERS:
-        return role[: -len(NO_MIXER)], False
-    return role, True
+def modes(role: str) -> list[str]:
+    """["Mixer", "Fixed"] for "Mixer + Fixed": the modes of a role, in MODES order."""
+    parts = {part.strip().lower() for part in str(role or "").split("+")}
+    return [mode for mode in MODES if mode.lower() in parts]
 
 
-def join(role: str, mixer: bool = True) -> str:
-    return role + NO_MIXER if role in MIXERS and not mixer else role
+def join(chosen) -> str:
+    """The role of these modes, as stored: "Mixer + Instrument"."""
+    chosen = {str(mode).lower() for mode in chosen}
+    return " + ".join(mode for mode in MODES if mode.lower() in chosen)
 
 
-# the settings' choices: each mixing device also without its mixer
-CHOICES = tuple(
-    c for role in ROLES for c in ((role, join(role, False)) if role in MIXERS else (role,))
-)
+def kind(role: str) -> str:
+    """keyboard, controller, device (modes) or "" (not used)."""
+    if role in (KEYBOARD, CONTROLLER):
+        return role
+    return DEVICE if modes(role) else ""
 
 
-def mixes(role: str, roles: dict[str, str]) -> bool:
-    """A device of this kind mixes, unless the settings give it no mixer."""
-    return join(role, False) not in roles.values()
+def normal(role: str) -> str:
+    """A role as stored, or "" for none."""
+    found = kind(role)
+    return join(modes(role)) if found == DEVICE else found
 
 
 NOT_USED = "not used"
@@ -57,12 +55,11 @@ NOT_USED = "not used"
 # part of a port's name (lower case) -> the role it suggests; first match wins
 HINTS = (
     ("through", ""),
-    ("nanokontrol", "nanoKONTROL2"),
-    ("apc mini", "APC mini"),
-    ("lpx", "Launchpad X"),
-    ("launchpad x", "Launchpad X"),
-    ("lpminimk3", "Launchpad Mini"),
-    ("launchpad mini", "Launchpad Mini"),
+    ("nanokontrol", "Mixer + Instrument + Fixed"),
+    ("apc mini", "Mixer + Launcher"),
+    ("lpx", LAUNCHER),
+    ("launchpad", LAUNCHER),
+    ("lpminimk3", LAUNCHER),
     ("keystation", KEYBOARD),
     ("keyboard", KEYBOARD),
     ("keys", KEYBOARD),
@@ -83,8 +80,8 @@ def suggest(port: str) -> str:
     return ""
 
 
-def label(role: str) -> str:
-    return role or NOT_USED
+def label(kind: str) -> str:
+    return kind or NOT_USED
 
 
 def from_label(text: str) -> str:
@@ -96,7 +93,7 @@ def clean(roles: Any) -> dict[str, str]:
     """Stored roles as the agent needs them: {port_key: role}, no "not used"."""
     if not isinstance(roles, dict):
         return {}
-    return {port_key(k): str(v) for k, v in roles.items() if v and split(v)[0] in ROLES}
+    return {port_key(k): normal(v) for k, v in roles.items() if normal(v)}
 
 
 def rows(stored: Any, ports: list[str]) -> list[tuple[str, str, str, bool, str]]:
@@ -126,38 +123,94 @@ def rows(stored: Any, ports: list[str]) -> list[tuple[str, str, str, bool, str]]
 # --- in the agent ---------------------------------------------------------------------
 
 _started: dict[str, Any] = {}  # port key -> the device JamCoder started for it
+# the settings (work thread) and the plug tick (controller thread) start and
+# stop devices; one at a time, and the roles are read inside it
+lock = threading.RLock()
+_watched: dict[str, float] = {}  # port key -> its device files' last change, when started
 
 
-def _running(role: str) -> Any:
-    """The device of this kind that runs now (from code or started here), or
-    None. Never imports a module that is not loaded yet."""
-    import sys
+def _files_changed() -> float:
+    """The newest change among the device files (yours and ours), 0 if none."""
+    try:
+        from . import device_files, mapped
 
-    alias, cls_name, _how = DEVICES[split(role)[0]]
-    module = sys.modules.get(ALIASES[alias])
-    cls = getattr(module, cls_name, None)
-    return None if cls is None else cls.__dict__.get("_active")
+        found = device_files.files([mapped.user_devices(), mapped.DEVICES])
+        return max((os.stat(p).st_mtime for p in found), default=0.0) + len(found)
+    except Exception:
+        return 0.0
+
+
+def reload_changed() -> None:
+    """A device file saved (or added): the devices started from files start
+    anew (`start` does it on the same tick), so a file can be tried out while
+    it is written."""
+    if not _watched:
+        return
+    now = _files_changed()
+    for key, when in list(_watched.items()):
+        if now != when:
+            _watched.pop(key, None)
+            stop(key)
+            _started.pop(key, None)
+            print(f"[devices] a device file changed: {key} starts anew", flush=True)
+
+
+def _read_by_code(port: str) -> bool:
+    """A device the code made reads this port already (it keeps it)."""
+    started = [d for d in _started.values() if d is not None]
+    for device in list(_devices):
+        if any(device is d for d in started):
+            continue
+        wanted = str(getattr(device, "wanted", "") or getattr(device, "port", "") or "")
+        if wanted and find_port([port], wanted):
+            return True
+    return False
 
 
 def _make(role: str, port: str) -> Any:
+    """The device for a port: its device file says whether it has pads (a
+    launcher part: a pad controller) or controls (a MappedDevice)."""
+    if kind(role) == DEVICE:
+        from . import device_files, jcmix, mapped
+
+        spec = device_files.find(
+            port,
+            [mapped.user_devices(), mapped.DEVICES],
+            lambda text: print(f"[devices] {text}", flush=True),
+        )
+        if spec is None:
+            raise LookupError(f"no device file for {port} (JamCoder/devices)")
+        chosen = [mode.lower() for mode in modes(role)]
+        if "launcher" in spec:
+            from . import file_grid
+
+            return file_grid.grid_class(spec)(port_name=port, modes=chosen)
+        found = mapped.mapping_for(port)
+        if found is None:
+            raise LookupError(f"{port}: its device file has no controls")
+        return mapped.MappedDevice(port, found, role, mix=jcmix.shared())
     if role == CONTROLLER:
         module = importlib.import_module(ALIASES["midi_controller"])
         data = module.profile_for_ports([port])
         return module.MidiController(port, profile=data)
-    role, mixer = split(role)
-    alias, cls_name, how = DEVICES[role]
-    cls = getattr(importlib.import_module(ALIASES[alias]), cls_name)
-    return cls(port_name=port, **how, **({} if mixer else {"mixer": False}))
+    raise LookupError(f"no role {role!r}")
 
 
 def stop(key: str) -> None:
     """Close what JamCoder started for this port, unless code took it over."""
+    _watched.pop(key, None)
     device = _started.pop(key, None)
-    if device is not None and any(d is device for d in _devices):
+    if device is None:
+        return
+    from . import mapped
+
+    # a launcher or controller lists itself in _devices (and leaves when code
+    # takes its place); a device with controls is in mapped.devices
+    if any(d is device for d in _devices) or device in mapped.devices:
         try:
             device.close()
         except Exception as exc:
-            print(f"[ide-agent] midi: closing {key}: {exc!r}", flush=True)
+            print(f"[caw-agent] midi: closing {key}: {exc!r}", flush=True)
 
 
 def apply(roles: dict[str, str], old: dict[str, str]) -> None:
@@ -170,26 +223,32 @@ def apply(roles: dict[str, str], old: dict[str, str]) -> None:
 
 def start(roles: dict[str, str], names: list[str]) -> None:
     """Every few seconds: a device whose port has a role and is plugged in
-    gets started, once, unless one of its kind runs already (a set that makes
-    its own `NanoKontrol2()` keeps it). Keyboards are `plug_tick`'s."""
+    gets started, once, unless code reads its port already. Keyboards are
+    `plug_tick`'s."""
+    reload_changed()
     for key, role in roles.items():
         if role == KEYBOARD or key in _started:
             continue
         port = find_port(names, key)
         if port is None:
             continue
-        if role in DEVICES and _running(role) is not None:
+        if _read_by_code(port):
             continue
-        if role == CONTROLLER and any(getattr(d, "port", None) == port for d in _devices):
-            continue  # code reads it already
         try:
             _started[key] = _make(role, port)
-            print(f"[ide-agent] midi: {port} as {role}", flush=True)
+            print(f"[caw-agent] midi: {port} as {role}", flush=True)
         except Exception as exc:  # a broken device must not stop the others
             _started[key] = None
-            print(f"[ide-agent] midi: {port} as {role}: {exc!r}", flush=True)
+            print(f"[caw-agent] midi: {port} as {role}: {exc!r}", flush=True)
+        _watch(key, role)
+
+
+def _watch(key: str, role: str) -> None:
+    if kind(role) == DEVICE:  # roles that come from files
+        _watched[key] = _files_changed()
 
 
 def reset() -> None:
     """Tests: forget what was started."""
     _started.clear()
+    _watched.clear()

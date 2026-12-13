@@ -57,10 +57,55 @@ RENARDO_NAMES = frozenset(
         "PStep",
         "PSum",
         "PBern",
+        # the other pattern functions of renardo_lib/Patterns and mapvar (TimeVar.py)
+        "PAlt",
+        "PBeat",
+        "PChain",
+        "PDelay",
+        "PDelta",
+        "PEuclid2",
+        "PFibMod",
+        "PIndex",
+        "PJoin",
+        "PPairs",
+        "PQuicken",
+        "PRhythm",
+        "PSq",
+        "PSquare",
+        "PStretch",
+        "PStrum",
+        "PTree",
+        "PWalk",
+        "PwRand",
+        "PxRand",
+        "PZ12",
+        "PZip",
+        "PZip2",
+        "mapvar",
         "nextBar",
         "futureBar",
         "when",
     ]
+)
+
+# the names above that are always called: completion brings their brackets
+RENARDO_CALLS = frozenset(
+    n
+    for n in RENARDO_NAMES
+    if n[0] == "P"
+    or n
+    in {
+        "Group",
+        "var",
+        "linvar",
+        "expvar",
+        "sinvar",
+        "bounce",
+        "once",
+        "Controller",
+        "nextBar",
+        "futureBar",
+    }
 )
 
 _PLAYER_NAME = re.compile(r"[a-z][a-z0-9]\Z")  # Renardo predefines all of these

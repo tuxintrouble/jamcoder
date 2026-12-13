@@ -1,0 +1,18 @@
+{
+  "device": "nanoKONTROL2",
+  "port": "nanoKONTROL2",
+  "about": "CC mode with LEDs external (Korg Kontrol Editor). CYCLE switches mixer / instrument, TRACK pages the players (instrument) or the banks (mixer), MARKER pages the parameters.",
+  "columns": 8,
+  "controls": {
+    "knob":  {"type": "knob",   "cc": {"first": 16, "count": 8}},
+    "fader": {"type": "fader",  "cc": {"first": 0,  "count": 8}},
+    "s":     {"type": "button", "cc": {"first": 32, "count": 8}},
+    "m":     {"type": "button", "cc": {"first": 48, "count": 8}},
+    "r":     {"type": "button", "cc": {"first": 64, "count": 8}}
+  },
+  "mixer": {"fader": "fader", "pan": "knob", "start": "s", "mute": "m", "start_at_bar": "r"},
+  "instrument": {"rows": ["knob", "fader"]},
+  "focus": {"start": 32, "mute": 48, "start_at_bar": 64},
+  "nav": {"mode": 46, "track_prev": 58, "track_next": 59, "page_prev": 61, "page_next": 62},
+  "lights": "cc"
+}

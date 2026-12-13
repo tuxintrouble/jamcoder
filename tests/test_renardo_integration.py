@@ -157,54 +157,10 @@ def test_panic(renardo):
     assert renardo.request("panic")["ok"] is True
 
 
-def test_nanokontrol2_runs_in_the_agent_and_is_mirrored(renardo):
-    """auto_start=False: the test never opens a MIDI port."""
-    code = (
-        "from nanokontrol2 import NanoKontrol2\n"
-        "import nanokontrol2 as nk_module\n"
-        "nk = NanoKontrol2(start_vol=0.7, log='quiet', auto_start=False)\n"
-        "nkp, nkf = nk.knobs, nk.faders\n"
-        "assert nk_module.__name__ == 'jamcoder_agent.controllers.nanokontrol2'\n"
-        "assert nk.gui is None\n"
-        "d1 >> play('x-o-', amp=nk[1].amp, lpf=nkp[1].hz(200, 8000, default=3500))\n"
-        "nk[1].bind(d1)"
-    )
-    assert renardo.request("exec", code=code)["ok"] is True
-    is_controller = lambda m: m.get("event") == "controller"  # noqa: E731
-    try:
-        renardo.request("subscribe", events=["controller"])
-        state = renardo.wait(is_controller, timeout=2)
-        first = state["strips"][0]
-        assert (state["present"], state["mode"], state["bank"]) == (True, "mixer", 1)
-        assert (first["channel"], first["player"]) == (1, "d1")
-        assert first["fader"]["value"] == 0.7 and first["fader"]["text"] == "vol 0.70"
-
-        assert renardo.request("controller_control", kind="fader", strip=1, value=0.5)["ok"]
-        assert renardo.request("controller_button", button="m1")["ok"] is True
-        muted = renardo.wait(lambda m: is_controller(m) and m["strips"][0]["m"], timeout=2)
-        assert muted["strips"][0]["fader"]["value"] == 0.5
-        assert renardo.request("exec", code="assert nk[1].amp.value == 0, nk[1].amp.value")["ok"]
-
-        assert renardo.request("controller_button", button="cycle")["ok"] is True
-        param = renardo.wait(lambda m: is_controller(m) and m["mode"] == "param", timeout=2)
-        knob = param["strips"][0]["knob"]  # labels switch together with the mode
-        assert knob["linked"] and knob["text"].startswith("d1.lpf") and knob["untouched"]
-
-        assert renardo.request("controller_button", button="s1")["ok"] is True  # stop d1
-        stopped = renardo.wait(lambda m: is_controller(m) and m["strips"][0]["s"], timeout=2)
-        assert stopped is not None
-    finally:
-        renardo.request("subscribe", events=[])
-        renardo.request("exec", code="nk.close()")
-        renardo.request("stop_all")
-
-
 def test_a_frequency_from_zero_never_stops_the_player(renardo):
     """hz(0, 8000) once divided by zero in the clock and in the MIDI thread."""
     code = (
-        "from nanokontrol2 import NanoKontrol2\n"
-        "nk = NanoKontrol2(log='quiet', auto_start=False)\n"
-        "cut = nk.knobs[2].hz(0, 8000, default=0)\n"
+        "cut = jcmidi.cc(102).hz(0, 8000, default=0)\n"
         "k1 >> pluck([0, 2], lpf=cut)\n"
         "assert float(cut.now()) == 0"
     )
@@ -212,59 +168,45 @@ def test_a_frequency_from_zero_never_stops_the_player(renardo):
         reply = renardo.request("exec", code=code)
         assert reply["ok"] is True, reply
         moved = (
-            "nk.knobs[2].raw = 1.0\n"
+            "jcmidi.feed(102, 1.0)\n"
             "assert round(float(cut.now())) == 8000, cut.now()\n"
-            "nk.knobs[2].raw = 0.5\n"
+            "jcmidi.feed(102, 0.5)\n"
             "assert 20 < float(cut.now()) < 8000\n"
-            "nk.knobs[2].raw = 0.0"
+            "jcmidi.feed(102, 0.0)"
         )
         reply = renardo.request("exec", code=moved)
         assert reply["ok"] is True, reply
         broken = (
             "assert float(cut.now()) == 0\n"
-            "bad = nk.knobs[3]._map(lambda r: 1 / 0, 0.5, 'bad')\n"
-            "nk.knobs[3].raw = 0.3\n"
+            "bad = jcmidi.cc(103)._map(lambda r: 1 / 0, 0.5, 'bad')\n"
+            "jcmidi.feed(103, 0.3)\n"
             "assert bad.now() == 0.5 and bad.value == 0.5"  # keeps its value, no exception
         )
         reply = renardo.request("exec", code=broken)
         assert reply["ok"] is True, reply
     finally:
-        renardo.request("exec", code="nk.close()")
         renardo.request("stop_all")
 
 
-def test_bind_alone_makes_fader_mute_and_knob_work(renardo):
-    """auto_start=False: the test never opens a MIDI port."""
+def test_a_mixer_strip_moves_its_player(renardo):
+    """A strip needs nothing in the player's line: amplify and pan."""
     code = (
-        "from nanokontrol2 import NanoKontrol2\n"
-        "nk = NanoKontrol2(start_vol=0.7, log='quiet', auto_start=False)\n"
-        "held = lambda player, name: list(player.attr.get(name, [None]))[0]\n"  # wrapped
-        "k1 >> pluck([0, 2], amp=0.5)\n"  # nothing of the controller in the line
-        "nk[2].bind(k1)\n"
-        "assert held(k1, 'amplify') is nk[2].amp and held(k1, 'pan') is nk[2].pan\n"
-        "k1 >> pluck([0, 4], amp=0.5)\n"  # run again: still attached
-        "assert held(k1, 'amplify') is nk[2].amp and held(k1, 'pan') is nk[2].pan\n"
-        "k2 >> pluck([0], amp=nk[3].amp, pan=0.5)\n"  # the line says it itself
-        "nk[3].bind(k2)\n"
-        "assert held(k2, 'amplify') in (None, 1) and held(k2, 'pan') == 0.5\n"
-        "nk[4].bind(k3, pluck([0], amp=0.3))\n"  # bound before it ever ran
-        "k3 >> pluck([0], amp=0.3)\n"
-        "assert held(k3, 'amplify') is nk[4].amp"
+        "held = lambda player, name: list(player.attr.get(name, [None]))[0]\n"
+        "k1 >> pluck([0, 2], amp=0.5)"
     )
     try:
-        reply = renardo.request("exec", code=code)
-        assert reply["ok"] is True, reply
-        assert renardo.request("controller_control", kind="fader", strip=2, value=0.25)["ok"]
-        assert renardo.request("controller_control", kind="knob", strip=2, value=1.0)["ok"]
-        check = "assert float(nk[2].amp.now()) == 0.25 and float(nk[2].pan.now()) == 1.0"
+        assert renardo.request("exec", code=code)["ok"] is True
+        assert renardo.request("mixer_columns", columns=["k1"])["ok"] is True
+        assert renardo.request("mixer_input", strip=1, kind="vol", value=0.25)["ok"] is True
+        assert renardo.request("mixer_input", strip=1, kind="pan", value=1.0)["ok"] is True
+        check = (
+            "assert float(held(k1, 'amplify').now()) == 0.25, held(k1, 'amplify')\n"
+            "assert float(held(k1, 'pan').now()) == 1.0, held(k1, 'pan')"
+        )
         reply = renardo.request("exec", code=check)
         assert reply["ok"] is True, reply
-        assert renardo.request("controller_button", button="m2")["ok"] is True
-        time.sleep(0.2)
-        reply = renardo.request("exec", code="assert float(held(k1, 'amplify').now()) == 0")
-        assert reply["ok"] is True, reply
     finally:
-        renardo.request("exec", code="nk.close()")
+        renardo.request("mixer_columns", columns=[])
         renardo.request("stop_all")
 
 
@@ -344,19 +286,6 @@ def test_slider_is_a_value_the_ide_can_move(renardo):
     assert renardo.request("set_value", target="zz", value=1)["error"]["type"] == "KeyError"
 
 
-def test_controller_learn_with_the_real_module(renardo):
-    code = "from nanokontrol2 import NanoKontrol2\nnk = NanoKontrol2(auto_start=False, log='quiet')"
-    assert renardo.request("exec", code=code)["ok"] is True
-    try:
-        learn = renardo.send("controller_learn")
-        assert renardo.request("controller_button", button="track_next")["ok"] is True  # no control
-        assert renardo.request("controller_control", kind="fader", strip=3, value=0.4)["ok"] is True
-        reply = renardo.result(learn)
-        assert (reply["kind"], reply["number"]) == ("fader", 3)  # mixer mode: page 1
-    finally:
-        renardo.request("exec", code="nk.close()")
-
-
 def test_library_and_previews(renardo):
     samples = renardo.request("list_samples")["samples"]
     assert samples["x"]["description"] == "Bass drum" and len(samples) > 60
@@ -416,9 +345,10 @@ def test_tutorials_and_examples_run(renardo):
     assert len(paths) >= 8
     try:
         for path in [*paths, learn.CHEATSHEET]:
-            # the MIDI lesson switches a controller on: never open the hardware here
-            text = path.read_text().replace("NanoKontrol2(", "NanoKontrol2(auto_start=False, ")
-            text = text.replace("LivePlay(pluck", "LivePlay(pluck, connect=False")  # nor a keyboard
+            # never open the hardware here: no keyboard
+            text = path.read_text().replace(
+                "LivePlay(pluck", "LivePlay(pluck, connect=False"
+            )  # nor a keyboard
             for device in ("ApcMini(", "LaunchpadMini(", "LaunchpadX(", "MyPads("):  # nor pads
                 text = text.replace("= " + device, "= " + device + "auto_start=False, ")
             line, total = 1, text.count("\n") + 1
@@ -431,7 +361,6 @@ def test_tutorials_and_examples_run(renardo):
                 assert reply["ok"] is True, (path.name, block.first_line, reply)
                 line = block.last_line + 1
     finally:
-        renardo.request("exec", code="nk.close()")
         renardo.request("exec", code="Scale.default = Scale.major; Root.default = 0")
         renardo.request("stop_all")
 
@@ -459,20 +388,12 @@ def test_backend_starts_real_renardo_and_ends_it(tmp_path):
             lambda n, p: n == "players" and p["players"] and p["players"][0]["name"] == "d1"
         )
         assert "lpf" in backend.language.effect_params()
-        code = "from nanokontrol2 import NanoKontrol2\nnk = NanoKontrol2(auto_start=False)"
-        assert run(backend, code).ok is True
-        assert inbox.wait(lambda n, p: n == "controller" and p["mode"] == "mixer")
-        backend.controller_button("m1")
-        backend.controller_control("knob", 1, 1.0)
+        backend.mixer_columns(["d1"])
         assert inbox.wait(
-            lambda n, p: (
-                n == "controller"
-                and p["strips"][0]["m"]
-                and p["strips"][0]["knob"]["text"] == "pan +1.00"
-            )
+            lambda n, p: n == "mixer" and [c["players"] for c in p["columns"]] == [["d1"]]
         )
         # Renardo's own output arrives as log lines (which ones depends on SuperCollider)
-        assert inbox.wait(lambda n, p: n == "log" and "ide-agent" in p["text"])
+        assert inbox.wait(lambda n, p: n == "log" and "caw-agent" in p["text"])
     finally:
         pid = backend.pid
         started = time.time()
@@ -591,38 +512,6 @@ def test_keyboard_recording_gives_code_renardo_plays(renardo):
         renardo.request("subscribe", events=[])
 
 
-def test_rec_on_the_nanokontrol2_records_the_keyboard(renardo):
-    is_event = lambda name: lambda m: m.get("event") == name  # noqa: E731
-    fresh = "from live_play import LivePlay\nif LivePlay._active: LivePlay._active.close()"
-    assert renardo.request("exec", code=fresh)["ok"]
-    try:
-        renardo.request("subscribe", events=["keyboard", "controller", "recorded"])
-        renardo.inbox.clear()  # events of earlier tests must not match below
-        code = (
-            "from nanokontrol2 import NanoKontrol2\n"
-            "nk = NanoKontrol2(log='quiet', auto_start=False)\n"
-            "kb = LivePlay('pluck', connect=False, log='quiet')\n"
-            "nk.press('rec')"
-        )
-        assert renardo.request("exec", code=code)["ok"]
-        # "armed" first: an "on" still queued from an earlier recording must not count
-        armed = renardo.wait(
-            lambda m: is_event("keyboard")(m) and m.get("recording") == "armed", timeout=3
-        )
-        assert armed["recorded"] == 0
-        lit = renardo.wait(lambda m: is_event("controller")(m) and m.get("recording"), timeout=3)
-        assert lit["buttons"]["rec"] == "record keys"  # and its LED is on
-        renardo.wait(lambda m: is_event("keyboard")(m) and m.get("recording") == "on", timeout=8)
-        renardo.request("keyboard_note", note=62, on=True)
-        renardo.request("keyboard_note", note=62, on=False)
-        assert renardo.request("exec", code="nk.press('rec')")["ok"]  # stop: the take to the IDE
-        take = renardo.wait(is_event("recorded"), timeout=3)
-        assert [n["note"] for n in take["notes"]] == [62] and take["bars"] >= 1
-    finally:
-        renardo.request("exec", code="nk.close()\nLivePlay._active.close()")
-        renardo.request("subscribe", events=[])
-
-
 def test_previews_one_after_another_sound_at_once(renardo):
     """A second preview while the first still plays used to wait for the old
     note's dur (or never sound, stopped first); a sample heard for the first
@@ -660,8 +549,10 @@ def test_the_packs_samples_join_a_character_after_renardos(renardo):
         out.setframerate(48000)
         out.writeframes(b"\0" * 600)
     files = renardo.request("list_samples")["samples"]["x"]["files"]
-    assert files[-1]["path"] == str(folder / "zz_bounced.wav")
-    assert files[-1]["index"] == len(files) - 1 and files[-1]["own"]
+    (ours,) = [f for f in files if f["path"] == str(folder / "zz_bounced.wav")]
+    assert ours["own"] and ours["pack"] > 0
+    in_pack = [f for f in files if f["pack"] == ours["pack"]]
+    assert ours["index"] == len(in_pack) - 1  # each pack counts from 0
     assert not files[0]["own"]  # Renardo's own
     # (no getBufferFromSymbol here: it would load into a SuperCollider not ours)
     code = "Samples.getBufferFromSymbol.__module__ == 'jamcoder_agent.bounce'"
@@ -669,3 +560,45 @@ def test_the_packs_samples_join_a_character_after_renardos(renardo):
     reply = renardo.request("inspect", code=f"Samples._paths.count({PACK!r})")
     assert reply["values"] == [1]  # loop() looks in the pack
     assert renardo.request("inspect", code="callable(bounce)")["values"] == [True]
+
+
+def test_a_loop_take_hands_renardo_its_buffer_under_the_files_name(renardo):
+    """What makes a take seamless: loop("rec/…") finds the placeholder file
+    and takes the recording's buffer from Renardo's list, without loading."""
+    code = f"""
+from pathlib import Path
+from types import SimpleNamespace
+from jamcoder_agent import looper
+path = Path({PACK!r}) / "rec" / "take9.wav"
+looper.placeholder(path, 2, 48000)
+num = Samples._getNextBufnum()
+looper.Looper._register(Samples, path, num, 2)
+found = Samples.loadBuffer("rec/take9")
+seen = (found == num, Samples.getBuffer(found).channels)
+sent = []
+looper.Looper._free(SimpleNamespace(send=sent.append), Samples, num, 0.0)
+looper.Looper._unregister(Samples, path)
+gone = (str(path.absolute()) in Samples._fn_to_buf, Samples._buffers[num], path.exists())
+"""
+    assert renardo.request("exec", code=code)["ok"]
+    for name, wanted in (("seen", [True, 2]), ("gone", [False, "None", False])):
+        reply = renardo.request("inspect", code=name)  # a tuple shows as a pattern would
+        assert reply["values"][: reply["length"]] == wanted
+    answer = renardo.request("loop_record", action="start", bars=1, click=False)
+    assert answer["ok"] and answer["sample"] == "rec/take1" and answer["beats"] == 4
+    again = renardo.request("loop_record", action="start")
+    assert not again["ok"] and "one at a time" in str(again)
+    assert renardo.request("loop_record", action="cancel")["cancelled"] is True
+
+
+def test_find_sample_finds_what_loop_plays(renardo):
+    folder = Path(PACK) / "loops"
+    folder.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(folder / "beat7.wav"), "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(8000)
+        out.writeframes(b"\0" * 100)
+    found = renardo.request("find_sample", name="loops/beat7")
+    assert found["ok"] and found["path"] == str(folder / "beat7.wav")
+    assert renardo.request("find_sample", name="loops/no_such_file_here")["path"] == ""

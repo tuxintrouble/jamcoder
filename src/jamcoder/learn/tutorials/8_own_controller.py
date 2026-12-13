@@ -1,11 +1,15 @@
 # 8 · Your own controller
 #
-# Any MIDI controller with knobs, faders, buttons or pads: you say which
-# number each control sends, JamCoder draws it in the controller panel (F6)
-# and its controls work like the nanoKONTROL2's. The log (F4) says what happens.
+# Any MIDI controller with knobs, faders, buttons or pads. Two ways:
+# - It should work the mixer, the player view or the launcher, as the
+#   nanoKONTROL2 and the APC mini do: describe it in a device file, no code
+#   (the manual's page "Describe your own controller", step by step).
+# - You want its knobs in your code: that is this lesson. You say which
+#   number each control sends, and its controls work like knobs learned
+#   with Ctrl+L. The log (F4) says what happens.
 
 # Plug the device in and name it: part of its port's name is enough.
-# Settings > devices lists the MIDI inputs there are.
+# Tools > Settings > devices lists the MIDI inputs there are.
 mc = Controller("MiniLab")
 
 # Which numbers does it send? Run this, then move a knob, press a pad:

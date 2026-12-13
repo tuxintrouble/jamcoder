@@ -34,7 +34,6 @@ LIBRARIES = {
     "opencv-python-headless": ("OpenCV", "Apache-2.0"),
     "pyfiglet": ("pyfiglet", "MIT"),
 }
-THIRD_PARTY = PROGRAMS + tuple(LIBRARIES.values())
 TITLE_FONT = "DejaVu Sans"
 
 
@@ -85,7 +84,7 @@ class AboutDialog:
         ).grid(row=0, column=1, columnspan=2, sticky="w")
         tk.Label(
             window,
-            text=f"live coding music editor\n{copyright_line()}",
+            text=f"live coding audio workstation\n{copyright_line()}",
             bg=panel,
             fg=muted,
             font=(FONT_FAMILY, UI_FONT_SIZE),

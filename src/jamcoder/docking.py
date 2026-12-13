@@ -2,49 +2,55 @@
 window or in a window of its own (no Tk, unit-tested).
 
 What the code says wins (`ApcMini(dock=True)`, `LivePlay(dock=False)`,
-`NanoKontrol2(dock=…)`, `Controller(…, dock=…)`); then what the user chose
+`Controller(…, dock=…)`); then what the user chose
 for that device (View > Arrange, kept in the settings under "docked"); then
-the device's own default: big panels (the APC mini, the keyboard) get a
-window, flat ones (the nanoKONTROL2, any other controller) are docked.
+the choice for its kind of panel (the settings' page general: pad controller,
+keyboard, other controllers, kept as "group:pads" …); then the default:
+big panels (the APC mini, the keyboard) get a window, flat ones (any
+other controller) are docked.
 """
 
 from __future__ import annotations
 
-WINDOW_FIRST = frozenset({"grid", "apc_mini", "keyboard"})
+WINDOW_FIRST = frozenset({"grid", "keyboard"})
 KEYBOARD = "keyboard"  # the key for the keyboard's choice
 
 
-# a role of the settings' devices page -> the key its choice is kept under
-# (the device's name, as its state says it; the agent's classes' `device`)
-ROLE_KEYS = {
-    "keyboard": KEYBOARD,
-    "nanoKONTROL2": "nanoKONTROL2",
-    "APC mini": "APC mini mk2",
-    "Launchpad X": "Launchpad X (experimental)",
-    "Launchpad Mini": "Launchpad Mini MK3 (experimental)",
-}
-ROLE_KINDS = {  # else a grid
-    "keyboard": "keyboard",
-    "nanoKONTROL2": "nanokontrol2",
+# the kinds of panel the settings place (with or without a device)
+GROUPS = {"pads": "pad controller", "keyboard": "keyboard", "controllers": "other controllers"}
+# the devices whose own choice a new choice for their kind replaces
+GROUP_DEVICES = {
+    "pads": ("APC mini mk2", "Launchpad X (experimental)", "Launchpad Mini MK3 (experimental)"),
+    "keyboard": (KEYBOARD,),
+    "controllers": ("nanoKONTROL2",),
 }
 
 
-def base_role(role: str) -> str:
-    """ "APC mini" for "APC mini (no mixer)": the device behind a role."""
-    return str(role or "").removesuffix(" (no mixer)")
+def group_of(kind: str) -> str:
+    """The kind of panel a controller kind (or "keyboard") has."""
+    if kind == KEYBOARD:
+        return "keyboard"
+    return "pads" if kind in WINDOW_FIRST else "controllers"
 
 
-def role_docked(role: str, remembered: dict | None) -> bool | None:
-    """Where the panel of a device with this role goes, as the settings
-    page shows it; None: the role has no panel of its own."""
-    role = base_role(role)
-    key = ROLE_KEYS.get(role)
-    if key is None:
-        return None
-    choice = (remembered or {}).get(key)
+def group_docked(group: str, remembered: dict | None) -> bool:
+    """Where panels of this kind go, as the settings show it."""
+    choice = (remembered or {}).get(f"group:{group}")
     if isinstance(choice, bool):
         return choice
-    return ROLE_KINDS.get(role, "grid") not in WINDOW_FIRST
+    return group == "controllers"
+
+
+def with_groups(remembered: dict | None, chosen: dict[str, bool]) -> dict:
+    """The "docked" setting after the settings chose `chosen` ({group:
+    docked}): a kind that changed replaces its devices' own choices."""
+    out = dict(remembered or {})
+    for group, docked_now in chosen.items():
+        if docked_now != group_docked(group, remembered):
+            out[f"group:{group}"] = docked_now
+            for key in GROUP_DEVICES.get(group, ()):
+                out.pop(key, None)
+    return out
 
 
 def device_key(state: dict) -> str:
@@ -60,7 +66,7 @@ def docked(state: dict, remembered: dict | None, kind: str | None = None) -> boo
     choice = (remembered or {}).get(device_key(state) if kind is None else kind)
     if isinstance(choice, bool):
         return choice
-    return (kind or state.get("kind") or "") not in WINDOW_FIRST
+    return group_docked(group_of(kind or state.get("kind") or ""), remembered)
 
 
 def from_code(state: dict) -> bool:

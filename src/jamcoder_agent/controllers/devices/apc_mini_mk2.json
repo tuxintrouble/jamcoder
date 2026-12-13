@@ -1,0 +1,20 @@
+{
+  "device": "APC mini mk2",
+  "port": "APC mini mk2",
+  "about": "Akai's 8 x 8 pad grid with 9 faders. MIDI numbers from Akai's APC mini mk2 Communication Protocol v1.0.",
+  "columns": 8,
+  "launcher": {
+    "rows": 8,
+    "pads": {"note": {"first": 56, "column": 1, "row": -8}},
+    "stops": {"note": {"first": 100, "count": 8}},
+    "stops_at": "bottom",
+    "scenes": {"note": {"first": 112, "count": 8}},
+    "shift": {"note": 122},
+    "faders": {"cc": {"first": 48, "count": 9}},
+    "master": true,
+    "free_name": "apf",
+    "pages": 4,
+    "page_buttons": {"5": "up", "6": "down", "7": "left", "8": "right"},
+    "mode_buttons": {"1": "mixer", "2": "instrument", "3": "fixed", "4": "launcher"}
+  }
+}

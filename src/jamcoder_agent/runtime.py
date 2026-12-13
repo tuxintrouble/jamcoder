@@ -8,7 +8,9 @@ source in docs/renardo-internals.md.
 from __future__ import annotations
 
 import ast
+import contextlib
 import importlib
+import math
 import os
 import platform
 import sys
@@ -18,10 +20,27 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from . import audio_in, bounce, controllers, executor, osc, smooth_time, synthcheck
+from . import (
+    audio_in,
+    bounce,
+    controllers,
+    executor,
+    looper,
+    meters,
+    osc,
+    smooth_time,
+    synthcheck,
+)
+from .controllers.live_play import SAMPLE_SYNTHS
 
 ATTR_REPR_LIMIT = 80
-SAMPLE_SYNTHS = ("play", "play1", "play2", "loop")  # no pitch: their degree picks a sample
+
+
+def _cache() -> Path:
+    """~/.cache/jamcoder: synthdefs, meters and bounce write their files here."""
+    return Path(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")) / "jamcoder"
+
+
 # Not offered: hydra.scd defines \video, so `hydra` never reaches the server;
 # `video` drives visuals, it makes no sound (see renardo-internals.md).
 HIDDEN_SYNTHS = ("hydra", "video")
@@ -39,7 +58,7 @@ def _report(exc: BaseException) -> None:
         key = (frame.f_code.co_name, frame.f_lineno, type(exc).__name__)
         if key not in _reported and len(_reported) < 100:
             _reported.add(key)
-            print(f"[ide-agent] {key[0]}: skipped after {exc!r}", flush=True)
+            print(f"[caw-agent] {key[0]}: skipped after {exc!r}", flush=True)
     except Exception:  # noqa: S110  (reporting must never be the thing that fails)
         pass
 
@@ -96,6 +115,70 @@ def _source_file(synth: Any) -> str:
         return ""
 
 
+MAX_VALUES = 32  # attributes a `player_values` request may ask for
+
+
+def _number(value: Any, depth: int = 3) -> float | None:
+    """A plain number from what Player.now gives: a number, a TimeVar not
+    yet worked out, or a group of numbers (its first)."""
+    for _ in range(depth):
+        if isinstance(value, bool):
+            return None
+        if isinstance(value, (int, float)):
+            return float(value) if math.isfinite(value) else None
+        if hasattr(value, "now"):
+            value = value.now()
+        elif isinstance(value, (list, tuple)) or hasattr(value, "data"):
+            items = list(getattr(value, "data", value))
+            if not items:
+                return None
+            value = items[0]
+        else:
+            return None
+    return None
+
+
+def scd_params(text: str) -> list[list[Any]]:
+    """The arguments of a SynthDef in SuperCollider code, in order, with
+    their defaults: `SynthDef(\\bass, {|amp=1, sus=1, cutoff=4000|` ->
+    [["amp", 1.0], ["sus", 1.0], ["cutoff", 4000.0]]. A default that is no
+    plain number (an array, an expression) is None."""
+    start = text.find("|", text.find("{"))
+    end = text.find("|", start + 1)
+    if text.find("{") < 0 or start < 0 or end < 0:
+        return []
+    parts, depth, current = [], 0, ""
+    for char in text[start + 1 : end]:
+        depth += char in "[(" and 1 or (-1 if char in "])" else 0)
+        if char == "," and depth == 0:
+            parts.append(current)
+            current = ""
+        else:
+            current += char
+    parts.append(current)
+    out: list[list[Any]] = []
+    for part in parts:
+        name, _, default = part.partition("=")
+        name = name.strip()
+        if not name.isidentifier():
+            continue
+        try:
+            value: float | None = float(default.strip())
+        except ValueError:
+            value = None
+        out.append([name, value])
+    return out
+
+
+def _synth_params(path: str) -> list[list[Any]]:
+    """scd_params of a synth's file; [] when it cannot be read."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as file:
+            return scd_params(file.read())
+    except OSError:
+        return []
+
+
 def _effects_source() -> str:
     """The Python file where Renardo defines its effects (all in one), or ""."""
     module = sys.modules.get(
@@ -116,6 +199,7 @@ class _StandIn:
 # how far past its first event a player of once() stops, in beats: the
 # clock calls a player when its beat has come (the sound follows
 # Clock.latency later), a little late at most, never early
+MASTER_LOOK_SECONDS = 1.0  # a master control the set has not made yet: looked for again
 ONCE_AFTER = 0.05
 # once(now=True) is a pad pressed now, not a note planned ahead: its sound
 # gets this lead (seconds) instead of Clock.latency (0.25, or 0.5 on "high"),
@@ -131,18 +215,29 @@ class RenardoRuntime:
         self._clean = clean
         self.namespace: dict[str, Any] = FoxDotCode.namespace
         self._guard_exit()
-        # player name -> (amplify before the mute, the zero the mute put there)
+        # player name -> (amplify before the mute, the zero the mute put there);
+        # a mute outlasts stopping and running the line again, till unmuted
         self._muted: dict[str, tuple[Any, Any]] = {}
+        # muting is read and written from the poll, MIDI, reader and clock threads
+        self._mute_lock = threading.RLock()
+        self._hook_mutes()
         self._sliders: dict[str, Any] = {}
         self._previews = 0
         # the notes of the preview player still sounding: (group, node, bus, start time)
         self._preview_notes: list[tuple[int, int | None, int | None, float]] = []
         self._preview_lock = threading.Lock()
+        # Clock.now_flag starts every player Renardo starts meanwhile at once:
+        # those who need it count, and code runs not while a preview has it
+        self._now_users = 0
+        self._now_lock = threading.Lock()  # held briefly, also by the clock thread
+        self._exec_lock = threading.RLock()  # running code and a preview, one at a time
         self._preview_local = threading.local()  # the preview player is making a note
         self._preview_sock: Any = None
         self._slider_class: Any = None
         self._freq_and_midi: Any = None  # renardo_lib.Scale.get_freq_and_midi, once needed
         self._bouncer: bounce.Bouncer | None = None
+        self._looper: looper.Looper | None = None
+        self._loop_click: Any = None
         self._audio_in: audio_in.AudioIn | None = None
         self.namespace["slider"] = self.slider
         self.namespace["once"] = self.once
@@ -151,6 +246,7 @@ class RenardoRuntime:
         self._once_hooked = False
         self._release_def_sent = False  # the release synth's def, once per run
         self.namespace.setdefault("Controller", controllers.Controller)
+        self.name_devices()  # jcmidi, jcmix, jcpar, jcfix, jclaunch, jckey: from the start
 
     # --- helpers --------------------------------------------------------------
 
@@ -264,6 +360,7 @@ class RenardoRuntime:
             source = _source_file(defs[name])
             if source:
                 entry["file"] = source
+                entry["params"] = _synth_params(source)  # its real arguments, in order
             out.append(entry)
         return out
 
@@ -412,7 +509,7 @@ class RenardoRuntime:
             values = [_plain(value)]
         return {"kind": kind, "values": values, "length": length, **extra}
 
-    def _preview(self, code: str, values: dict[str, Any], delay: float = 0.0) -> None:
+    def _preview(self, code: str, values: dict[str, Any], delay: float = 0.0) -> float:
         """Play one note on a player of the agent's own, then stop it again.
 
         A player that still plays from the last preview is stopped first:
@@ -424,15 +521,21 @@ class RenardoRuntime:
         player = self._preview_player()
         self._previews += 1
         turn = self._previews
+        # when it is heard (Unix time): known once it is sent (at once
+        # without `delay`), a guess till then
+        heard = [time.time() + delay + float(self._clock.latency)]
 
         def start() -> None:
             if self._previews != turn:
                 return  # a newer preview came meanwhile
             clock = self._clock
             try:
+                self._exec_lock.acquire()  # not while code runs: it would start now too
                 if player.isplaying:
                     player.stop()
-                self._silence_previews()  # the last one ends before this one
+                # the last one ends where this one is heard (Clock.latency
+                # from now): ended now, a loop played again lost its tail
+                self._silence_previews(at=clock.osc_message_time())
                 scope = dict(self.namespace)
                 # dur = the beat now puts now exactly on the note's grid (see below)
                 scope.update(values, _player=player, _now=max(1.0, float(clock.now())))
@@ -442,14 +545,14 @@ class RenardoRuntime:
                 # the latency ago, and Renardo drops it. With dur = the beat now
                 # that grid point is now; the next note would come that many
                 # beats later, but the preview stops after PREVIEW_BEATS.
-                clock.now_flag = True
-                try:
+                heard[0] = clock.osc_message_time()
+                with self._now():
                     exec(code, scope)  # noqa: S102 - fixed code, values passed as variables
-                finally:
-                    clock.now_flag = False
             except Exception as exc:
                 _report(exc)
                 return
+            finally:
+                self._exec_lock.release()
 
             def stop() -> None:
                 if self._previews == turn:  # a newer preview keeps playing
@@ -463,6 +566,7 @@ class RenardoRuntime:
             timer.start()
         else:
             start()
+        return heard[0]
 
     def once(self, player: Any, now: bool = False, cut: bool = True) -> Any:
         """`once(p1)` after `p1 >> play("x")`: the player sounds its next event,
@@ -604,16 +708,18 @@ class RenardoRuntime:
         finally:
             self._silence_previews()
 
-    def _silence_previews(self) -> None:
-        """Fade out the notes of earlier previews; one not started yet is
-        ended once it has (its bundle waits for the clock's latency)."""
+    def _silence_previews(self, at: float = 0.0) -> None:
+        """Fade out the notes of earlier previews (from Unix time `at` on,
+        not before); one not started yet is ended once it has (its bundle
+        waits for the clock's latency)."""
         with self._preview_lock:
             notes, self._preview_notes = self._preview_notes, []
-        self._release(notes)
+        self._release(notes, at)
 
-    def _release(self, notes: list[tuple[int, int | None, int | None, float]]) -> None:
-        """Fade out these notes; one not started yet is ended once it has
-        (its bundle waits for the clock's latency)."""
+    def _release(self, notes: list[tuple[int, int | None, int | None, float]],
+                 at: float = 0.0) -> None:  # fmt: skip
+        """Fade out these notes (not before Unix time `at`); one not started
+        yet is ended once it has (its bundle waits for the clock's latency)."""
         from .controllers.live_play import message, quietly, release_packet
 
         server = self._clock.server
@@ -626,7 +732,7 @@ class RenardoRuntime:
                 data = release_packet(node, bus, PREVIEW_FADE_SECONDS, with_def=first)
             else:
                 data = quietly(message("/n_free", group))
-            wait = when - time.time() + 0.02
+            wait = max(when + 0.02, at) - time.time()
             if wait > 0:
                 timer = threading.Timer(wait, self._send_server, (data, server))
                 timer.daemon = True
@@ -653,17 +759,33 @@ class RenardoRuntime:
             SAMPLE_LOAD_SECONDS if self._load_sample(char, int(index), int(pack)) else 0.0,
         )
 
-    def play_file(self, path: str) -> None:
-        """A sample file of a loop folder, as loop() plays it."""
+    def find_sample(self, name: str) -> str:
+        """The file `loop(name)` plays ("" if none), as Renardo looks for it."""
+        if not name:
+            return ""
+        found = self.namespace["Samples"]._findSample(name)
+        return str(found) if found and os.path.isfile(found) else ""
+
+    def play_file(self, path: str, pos: float = 0.0, sus: float = 8.0, tempo: float = 0.0,
+                  stretch: bool = False) -> float:  # fmt: skip
+        """A sample file as loop() plays it: from beat `pos` for `sus` beats;
+        `tempo`: the file's (0: the clock's), as `loop(…, tempo=…)`. With
+        `stretch`: the whole file over `sus` beats, its pitch kept, as
+        `stretch(…)` plays it. Returns when it is heard (Unix time)."""
         samples = self.namespace.get("Samples")
         if not os.path.isfile(path):
             raise LookupError(f"no file {path!r}")
         fresh = path not in samples._fn_to_buf
         if fresh:
             samples._allocateAndLoad(path)
-        self._preview(
-            "_player >> loop(_path, dur=_now, sus=8, quantise=False)",
-            {"_path": path},
+        code = (
+            "_player >> stretch(_path, dur=_now, sus=_sus, quantise=False)"
+            if stretch
+            else "_player >> loop(_path, _pos, dur=_now, sus=_sus, tempo=_tempo, quantise=False)"
+        )
+        return self._preview(
+            code,
+            {"_path": path, "_pos": float(pos), "_sus": float(sus) or 8.0, "_tempo": float(tempo)},
             SAMPLE_LOAD_SECONDS if fresh else 0.0,
         )
 
@@ -719,7 +841,7 @@ class RenardoRuntime:
                         "name": name,
                         "synth": str(attrs.get("synthdef")),
                         "stopping": bool(attrs.get("stopping")),
-                        "muted": self._is_muted(name, player) or self._channel_muted(player),
+                        "muted": self._is_muted(name, player),
                         "solo": any(player is other for other in solo),
                     }
                 )
@@ -735,54 +857,56 @@ class RenardoRuntime:
         return player
 
     def _is_muted(self, name: str, player: Any) -> bool:
-        """Muted by the IDE and still so. Stopping a player, running its line
-        again or `Clock.clear()` put a new amplify there: then the mute is over,
-        whatever was noted here."""
-        noted = self._muted.get(name)
-        if noted is None:
-            return False
-        if player.__dict__.get("attr", {}).get("amplify") is noted[1]:
+        """Muted by the IDE. Stopping a player, running its line again or a
+        mixer strip put a new amplify there: the mute goes on, over it (the
+        new one comes back with the unmute)."""
+        with self._mute_lock:
+            noted = self._muted.get(name)
+            if noted is None:
+                return False
+            now = player.__dict__.get("attr", {}).get("amplify")
+            if now is not noted[1]:
+                player.amplify = 0
+                attr = player.__dict__["attr"]["amplify"]
+                self._muted[name] = (now if now is not None else 1, attr)
             return True
-        del self._muted[name]
-        return False
 
-    @staticmethod
-    def _bound(player: Any) -> tuple[Any, Any]:
-        """The controller and the channel the player is bound to, or Nones."""
-        nk = controllers.active()
-        channel = nk.channel_of(player) if nk is not None else None
-        return (nk, channel) if channel is not None else (None, None)
+    def muted_names(self) -> list[str]:
+        """The players muted here that do not play now (their M stays lit)."""
+        playing = {str(p.__dict__.get("id")) for p in list(getattr(self._clock, "playing", []))}
+        with self._mute_lock:
+            return sorted(name for name in self._muted if name not in playing)
 
-    def _channel_muted(self, player: Any) -> bool:
-        """Muted on its controller channel (M on the device or the panel)."""
+    def _hook_mutes(self) -> None:
+        """A muted player that starts again is muted before it sounds."""
         try:
-            channel = self._bound(player)[1]
-            return channel is not None and bool(channel.mute.value)
-        except Exception as exc:  # a broken controller must not hide the players
+            from .controllers import mixer
+
+            def remute(player: Any) -> None:
+                name = str(player.__dict__.get("id"))
+                if name in self._muted:
+                    self._is_muted(name, player)
+
+            mixer.after_play.append(remute)
+            mixer.install_player_hook()
+        except Exception as exc:
             _report(exc)
-            return False
 
     def player_action(self, name: str, action: str) -> None:
-        """stop, stop_at_bar, mute (toggle) or solo (toggle). A player bound
-        to a controller channel is muted there, so that the device, its panel
-        and the editor agree."""
+        """stop, stop_at_bar, mute (toggle) or solo (toggle)."""
         player = self._player(name)
         if action == "stop":
             player.stop()
         elif action == "stop_at_bar":
             player.stop(1)
-        elif action == "mute" and self._bound(player)[1] is not None:
-            nk, channel = self._bound(player)
-            if self._is_muted(name, player):  # muted here before it was bound
-                player.amplify = self._muted.pop(name)[0]
-            nk.toggle_mute(channel)
         elif action == "mute":
-            if self._is_muted(name, player):
-                player.amplify = self._muted.pop(name)[0]
-            else:
-                before = player.__dict__.get("attr", {}).get("amplify", 1)
-                player.amplify = 0
-                self._muted[name] = (before, player.__dict__.get("attr", {}).get("amplify"))
+            with self._mute_lock:
+                if self._is_muted(name, player):
+                    player.amplify = self._muted.pop(name)[0]
+                else:
+                    before = player.__dict__.get("attr", {}).get("amplify", 1)
+                    player.amplify = 0
+                    self._muted[name] = (before, player.__dict__.get("attr", {}).get("amplify"))
         elif action == "solo":
             solo = self._clock.solo
             if any(player is other for other in solo.data):
@@ -791,6 +915,21 @@ class RenardoRuntime:
                 player.solo()
         else:
             raise ValueError(f"unknown action {action!r}")
+
+    def player_values(self, name: str, attrs: list[str]) -> dict[str, float | None]:
+        """What `attrs` of a player are now (Player.now: the note being
+        scheduled, a var at this beat), for the player view's knobs that
+        follow a var or a pattern. None for what is no number or not there."""
+        player = self._player(name)
+        given = player.__dict__.get("attr", {})
+        out: dict[str, float | None] = {}
+        for attr in list(attrs)[:MAX_VALUES]:
+            attr = str(attr)
+            try:
+                out[attr] = _number(player.now(attr)) if attr in given else None
+            except Exception:  # a value that cannot be worked out is just not shown
+                out[attr] = None
+        return out
 
     def set_attr(self, name: str, attr: str, value: Any) -> None:
         """Change one attribute of a player, as `p1.lpf = 300` would."""
@@ -937,7 +1076,6 @@ class RenardoRuntime:
         }
         if server is None or not synths:
             return
-        cache = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
         probe = synthcheck.Probe(str(server.addr), int(server.port))
         try:
             synthcheck.repair(
@@ -946,7 +1084,7 @@ class RenardoRuntime:
                 log,
                 running,
                 load_file=server.loadSynthDef,
-                folder=Path(cache) / "jamcoder" / "synthdefs",
+                folder=_cache() / "synthdefs",
             )
         finally:
             probe.close()
@@ -954,7 +1092,7 @@ class RenardoRuntime:
     def install_smooth_time(self) -> None:
         """Note times without the clock thread's delay (smooth_time.py)."""
         if not smooth_time.install(self._clock, _report):
-            print("[ide-agent] note times as Renardo sets them", flush=True)
+            print("[caw-agent] note times as Renardo sets them", flush=True)
 
     def install_audio_in(self) -> None:
         """`audioin` notes that follow each other crossfade (audio_in.py)."""
@@ -964,24 +1102,89 @@ class RenardoRuntime:
         audio.install(load=not os.environ.get("JAMCODER_NO_SYNTHCHECK"))
         self._audio_in = audio
 
+    def install_meters(self) -> None:
+        """Level meters per player, while the IDE wants them (meters.py)."""
+        if getattr(self, "_meters", None) is not None:
+            return
+        found = meters.Meters(self.namespace, _cache(), report=_report)
+        found.install(load=not os.environ.get("JAMCODER_NO_SYNTHCHECK"))
+        self._meters = found
+        self._the_mix().on_master = found.set_master  # the master fader: the output
+
+    def watch_levels(self, on: bool) -> None:
+        found = getattr(self, "_meters", None)
+        if found is not None:
+            found.switch(on)
+
+    def levels(self) -> dict[str, list[float]]:
+        found = getattr(self, "_meters", None)
+        return found.take() if found is not None else {}
+
     def install_bounce(self, log: Callable[[str, str], None]) -> None:
         """`bounce(p1, dur=4, filename=..., path=...)` in live code, and the
         JamCoder sample pack in play strings and loop()."""
         if self._bouncer is not None:
             return
-        cache = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
-        bouncer = bounce.Bouncer(self.namespace, log, Path(cache) / "jamcoder", report=_report)
+        bouncer = bounce.Bouncer(self.namespace, log, _cache(), report=_report)
         # the tests leave a SuperCollider that is not theirs alone
         bouncer.install(load=not os.environ.get("JAMCODER_NO_SYNTHCHECK"))
         self._bouncer = bouncer
         self.namespace["bounce"] = bouncer
 
-    # --- controller -------------------------------------------------------------
+    def install_looper(self, emit: Callable[..., None], log: Callable[[str, str], None]) -> None:
+        """Takes of the audio input (looper.py), asked for by the IDE."""
+        if self._looper is None:
+            self._looper = looper.Looper(
+                self.namespace, emit, log, _cache(), clicks=self._clicks, input=self._looper_input
+            )
 
-    def controller(self) -> dict[str, Any] | None:
-        """State of the controller live code created last, or None if there is none."""
-        shown = controllers.shown()
-        return None if shown is None else shown.snapshot()
+    def loop_input(self, on: bool, channel: int = 1, stereo: bool = False, gain: float = 1.0,
+                   monitor: bool = False) -> bool:  # fmt: skip
+        """The looper's input (meters.py): on with these, or off; True once it runs."""
+        found = getattr(self, "_meters", None)
+        if found is None:
+            return False
+        found.set_input(on, channel, stereo, gain, monitor)
+        if self._looper is not None:  # the ring of the input's last seconds
+            if on:
+                self._looper.ring_on(channel, stereo)
+            else:
+                self._looper.ring_off()
+        return found.input_ready()
+
+    def _looper_input(self, channel: int, stereo: bool) -> int | None:
+        """A take's input: as it is if it fits, else switched (its gain and
+        monitor kept); its bus, None while it is not running."""
+        found = getattr(self, "_meters", None)
+        if found is None:
+            return None
+        now = found.input or {}
+        if not (now and now["in"] == channel - 1 and bool(now["stereo"]) == bool(stereo)):
+            gain, monitor = now.get("gain", 1.0), bool(now.get("monitor", 0))
+            found.set_input(True, channel, stereo, gain, monitor)
+        return found.input_bus if found.input_ready() else None
+
+    def _clicks(self) -> tuple[Any, Any] | None:
+        """The count-in's clock and voice: a voice of its own (it knows the beat one hears)."""
+        if self._loop_click is None:
+            from .controllers import live_play
+
+            self._loop_click = live_play.click_voice("_loop_click")
+        voice = self._loop_click
+        return None if voice is None else (voice, voice)
+
+    def loop_record(self, **how: Any) -> dict[str, Any]:
+        if self._looper is None:
+            raise RuntimeError("loop record: not ready")
+        return self._looper.start(**how)
+
+    def loop_cancel(self) -> bool:
+        return self._looper is not None and self._looper.cancel()
+
+    def loop_stop(self) -> bool:
+        return self._looper is not None and self._looper.stop()
+
+    # --- controller -------------------------------------------------------------
 
     def controllers(self) -> dict[str, dict[str, Any]]:
         """{name: state} of every controller live code made, oldest first,
@@ -999,10 +1202,7 @@ class RenardoRuntime:
         return out
 
     def midi_ports(self) -> dict[str, Any]:
-        return {"ports": controllers.midi_ports(), "port": controllers.preferred_port()}
-
-    def controller_port(self, name: str) -> None:
-        controllers.set_port(name)
+        return {"ports": controllers.midi_ports()}
 
     def keyboard(self) -> dict[str, Any] | None:
         """State of the LivePlay keyboard live code created, or None."""
@@ -1022,33 +1222,28 @@ class RenardoRuntime:
         self.name_devices()
 
     def name_devices(self) -> None:
-        """The names MIDI learn writes, for devices code did not name (a
-        role started them): kb, nkp and nkf, apf. Only where the name is
-        free or still holds what was put there before; never over the set's.
-        A player that does not play counts as free: Renardo makes one for
-        every name of two characters, `kb` too (renardo-internals.md)."""
-        wanted: dict[str, Any] = {}
-        keyboard = controllers.active_keyboard()
-        if keyboard is not None:
-            wanted["kb"] = keyboard
+        """The names live code reaches the views and devices by: jcmidi,
+        jcmix, jcpar, jcfix, jclaunch, jckey, and a pad controller's free faders
+        (apf) when it does not mix. Only where the name is free or still
+        holds what was put there before; never over the set's. All are
+        longer than two characters, so they hide none of Renardo's players."""
+        from .controllers import views
+        from .controllers.jcmidi import jcmidi
+
+        wanted: dict[str, Any] = {"jcmidi": jcmidi}  # controls learned on devices
+        for name in ("jcmix", "jcpar", "jcfix", "jclaunch", "jckey"):  # the views (views.py)
+            wanted[name] = getattr(views, name)
         for device in controllers.devices().values():
-            if type(device).__name__ == "NanoKontrol2":
-                wanted["nkp"], wanted["nkf"] = device.knobs, device.faders
-            elif getattr(device, "mixer", True) is False and getattr(device, "faders", 0):
+            if getattr(device, "mixer", True) is False and getattr(device, "faders", 0):
                 wanted[device.free_name] = device.free
         put = self.__dict__.setdefault("_named", {})
         for name, thing in wanted.items():
             here = self.namespace.get(name)
-            if here is None or (name in put and here is put[name]) or self._idle_player(here):
+            if here is None or (name in put and here is put[name]):
                 self.namespace[name] = put[name] = thing
 
     def _keyboard(self) -> Any:
-        """The LivePlay keyboard; one with `pluck` if live code made none."""
-        keyboard = controllers.active_keyboard()
-        if keyboard is None:
-            module = importlib.import_module(controllers.ALIASES["live_play"])
-            keyboard = module.LivePlay("pluck")
-        return keyboard
+        return controllers.keyboard()
 
     def keyboard_note(self, note: int, velocity: int, on: bool) -> None:
         keyboard = self._keyboard()
@@ -1081,9 +1276,6 @@ class RenardoRuntime:
     def keyboard_record(self, action: str, click: bool = True) -> dict[str, Any]:
         return self._keyboard().record(action, click=click)
 
-    def set_record_hook(self, hook: Callable[[], None]) -> None:
-        controllers.set_record_hook(hook)
-
     def set_launch_hook(self, hook: Callable[[dict], None]) -> None:
         """A press on a pad controller (launch_grid) goes to the IDE."""
         importlib.import_module(controllers.ALIASES["launch_grid"]).set_launch_hook(hook)
@@ -1114,8 +1306,7 @@ class RenardoRuntime:
         names = [str(name or "") for name in columns]
         found = [self._column(name, (members or {}).get(name)) for name in names]
         shown.set_columns(names, found)
-        if hasattr(shown, "set_lights"):  # a nanoKONTROL2 with auto=True has none
-            shown.set_lights({(c, r): (str(s), str(k or "")) for c, r, s, k in lights})
+        shown.set_lights({(c, r): (str(s), str(k or "")) for c, r, s, k in lights})
 
     def _column(self, name: str, players: Any) -> Any:
         """A column's player or group; for a group not made yet (its line
@@ -1135,16 +1326,130 @@ class RenardoRuntime:
             cache[key] = _StandIn(them)
         return cache[key]
 
-    def _idle_player(self, thing: Any) -> bool:
-        """Renardo's stand-in for a two-letter name, or a player that is not
-        playing (the stand-in turns into one when something is asked of it)."""
-        if type(thing).__name__ == "EmptyPlayer":
-            return True
-        player = self.namespace.get("Player")
-        if not isinstance(player, type) or not isinstance(thing, player):
-            return False
-        playing = getattr(self.namespace.get("Clock"), "playing", [])
-        return thing not in list(playing)
+    # --- the mixer view (controllers/jcmix.py) ------------------------------------------
+
+    def _the_mix(self) -> Any:
+        if getattr(self, "_mix", None) is None:
+            from .controllers import jcmix
+
+            self._mix = jcmix.shared()
+        return self._mix
+
+    def mixer_columns(self, columns: list[str], members: dict | None = None) -> None:
+        """The launcher's columns, for the mixer view's strips (as `launcher`)."""
+        names = [str(name or "") for name in columns]
+        found = [self._column(name, (members or {}).get(name)) for name in names]
+        self._the_mix().set_columns(names, found)
+
+    def mixer(self) -> list[dict[str, Any]] | None:
+        """The mixer view's columns, None before the IDE sent any."""
+        mix = getattr(self, "_mix", None)
+        return None if mix is None else mix.snapshot()
+
+    def mixer_master(self) -> dict[str, Any]:
+        """The master fader: its level and the control that moves it ("" none)."""
+        mix = getattr(self, "_mix", None)
+        level = 1.0 if mix is None else float(mix.master_level)
+        return {"level": round(level, 4), "source": getattr(self, "_master_code", "")}
+
+    def master_source(self, code: str) -> None:
+        """A device's control that moves the master, as live code names it
+        ("jckey.cc(7)", "jcmidi.cc(21)", "apf[9]"); "" for none. The APC mini's
+        ninth fader moves it anyway. A name the set has not made yet (`kb`
+        still Renardo's own player at the start) waits: `master_tick` looks
+        again every second."""
+        code = str(code or "").strip()
+        compiled = compile(code, "<master>", "eval") if code else None  # SyntaxError: told
+        self._master_code, self._master_compiled = code, compiled
+        self._master_control = None
+        self._master_look = 0.0
+        self._resolve_master()
+
+    def _resolve_master(self) -> None:
+        compiled = getattr(self, "_master_compiled", None)
+        control = None
+        if compiled is not None:
+            try:
+                control = eval(compiled, self.namespace)  # noqa: S307
+            except Exception:
+                control = None
+            if not hasattr(control, "_set"):
+                control = None  # not there yet
+        self._master_control = control
+        self._master_raw = getattr(control, "raw", None)
+        from .controllers import active_keyboard
+
+        keyboard = active_keyboard()
+        if keyboard is not None:  # its volume fader then moves the master only
+            volume = getattr(keyboard, "_ccs", {}).get(7)
+            keyboard.volume_is_master = control is not None and control is volume
+
+    def master_tick(self) -> None:
+        """The control bound to the master moved: the master follows."""
+        control = getattr(self, "_master_control", None)
+        if control is None:
+            if getattr(self, "_master_compiled", None) is None:
+                return
+            now = time.monotonic()
+            if now - self._master_look < MASTER_LOOK_SECONDS:
+                return
+            self._master_look = now
+            self._resolve_master()
+            control = self._master_control
+            if control is None:
+                return
+        raw = getattr(control, "raw", None)
+        if raw is not None and raw != self._master_raw:
+            self._master_raw = raw
+            self._the_mix().master(float(raw))
+
+    def mixer_bound(self) -> dict[str, str]:
+        """What `jcmix` binds in code ({"3": "drums"}); the other strips
+        follow the text."""
+        from .controllers.views import jcmix
+
+        return jcmix.names()
+
+    def mixer_input(self, strip: int, kind: str, value: float | None = None) -> None:
+        """Strip `strip` (1-based): "vol" 0 … 1, "pan" -1 … 1, "S" stop / start
+        now, "R" at the bar."""
+        mix = self._the_mix()
+        if kind == "master" and value is not None:  # `strip` does not count
+            mix.master(value)
+        elif kind in ("vol", "pan") and value is not None:
+            mix.set(strip - 1, kind, value)
+        elif kind in ("S", "R"):
+            mix.press(strip - 1, kind)
+        else:
+            raise ValueError(f"unknown mixer input {kind!r}")
+
+    def set_device_hook(self, hook: Callable[[dict], None]) -> None:
+        """Devices with a mapping (mapped.py) say `instrument` and `nav` here;
+        their lights ask for the players' states."""
+        from .controllers import mapped, views
+
+        mapped.set_hook(hook)
+        views.set_hook(hook)  # jcpar.focus(), jcpar.page()
+        mapped.set_states(lambda: {p["name"]: p for p in self.player_states()})
+
+    def instrument_page(self, player: str, values: dict, mode: str = "instrument",
+                        page: int = 0) -> None:  # fmt: skip
+        """What the controls of the player view (`mode` "instrument") or the
+        fixed controls ("fixed") stand for now, for soft takeover."""
+        from .controllers import mapped
+
+        for device in list(mapped.devices):
+            device.instrument_page(player, values, mode, page)
+
+    def device_mode(self, mode: str) -> None:
+        """The IDE shows the mixer or the player view: the devices follow."""
+        from .controllers import mapped
+
+        for device in list(mapped.devices):
+            try:
+                device.follow_view(mode)
+            except Exception as exc:  # a device must not stop the others
+                print(f"[jamcoder] device_mode: {exc!r}", flush=True)
 
     def controller_control(self, kind: str, strip: int, value: float, device=None) -> None:
         self._controller(device).set_control(kind, strip, value)
@@ -1155,13 +1460,16 @@ class RenardoRuntime:
     def controller_learn(self, func: Callable[..., None] | None, device=None) -> None:
         """The next control moved on any device that can learn (the named
         one, the others, the keyboard) answers: `func(kind, number, code)`;
-        `code` names it in live code ("apf[2]", "kb.cc(7)") or is None (nkp,
-        nkf). None cancels."""
+        `code` names it in live code ("apf[2]", "jckey.cc(7)", "jcmidi.cc(21)").
+        None cancels."""
         found = [self._controller(device)] if device or controllers.shown() else []
         found += [d for d in controllers.devices().values() if d not in found]
         keyboard = controllers.active_keyboard()
         if keyboard is not None and keyboard not in found:
             found.append(keyboard)
+        from .controllers import mapped
+
+        found += [d for d in list(mapped.devices) if d not in found]
         found = [d for d in found if callable(getattr(d, "learn", None))]
         if not found:
             raise LookupError("no controller")
@@ -1179,7 +1487,7 @@ class RenardoRuntime:
                 try:
                     each.learn(None)
                 except Exception as exc:  # the answer goes out all the same
-                    print(f"[ide-agent] learn: {exc!r}", flush=True)
+                    print(f"[caw-agent] learn: {exc!r}", flush=True)
             func(kind, number, code)
 
         for each in found:
@@ -1202,7 +1510,8 @@ class RenardoRuntime:
             if not getattr(self.namespace.get("_Clock"), "waiting_for_sync", False):
                 break
             time.sleep(SYNC_WAIT_SECONDS)
-        return executor.run_code(code, self.namespace, self._compile)
+        with self._exec_lock:  # never inside a preview's now_flag
+            return executor.run_code(code, self.namespace, self._compile)
 
     def execute_in_clock(self, code: str) -> dict[str, Any] | None:
         """Run a block from inside the clock's block thread: without the sync
@@ -1230,16 +1539,27 @@ class RenardoRuntime:
 
         return run
 
+    @contextlib.contextmanager
+    def _now(self):
+        """Clock.now_flag on while this runs; off when no one else needs it."""
+        clock = self._clock
+        with self._now_lock:
+            self._now_users += 1
+            clock.now_flag = True
+        try:
+            yield
+        finally:
+            with self._now_lock:
+                self._now_users -= 1
+                clock.now_flag = self._now_users > 0
+
     def schedule_next_bar(self, fn: Callable[[], None]) -> float:
         """Run `fn` at the next bar, like Renardo's @nextBar. Returns the beat."""
         clock = self._clock
 
         def switch() -> None:
-            clock.now_flag = True
-            try:
+            with self._now():
                 fn()
-            finally:
-                clock.now_flag = False
 
         beat = clock.next_bar()
         clock.schedule(self._once(switch), beat)

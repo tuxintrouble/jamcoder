@@ -14,7 +14,7 @@ def main() -> None:
     parser.add_argument("--no-boot", action="store_true", help="do not boot SuperCollider")
     parser.add_argument("--sc3-plugins", action="store_true", help="enable sc3-plugins synths")
     parser.add_argument(
-        "--keep-renardo", action="store_true", help="leave Renardo playing when the IDE closes"
+        "--keep-renardo", action="store_true", help="leave Renardo playing when JamCoder closes"
     )
     parser.add_argument(
         "--quit-after", type=int, metavar="MS", help="close after MS milliseconds (headless checks)"

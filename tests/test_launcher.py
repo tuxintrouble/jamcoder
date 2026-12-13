@@ -45,20 +45,12 @@ def test_hash_in_a_string_is_no_comment():
     assert launcher.comment_start('d1 >> play("x#o")') is None
     assert launcher.comment_start("s = 'a#' # [1]") == 9
     assert launcher.comment_start('s = """#"""  # x') == 13
-    assert launcher.mark_in('d1 >> play("# [1]")') is None
-    assert launcher.mark_in("x = 1  #[ 12  big  drop ]") == (12, "big drop")
-    assert launcher.mark_in("x = 1  # [0]") is None
 
 
 def test_first_block_wins_and_doubles_are_named():
     text = "a = 1  # [1]\n\nb = 2  # [1]\n\nc = 3  # [2]\n# [2]"
     assert launcher.slots(text)[1].first_line == 1
     assert launcher.doubled(text) == [(3, 1)]  # two marks in one block are no double
-
-
-def test_next_free():
-    assert launcher.next_free([]) == 1
-    assert launcher.next_free({1: 0, 2: 0, 4: 0}) == 3
 
 
 SLOT = Slot(3, 6, 8, 6, "chorus", ("p1", "p2"))
@@ -227,16 +219,11 @@ def test_a_marked_group_is_one_column():
     assert g.columns == ["b1", launcher.GAP, "drums"]
 
 
-def test_bound_strips_and_auto():
+def test_bound_strips_and_the_rest_from_the_text():
     text = 'd1 >> play("x")\n\nb1 >> bass([0])\n\np1 >> pluck([0])\n'
     players = _players(text)
     assert launcher.grid(text, players, fixed={1: "p1"}).columns == ["p1", "d1", "b1"]
-    assert launcher.grid(text, players, fixed={2: "b1"}, auto=False).columns == [
-        launcher.GAP,
-        "b1",
-    ]
-    g = launcher.grid(text, players, fixed={2: "b1"}, auto=False)
-    assert [c.players for c in g.clips] == [("b1",)]  # the others are off
+    assert launcher.grid(text, players, fixed={2: "b1"}).columns == ["d1", "b1", "p1"]
 
 
 def test_a_block_with_once_now_does_not_wait_for_the_bar():
@@ -244,3 +231,79 @@ def test_a_block_with_once_now_does_not_wait_for_the_bar():
     assert launcher.at_once('once(s1 >> play("*"), now = True)  # [boom]')
     assert not launcher.at_once('s1 >> play("*")\nonce(s1)')
     assert not launcher.at_once('s1 >> play("*")  # once(s1, now=True)')
+
+
+SCENES = """Clock.bpm = 120
+
+# [scene intro]
+k1 >> play("x...")
+
+h1 >> play("-")
+
+# [scene drop red]
+k1 >> play("x-x-")
+
+# [scene outro]
+k1 >> play("x")
+h1 >> play("--")
+
+h1 >> play("****")
+"""
+
+
+def test_scene_headings_put_their_blocks_into_one_row():
+    grid = launcher.grid(SCENES, _players(SCENES))
+    assert grid.columns == ["k1", "h1"]  # Clock.bpm above the first heading: no pad
+    at = {(c.row, c.players): c.first_line for c in grid.clips}
+    assert at[(1, ("k1",))] == 3 and at[(1, ("h1",))] == 6
+    assert at[(2, ("k1",))] == 8 and (2, ("h1",)) not in at  # h1 keeps playing in scene 2
+    # scene 3: the k1/h1 block, and below it h1 again: the lower one wins h1's pad
+    assert at[(3, ("h1",))] == 15 and (3, ("k1", "h1")) not in at
+    assert grid.scene_names == {1: "intro", 2: "drop", 3: "outro"}
+
+
+def test_a_heading_is_not_a_blocks_mark_and_a_fixed_place_still_counts():
+    text = '# [scene a]\nk1 >> play("x")  # [fill]\n\nClock.bpm = 140  # [@2]\n'
+    text = "Clock.bpm = 120  # [tempo @3]\n\n" + text
+    grid = launcher.grid(text, _players(text))
+    labels = {(c.row, c.label) for c in grid.clips}
+    assert (1, "fill") in labels and (3, "tempo") in labels and (2, "Clock.bpm") in labels
+    assert launcher.parse_mark("# [scene drop red]") == launcher.Mark(
+        colour="red", label="drop", scene=True
+    )
+
+
+def test_a_scene_keeps_players_on_by_its_heading_or_a_keep_line():
+    text = '# [scene a]\nk1 >> play("x")\n\n# [scene b keep h1 b1]\nk1 >> play("o")\n\n'
+    text += '# [scene c]\n# [keep d1]\nk1 >> play("-")\n'
+    assert launcher.scene_keeps(text) == {2: {"h1", "b1"}, 3: {"d1"}}
+    grid = launcher.grid(text, _players(text))
+    assert grid.scenes and grid.scene_names == {1: "a", 2: "b", 3: "c"}
+    assert [c.row for c in grid.clips] == [1, 2, 3]  # the keep line is no block's mark
+    assert not launcher.grid('k1 >> play("x")', _players('k1 >> play("x")')).scenes
+
+
+def test_skipped_names_the_players_and_the_regions_an_open_one_to_the_end():
+    assert launcher.skipped(SKIPPING) == ({"b1"}, [(11, 13)])
+    text = "# [- d3 p9]\nd1 >> play('x')\n# [- begin]\nb1 >> bass([0])\n"
+    assert launcher.skipped(text) == ({"d3", "p9"}, [(3, 5)])  # open: to the last line
+    assert launcher.skipped("# [- end]\nx = 1  # [-]\n") == (set(), [])  # an end alone: none
+
+
+def test_a_block_keeps_the_players_not_skipped_and_without_any_has_no_column():
+    text = 'd1 >> play("x")\nb1 >> bass([0])\n\np1 >> pluck([0])\n\n# [- b1 p1]\n'
+    g = launcher.grid(text, _players(text))
+    assert g.columns == ["d1"]  # p1's block has no player left: no column, no clip
+    assert [(c.span, c.players, c.label) for c in g.clips] == [((1,), ("d1",), 'play("x")')]
+
+
+def test_clip_state_of_a_clip_with_two_players():
+    clip = launcher.Clip(1, 1, (1, 2), 3, 4, "d1 b1", ("d1", "b1"))
+    both = {"d1": {}, "b1": {}}
+    assert launcher.clip_state(clip, both, {"d1": 3, "b1": 3}) == "playing"
+    assert launcher.clip_state(clip, both, {"d1": 3, "b1": 7}) == "partly"  # b1 plays another
+    stopping = {"d1": {}, "b1": {"stopping": True}}
+    assert launcher.clip_state(clip, stopping, {"d1": 3, "b1": 3}) == "stopping"
+    assert launcher.clip_state(clip, stopping, {"d1": 3, "b1": 7}) == "partly"  # not this clip's
+    assert launcher.clip_state(clip, {}, {}, error=True) == "error"
+    assert launcher.clip_state(clip, both, {"d1": 3}, pending=True, error=True) == "error"

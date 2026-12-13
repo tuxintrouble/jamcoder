@@ -8,7 +8,7 @@
    0,
    1
   ],
-  "binding": "nk[n].amp"
+  "binding": "jcmidi.cc(21).amp()"
  },
  "amplify": {
   "group": "Level & stereo",
@@ -19,7 +19,7 @@
    0,
    2
   ],
-  "binding": "nkf[1].f(0, 2, default=1)"
+  "binding": "jcmidi.cc(21).f(0, 2, default=1)"
  },
  "pan": {
   "group": "Level & stereo",
@@ -30,7 +30,7 @@
    -1,
    1
   ],
-  "binding": "nk[n].pan"
+  "binding": "jcmidi.cc(21).pan()"
  },
  "spin": {
   "group": "Level & stereo",
@@ -41,7 +41,7 @@
    0,
    8
   ],
-  "binding": "nkp[1].f(0, 8, default=0)"
+  "binding": "jcmidi.cc(21).f(0, 8, default=0)"
  },
  "tremolo": {
   "group": "Level & stereo",
@@ -52,7 +52,7 @@
    0,
    8
   ],
-  "binding": "nkp[1].f(0, 8, default=0)"
+  "binding": "jcmidi.cc(21).f(0, 8, default=0)"
  },
  "chop": {
   "group": "Level & stereo",
@@ -63,7 +63,7 @@
    0,
    16
   ],
-  "binding": "nkp[1].i(0, 16, default=0)"
+  "binding": "jcmidi.cc(21).i(0, 16, default=0)"
  },
  "coarse": {
   "group": "Level & stereo",
@@ -74,7 +74,7 @@
    0,
    16
   ],
-  "binding": "nkp[1].i(0, 16, default=0)"
+  "binding": "jcmidi.cc(21).i(0, 16, default=0)"
  },
  "oct": {
   "group": "Pitch",
@@ -85,7 +85,7 @@
    3,
    7
   ],
-  "binding": "nkp[1].oct(3, 7)"
+  "binding": "jcmidi.cc(21).oct(3, 7)"
  },
  "root": {
   "group": "Pitch",
@@ -96,7 +96,7 @@
    -12,
    12
   ],
-  "binding": "nkp[1].i(-12, 12, default=0)"
+  "binding": "jcmidi.cc(21).i(-12, 12, default=0)"
  },
  "degree": {
   "group": "Pitch",
@@ -107,7 +107,7 @@
    -7,
    7
   ],
-  "binding": "nkp[1].deg(-7, 7)"
+  "binding": "jcmidi.cc(21).deg(-7, 7)"
  },
  "scale": {
   "group": "Pitch",
@@ -115,7 +115,7 @@
   "default": "Scale.default",
   "type": "choice",
   "range": null,
-  "binding": "nkp[1].choice([Scale.major, Scale.minor]).on_change(lambda s: setattr(l1, \"scale\", s))"
+  "binding": "jcmidi.cc(21).choice([Scale.major, Scale.minor]).on_change(lambda s: setattr(l1, \"scale\", s))"
  },
  "pshift": {
   "group": "Pitch",
@@ -126,7 +126,7 @@
    -12,
    12
   ],
-  "binding": "nkp[1].i(-12, 12, default=0)"
+  "binding": "jcmidi.cc(21).i(-12, 12, default=0)"
  },
  "vib": {
   "group": "Pitch",
@@ -137,7 +137,7 @@
    0,
    12
   ],
-  "binding": "nkp[1].f(0, 12, default=0)"
+  "binding": "jcmidi.cc(21).f(0, 12, default=0)"
  },
  "vibdepth": {
   "group": "Pitch",
@@ -148,7 +148,7 @@
    0,
    0.1
   ],
-  "binding": "nkp[2].f(0, 0.1, default=0.02)"
+  "binding": "jcmidi.cc(21).f(0, 0.1, default=0.02)"
  },
  "slide": {
   "group": "Pitch",
@@ -159,7 +159,7 @@
    -1,
    1
   ],
-  "binding": "nkp[1].f(-1, 1, default=0)"
+  "binding": "jcmidi.cc(21).f(-1, 1, default=0)"
  },
  "glide": {
   "group": "Pitch",
@@ -170,7 +170,7 @@
    -12,
    12
   ],
-  "binding": "nkp[1].i(-12, 12, default=0)"
+  "binding": "jcmidi.cc(21).i(-12, 12, default=0)"
  },
  "bend": {
   "group": "Pitch",
@@ -181,7 +181,7 @@
    -1,
    1
   ],
-  "binding": "nkp[1].f(-1, 1, default=0)"
+  "binding": "jcmidi.cc(21).f(-1, 1, default=0)"
  },
  "dur": {
   "group": "Timing",
@@ -189,7 +189,7 @@
   "default": "1",
   "type": "choice",
   "range": null,
-  "binding": "nkp[1].choice([1/4, 1/2, 1, 2])"
+  "binding": "jcmidi.cc(21).choice([1/4, 1/2, 1, 2])"
  },
  "sus": {
   "group": "Timing",
@@ -200,7 +200,7 @@
    0.1,
    4
   ],
-  "binding": "nkp[1].f(0.1, 4, default=1)"
+  "binding": "jcmidi.cc(21).f(0.1, 4, default=1)"
  },
  "blur": {
   "group": "Timing",
@@ -211,7 +211,7 @@
    0.1,
    4
   ],
-  "binding": "nkp[1].f(0.1, 4, default=1)"
+  "binding": "jcmidi.cc(21).f(0.1, 4, default=1)"
  },
  "delay": {
   "group": "Timing",
@@ -219,7 +219,7 @@
   "default": "0",
   "type": "choice",
   "range": null,
-  "binding": "nkp[1].choice([0, 1/4, 1/2])"
+  "binding": "jcmidi.cc(21).choice([0, 1/4, 1/2])"
  },
  "lpf": {
   "group": "Filter",
@@ -230,7 +230,7 @@
    200,
    8000
   ],
-  "binding": "nkp[1].hz(200, 8000, default=8000)"
+  "binding": "jcmidi.cc(21).hz(200, 8000, default=8000)"
  },
  "lpr": {
   "group": "Filter",
@@ -241,7 +241,7 @@
    1,
    0.1
   ],
-  "binding": "nkp[2].f(1, 0.1, default=1)"
+  "binding": "jcmidi.cc(21).f(1, 0.1, default=1)"
  },
  "hpf": {
   "group": "Filter",
@@ -252,7 +252,7 @@
    20,
    4000
   ],
-  "binding": "nkp[1].hz(20, 4000, default=20)"
+  "binding": "jcmidi.cc(21).hz(20, 4000, default=20)"
  },
  "hpr": {
   "group": "Filter",
@@ -263,7 +263,7 @@
    1,
    0.1
   ],
-  "binding": "nkp[2].f(1, 0.1, default=1)"
+  "binding": "jcmidi.cc(21).f(1, 0.1, default=1)"
  },
  "bpf": {
   "group": "Filter",
@@ -274,7 +274,7 @@
    100,
    8000
   ],
-  "binding": "nkp[1].hz(100, 8000)"
+  "binding": "jcmidi.cc(21).hz(100, 8000)"
  },
  "bpr": {
   "group": "Filter",
@@ -285,7 +285,7 @@
    1,
    0.1
   ],
-  "binding": "nkp[2].f(1, 0.1, default=1)"
+  "binding": "jcmidi.cc(21).f(1, 0.1, default=1)"
  },
  "mpf": {
   "group": "Filter",
@@ -296,7 +296,7 @@
    100,
    8000
   ],
-  "binding": "nkp[1].hz(100, 8000)"
+  "binding": "jcmidi.cc(21).hz(100, 8000)"
  },
  "mpr": {
   "group": "Filter",
@@ -307,7 +307,7 @@
    0,
    3.5
   ],
-  "binding": "nkp[2].f(0, 3.5, default=0)"
+  "binding": "jcmidi.cc(21).f(0, 3.5, default=0)"
  },
  "formant": {
   "group": "Filter",
@@ -318,7 +318,7 @@
    0,
    8
   ],
-  "binding": "nkp[1].i(0, 8, default=0)"
+  "binding": "jcmidi.cc(21).i(0, 8, default=0)"
  },
  "room": {
   "group": "Effect",
@@ -329,7 +329,7 @@
    0,
    1
   ],
-  "binding": "nkf[1].f(0, 1, default=0)"
+  "binding": "jcmidi.cc(21).f(0, 1, default=0)"
  },
  "mix": {
   "group": "Effect",
@@ -340,7 +340,7 @@
    0,
    1
   ],
-  "binding": "nkf[2].f(0, 1, default=0.1)"
+  "binding": "jcmidi.cc(21).f(0, 1, default=0.1)"
  },
  "echo": {
   "group": "Effect",
@@ -351,7 +351,7 @@
    0,
    1
   ],
-  "binding": "nkp[1].f(0, 1, default=0)"
+  "binding": "jcmidi.cc(21).f(0, 1, default=0)"
  },
  "echotime": {
   "group": "Effect",
@@ -362,7 +362,7 @@
    0.1,
    8
   ],
-  "binding": "nkp[2].f(0.1, 8, default=1)"
+  "binding": "jcmidi.cc(21).f(0.1, 8, default=1)"
  },
  "phaser": {
   "group": "Effect",
@@ -373,7 +373,7 @@
    0,
    1
   ],
-  "binding": "nkf[1].f(0, 1, default=0)"
+  "binding": "jcmidi.cc(21).f(0, 1, default=0)"
  },
  "phaserdepth": {
   "group": "Effect",
@@ -384,7 +384,7 @@
    0,
    1
   ],
-  "binding": "nkf[2].f(0, 1, default=0.5)"
+  "binding": "jcmidi.cc(21).f(0, 1, default=0.5)"
  },
  "chorus": {
   "group": "Effect",
@@ -395,7 +395,7 @@
    0,
    1
   ],
-  "binding": "nkp[1].f(0, 1, default=0)"
+  "binding": "jcmidi.cc(21).f(0, 1, default=0)"
  },
  "chorusrate": {
   "group": "Effect",
@@ -406,7 +406,7 @@
    0,
    4
   ],
-  "binding": "nkp[2].f(0, 4, default=0.5)"
+  "binding": "jcmidi.cc(21).f(0, 4, default=0.5)"
  },
  "dist": {
   "group": "Effect",
@@ -417,7 +417,7 @@
    0,
    1
   ],
-  "binding": "nkp[1].f(0, 1, default=0)"
+  "binding": "jcmidi.cc(21).f(0, 1, default=0)"
  },
  "crush": {
   "group": "Effect",
@@ -428,7 +428,7 @@
    0,
    32
   ],
-  "binding": "nkp[1].i(0, 32, default=0)"
+  "binding": "jcmidi.cc(21).i(0, 32, default=0)"
  },
  "bits": {
   "group": "Effect",
@@ -439,7 +439,7 @@
    1,
    16
   ],
-  "binding": "nkp[2].i(1, 16, default=8)"
+  "binding": "jcmidi.cc(21).i(1, 16, default=8)"
  },
  "shape": {
   "group": "Effect",
@@ -450,7 +450,7 @@
    0,
    1
   ],
-  "binding": "nkp[1].f(0, 1, default=0)"
+  "binding": "jcmidi.cc(21).f(0, 1, default=0)"
  },
  "drive": {
   "group": "Effect",
@@ -461,7 +461,7 @@
    0,
    1
   ],
-  "binding": "nkp[1].f(0, 1, default=0)"
+  "binding": "jcmidi.cc(21).f(0, 1, default=0)"
  },
  "lofi": {
   "group": "Effect",
@@ -472,7 +472,7 @@
    0,
    1
   ],
-  "binding": "nkp[1].f(0, 1, default=0)"
+  "binding": "jcmidi.cc(21).f(0, 1, default=0)"
  },
  "ring": {
   "group": "Effect",
@@ -483,7 +483,7 @@
    0,
    1
   ],
-  "binding": "nkp[1].f(0, 1, default=0)"
+  "binding": "jcmidi.cc(21).f(0, 1, default=0)"
  },
  "sample": {
   "group": "Samples (`play`)",
@@ -494,6 +494,6 @@
    0,
    10
   ],
-  "binding": "nkp[1].i(0, 10, default=0)"
+  "binding": "jcmidi.cc(21).i(0, 10, default=0)"
  }
 }

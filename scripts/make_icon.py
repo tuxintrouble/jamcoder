@@ -90,13 +90,13 @@ def banner(scale: int = 2) -> Image.Image:
     left = LOCKUP_TEXT_X * scale
     pen.text((left, 84 * scale), "JamCoder", font=title, fill="#f0f0f0", anchor="lm")
     pen.text(
-        (left + 3 * scale, 128 * scale),
-        "live coding music editor",
+        (left - 3 * scale, 128 * scale),  # flush with the J, which reaches 3 left
+        "live coding audio workstation",
         font=line,
         fill="#9a9da6",
         anchor="lm",
     )
-    pen.rectangle((left + 3 * scale, 152 * scale, left + 47 * scale, 156 * scale), fill=AMBER)
+    pen.rectangle((left - 3 * scale, 152 * scale, left + 41 * scale, 156 * scale), fill=AMBER)
     return image
 
 

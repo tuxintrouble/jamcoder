@@ -76,27 +76,7 @@ def shot(
     print(f"wrote {path.relative_to(PROJECT)}")
 
 
-# the snippets "nanokontrol" and "nk channel", and a knob in a player line
-CONTROLLER_SET = """\
-from nanokontrol2 import NanoKontrol2
-
-nk = NanoKontrol2()
-nkp, nkf = nk.knobs, nk.faders
-
-d1 >> play("x-o-", amp=nk[1].amp, pan=nk[1].pan)
-nk[1].bind(d1)
-
-b1 >> bass([0, 0, 3, 4], dur=1/2, amp=nk[2].amp, lpf=nkp[9].hz(200, 4000))
-nk[2].bind(b1)
-
-p1 >> pluck([0, 2, 4, 7], dur=1/4, amp=nk[3].amp, pan=nk[3].pan)
-nk[3].bind(p1)
-"""
-
 GRID_SET = """\
-from apc_mini import ApcMini
-apc = ApcMini()
-
 d1 >> play("x   ", sample=2)  # [kick]
 
 d2 >> play("  - ", amp=0.4)  # [hat]
@@ -176,7 +156,7 @@ def browser_samples(app: App, tmp: Path) -> None:
 
 def devices_shot(app: App) -> None:
     """Settings > devices: three MIDI inputs with their roles, the APC mini
-    mixing and the nanoKONTROL2 without its mixer, free for effects."""
+    launching and the nanoKONTROL2 mixing and playing."""
     from jamcoder.backends.base import Option
 
     ports = (
@@ -196,60 +176,137 @@ def devices_shot(app: App) -> None:
         pump(app)
         names = [dialog.pages.tab(i, "text") for i in range(dialog.pages.index("end"))]
         dialog.pages.select(names.index("devices"))
-        chosen = {
-            "apc mini mk2": "APC mini",
-            "nanokontrol2": "nanoKONTROL2 (no mixer)",
-            "keystation mini 32 mk3": "keyboard",
+        chosen = {  # kind, modes ticked
+            "apc mini mk2": ("device", ("Launcher",)),
+            "nanokontrol2": ("device", ("Mixer", "Instrument")),
+            "keystation mini 32 mk3": ("keyboard", ()),
         }
-        for key, variable in dialog.fields["midi_roles"].roles.items():
-            role = next((r for k, r in chosen.items() if key.startswith(k)), "not used")
-            variable.set(role)
+        for key, (kind, ticks) in dialog.fields["midi_roles"].roles.items():
+            role, modes = next((r for k, r in chosen.items() if key.startswith(k)), ("", ()))
+            for mode, tick in ticks.items():
+                tick.set(mode in modes)
+            kind.set(role or "not used")
         shot(app, "settings_devices", dialog.window)
         dialog.close()
     finally:
         app.backend.options = options
 
 
+# the three views under the editor: mixer (F2), player view (F6), launcher (F10)
+VIEWS_SET = """\
+Clock.bpm = 124
+
+d1 >> play("x-o-", amp=0.9)
+
+d1 >> play("x-o[--]", amp=0.9)  # [fill orange]
+
+b1 >> bass([0, 0, 3, 4], dur=1/2, lpf=800, room=0.3)
+
+p1 >> pluck([0, 2, 4, 7], dur=1/4, echo=0.5)
+"""
+
+
+def looper_shot(app: App) -> None:
+    """The looper with its input moving and a take of four bars of drums."""
+    import math
+
+    from jamcoder.audio_file import Sound, outline
+
+    window = app.show_looper()
+    window.gain.set(4.0)
+    window._gain_moved()
+    pump(app, 0.6)
+    hits = [math.sin(i / 3) * math.exp(-(i % 750) / 90) * (1 if (i // 750) % 2 else 0.6)
+            for i in range(12000)]  # fmt: skip
+    lows, highs = outline(hits, 2400)
+    code = 'l1 >> loop("rec/take1", dur=16, tempo=120)'
+    window.show_take({"sample": "rec/take1", "beats": 16.0, "bar": 4.0, "code": code},
+                     Sound("take1.wav", 8.0, 1500, 1, lows, highs))  # fmt: skip
+    window.state_text.set("rec/take1 saved")
+    shot(app, "looper", window.window)
+    window.close()
+
+
+def sample_shot(app: App) -> None:
+    """The sample editor: a bar of drums in four slices, shuffled, the last left out."""
+    import math
+
+    from jamcoder import sample_edit as se
+    from jamcoder.audio_file import Sound, outline
+    from jamcoder.sample_window import SampleWindow
+
+    hits = [math.sin(i / (2 + (i // 1500) % 3)) * math.exp(-(i % 1500) / 160)
+            for i in range(12000)]  # fmt: skip
+    lows, highs = outline(hits, 2400)
+    sound = Sound("take1.wav", 4.0, 3000, 1, lows, highs)
+    window = SampleWindow(app.root, app.theme, lambda cut: None, lambda *a: None,
+                          lambda cut: None, lambda: None, lambda: None, lambda: None)  # fmt: skip
+    cut = se.Cut(8.0, 120.0, 0.0, 8.0, 4, (0, 2, 2, None))
+    window.show("rec/take1", sound, cut, "l1", dirty=True)
+    window.window.geometry("1080x260")
+    pump(app, 0.5)
+    shot(app, "sample_editor", window.window)
+    window.window.destroy()
+
+
+def view_shots(app: App) -> None:
+    if app.show_console.get():
+        app.toggle_console()
+    app.root.geometry("1000x560+0+0")  # room for two pages of the player view
+    tab = app.tab
+    tab.set_text(VIEWS_SET)
+    for line in (3, 7, 9):
+        tab.text.mark_set("insert", f"{line}.3")
+        app.run(blocks.find_block)
+        pump(app, 0.1)
+    tab.text.mark_set("insert", "7.40")  # on lpf: its knob gets the frame
+    for name in ("mixer", "player", "launcher"):
+        app.show_control_view(name)
+        pump(app, 0.8)
+        shot(app, f"view_{name}")
+    app._close_control_views()
+    app.root.geometry("900x500+0+0")
+
+
 def grid_shots(app: App) -> None:
-    """The clip launcher: a set below which the APC mini's copy lights the
-    clips that play (docked), and the copy in a window of its own."""
+    """The clip launcher (F8): a set above it, the clips that play lit;
+    then in a window of its own, and with a group column."""
     app.backend.stop_all()
     pump(app, 0.3)
     tab = app.tab
     tab.set_text(GRID_SET)
     tab.lint_now()
     app.root.geometry("1180x900+0+0")
-    app.settings.setdefault("docked", {})["APC mini mk2"] = True  # first below the code
-    app.show_controller.set(True)
-    app._controller_toggled()
-    for words in ("apc = ", "[groove]", "[hats]", "[bass green]", "[pluck cyan]"):
-        line = tab.text.search(words, "1.0").split(".")[0]
-        tab.text.mark_set("insert", f"{line}.0")
-        app.run(blocks.find_block)
-        pump(app, 0.3)
+
+    def play(*marks: str) -> None:
+        for words in marks:
+            line = tab.text.search(words, "1.0").split(".")[0]
+            tab.text.mark_set("insert", f"{line}.0")
+            app.run(blocks.find_block)
+            pump(app, 0.3)
+
+    play("[groove]", "[hats]", "[bass green]", "[pluck cyan]")
     tab.text.mark_set("insert", "1.0")
+    app.show_control_view("launcher")
     pump(app, 1.0)
     shot(app, "grid")
-    app.settings.setdefault("docked", {})["APC mini mk2"] = False
-    app._place_controller()
-    pump(app, 0.8)
-    found = app._windows.get("APC mini mk2")
-    if found is not None:
-        shot(app, "grid_window", found[0])
+    app._close_control_views()
+    app.settings["views_window"] = True  # the launcher in a window of its own
+    app.show_control_view("launcher")
+    app._views_win.geometry("760x330+0+0")
+    pump(app, 1.0)
+    shot(app, "grid_window", app._views_win)
     # a group column: d1 and d2 share a column, its fader and its stop button
     app.backend.stop_all()
     pump(app, 0.3)
     tab.set_text(GROUP_SET)
     tab.lint_now()
-    for words in ("apc = ", "[groove]", "[hats]", "drums = ", "[run green]", "[arp cyan]"):
-        line = tab.text.search(words, "1.0").split(".")[0]
-        tab.text.mark_set("insert", f"{line}.0")
-        app.run(blocks.find_block)
-        pump(app, 0.3)
+    play("drums = ", "[groove]", "[hats]", "[run green]", "[arp cyan]")
     pump(app, 1.0)
-    found = app._windows.get("APC mini mk2")
-    if found is not None:
-        shot(app, "grid_groups", found[0])
+    shot(app, "grid_groups", app._views_win)
+    app._close_control_views()
+    app.settings["views_window"] = False
+    app.root.geometry("900x500+0+0")
 
 
 def main() -> None:
@@ -338,22 +395,10 @@ def main() -> None:
     app.show_keyboard()
     shot(app, "keyboard", app.keyboard_window.window)
     app.keyboard_window.close()
+    looper_shot(app)
+    sample_shot(app)
 
-    # the controller is in a picture only where it is the subject, with code that uses it
-    app.backend.stop_all()  # the players of the first set give up their channels
-    pump(app, 0.3)
-    tab.set_text(CONTROLLER_SET)
-    for line in (6, 9, 12):
-        tab.text.mark_set("insert", f"{line}.3")
-        app.run(blocks.find_block)
-        pump(app, 0.1)
-    tab.lint_now()
-    tab.text.mark_set("insert", "12.0")
-    app.toggle_controller()  # without a device it is hidden until F6
-    pump(app, 0.8)
-    shot(app, "controller")
-    if app.show_controller.get():
-        app.toggle_controller()
+    view_shots(app)
     grid_shots(app)
     app.close(force=True)
     session_shot(tmp)

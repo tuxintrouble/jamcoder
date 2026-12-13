@@ -1,15 +1,11 @@
-from nanokontrol2 import NanoKontrol2
 from renardo_lib.runtime import SynthDefs
 
 # A small set to try JamCoder with: drums, bass, chords and a lead.
-# It uses a Korg nanoKONTROL2 as mixer. Without the hardware the controller
-# still works: `F6` shows it on screen, to be worked with the mouse.
-nk = NanoKontrol2(start_vol=0.7, log="normal")
-knobs, faders = nk.knobs, nk.faders
-
-# Effects for everything, on faders 1 and 2 of parameter page 1
-all_room = faders[1].f(0, 1, default=0.25)
-all_phaser = faders[2].f(0, 1, default=0.0)
+# F6 shows the mixer, a strip per player; F7 the player view, a knob per
+# parameter of the player at the cursor: turning one writes the number into
+# the line. A controller (a nanoKONTROL2, say, a "device" with the modes
+# mixer and instrument ticked in Tools > Settings > devices) moves the same
+# faders and knobs.
 
 # ---- settings ---------------------------------------------------------------
 Clock.bpm = 122
@@ -38,51 +34,33 @@ def next_melody(step: int = 1):
     print(f"melody {melody_index + 1}")
 
 
-# ---- drums: channels 1 to 3 -------------------------------------------------
-d1 >> play("x ", amp=nk[1].amp, pan=nk[1].pan, room=all_room, phaser=all_phaser)
-nk[1].bind(d1)
+# ---- drums: strips 1 to 3 ---------------------------------------------------
+d1 >> play("x ", room=0.25)
 
-d2 >> play("  o ", amp=nk[2].amp, pan=nk[2].pan, room=all_room, sample=2)
-nk[2].bind(d2)
+d2 >> play("  o ", room=0.25, sample=2)
 
-d3 >> play("--[--]-", amp=nk[3].amp, pan=nk[3].pan, room=all_room, phaser=all_phaser)
-nk[3].bind(d3)
+d3 >> play("--[--]-", room=0.25, phaser=0)
 
-# ---- bass, chords and lead: channels 4 to 6 ---------------------------------
-b1 >> bass(P[0, 0, 3, 4], dur=1/2, oct=4, lpf=900,
-           amp=nk[4].amp, pan=nk[4].pan)
-nk[4].bind(b1)
+# ---- bass, chords and lead: strips 4 to 6 -----------------------------------
+b1 >> bass(P[0, 0, 3, 4], dur=1/2, oct=4, lpf=900)
 
-p1 >> pads(chords[0], dur=4, sus=4,
-           amp=nk[5].amp, pan=nk[5].pan, room=all_room, phaser=all_phaser)
-nk[5].bind(p1)
-
-# The lead: knob 8 chooses the synth, knobs 1 to 4 shape it.
-lead_synth = knobs[8].choice(["pluck", "saw", "bell", "sine", "pulse"])
+p1 >> pads(chords[0], dur=4, sus=4, room=0.25)
 
 
-def play_lead(name=None):
-    synth = SynthDefs[name or lead_synth.value]
-    l1 >> synth(
-        melodies[melody_index],
-        dur=1/4,
-        amp=nk[6].amp,
-        pan=nk[6].pan,
-        lpf=knobs[1].hz(200, 8000, default=3500),
-        lpr=knobs[2].f(1, 0.1, default=1),  # resonance: more to the right
-        echo=knobs[3].f(0, 0.5, default=0),
-        oct=knobs[4].oct(),
-        room=all_room,
-        phaser=all_phaser,
-    )
+def play_lead(name="pluck"):
+    """The lead with another synth: play_lead("saw"), "bell", "sine" …"""
+    synth = SynthDefs[name]
+    l1 >> synth(melodies[melody_index], dur=1/4, lpf=3500, lpr=1, echo=0, room=0.25)
 
 
-lead_synth.on_change(play_lead)
 play_lead()
-nk[6].bind(l1)
+
+# The mixer's strips in this order, whatever the text does later.
+jcmix.strips(d1, d2, d3, b1, p1, l1)
 
 # ---- lines to run one at a time ---------------------------------------------
 # next_melody()
+# play_lead("saw")
 # p1.degree = chords[1]
 # b1.lpf = linvar([400, 3000], 16)
 # d1.stop()

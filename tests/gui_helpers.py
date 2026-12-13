@@ -67,12 +67,16 @@ def selection(tab):
 
 def gutter_texts(tab):
     gutter = tab.gutter
-    return [gutter.itemcget(i, "text") for i in gutter.find_all()]
+    return [gutter.itemcget(i, "text") for i in gutter.find_all() if gutter.type(i) == "text"]
 
 
 def gutter_click(app, tab, letter, nth=0):
     gutter = tab.gutter
-    item = [i for i in gutter.find_all() if gutter.itemcget(i, "text") == letter][nth]
+    item = [
+        i
+        for i in gutter.find_all()
+        if gutter.type(i) == "text" and gutter.itemcget(i, "text") == letter
+    ][nth]
     x, y = gutter.coords(item)
     gutter.event_generate("<Button-1>", x=int(x), y=int(y))
     pump(app, 0.2)

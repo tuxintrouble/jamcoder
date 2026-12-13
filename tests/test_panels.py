@@ -34,8 +34,8 @@ def test_console_height_stays_usable():
 
 def test_console_side_and_width():
     # a first start: the console below, the OSC stream at the right
-    assert panels.console_side(None) == "bottom" and panels.console_side("right") == "right"
-    assert panels.console_side("left") == "bottom"
+    assert panels.console_side(None) == "right" and panels.console_side("bottom") == "bottom"
+    assert panels.console_side("left") == "right"
     assert panels.osc_side(None) == "right" and panels.osc_side("window") == "window"
     assert panels.console_height(None, 1200, panels.CONSOLE_WIDTH) == panels.CONSOLE_WIDTH
     assert panels.console_height(None, 300, panels.CONSOLE_WIDTH) == 220
@@ -43,6 +43,5 @@ def test_console_side_and_width():
 
 def test_each_edge_hides_on_its_own():
     assert panels.auto_hide_from({}) == {"bottom": False, "right": False}
-    assert panels.auto_hide_from({"auto_hide": True}) == {"bottom": True, "right": True}
-    both = panels.auto_hide_from({"auto_hide": True, "auto_hide_right": False})
+    both = panels.auto_hide_from({"auto_hide_bottom": True, "auto_hide_right": False})
     assert both == {"bottom": True, "right": False}

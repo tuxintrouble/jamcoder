@@ -89,3 +89,12 @@ def test_monitor_sample_finds_the_server_process():
     monitor = Monitor(lambda name, payload: None)
     assert monitor.sample(fake) == {"cpu": 20.0, "ram": 33.0, "sc_cpu": None}  # primes first
     assert monitor.sample(fake) == {"cpu": 20.0, "ram": 33.0, "sc_cpu": 4.5}
+
+
+def test_meters_for_the_toolbar():
+    from jamcoder.monitor import meters
+
+    assert meters(None, None) == [("CPU", None, False), ("RAM", None, False), ("SC", None, False)]
+    found = meters({"cpu": 90.0, "ram": 41.0}, {"avg_cpu": 3.0, "peak_cpu": 85.0})
+    assert found == [("CPU", 90.0, True), ("RAM", 41.0, False), ("SC", 3.0, True)]
+    assert meters({"cpu": 1.0, "ram": 2.0, "sc_cpu": 9.0}, None)[2] == ("SC", 9.0, False)

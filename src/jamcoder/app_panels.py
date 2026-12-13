@@ -22,13 +22,13 @@ HOVER_IDLE_MS = 500  # the same while no edge hides its panels
 
 
 def midi_text(state: dict | None) -> str:
-    """'midi: nanoKONTROL2' if hardware is connected, else 'midi off'."""
+    """'midi: APC mini mk2' if hardware is connected, else nothing."""
     state = state or {}
     if not state.get("connected"):
-        return "midi off"
+        return ""
     name = str(state.get("port") or state.get("device") or "on")
     name = re.sub(r"\s+\d+:\d+$", "", name)  # ALSA's client:port numbers
-    first, _, rest = name.partition(":")  # "nanoKONTROL2:nanoKONTROL2 MIDI 1"
+    first, _, rest = name.partition(":")  # "APC mini mk2:APC mini mk2 Control"
     return f"midi: {first if rest.startswith(first) else name}"[:30]
 
 
@@ -65,6 +65,10 @@ class PanelPart:
         if self._controller_name not in states:
             self._controller_name = next(reversed(states), None)
         self._controller_state = states.get(self._controller_name)
+        page = state.get("page") if state.get("kind") == "grid" else None
+        if page and page[0] != self._pad_page:  # a pad controller turned its columns
+            self._pad_page = page[0]
+            self.device_bank(int(page[0]))
         self._show_midi()
         # never shown from here: importing or creating a controller in code, or
         # plugging the device in, leaves the panels as the user set them (F6)
@@ -104,7 +108,8 @@ class PanelPart:
         states = list(self._controller_states.values())
         connected = any(s.get("connected") for s in states)
         self.status_midi.set(midi_text_all(states))
-        self.midi_label.configure(fg=self.theme["ok" if connected else "muted"])
+        # neutral, not green: green means "plays" (audit U26)
+        self.midi_label.configure(fg=self.theme["fg" if connected else "muted"])
 
     def _controller_toggled(self) -> None:
         """The user showed or hid the panel: remembered for the next start."""
@@ -165,10 +170,6 @@ class PanelPart:
         return self._dock_shown(self.console_side) and str(self.log_frame) in (
             self._console_pane().panes()
         )
-
-    def _osc_docked_shown(self) -> bool:
-        view = self.osc_dock
-        return view is not None and str(view) in self.docks[self.osc_side].panes()
 
     def _dock_wanted(self, edge: str) -> list[tk.Misc]:
         """What the dock at this edge shows now: the console when it is
@@ -361,7 +362,6 @@ class PanelPart:
             self.show_controller.set(not hide and bool(self.settings.get("controller", False)))
         self.autohide[edge].reset()
         self._revealed[edge] = False
-        self.settings.pop("auto_hide", None)  # the one switch of earlier versions
         self.settings[f"auto_hide_{edge}"] = hide
         self._place_docks()
         self._place_controller()
@@ -389,15 +389,16 @@ class PanelPart:
                 if self.auto_hide[edge].get():
                     at_edge, over, held = self._pointer(edge)
                     self._set_revealed(edge, self.autohide[edge].update(at_edge, over, now, held))
-        except tk.TclError:
-            return  # the window is gone
         except Exception as exc:  # never let the panels stop reacting for good
             if not self._hover_failed:
                 self._hover_failed = True
-                self.log(f"ide: auto-hide: {exc!r}")
+                self.log(f"caw: auto-hide: {exc!r}")
         # without auto-hide only a slow look, to notice when it is switched on
-        on = any(var.get() for var in self.auto_hide.values())
-        self.root.after(HOVER_MS if on else HOVER_IDLE_MS, self._hover_tick)
+        try:
+            on = any(var.get() for var in self.auto_hide.values())
+            self.root.after(HOVER_MS if on else HOVER_IDLE_MS, self._hover_tick)
+        except tk.TclError:
+            return  # the window is gone
 
     def _mouse_moved(self, event) -> None:
         """Where the pointer is, from Tk's own events: asking the display for
@@ -496,7 +497,7 @@ class PanelPart:
             for name in windowed:
                 if name not in self._windows:
                     self._windows[name] = self._new_window(name)
-        dock_wanted = wanted and (bool(docked) or not windowed)
+        dock_wanted = wanted and bool(docked)  # no pad controller: no panel
         if self._dock_up and not dock_wanted:
             self.pane.forget(self._docked)
             self._dock_up = False
@@ -525,8 +526,12 @@ class PanelPart:
 
     def _fit_docked(self) -> None:
         """The docked panel as high as it wants to be: the handle above it moves."""
-        panel = self._docked
-        if self._closed or panel is None or not self._dock_up:
+        if self._dock_up:
+            self.fit_in_pane(self._docked)
+
+    def fit_in_pane(self, panel) -> None:
+        """A panel under the editor as high as it wants to be."""
+        if self._closed or panel is None:
             return
         self.pane.update_idletasks()
         need, have = panel.winfo_reqheight(), panel.winfo_height()

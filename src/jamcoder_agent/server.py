@@ -41,6 +41,7 @@ CONTROLLER_POLL_SECONDS = 0.06
 PLUG_SECONDS = 2.0  # how often the MIDI inputs are looked at for hot-plug
 NOTES_FLUSH_SECONDS = 0.03
 PLAYERS_POLL_SECONDS = 0.2
+LEVELS_SECONDS = 0.05  # level meters: some 20 pictures a second
 SERVER_EVERY = 5  # polls between two load queries
 LEARN_TIMEOUT_SECONDS = 20.0
 ACCEPT_RETRY_SECONDS = 0.1
@@ -60,9 +61,9 @@ SLOW_REQUESTS = frozenset(
         "list_scales",
         "play_sample",
         "play_file",
+        "find_sample",
         "play_synth",
         "midi_ports",
-        "controller_port",
         "keyboard_port",
         "midi_roles",
         "keyboard_synth",
@@ -103,15 +104,13 @@ class AgentServer:
         self._events: frozenset[str] = DEFAULT_EVENTS
         self._controller_sent: Any = None
         self._keyboard_sent: Any = None  # (connection, state) sent last
+        self._mixer_sent: Any = None  # the same for the mixer view
         self._plug_due = 0.0  # when the MIDI inputs are looked at next
         self._osc: list[tuple[float, Any]] = []
         self._osc_dropped = 0
         self._osc_lock = threading.Lock()
         self._notes: list[dict[str, Any]] = []
         self._notes_lock = threading.Lock()
-        self._osc: list[tuple[float, Any]] = []
-        self._osc_dropped = 0
-        self._osc_lock = threading.Lock()
         self._learning: int | None = None  # id of the pending controller_learn
 
     # --- lifecycle ----------------------------------------------------------
@@ -124,52 +123,36 @@ class AgentServer:
         self._running = True
         try:  # first: a blocked sclang loads no SynthDef (see sclang_pipe)
             if sclang_pipe.keep_draining(sclang_pipe.find_process() or object()):
-                print("[ide-agent] reading sclang's output", flush=True)
+                print("[caw-agent] reading sclang's output", flush=True)
         except Exception as exc:
-            print(f"[ide-agent] sclang output not read: {exc!r}", flush=True)
+            print(f"[caw-agent] sclang output not read: {exc!r}", flush=True)
         try:
             self.runtime.install_note_hook(self.note)
         except Exception as exc:
-            print(f"[ide-agent] no note events: {exc!r}", flush=True)
-        hook = getattr(self.runtime, "set_record_hook", None)
-        if hook is not None:
-            hook(lambda: self._record("toggle"))
+            print(f"[caw-agent] no note events: {exc!r}", flush=True)
         hook = getattr(self.runtime, "set_launch_hook", None)
         if hook is not None:  # a launcher pad on a controller: the IDE runs the block
             hook(lambda payload: self.emit("launch", **payload))
+        hook = getattr(self.runtime, "set_device_hook", None)
+        if hook is not None:  # a mapped device: `instrument` and `nav` for the IDE
+            hook(lambda payload: self.emit(payload.pop("event"), **payload))
         try:
             self.runtime.install_osc_tap(self.osc)
         except Exception as exc:
-            print(f"[ide-agent] no osc events: {exc!r}", flush=True)
-        install = getattr(self.runtime, "install_smooth_time", None)
-        try:
-            if install is not None:
-                install()
-        except Exception as exc:
-            print(f"[ide-agent] note times as Renardo sets them: {exc!r}", flush=True)
-        install = getattr(self.runtime, "install_audio_in", None)
-        try:
-            if install is not None:
-                install()
-        except Exception as exc:
-            print(f"[ide-agent] audioin as Renardo plays it: {exc!r}", flush=True)
-        install = getattr(self.runtime, "install_bounce", None)
-        try:
-            if install is not None:
-                install(self.log)
-        except Exception as exc:
-            print(f"[ide-agent] no bounce: {exc!r}", flush=True)
+            print(f"[caw-agent] no osc events: {exc!r}", flush=True)
+        self._install_hooks()
         for name, target in (
-            ("ide-agent", self._accept_loop),
-            ("ide-agent-send", self._send_loop),
-            ("ide-agent-exec", self._exec_loop),
-            ("ide-agent-work", self._work_loop),
-            ("ide-agent-clock", self._clock_loop),
-            ("ide-agent-controller", self._controller_loop),
-            ("ide-agent-notes", self._notes_loop),
-            ("ide-agent-osc", self._osc_loop),
-            ("ide-agent-poll", self._poll_loop),
-            ("ide-agent-synthdefs", self._repair_synthdefs),
+            ("caw-agent", self._accept_loop),
+            ("caw-agent-send", self._send_loop),
+            ("caw-agent-exec", self._exec_loop),
+            ("caw-agent-work", self._work_loop),
+            ("caw-agent-clock", self._clock_loop),
+            ("caw-agent-controller", self._controller_loop),
+            ("caw-agent-notes", self._notes_loop),
+            ("caw-agent-osc", self._osc_loop),
+            ("caw-agent-poll", self._poll_loop),
+            ("caw-agent-levels", self._levels_loop),
+            ("caw-agent-synthdefs", self._repair_synthdefs),
         ):
             threading.Thread(target=target, name=name, daemon=True).start()
 
@@ -181,7 +164,7 @@ class AgentServer:
         try:
             repair(self.log, lambda: self._running)
         except Exception as exc:  # the sound goes on without them
-            print(f"[ide-agent] synthdefs not checked: {exc!r}", flush=True)
+            print(f"[caw-agent] synthdefs not checked: {exc!r}", flush=True)
 
     def stop(self) -> None:
         self._running = False
@@ -205,14 +188,14 @@ class AgentServer:
                 time.sleep(ACCEPT_RETRY_SECONDS)
                 continue
             threading.Thread(
-                target=self._serve_safely, args=(conn,), name="ide-agent-conn", daemon=True
+                target=self._serve_safely, args=(conn,), name="caw-agent-conn", daemon=True
             ).start()
 
     def _serve_safely(self, conn: socket.socket) -> None:
         try:
             self._serve(conn)
         except Exception as exc:  # keep Renardo alive
-            print(f"[ide-agent] connection error: {exc!r}", flush=True)
+            print(f"[caw-agent] connection error: {exc!r}", flush=True)
         finally:
             if self._conn is conn:
                 self._conn = None
@@ -272,7 +255,7 @@ class AgentServer:
         except (ValueError, TypeError) as exc:  # e.g. a lone surrogate in an error text
             if not self._encode_failed:
                 self._encode_failed = True
-                print(f"[ide-agent] message not sent: {exc!r}", flush=True)
+                print(f"[caw-agent] message not sent: {exc!r}", flush=True)
             if is_event:
                 return
             # the IDE waits for this answer: it gets one it can read
@@ -304,7 +287,7 @@ class AgentServer:
         if self._conn is not None and "log" in self._events:
             self.emit("log", level=level, text=text)
         else:
-            print(f"[ide-agent] {text}", flush=True)
+            print(f"[caw-agent] {text}", flush=True)
 
     # --- dispatch --------------------------------------------------------------
 
@@ -383,8 +366,19 @@ class AgentServer:
         return protocol.result_ok(msg_id)
 
     def on_play_file(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
-        self.runtime.play_file(str(message.get("path") or ""))
-        return protocol.result_ok(msg_id)
+        heard = self.runtime.play_file(
+            str(message.get("path") or ""),
+            pos=float(message.get("pos") or 0.0),
+            sus=float(message.get("sus") or 8.0),
+            tempo=float(message.get("tempo") or 0.0),
+            stretch=bool(message.get("stretch", False)),
+        )
+        return protocol.result_ok(msg_id, at=heard)
+
+    def on_find_sample(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
+        return protocol.result_ok(
+            msg_id, path=self.runtime.find_sample(str(message.get("name") or ""))
+        )
 
     def on_play_synth(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
         args = message.get("args")
@@ -422,10 +416,6 @@ class AgentServer:
     def on_midi_ports(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
         return protocol.result_ok(msg_id, **self.runtime.midi_ports())
 
-    def on_controller_port(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
-        self.runtime.controller_port(str(message.get("name") or ""))
-        return protocol.result_ok(msg_id)
-
     def on_midi_roles(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
         roles = message.get("roles")
         self.runtime.midi_roles(roles if isinstance(roles, dict) else {})
@@ -454,7 +444,7 @@ class AgentServer:
 
     def _record(self, action: str, click: bool = True) -> dict[str, Any]:
         """Every take goes to the IDE as a `recorded` event, wherever it was
-        stopped: from the IDE, or with a controller's REC button."""
+        stopped."""
         result = self.runtime.keyboard_record(action, click)
         if "notes" in result:
             self.emit("recorded", **result)
@@ -464,11 +454,82 @@ class AgentServer:
         self.runtime.keyboard_synth(str(message.get("synth") or "pluck"))
         return protocol.result_ok(msg_id)
 
+    def on_loop_record(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
+        """start a take of the audio input (in step, from a loop's first bar) or cancel it;
+        `loop_record` events tell how it goes."""
+        action = str(message.get("action") or "start")
+        if action == "cancel":
+            return protocol.result_ok(msg_id, cancelled=self.runtime.loop_cancel())
+        if action == "stop":
+            return protocol.result_ok(msg_id, stopped=self.runtime.loop_stop())
+        if action != "start":
+            raise ValueError(f"loop record: start, stop or cancel, not {action!r}")
+        result = self.runtime.loop_record(
+            bars=message.get("bars", 4),
+            channel=message.get("channel", 1),
+            stereo=bool(message.get("stereo", False)),
+            click=bool(message.get("click", True)),
+            offset=float(message.get("offset") or 0.0),
+        )
+        return protocol.result_ok(msg_id, **result)
+
+    def on_loop_input(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
+        """The looper's input on (its channel, gain, monitor) or off; levels as "@input"."""
+        ready = self.runtime.loop_input(
+            bool(message.get("on", True)),
+            channel=int(message.get("channel") or 1),
+            stereo=bool(message.get("stereo", False)),
+            gain=float(message.get("gain", 1.0)),
+            monitor=bool(message.get("monitor", False)),
+        )
+        return protocol.result_ok(msg_id, ready=ready)
+
     def on_record(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
         return protocol.result_ok(msg_id, **self.runtime.record(str(message.get("path") or "")))
 
     def on_keyboard_hold(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
         self.runtime.keyboard_hold(bool(message.get("hold")))
+        return protocol.result_ok(msg_id)
+
+    def on_mixer_columns(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
+        self.runtime.mixer_columns(
+            [str(name or "") for name in message.get("columns") or []],
+            message.get("members") or {},
+        )
+        return protocol.result_ok(msg_id)
+
+    def on_instrument_page(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
+        values = message.get("values")
+        if not isinstance(values, dict):
+            return protocol.result_error(msg_id, "ProtocolError", "instrument_page needs values")
+        mode = "fixed" if message.get("mode") == "fixed" else "instrument"
+        page = int(message.get("page") or 0)  # another page: soft takeover afresh
+        self.runtime.instrument_page(str(message.get("player") or ""), values, mode, page)
+        return protocol.result_ok(msg_id)
+
+    def on_master_source(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
+        try:
+            self.runtime.master_source(str(message.get("code") or ""))
+        except Exception as exc:  # a name that is not there, a typo
+            return protocol.result_error(msg_id, type(exc).__name__, str(exc))
+        return protocol.result_ok(msg_id)
+
+    def on_device_mode(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
+        mode = str(message.get("mode") or "")
+        if mode not in ("mixer", "instrument"):
+            return protocol.result_error(
+                msg_id, "ProtocolError", "device_mode: mixer or instrument"
+            )
+        self.runtime.device_mode(mode)
+        return protocol.result_ok(msg_id)
+
+    def on_mixer_input(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
+        value = message.get("value")
+        self.runtime.mixer_input(
+            int(message.get("strip")),
+            str(message.get("kind")),
+            None if value is None else float(value),
+        )
         return protocol.result_ok(msg_id)
 
     def on_controller_control(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
@@ -530,6 +591,13 @@ class AgentServer:
         self.runtime.set_attr(str(message.get("player")), str(message.get("attr")), value)
         return protocol.result_ok(msg_id)
 
+    def on_player_values(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
+        attrs = message.get("attrs")
+        if not isinstance(attrs, list):
+            return protocol.result_error(msg_id, "ProtocolError", "player_values needs attrs")
+        values = self.runtime.player_values(str(message.get("player")), [str(a) for a in attrs])
+        return protocol.result_ok(msg_id, values=values)
+
     def on_set_value(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
         value = message.get("value")
         if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -571,6 +639,17 @@ class AgentServer:
                 self._scheduled.discard(msg_id)
             raise
         return None
+
+    def on_cancel_exec(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
+        """A block waiting for the bar does not run: its exec answers Cancelled.
+        Too late (it ran, or never waited) changes nothing."""
+        target = message.get("exec")
+        with self._scheduled_lock:
+            waiting = target in self._scheduled
+            self._scheduled.discard(target)
+        if waiting:
+            self.send(protocol.result_error(target, "Cancelled", "cancelled before the bar"))
+        return protocol.result_ok(msg_id, cancelled=waiting)
 
     def _cancel_scheduled(self) -> None:
         """Answer quantized blocks that the cleared clock will never run."""
@@ -685,6 +764,42 @@ class AgentServer:
                     failed = True
                     self.log(f"osc: {exc!r}", level="verbose")
 
+    def _install_hooks(self) -> None:
+        """What the agent adds to Renardo; each may fail alone, the sound goes on."""
+        for name, args, without in (
+            ("install_smooth_time", (), "note times as Renardo sets them"),
+            ("install_audio_in", (), "audioin as Renardo plays it"),
+            ("install_bounce", (self.log,), "no bounce"),
+            ("install_looper", (self.emit, self.log), "no loop recording"),
+            ("install_meters", (), "no level meters"),  # after bounce: both tap notes
+        ):
+            install = getattr(self.runtime, name, None)
+            try:
+                if install is not None:
+                    install(*args)
+            except Exception as exc:
+                print(f"[caw-agent] {without}: {exc!r}", flush=True)
+
+    def _levels_loop(self) -> None:
+        """The players' levels, LEVELS_SECONDS apart, while the IDE wants them."""
+        watching = False
+        while self._running:
+            time.sleep(LEVELS_SECONDS)
+            try:
+                wanted = self._conn is not None and "levels" in self._events
+                if wanted != watching:
+                    watching = wanted
+                    switch = getattr(self.runtime, "watch_levels", None)
+                    if switch is not None:
+                        switch(wanted)
+                if wanted:
+                    levels = getattr(self.runtime, "levels", dict)()
+                    if levels:
+                        self.emit("levels", levels=levels)
+            except Exception as exc:
+                self.log(f"levels: {exc!r}", level="verbose")
+                time.sleep(1.0)
+
     def _poll_loop(self) -> None:
         sent: Any = None
         tick = 0
@@ -698,9 +813,10 @@ class AgentServer:
             try:
                 if "players" in self._events:
                     states = self.runtime.player_states()
-                    if (conn, states) != sent:
-                        sent = (conn, states)
-                        self.emit("players", players=states)
+                    muted = self.runtime.muted_names()
+                    if (conn, states, muted) != sent:
+                        sent = (conn, states, muted)
+                        self.emit("players", players=states, muted=muted)
                 if "server" in self._events and tick % SERVER_EVERY == 0:
                     status = self.runtime.server_status()
                     if status is not None:
@@ -728,10 +844,16 @@ class AgentServer:
         failures = 0
         while self._running:
             self._plug_tick()
+            tick = getattr(self.runtime, "master_tick", None)
+            if tick is not None:
+                try:
+                    tick()
+                except Exception as exc:  # the master stays where it was
+                    self.log(f"master: {exc!r}", level="verbose")
             conn = self._conn
-            watched = {"controller", "keyboard"} & self._events
+            watched = {"controller", "keyboard", "mixer"} & self._events
             if conn is None or not watched:
-                self._controller_sent = self._keyboard_sent = None
+                self._controller_sent = self._keyboard_sent = self._mixer_sent = None
                 time.sleep(IDLE_POLL_SECONDS)
                 continue
             try:
@@ -739,6 +861,8 @@ class AgentServer:
                     self._controller_tick(conn)
                 if "keyboard" in watched:
                     self._keyboard_tick(conn)
+                if "mixer" in watched:
+                    self._mixer_tick(conn)
                 failures = 0
             except Exception as exc:
                 failures += 1
@@ -752,12 +876,7 @@ class AgentServer:
         new connection; `present: false` with the name of one that went.
         The one shown (made last) comes last, so an IDE that shows only one
         shows that."""
-        many = getattr(self.runtime, "controllers", None)
-        if many is None:  # a runtime without names (tests)
-            state = self.runtime.controller()
-            states = {} if state is None else {"": state}
-        else:
-            states = many()
+        states = self.runtime.controllers()
         if self._controller_sent is None or self._controller_sent[0] is not conn:
             self._controller_sent = (conn, {})
         before = self._controller_sent[1]
@@ -768,6 +887,19 @@ class AgentServer:
             if name not in states:
                 self.emit("controller", present=False, name=name)
         self._controller_sent = (conn, states)
+
+    def _mixer_tick(self, conn: Any) -> None:
+        """The mixer's columns, when they changed (none until the IDE sent some)."""
+        mixer = getattr(self.runtime, "mixer", None)
+        state = mixer() if mixer is not None else None
+        bound = getattr(self.runtime, "mixer_bound", None)
+        names = bound() if bound is not None else {}
+        found = getattr(self.runtime, "mixer_master", None)
+        master = found() if found is not None else {"level": 1.0, "source": ""}
+        sent = (conn, state, names, master)
+        if state is not None and sent != self._mixer_sent:
+            self._mixer_sent = sent
+            self.emit("mixer", columns=state, bound=names, master=master)
 
     def _keyboard_tick(self, conn: Any) -> None:
         """The same for the LivePlay keyboard: an event when it changed."""

@@ -182,14 +182,14 @@ class Splash:
             212, 92, text="JamCoder", fill=LIGHT, font=(TITLE_FONT, -46, "bold"), anchor="w"
         )
         canvas.create_text(
-            215,
+            209,  # flush with the J, which reaches 3 left of 212
             136,
-            text="live coding music editor",
+            text="live coding audio workstation",
             fill=MUTED,
             font=(TITLE_FONT, -17),
             anchor="w",
         )
-        canvas.create_rectangle(215, 160, 215 + 44, 164, fill=AMBER, width=0)
+        canvas.create_rectangle(209, 160, 209 + 44, 164, fill=AMBER, width=0)
         self._status = canvas.create_text(
             32, HEIGHT - 26, text="starting", fill=MUTED, font=(FONT_FAMILY, -13), anchor="w"
         )

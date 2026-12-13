@@ -102,7 +102,11 @@ def test_hint_shows_type_range_and_meaning(lang):
     )
     assert lang.hint(line, line.index("lpr") + 1).startswith("lpr: float · default 1 · try 0.1–1")
     assert lang.hint(line, line.index("[4, 5]") + 2).startswith("oct: int")  # nested value
-    assert lang.hint(line, line.index("[0, 2]") + 1) == ""
+    assert lang.hint(line, line.index("[0, 2]") + 1) == ""  # in a list: no signature
+    assert lang.hint("d1 >> pluck(", 12) == "pluck(degree, dur, oct, amp, …) · own: vib"
+    assert lang.hint("d1 >> pluck([0, 2], ", 20).startswith("pluck(degree")
+    assert lang.hint('d1 >> play("x-o-", ', 19) == 'play("pattern", dur, oct, amp, …) · own: sample'
+    assert lang.hint("x = print(", 10) == ""
     assert lang.hint("p1.room = 0.5", 12).startswith("room: float")
     assert lang.hint("b1 >> acidbass(cutoff=300)", 24) == "cutoff: default 800"
     assert lang.hint("x = 1", 3) == ""
@@ -204,19 +208,21 @@ def test_slider_calls_and_ids(lang):
 
 
 def test_learn_code_uses_the_parameter_reference(lang):
-    assert lang.learn_code("knob", 3, "lpf", "2000") == "nkp[3].hz(200, 8000, default=2000)"
-    assert lang.learn_code("fader", 9, "room", "0.3") == "nkf[9].f(0, 1, default=0.3)"
-    assert lang.learn_code("knob", 1, "lpf", "12000") == "nkp[1].hz(200, 12000, default=12000)"
-    assert lang.learn_code("knob", 1, "pan", "0") == "nkp[1].pan(default=0)"
-    assert lang.learn_code("knob", 2, "chop", "4") == "nkp[2].i(0, 16, default=4)"
-    assert lang.learn_code("knob", 2, "cutoff", "800") == "nkp[2].i(0, 1600, default=800)"
-    assert lang.learn_code("knob", 2, None, "0.25") == "nkp[2].f(0, 1, default=0.25)"
-    assert lang.learn_code("knob", 3, "lpf", "") == "nkp[3].hz(200, 8000)"  # no value yet
-    assert lang.learn_code("fader", 2, "pan", "") == "nkf[2].pan()"
+    assert lang.learn_code("knob", 3, "lpf", "2000") == "jcmidi.cc(3).hz(200, 8000, default=2000)"
+    assert lang.learn_code("fader", 9, "room", "0.3") == "jcmidi.cc(9).f(0, 1, default=0.3)"
+    assert (
+        lang.learn_code("knob", 1, "lpf", "12000") == "jcmidi.cc(1).hz(200, 12000, default=12000)"
+    )
+    assert lang.learn_code("knob", 1, "pan", "0") == "jcmidi.cc(1).pan(default=0)"
+    assert lang.learn_code("knob", 2, "chop", "4") == "jcmidi.cc(2).i(0, 16, default=4)"
+    assert lang.learn_code("knob", 2, "cutoff", "800") == "jcmidi.cc(2).i(0, 1600, default=800)"
+    assert lang.learn_code("knob", 2, None, "0.25") == "jcmidi.cc(2).f(0, 1, default=0.25)"
+    assert lang.learn_code("knob", 3, "lpf", "") == "jcmidi.cc(3).hz(200, 8000)"  # no value yet
+    assert lang.learn_code("fader", 2, "pan", "") == "jcmidi.cc(2).pan()"
     # a device that names its control: the APC's free faders, the keyboard's knobs
     assert lang.learn_code("fader", 3, "lpf", "", "apf[3]") == "apf[3].hz(200, 8000)"
     assert lang.learn_code("cc", 7, "amp", "", "kb.cc(7)").startswith("kb.cc(7).")
-    assert lang.learn_code("knob", 2, "cutoff", "") == "nkp[2].f(0, 1)"
+    assert lang.learn_code("knob", 2, "cutoff", "") == "jcmidi.cc(2).f(0, 1)"
 
 
 def test_help_for_parameters_synths_effects_and_names(lang):
@@ -224,7 +230,7 @@ def test_help_for_parameters_synths_effects_and_names(lang):
     lang.presets = {"pads": {"default": "([0], dur=8)", "wide": "([0], room=0.9)"}}
     assert lang.help("lpf").split("\n") == [
         "lpf: Hz · default 0 (off) · try 200–8000 · low-pass cutoff in Hz",
-        "bind: nkp[1].hz(200, 8000, default=8000)",
+        "bind: jcmidi.cc(21).hz(200, 8000, default=8000)",
         "lpf: effect (lpf=0, lpr=1)",
     ]
     assert lang.help("acidbass") == "acidbass: synth\namp=1, cutoff=800, rq=0.3"
@@ -233,7 +239,7 @@ def test_help_for_parameters_synths_effects_and_names(lang):
     assert lang.help("PDur").startswith("PDur: PDur(3, 8): euclidean rhythm")
     lang.attributes.append("spack")
     assert lang.help("spack") == "spack: player keyword"
-    assert lang.help("degree").endswith("bind: nkp[1].deg(-7, 7)")
+    assert lang.help("degree").endswith("bind: jcmidi.cc(21).deg(-7, 7)")
     assert lang.help("nonsense") == ""
     assert lang.template("p1 >> pads", 10)[1] == "([0], dur=8)"  # the default preset wins
     assert lang.player_name("play", "d1 >> play('x')") == "d2"
@@ -320,15 +326,13 @@ def test_completion_for_the_midi_controller():
         found = language.complete([text], 1, len(text))
         return [item.label for item in found.items] if found else []
 
-    found = language.complete(["nk[1]."], 1, 6)
-    assert found.auto and [i.label for i in found.items][:3] == ["bind", "amp", "pan"]
-    assert found.items[0].insert == "bind(" and found.items[1].insert == "amp"
-    assert "work this player" in found.items[0].detail
-    assert labels("nk[1].b") == ["bind"]
-    assert labels("p1 >> pluck([0], lpf=nkp[3].")[:3] == ["f", "i", "hz"]
-    hz = language.complete(["l1.lpf = nkf[2].h"], 1, 17).items[0]
+    found = language.complete(["jcmidi.cc(21)."], 1, 14)
+    assert found.auto and [i.label for i in found.items][:3] == ["f", "i", "hz"]
+    assert found.items[0].insert == "f(" and "linear" in found.items[0].detail
+    assert labels("p1 >> pluck([0], lpf=jckey.cc(74).")[:3] == ["f", "i", "hz"]
+    assert labels("amp=jckey.volume.a")[0] == "amp"
+    hz = language.complete(["l1.lpf = apf[2].h"], 1, 17).items[0]
     assert (hz.label, hz.insert) == ("hz", "hz(")
-    assert labels("nk.")[:2] == ["knobs", "faders"] and "stop" not in labels("nk.")
     assert "stop" in labels("p1.")  # a player still gets its own
 
 
@@ -350,15 +354,10 @@ def test_completion_for_any_other_controller():
 
 def test_fix_suggestions_for_the_midi_controller():
     fix = RenardoLanguage().fix
-    missing = fix("NameError", "name 'NanoKontrol2' is not defined", "nk = NanoKontrol2()")
-    assert missing == "run first: from nanokontrol2 import NanoKontrol2"
-    assert "controller lines" in fix("NameError", "name 'nk' is not defined", "nk[1].bind(k1)")
-    low = fix("IndexError", "nk[0] does not exist – valid: 1 to 32", "nk[0].bind(k1)")
-    assert low == "channels and controls count from 1"
-    whole = fix("AttributeError", "'NanoKontrol2' object has no attribute 'bind'", "nk.bind(k1)")
-    assert whole == "that belongs to a channel: nk[1].bind"
-    typo = fix("AttributeError", "'NanoChannel' object has no attribute 'bnid'", "nk[1].bnid(k1)")
-    assert typo == "did you mean bind?"
+    low = fix("IndexError", "jcmix[0] does not exist – valid: 1 to 64", "jcmix[0].bind(k1)")
+    assert low == "strips and controls count from 1"
+    typo = fix("AttributeError", "'Control' object has no attribute 'hzz'", "jcmidi.cc(21).hzz()")
+    assert typo == "did you mean hz?"
     bare = fix("TypeError", "__str__ returned non-string (type bytes)", "k1 >> alva")
     assert bare == "a synth needs brackets: p1 >> pluck()"
     assert fix("TypeError", "unsupported operand", "k1 >> alva([0])") == ""
@@ -495,9 +494,9 @@ def test_a_name_that_hides_a_synth_is_flagged():
 
 def test_a_controller_name_that_is_still_a_player(lang):
     message = "Player Object has no attribute 'cc'"
-    code = "b1 >> bbass(0, amp=kb.cc(7).f(0, 1), dur=1/4)"
+    code = "b1 >> bbass(0, amp=mc.cc(7).f(0, 1), dur=1/4)"
     assert lang.fix("AttributeError", message, code) == (
-        "kb is a player here: make it first, kb = LivePlay(pluck)"
+        'mc is a player here: make it first, mc = Controller("…")'
     )
     code = "x9.volume"
     assert lang.fix("AttributeError", "Player Object has no attribute 'volume'", code) == (
@@ -510,3 +509,31 @@ def test_a_controller_name_that_is_still_a_player(lang):
 def test_a_synth_hidden_by_a_variable(lang):
     hint = lang.fix("TypeError", "'list' object is not callable", "p1 >> pads([0, 2])")
     assert hint == "pads is hidden: rename yours, then from renardo_lib.runtime import pads"
+
+
+def test_a_melodic_synth_given_a_string_is_warned(lang):
+    found = lang.lint('b1 >> pluck(".00", dur=1/4)\nd1 >> play("x.o")')
+    assert [p.message for p in found] == [
+        "pluck() plays degrees (numbers); characters: play(), a rest: rest(1)"
+    ]
+    assert found[0].line == 1
+
+
+def test_clock_scale_and_root_complete_what_renardo_has(lang):
+    lang.scales = {"major": [0, 2, 4, 5, 7, 9, 11], "minor": [0, 2, 3, 5, 7, 8, 10]}
+    found = lang.complete(["Clock.b"], 1, 7)
+    assert [(i.label, i.insert) for i in found.items] == [
+        ("bpm", "bpm"), ("beat", "beat"), ("bar_length", "bar_length("), ("bars", "bars("),
+        ("beat_dur", "beat_dur("),
+    ]  # fmt: skip
+    assert found.auto and found.start == 6
+    assert [i.label for i in lang.complete(["Clock."], 1, 6).items][:2] == ["bpm", "meter"]
+    assert [i.insert for i in lang.complete(["Scale.m"], 1, 7).items] == ["major", "minor"]
+    assert [i.label for i in lang.complete(["Root."], 1, 5).items] == ["default"]
+
+
+def test_the_views_complete_their_calls(lang):
+    assert [i.insert for i in lang.complete(["jcpar."], 1, 6).items] == ["focus(", "page("]
+    assert [i.label for i in lang.complete(["jcmix[3].b"], 1, 10).items] == ["bind"]
+    assert "stop_all" in [i.label for i in lang.complete(["jclaunch.s"], 1, 10).items]
+    assert "jcmix" in [i.label for i in lang.complete(["jcm"], 1, 3).items]

@@ -1,6 +1,6 @@
 """Mixer strips, the part every controller with strips shares (runs in the
-Renardo process): the nanoKONTROL2's channels (nanokontrol2.py) and the
-columns of a pad controller (launch_grid.py).
+Renardo process): the shared mixer's strips (jcmix.py) and the columns of a
+pad controller (launch_grid.py).
 
 A strip is bound to a player or a Group, in code (`ctrl[3].bind(d1)`,
 `ctrl.strips(d1, b1)`) or by the IDE (`auto`). Its fader sets the player's
@@ -17,6 +17,7 @@ import weakref
 from . import members, name_of
 
 _mixers: weakref.WeakSet = weakref.WeakSet()  # controllers with strips
+after_play: list = []  # func(player) after every `>>`, the strips attached (runtime: mutes)
 
 
 def register(mixer) -> None:
@@ -26,7 +27,7 @@ def register(mixer) -> None:
 
 
 def say(level: int, text: str) -> None:
-    """The log; nanokontrol2 puts its own (with its log level) here."""
+    """The log: level 0 errors and 1 actions are printed, more is not."""
     if level <= 1:
         print(text, flush=True)
 
@@ -57,15 +58,15 @@ def install_player_hook():
     later start the player again exactly the same way, and attaches the
     strips bound to it (a player that had never run gets its fader now)."""
     Player = _player()
-    if Player is None or getattr(Player, "_nk_hooked", False):
+    if Player is None or getattr(Player, "_jc_hooked", False):
         return
     original = Player.__rshift__
-    Player._nk_last_proxy = {}
+    Player._jc_last_proxy = {}
 
     def hooked(self, other):
         result = original(self, other)
         try:  # our part must never get in the way of the player
-            Player._nk_last_proxy[id(self)] = other
+            Player._jc_last_proxy[id(self)] = other
             for mixer in list(_mixers):
                 for strip in mixer.mixer_strips():
                     for one in (strip, *strip.group):  # a group's players too
@@ -73,10 +74,15 @@ def install_player_hook():
                             one.attach(getattr(other, "kwargs", None))
         except Exception as exc:
             say(0, f"[mixer] {exc!r}")
+        for func in after_play:
+            try:
+                func(self)
+            except Exception as exc:
+                say(0, f"[mixer] {exc!r}")
         return result
 
     Player.__rshift__ = hooked
-    Player._nk_hooked = True
+    Player._jc_hooked = True
 
 
 def unschedule(player):
@@ -107,34 +113,27 @@ class MixerStrip:
         """`var` makes the values (a TimeVar with .value); `controls`: what
         it sets on its player, "amp" (amplify) and "pan"."""
         if var is None:
-            from .nanokontrol2 import StateVar as var
+            from .controls import StateVar as var
         self._var = var
         self.controls = tuple(controls)
         self.gain = 1.0  # a master fader's share: amp = vol * gain
         self.index = index  # 0-based, internal
-        self.number = index + 1  # 1-based, as nk[number] and in the console
+        self.number = index + 1  # 1-based, as jcmix[number]
         # The nanoKONTROL2 does not report its fader positions at startup,
         # hence an audible start value instead of 0.
         self.vol = self._var(float(start_vol))  # Fader: 0.0 .. 1.0
         self.pan = self._var(0.0)  # knob: -1.0 .. +1.0
         self.mute = self._var(False)
-        self.amp = self._var(float(start_vol))  # volume incl. mute -> amp=nk[i].amp
+        self.amp = self._var(float(start_vol))  # volume incl. mute
         self.player = None
-        self.definition = None
-        self.by_code = False  # bound in code, not by auto (NanoKontrol2(auto=True))
+        self.by_code = False  # bound in code (jcmix[3].bind), not by following the text
         self.group: list[MixerStrip] = []  # bound to a Group: a channel per player
         self._pending_until = None  # bar at which a start/stop is pending
 
-    def bind(self, player, definition=None, by_code=True):
-        """Binds the channel to a player or a Group (S, M, R, fader and knob
-        then act on all its players).
-
-        definition: what the player should play if it has never run –
-        either a synth statement like `pluck([0, 2], dur=1/2)` or a function
-        that starts the player.
-        """
+    def bind(self, player, by_code=True):
+        """Binds the strip to a player or a Group (S, M, R, fader and knob
+        then act on all its players)."""
         self.player = player
-        self.definition = definition
         self.by_code = by_code
         self.group = []
         if player is not None and members(player) != [player]:
@@ -145,8 +144,8 @@ class MixerStrip:
                 self.group.append(sub)
             return self
         try:
-            last = getattr(_player(), "_nk_last_proxy", {}).get(id(player))
-            self.attach(getattr(last if last is not None else definition, "kwargs", None))
+            last = getattr(_player(), "_jc_last_proxy", {}).get(id(player))
+            self.attach(getattr(last, "kwargs", None))
         except Exception as exc:  # binding still works for S and R
             say(0, f"{self.label} fader and knob not attached: {exc!r}")
         return self
@@ -154,7 +153,7 @@ class MixerStrip:
     def attach(self, kwargs=None):
         """Makes fader, M and knob work for the bound player without anything
         in its line: the fader (and M) scale its volume through `amplify`,
-        the knob sets `pan`. A line that already uses `nk[i].amp` or names
+        the knob sets `pan`. A line that already names
         `amplify` or `pan` itself keeps what it says."""
         if self.group:
             for sub in self.group:
@@ -225,10 +224,8 @@ class MixerStrip:
         return False
 
     def _proxy(self):
-        proxy = getattr(_player(), "_nk_last_proxy", {}).get(id(self.player))
-        if proxy is None and self.definition is not None and not callable(self.definition):
-            proxy = self.definition
-        return proxy
+        """What the player played last (its `>>`), to start it again."""
+        return getattr(_player(), "_jc_last_proxy", {}).get(id(self.player))
 
     # ---- Stopping -----------------------------------------------------------
 
@@ -274,7 +271,7 @@ class MixerStrip:
             immediate.mod = proxy.mod
             immediate.methods = list(proxy.methods)
             self.player >> immediate
-            _player()._nk_last_proxy[id(self.player)] = proxy  # remember the original
+            _player()._jc_last_proxy[id(self.player)] = proxy  # remember the original
         else:
             self.player >> proxy
 
@@ -289,22 +286,8 @@ class MixerStrip:
             self.cancel_stop()
             return
         proxy = self._proxy()
-        if proxy is None and callable(self.definition):
-            # The function starts the player itself (at the next bar)
-            unschedule(self.player)
-            self.definition()
-            proxy = self._proxy()
-            if not now or proxy is None:
-                self._pending_until = _clock().next_bar()
-                say(1, f"{self.label} {self._name()} starts at bar")
-                return
-            self.player.stop()
         if proxy is None:
-            say(
-                1,
-                f"{self.label} {self._name()} has no definition – "
-                f"{self.code}[{self.number}].bind({self._name()}, pluck(...))",
-            )
+            say(1, f"{self.label} {self._name()} has never played: run its line first")
             return
         if now:
             self._launch(proxy, now=True)

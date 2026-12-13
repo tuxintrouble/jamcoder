@@ -1,0 +1,338 @@
+"""Tabs and files in the app: open, save, close, autosave, recent files."""
+
+from __future__ import annotations
+
+import datetime
+import tkinter as tk
+from pathlib import Path
+
+from . import (
+    blocks,
+    bookmarks,
+    dialogs,
+    documents,
+    prompts,
+    scenes,
+)
+from .documents import Document
+from .editor import EditorTab
+from .language import AUTO_CHARS
+from .settings_dialog import complete_after, ruler
+
+FILETYPES = [("Python", "*.py"), ("Text", "*.txt *.md"), ("All files", "*")]
+
+
+class FilesPart:
+    """Mixed into `App` (tabs, files); uses its tabs, backend and settings."""
+
+    # --- tabs and files ----------------------------------------------------------
+
+    @property
+    def tab(self) -> EditorTab | None:
+        try:
+            return self.tabs[self.notebook.index("current")]
+        except (tk.TclError, IndexError):
+            return None
+
+    def _complete_after(self) -> int:
+        return complete_after(self.settings.get("complete_after", AUTO_CHARS))
+
+    def _add_tab(self, document: Document, text: str = "", dirty: bool = False) -> EditorTab:
+        tab = EditorTab(
+            self.notebook,
+            document,
+            self.font_size,
+            self._tab_edited,
+            self.theme,
+            self.backend.language,
+            self._tab_info,
+            self,
+        )
+        tab.auto_complete = self._complete_after()
+        tab.auto_pair = bool(self.settings.get("auto_pair", True))
+        tab.set_ruler(ruler(self.settings.get("ruler", 80)))
+        tab.set_gutter(self.show_player_strip.get(), bool(self.settings.get("line_numbers", True)))
+        tab.history = scenes.History()
+        tab.set_players(self._states(tab), self.bindings)
+        tab.highlighter.set_synths(s["name"] for s in self.backend.synths())
+        path = document.path
+        if path is not None and path.parent == self.snippet_dir.resolve():
+            tab.linting = False  # ${1:…} is not Python: no warnings (also after a theme change)
+        tab.set_text(text, dirty=dirty)
+        self._bind_keys(tab.text)
+        self.tabs.append(tab)
+        self.notebook.add(tab, text=document.title)
+        self.notebook.select(tab)
+        tab.text.focus_set()
+        return tab
+
+    def _tab_edited(self, tab: EditorTab) -> None:
+        self.notebook.tab(tab, text=tab.document.title)
+
+    def _tab_info(self, tab: EditorTab, text: str, warn: bool) -> None:
+        """Hint or warning for the cursor position; never hides a fresh message."""
+        if tab is not self.tab:
+            return
+        self.player_view_follow()
+        if text:
+            self.status_msg.set(text)
+            self.msg_label.configure(fg=self.theme["warn" if warn else "muted"])
+            self._info_shown = True
+        elif self._info_shown:
+            self.status_msg.set("")
+            self._info_shown = False
+
+    def _tab_changed(self) -> None:
+        tab = self.tab
+        if tab is not None:
+            self.root.title(f"{tab.document.name} – JamCoder")
+            tab.text.focus_set()
+
+    def select_tab(self, number: int) -> None:
+        """Ctrl+1 … Ctrl+9: that tab (1-based); 9 is the last, as in browsers."""
+        if self.tabs:
+            self.notebook.select(
+                len(self.tabs) - 1 if number == 9 else min(number, len(self.tabs)) - 1
+            )
+
+    def cycle_tab(self, step: int) -> None:
+        if self.tabs:
+            current = self.notebook.index("current")
+            self.notebook.select((current + step) % len(self.tabs))
+
+    def new_text_file(self) -> EditorTab:
+        """A new tab of plain text: messages for a projection panel, notes."""
+        document = self._untitled()
+        document.text = True
+        return self._add_tab(document, "")
+
+    def new_file(self) -> EditorTab:
+        """A new tab, starting with the header from the settings."""
+        document = self._untitled()
+        header = documents.header_text(
+            str(self.settings.get("new_file_header") or ""),
+            datetime.datetime.now(),
+            str(self.settings.get("name") or ""),
+            document.name,
+        )
+        tab = self._add_tab(document, header)
+        if header:
+            tab.text.mark_set("insert", "end-1c")
+            tab.text.edit_reset()  # the header is not an edit to undo
+        return tab
+
+    def open_dialog(self) -> None:
+        tab = self.tab
+        start = tab.document.path.parent if tab and tab.document.path else Path.cwd()
+        for name in dialogs.open_files(self.root, start, FILETYPES):
+            self.open_file(Path(name))
+
+    def open_file(self, path: Path) -> EditorTab | None:
+        path = Path(path).resolve()
+        for tab in self.tabs:
+            if tab.document.path == path:
+                self.notebook.select(tab)
+                return tab
+        try:
+            document, text = documents.read_document(path)
+        except OSError as exc:
+            self._failed("cannot open", exc)
+            return None
+        current = self.tab
+        if current is not None and len(self.tabs) == 1 and self._is_blank(current):
+            self._forget(current)  # replace the empty start tab
+        tab = self._add_tab(document, text)
+        self._note_recent(path)
+        tab.set_bookmarks(bookmarks.stored(self.settings, str(path)))
+        if documents.load_backup(tab.document, text, self._backup_dir(tab.document)) is not None:
+            self.say("autosave found: File > Restore autosave")
+            self.log(f"caw: unsaved changes found for {path.name} (File > Restore autosave)")
+        return tab
+
+    def _note_recent(self, path: Path) -> None:
+        recent = documents.recent_files(self.settings.get("recent_files"), str(path))
+        if recent != self.settings.get("recent_files"):
+            self.settings["recent_files"] = recent
+            self._save_settings_soon()
+
+    def _fill_recent(self, menu: tk.Menu) -> None:
+        """File > Open recent, filled when it opens: what is there right now."""
+        menu.delete(0, "end")
+        paths = documents.recent_files(self.settings.get("recent_files"))
+        for path in paths:
+            menu.add_command(label=path, command=lambda path=path: self.open_file(Path(path)))
+        if not paths:
+            menu.add_command(label="nothing yet", state="disabled")
+
+    def goto_block(self, direction: int) -> None:
+        tab = self.tab
+        if tab is None:
+            return
+        line = int(tab.text.index("insert").split(".")[0])
+        target = blocks.neighbour_block(tab.get_text(), line, direction)
+        if target is None:
+            self.say("no block further down" if direction > 0 else "no block further up")
+            return
+        tab.text.tag_remove("sel", "1.0", "end")
+        tab.text.mark_set("insert", f"{target}.0")
+        tab.text.see("insert")
+
+    def goto_line(self) -> None:
+        tab = self.tab
+        if tab is None:
+            return
+        last = int(tab.text.index("end-1c").split(".")[0])
+        answer = prompts.ask_text(self.root, "Go to line", f"line (1–{last})", self.theme, ok="go")
+        line = documents.line_number(answer, last) if answer is not None else None
+        if line is not None:
+            tab.text.mark_set("insert", f"{line}.0")
+            tab.text.see("insert")
+            tab.text.focus_set()
+
+    def _is_blank(self, tab: EditorTab) -> bool:
+        return tab.document.path is None and not tab.document.dirty and not tab.get_text()
+
+    def restore_autosave(self) -> None:
+        tab = self.tab
+        if tab is None:
+            return
+        backup = documents.load_backup(tab.document, tab.get_text(), self._backup_dir(tab.document))
+        if backup is None:
+            self.say("no autosave")
+            return
+        tab.set_text(backup, dirty=True)
+        self._tab_edited(tab)
+        self.say("autosave restored")
+
+    def save(self, tab: EditorTab | None = None) -> bool:
+        tab = tab or self.tab
+        if tab is None:
+            return False
+        if tab.document.path is None:
+            return self.save_as(tab)
+        return self._write(tab, tab.document.path)
+
+    def save_as(self, tab: EditorTab | None = None) -> bool:
+        tab = tab or self.tab
+        if tab is None:
+            return False
+        doc = tab.document
+        name = dialogs.save_file(
+            self.root,
+            doc.path.parent if doc.path else Path.cwd(),
+            doc.path.name if doc.path else "",
+            FILETYPES if not tab.plain else [FILETYPES[1], FILETYPES[0], FILETYPES[2]],
+            ".txt" if tab.plain else ".py",
+            confirm=self._confirm_overwrite,
+        )
+        return bool(name) and self._write(tab, Path(name).resolve())
+
+    def _confirm_overwrite(self, path: str) -> bool:
+        answer = prompts.choose(
+            self.root, "Save as", f"{Path(path).name} exists.", ["overwrite", "cancel"], self.theme
+        )
+        return answer == "overwrite"
+
+    def _write(self, tab: EditorTab, path: Path) -> bool:
+        try:
+            document = tab.document
+            documents.write_file(path, tab.get_text(), document.encoding, document.newline)
+        except OSError as exc:
+            self._failed("cannot save", exc)
+            return False
+        documents.remove_backup(document, self._backup_dir(document))  # old name's backup
+        tab.document.path = path
+        tab.mark_saved()
+        tab.kind_changed()  # saved as .txt: plain text from now on
+        self._tab_edited(tab)
+        self._tab_changed()
+        self._keep_bookmarks(tab)
+        self._note_recent(path)
+        self.say(f"saved {path.name}")
+        return True
+
+    def _confirm_discard(self, tabs: list[EditorTab]) -> bool:
+        """Ask about unsaved tabs. True = go on (saved or discarded)."""
+        for tab in tabs:
+            if not tab.document.dirty:
+                continue
+            self.notebook.select(tab)
+            answer = prompts.choose(
+                self.root,
+                "JamCoder",
+                f"Save {tab.document.name}?",
+                ["save", "discard", "cancel"],
+                self.theme,
+            )
+            if answer in (None, "cancel") or (answer == "save" and not self.save(tab)):
+                return False
+        return True
+
+    def _forget(self, tab: EditorTab) -> None:
+        if tab is self.session_tab:
+            self.leave_session()  # the shared text goes with its tab
+        documents.remove_backup(tab.document, self._backup_dir(tab.document))
+        self.tabs.remove(tab)
+        self.notebook.forget(tab)
+        tab.destroy()
+
+    def close_tab(self, tab: EditorTab | None = None) -> None:
+        tab = tab or self.tab
+        if tab is None or not self._confirm_discard([tab]):
+            return
+        self._forget(tab)
+        if not self.tabs:
+            self.new_file()
+
+    def _backup_dir(self, document: Document) -> Path:
+        """Untitled documents are backed up in this IDE's own folder."""
+        return self.instance.dir if document.path is None else self.autosave_dir
+
+    def _recover_untitled(self) -> None:
+        for path in self.instance.orphans():
+            try:
+                text = documents.read_file(path)
+            except OSError:
+                continue
+            document = self._untitled()
+            self._add_tab(document, text, dirty=True)
+            document.backed_up = False
+            try:  # ours now: first into our folder, then the old one goes
+                documents.write_backup(document, text, self._backup_dir(document))
+                self.instance.discard(path)
+            except OSError:
+                pass
+            self.log(f"caw: recovered {document.name}\n")
+
+    def _autosave(self) -> None:
+        if self._closed:
+            return
+        try:
+            for tab in self.tabs:
+                if not tab.document.dirty or tab.document.backed_up:
+                    continue  # nothing new: do not even fetch the text
+                try:
+                    documents.write_backup(
+                        tab.document, tab.get_text(), self._backup_dir(tab.document)
+                    )
+                except OSError as exc:
+                    self._failed("autosave failed", exc)
+        except Exception as exc:  # backups must go on after any surprise
+            self.log(f"caw: autosave: {exc!r}\n")
+        finally:
+            self._again(documents.AUTOSAVE_SECONDS * 1000, self._autosave)
+
+    def set_font_size(self, size: int) -> None:
+        self.font_size = documents.clamp_font(size)
+        for tab in self.tabs:
+            tab.set_font_size(self.font_size)
+        self.say(f"font {self.font_size}")
+
+    def _set_synths(self, synths: list[dict]) -> None:
+        names = [s["name"] for s in synths]
+        for tab in self.tabs:
+            tab.set_synths(names)
+        if self.browser is not None:  # opened before the runtime was there
+            self.browser.refresh()
+        if self.keyboard_window is not None:
+            self.keyboard_window.synth_box.configure(values=self.backend.live_synths())

@@ -68,10 +68,9 @@ class SessionPart:
         self.status_session.set(text)
         if self._guest():  # the own runtime does not matter now
             self.status_conn.set("sound: host")
-            self.conn_label.configure(fg=self.theme["ok"])
         else:
             self.status_conn.set(self._conn_text)
-            self.conn_label.configure(fg=self.theme["ok" if self._conn_good else "warn"])
+        self.conn_label.configure(fg=self.theme[self._conn_colour()])
 
     def host_dialog(self) -> None:
         if self.host_session() is not None:

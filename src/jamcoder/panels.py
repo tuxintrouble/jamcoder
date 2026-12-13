@@ -8,11 +8,11 @@ DWELL = 0.2  # seconds at the edge before the panels come up
 LINGER = 0.6  # seconds away from them before they go again
 SIDE_EDGE = 40  # pixels at the right edge; the editor's scrollbar in it does not count
 EDGES = ("bottom", "right")  # each hides its panels on its own
-CONSOLE_HEIGHT = 160
+CONSOLE_HEIGHT = 120  # about six lines: mostly it is quiet
 CONSOLE_WIDTH = 420
 SIDES = ("right", "bottom")  # where the console is docked
 OSC_SIDES = ("bottom", "right", "window")  # where the OSC stream shows
-CONSOLE_DEFAULT, OSC_DEFAULT = "bottom", "right"  # a first start: the log below, OSC aside
+CONSOLE_DEFAULT, OSC_DEFAULT = "right", "right"  # a first start: log and OSC aside
 CONSOLE_MIN, CONSOLE_MAX = 40, 2000
 
 
@@ -48,10 +48,8 @@ class AutoHide:
 
 
 def auto_hide_from(settings: dict) -> dict[str, bool]:
-    """Which edges hide their panels; the one switch of earlier versions
-    ("auto_hide") counts for both."""
-    old = bool(settings.get("auto_hide", False))
-    return {edge: bool(settings.get(f"auto_hide_{edge}", old)) for edge in EDGES}
+    """Which edges hide their panels."""
+    return {edge: bool(settings.get(f"auto_hide_{edge}", False)) for edge in EDGES}
 
 
 def console_side(value) -> str:

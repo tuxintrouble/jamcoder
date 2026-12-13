@@ -1,5 +1,5 @@
 """Any MIDI controller (controllers/midi_controller.py), with stand-ins for
-mido and renardo_lib as in test_nanokontrol2.py."""
+mido and renardo_lib as in test_controls.py."""
 
 import importlib
 import json
@@ -7,7 +7,7 @@ import sys
 import types
 
 import pytest
-from test_nanokontrol2 import Clock, Player, TimeVar
+from test_controls import Clock, Player, TimeVar
 
 from jamcoder_agent import controllers, protocol
 
@@ -17,9 +17,9 @@ APC_ONLY = {
     "shift",
     "columns",
     "layout",
-    "auto",
     "bound",
     "mixer",
+    "mode",
 }  # launch_grid.py
 
 REAL = "jamcoder_agent.controllers.midi_controller"
@@ -48,8 +48,7 @@ def mc_module(monkeypatch, tmp_path):
     }
     for name, module in stubs.items():
         monkeypatch.setitem(sys.modules, name, module)
-    for name in (REAL, "jamcoder_agent.controllers.nanokontrol2"):
-        monkeypatch.delitem(sys.modules, name, raising=False)
+    monkeypatch.delitem(sys.modules, REAL, raising=False)
     monkeypatch.setattr(controllers, "_shown", None)
     module = importlib.import_module(REAL)
     monkeypatch.setattr(module, "user_profiles", lambda: tmp_path / "mine")
@@ -57,14 +56,13 @@ def mc_module(monkeypatch, tmp_path):
     Clock.playing = []
     yield module
     monkeypatch.delattr(controllers, "midi_controller", raising=False)
-    monkeypatch.delattr(controllers, "nanokontrol2", raising=False)
 
 
 def make(module, *args, **kwargs):
     return module.MidiController(*args, auto_start=False, log="quiet", **kwargs)
 
 
-def test_knobs_and_pads_by_number_mapped_like_the_nanokontrol2(mc_module):
+def test_knobs_and_pads_by_number_read_like_any_control(mc_module):
     mc = make(mc_module, "MiniLab")
     knobs = mc.knobs([74, 71])
     pads = mc.pads(range(36, 38), channel=10)
@@ -108,7 +106,7 @@ def test_snapshot_fits_the_controller_event(mc_module):
     Clock.playing = [l1]
     state = mc.snapshot()
     assert set(state) | {"present", "name"} | APC_ONLY == set(protocol.EVENTS["controller"])
-    assert state["mode"] == "custom" and state["strips"] == []
+    assert state["page"] == 1 and "strips" not in state
     first = state["groups"][0]
     assert set(first) == set(protocol.ITEMS["groups"])
     assert set(first["controls"][0]) == set(protocol.ITEMS["widget"])
@@ -119,9 +117,10 @@ def test_snapshot_fits_the_controller_event(mc_module):
     json.dumps(state)
 
 
-def test_learning_names_controls_and_makes_a_group(mc_module, capsys):
+def test_learning_names_controls_and_makes_a_group(mc_module, capsys, monkeypatch):
     mc = make(mc_module, "MiniLab")
-    sys.modules["jamcoder_agent.controllers.nanokontrol2"]._log_state["level"] = 1
+    controls = sys.modules["jamcoder_agent.controllers.controls"]
+    monkeypatch.setitem(controls._log_state, "level", 1)
     mc.learn()
     mc.message(msg("cc", 74, 3))
     mc.message(msg("cc", 74, 9))  # the same knob again: said once

@@ -44,6 +44,23 @@ class PlayerLine:
 
 
 @dataclass(frozen=True)
+class PlayerCall:
+    """`b1 >> bass([0, 2], lpf=800)`: what the player view needs of a line.
+
+    `values`: name -> (its number, or None when it is no plain number, and
+    where it stands: line, start, end columns). `append`: where a new
+    `name=value` goes (line, column) and how: "comma" (`, name=v`), "open"
+    (right after the "(") or "after_comma" (after a trailing comma: ` name=v,`)."""
+
+    name: str
+    synth: str
+    line: int  # 1-based, the statement's first and last line
+    end_line: int
+    values: dict
+    append: tuple[int, int, str]
+
+
+@dataclass(frozen=True)
 class SliderCall:
     """`slider(2000, 200, 8000)` within one line; columns, end exclusive."""
 
@@ -96,6 +113,14 @@ class Language:
         """(player, attribute) if the number at the cursor is that attribute's
         whole value, so it can be changed without running the block again."""
         return None
+
+    def player_call(self, text: str, line: int) -> PlayerCall | None:
+        """The player statement that covers `line`, for the player view."""
+        return None
+
+    def synth_params(self, synth: str) -> list:
+        """[name, default] of a synth's own arguments, in their order."""
+        return []
 
     def value_range(self, line_text: str, start: int) -> tuple[float, float, bool] | None:
         """(lowest, highest, whole numbers only) that make sense for the

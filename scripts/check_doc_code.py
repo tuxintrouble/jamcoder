@@ -67,8 +67,12 @@ def check(path: Path, namespace: dict) -> int:
 def main(paths: list[str]) -> int:
     quiet = io.StringIO()
     with contextlib.redirect_stdout(quiet), contextlib.redirect_stderr(quiet):
-        namespace: dict = {}
-        exec("from renardo_lib.runtime import *", namespace)  # noqa: S102
+        exec("from renardo_lib.runtime import *", {})  # noqa: S102 - starts Renardo
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+        from jamcoder_agent.runtime import RenardoRuntime
+
+        # Renardo's namespace with what JamCoder adds: once, Controller, jcmix …
+        namespace = RenardoRuntime().namespace
     total = failed = 0
     for name in paths:
         path = Path(name)

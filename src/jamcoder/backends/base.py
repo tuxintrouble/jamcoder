@@ -32,7 +32,7 @@ class Capabilities:
     players: bool = False  # player gutter, S/M/R
     sample_browser: bool = False
     synth_browser: bool = False
-    controller: bool = False  # nanoKONTROL2 state mirroring
+    controller: bool = False  # devices' state mirrored (`controller` events)
     osc_stream: bool = False  # what goes to the sound server, as `osc` events
     keyboard: bool = False  # notes played at once (on-screen keyboard, MIDI keys)
     record: bool = False  # what is heard, written to a file by the sound server
@@ -43,7 +43,7 @@ class Capabilities:
 class Option:
     """One setting of a backend, shown in the settings window.
 
-    kind: "path" (a program), "text", "choice", "bool", "folders" (a list
+    kind: "path" (a program), "text", "bool", "folders" (a list
     of paths), "code" (lines of the language, run when the runtime is
     ready) or "roles" (what each MIDI input is for; choices: the ports).
     page: where the settings window shows it ("engine", "advanced",
@@ -55,7 +55,7 @@ class Option:
     kind: str = "text"
     default: Any = ""
     hint: str = ""
-    choices: tuple[str, ...] = ()  # for "choice": what to pick from (typing works, too)
+    choices: tuple[str, ...] = ()  # for "roles": the MIDI ports
     page: str = "engine"
     at_start: bool = False
 
@@ -146,8 +146,14 @@ class Backend(ABC):
         first_line: int = 1,
         quantize: str = "now",
         on_done: Callable[[ExecResult], None] | None = None,
-    ) -> None:
-        """Run a code block asynchronously; on_done is called via post()."""
+    ) -> int | None:
+        """Run a code block asynchronously; on_done is called via post().
+        Returns an id `cancel` takes while a "bar" block still waits."""
+
+    def cancel(self, run: int) -> None:
+        """Do not run a block that waits for the bar (its on_done gets an
+        ExecResult with error_type "Cancelled"); too late: nothing happens."""
+        return
 
     @abstractmethod
     def stop_all(self) -> None: ...
@@ -165,9 +171,6 @@ class Backend(ABC):
         """The synths that make sense on a keyboard: those with a pitch."""
         return [s["name"] for s in self.synths()]
 
-    def attributes(self) -> dict[str, Any]:
-        return {}
-
     # Players (capabilities.players). Their state arrives as `players` events:
     # {players: [{name, synth, stopping, muted, solo}]}, running players only.
     def player_action(self, player: str, action: str) -> None:
@@ -177,6 +180,11 @@ class Backend(ABC):
     def set_attr(self, player: str, attr: str, value: float) -> None:
         """Change one attribute of a running player without running code."""
         return
+
+    def player_values(self, player: str, attrs: list[str], on_done) -> None:
+        """What `attrs` of a running player are now, {attr: number or None},
+        to `on_done` in the GUI thread; {} when it cannot say."""
+        on_done({})
 
     def set_value(self, target: str, value: float) -> None:
         """Move an inline slider (`slider(...)`) by its id."""
@@ -205,9 +213,17 @@ class Backend(ABC):
         """A sample of a play-string character; `pack` is its `spack`."""
         return
 
-    def play_file(self, path: str) -> None:
-        """A sample of a loop folder (list "samples": entries with "folder")."""
+    def play_file(self, path: str, pos: float = 0.0, sus: float = 8.0, tempo: float = 0.0,
+                  stretch: bool = False, on_start=None) -> None:  # fmt: skip
+        """A sample file as `loop()` plays it: from beat `pos`, `sus` beats long;
+        `tempo` the file's (0: the clock's); `stretch`: the whole file over
+        `sus` beats, its pitch kept (Renardo's `stretch`). `on_start(at)`:
+        when it is heard (Unix time), once known."""
         return None  # noqa: RET501 - like play_sample: a backend may not have it
+
+    def find_sample(self, name: str, on_done: Callable[[str], None]) -> None:
+        """The file `loop(name)` plays, "" if none, through post()."""
+        self.post("call", {"fn": on_done, "arg": ""})
 
     def play_synth(self, synth: str, args: dict | None = None) -> None:
         return None
@@ -232,6 +248,32 @@ class Backend(ABC):
         track_next, play, stop, rew, ff, rec, marker_set, marker_prev, marker_next."""
         return
 
+    def mixer_columns(self, columns: list[str], members: dict | None = None) -> None:
+        """The launcher's columns ("" for none), the strips of the mixer view;
+        `members` as for `launcher`. The `mixer` event shows them."""
+        return
+
+    def instrument_page(self, player: str, values: dict, mode: str = "instrument",
+                        page: int = 0) -> None:  # fmt: skip
+        """What the devices' controls stand for now (soft takeover): {"fader":
+        [8 units or None], "knob": [...]}, slot 1 first; `mode` "instrument"
+        (the player view, slot 1 the strip) or "fixed" (the fixed controls);
+        `page` the page shown (another one: taken over afresh)."""
+        return
+
+    def master_source(self, code: str) -> None:
+        """The control that moves the master, as live code names it ("" none)."""
+        return
+
+    def device_mode(self, mode: str) -> None:
+        """The view shown, "mixer" or "instrument": the devices' controls follow."""
+        return
+
+    def mixer_input(self, strip: int, kind: str, value: float | None = None) -> None:
+        """Strip `strip` (1-based) of the mixer view: "vol" 0 … 1, "pan" -1 … 1,
+        "S" stop / start now, "R" at the bar."""
+        return
+
     def launcher(
         self,
         columns: list[str],
@@ -248,6 +290,10 @@ class Backend(ABC):
     # OSC stream (capabilities.osc_stream): `osc` events only while watched,
     # they are many.
     def watch_osc(self, on: bool) -> None:
+        return
+
+    def watch_levels(self, on: bool) -> None:
+        """`levels` events ({player: [peak, rms]}, 0..1), while on: the meters."""
         return
 
     # Keyboard (capabilities.keyboard): a key down / up, played at once, not
@@ -268,6 +314,19 @@ class Backend(ABC):
         GUI thread."""
         if on_done is not None:
             on_done({"ok": False, "error": "no recording here"})
+
+    def loop_record(self, action: str = "start", **how: Any) -> None:
+        """A take of the audio input: "start" (`bars`, 0: until "stop";
+        `channel`, `stereo`, `click`, `offset` in ms), "stop" (at the next
+        bar) or "cancel". `loop_record` events tell how it goes: armed,
+        recording, last_bar (time to run its code), done, failed, cancelled."""
+        return
+
+    def loop_input(self, on: bool, channel: int = 1, stereo: bool = False, gain: float = 1.0,
+                   monitor: bool = False) -> None:  # fmt: skip
+        """The looper's input on (its level comes as "@input" with the levels;
+        `monitor`: heard) or off."""
+        return
 
     def keyboard_record(
         self, action: str, on_done: Callable[[dict], None] | None = None, click: bool = True

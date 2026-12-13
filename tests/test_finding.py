@@ -18,3 +18,9 @@ def test_next_and_previous_go_round():
     assert finding.pick(found, 3, -1) == 2  # round to the last
     assert finding.pick([], 3, 1) is None
     assert finding.count_text(found, 1) == "2/3" and finding.count_text([], None) == "no match"
+
+
+def test_whole_words_leave_longer_names_alone():
+    text = "d1 >> pluck()\nd12 >> bass()\nd1.stop()"
+    assert len(finding.matches(text, "d1")) == 3
+    assert finding.matches(text, "d1", word=True) == [(0, 2), (28, 30)]

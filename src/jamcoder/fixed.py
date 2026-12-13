@@ -1,0 +1,154 @@
+"""The fixed controls (`jcfix`, Shift+F7) as the set's code says them; no Tk.
+
+A page is one line of the set, written and read by the IDE:
+
+    jcfix.page(1, knobs=["b1.lpf", "b1.room"], faders=["b1.atk", None, "p1.rel"])
+
+Each place names a player's parameter ("player.parameter"); None leaves it
+free. A page has two rows of ROW places: knobs above, faders below. The IDE
+reads the lines from the text, whether they ran or not, as it reads the
+launcher's marks.
+"""
+
+from __future__ import annotations
+
+import ast
+import re
+from dataclasses import dataclass, field
+
+ROW = 8  # places per row, whatever the device
+ROWS = ("knobs", "faders")
+_START = re.compile(r"^[ \t]*jcfix\s*\.\s*page\s*\(")
+_TARGET = re.compile(r"^\s*([A-Za-z_]\w*)\s*\.\s*([A-Za-z_]\w*)\s*$")
+
+
+@dataclass
+class Page:
+    number: int  # 1-based, as in the code
+    knobs: list[str | None] = field(default_factory=lambda: [None] * ROW)
+    faders: list[str | None] = field(default_factory=lambda: [None] * ROW)
+    line: int = 0  # where it stands (1-based), 0 when not in the text yet
+    end_line: int = 0
+
+    def row(self, name: str) -> list[str | None]:
+        return self.knobs if name == "knobs" else self.faders
+
+    def empty(self) -> bool:
+        return not any(self.knobs) and not any(self.faders)
+
+
+def target(text: str | None) -> tuple[str, str] | None:
+    """("b1", "lpf") for "b1.lpf"; None for anything else."""
+    found = _TARGET.match(text or "")
+    return (found.group(1), found.group(2)) if found else None
+
+
+def _row(node: ast.expr | None) -> list[str | None]:
+    out: list[str | None] = []
+    if isinstance(node, ast.List | ast.Tuple):
+        for item in node.elts[:ROW]:
+            value = item.value if isinstance(item, ast.Constant) else None
+            out.append(value if isinstance(value, str) and target(value) else None)
+    return out + [None] * (ROW - len(out))
+
+
+def _statement(lines: list[str], first: int) -> tuple[str, int]:
+    """The statement that starts at index `first`, to its closing bracket:
+    (its text, the index of its last line)."""
+    depth, last = 0, first
+    for last in range(first, len(lines)):
+        depth += sum(lines[last].count(c) for c in "([{")
+        depth -= sum(lines[last].count(c) for c in ")]}")
+        if depth <= 0:
+            break
+    return "\n".join(s.strip() for s in lines[first : last + 1]), last
+
+
+def parse(text: str) -> dict[int, Page]:
+    """{page number: Page} of every `jcfix.page(…)` line; a line that does
+    not parse (half typed) is left out, a later one of the same number wins."""
+    pages: dict[int, Page] = {}
+    lines = text.split("\n")
+    for index, line in enumerate(lines):
+        if not _START.match(line):
+            continue
+        source, last = _statement(lines, index)
+        try:
+            call = ast.parse(source).body[0].value  # type: ignore[attr-defined]
+        except (SyntaxError, IndexError, AttributeError):
+            continue
+        if not isinstance(call, ast.Call) or not call.args:
+            continue
+        number = call.args[0]
+        if not isinstance(number, ast.Constant) or not isinstance(number.value, int):
+            continue
+        rows = {k.arg: k.value for k in call.keywords if k.arg in ROWS}
+        pages[max(1, number.value)] = Page(
+            max(1, number.value),
+            _row(rows.get("knobs")),
+            _row(rows.get("faders")),
+            index + 1,
+            last + 1,
+        )
+    return pages
+
+
+def render(page: Page) -> str:
+    """The line of a page; trailing free places are left out."""
+
+    def row(items: list[str | None]) -> str:
+        items = list(items)
+        while items and not items[-1]:
+            items.pop()
+        return "[" + ", ".join(f'"{i}"' if i else "None" for i in items) + "]"
+
+    parts = [str(page.number)]
+    parts += [f"{name}={row(page.row(name))}" for name in ROWS if any(page.row(name))]
+    return f"jcfix.page({', '.join(parts)})"
+
+
+def place(pages: dict[int, Page], number: int, row: str, name: str) -> tuple[Page, int]:
+    """Where `name` goes: the first free place of `row` on page `number`,
+    else of a later page (made if needed). (the page, the 0-based place);
+    a name already on that page keeps its place."""
+    page = pages.get(number) or Page(number)
+    for where in (page.knobs, page.faders):
+        if name in where:
+            return page, where.index(name)
+    at = number
+    while True:
+        page = pages.get(at) or Page(at)
+        items = page.row(row)
+        if None in items:
+            return page, items.index(None)
+        at += 1
+
+
+def change(text: str, pages: dict[int, Page], page: Page) -> tuple[int, int, str]:
+    """How the text changes so that it holds `page` as it is now: (first
+    line, last line, new text) replacing lines first … last (1-based,
+    inclusive); last == first - 1 inserts before `first`. An empty page's
+    line goes."""
+    new = "" if page.empty() else render(page)
+    if page.line:
+        return page.line, page.end_line, new
+    placed = sorted((p for p in pages.values() if p.line), key=lambda p: p.number)
+    before = [p for p in placed if p.number < page.number]
+    after = [p for p in placed if p.number > page.number]
+    if before:
+        line = before[-1].end_line + 1
+    elif after:
+        line = after[0].line
+    else:
+        line = _first_code_line(text)
+    return line, line - 1, new
+
+
+def _first_code_line(text: str) -> int:
+    """The line a first page goes on: after the comments and imports at the top."""
+    lines = text.split("\n")
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+        if stripped and not stripped.startswith(("#", "import ", "from ")):
+            return index + 1
+    return len(lines) + 1 if text.strip() else 1

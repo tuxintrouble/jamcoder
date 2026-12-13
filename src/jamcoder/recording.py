@@ -157,3 +157,25 @@ def free_player(used: set[str], prefix: str = "k") -> str:
     while f"{prefix}{n}" in used:
         n += 1
     return f"{prefix}{n}"
+
+
+def loop_code(
+    player: str, sample: str, beats: float, end: float = 0.0, bar: float = 4.0,
+    tempo: float | None = None, steps_only: bool = False,
+) -> str:  # fmt: skip
+    """A take of the audio input as a player that begins on beat `end`:
+    `l1 >> loop("rec/take3", dur=16)`. Renardo starts a player on a beat its
+    whole `dur` divides (counted from 0); a take whose length does not
+    divide `end` plays a bar at a time, from where it is on that beat:
+    `l1 >> loop("rec/take2", [4, 8, 0], dur=4)` (12 beats, ending on 20:
+    event 5 since beat 0, step 5 % 3 = 2 plays from 0).
+    `steps_only`: a bar at a time anyway (it joins at the next bar, not on a
+    beat its whole length divides)."""
+    tail = f", tempo={tempo:g}" if tempo else ""
+    steps = round(beats / bar) if bar else 0
+    whole = abs(end / beats - round(end / beats)) < 1e-6
+    if not steps or abs(steps * bar - beats) > 1e-6 or steps == 1 or (whole and not steps_only):
+        return f'{player} >> loop("{sample}", dur={beats:g}{tail})'
+    first = round(end / bar) % steps  # the step of the pattern that plays on `end`
+    pos = [((i - first) % steps) * bar for i in range(steps)]
+    return f'{player} >> loop("{sample}", [{", ".join(f"{p:g}" for p in pos)}], dur={bar:g}{tail})'

@@ -14,54 +14,30 @@ from jamcoder import blocks, learn, library
 from jamcoder.app import App
 from jamcoder.backends.fake import FakeBackend
 from jamcoder.blocks import find_block
+from jamcoder.grid_view import mix
+from jamcoder.theme import blend
 
 pytestmark = pytest.mark.gui
 
 
-def test_controller_panel_mirrors_and_sends_input(app):
-    # offline there is a controller, but no device: it stays away until F6
-    assert not app.show_controller.get() and app.controller is None
-    app.toggle_controller()
-    until(app, lambda: app.controller is not None and app.controller.winfo_ismapped())
-    type_text(app, "d1 >> play('x-o-')")
-    app.run(find_block)
-    pump(app)
-    panel = app.controller
-    assert panel.strips[0]["head"].cget("text") == "Ch1 d1"
-    assert panel.mode.cget("text") == "MIXER  Bk1/4"
-
-    panel.buttons["s1"].event_generate("<ButtonPress-1>")
-    panel.buttons["s1"].event_generate("<ButtonRelease-1>")
-    fader = panel.strips[0]["fader"]
-    fader.canvas.event_generate("<ButtonPress-1>", x=10, y=10)
-    fader.canvas.event_generate("<ButtonRelease-1>", x=10, y=10)
-    pump(app)
-    assert panel._lit["s1"] is True and fader.value == 1.0
-    assert panel.strips[0]["fader_text"].cget("text") == "vol 1.00"
-    shot(app, "controller")
-
-    panel.buttons["cycle"].event_generate("<ButtonPress-1>")
-    pump(app)
-    assert panel.mode.cget("text") == "PARAMETER  Pg1/4" and panel._lit["cycle"] is True
-    assert panel.strips[0]["knob_text"].cget("text") == "nkp[1]\n–"
-
-
 def test_controller_panel_opens_only_when_asked_and_is_remembered(app, tmp_path):
     # code that imports or creates a controller, a device plugged in: no panel
-    app._controller_event({"device": "nanoKONTROL2", "connected": True, "strips": []})
+    apc = "from apc_mini import ApcMini; apc = ApcMini(dock=True)"
+    app._run_block(app.tab, blocks.Block(1, 1, apc))
     pump(app)
     assert not app.show_controller.get() and app.controller is None
-    assert app.status_midi.get().startswith("midi")
-    app.toggle_controller()  # F6
+    app.toggle_controller()  # View > Pad controller
     until(app, lambda: app.controller is not None)
     assert app.settings["controller"] is True
-    app._controller_event({"device": "nanoKONTROL2", "connected": False, "strips": []})
+    app._controller_event({**app.backend.apc.snapshot(), "name": "APC mini mk2"})
     pump(app)
     assert app.controller is not None  # the user's choice stays
     app.close(force=True)
     again = App(tk.Tk(), FakeBackend, autosave_dir=tmp_path / "a2", config_dir=tmp_path / "cfg")
     pump(again)
-    assert again.show_controller.get() and again.controller is not None
+    assert again.show_controller.get() and again.controller is None  # no pad controller yet
+    again._run_block(again.tab, blocks.Block(1, 1, apc))
+    until(again, lambda: again.controller is not None)
     again.toggle_controller()
     pump(again)
     assert again.controller is None and again.settings["controller"] is False
@@ -69,9 +45,12 @@ def test_controller_panel_opens_only_when_asked_and_is_remembered(app, tmp_path)
 
 
 def test_any_other_controller_shows_its_groups(app):
-    app.toggle_controller()
-    until(app, lambda: app.controller is not None and app.controller.winfo_ismapped())
-    panel, sent = app.controller, []
+    from jamcoder.controller_panel import ControllerPanel
+
+    window = tk.Toplevel(app.root)  # as a code-made controller has it: a window
+    panel, sent = ControllerPanel(window, None, None, app.theme), []
+    panel.pack()
+    pump(app)
     panel.on_control = lambda kind, n, v: sent.append((kind, n, round(v, 2)))
     panel.on_button = lambda name, pressed: sent.append((name, pressed))
 
@@ -89,7 +68,7 @@ def test_any_other_controller_shows_its_groups(app):
     }  # fmt: skip
     panel.show(state)
     pump(app)
-    assert not panel.nano.winfo_ismapped() and panel.custom.winfo_ismapped()
+    assert panel.custom.winfo_ismapped()
     assert panel._widgets[("knobs", 1)]["text"].cget("text") == "l1.lpf\n= 1265"
     assert panel._lit["pads:1"] is True and panel._help("pads:1") == "mute d1"
     panel._widgets[("knobs", 2)]["control"].set(0.25)
@@ -98,33 +77,9 @@ def test_any_other_controller_shows_its_groups(app):
     shot(app, "controller_custom")
     panel.show(state)  # the same groups: nothing is built again
     assert panel._widgets[("knobs", 1)]["text"].winfo_exists()
-    panel.show({"device": "nanoKONTROL2", "groups": [], "strips": []})
+    panel.show({"device": "MiniLab", "groups": []})
     pump(app)
-    assert panel.custom is None and panel.nano.winfo_ismapped()
-
-
-def test_controller_panel_detach_and_hide(app):
-    app.toggle_controller()
-    until(app, lambda: app.controller is not None)
-    docked = app.controller
-    app.detach_controller.set(True)  # View > Arrange > Controller in a window
-    app._detach_toggled()
-    pump(app)
-    assert app.controller is not docked and app._controller_window is not None
-    assert app.controller.mode.cget("text") == "MIXER  Bk1/4"  # state survives the move
-    app._controller_closed()  # window closed by the user
-    pump(app)
-    assert app.controller is None and not app.show_controller.get()
-    app.backend.controller_button("cycle")
-    pump(app)
-    assert app.controller is None  # stays hidden once the user decided
-    app.show_controller.set(True)
-    app._controller_toggled()
-    app.detach_controller.set(False)
-    app._detach_toggled()
-    pump(app)
-    assert app.controller.mode.cget("text") == "PARAMETER  Pg1/4"
-    assert app.controller is docked  # built once, only taken out while hidden
+    assert panel.custom is None
 
 
 def test_player_strip_shows_state_and_starts_stops_mutes(app):
@@ -175,6 +130,10 @@ def test_browser_samples_synths_effects_scales(tmp_path):
             "x",
             "loops/",  # the folders loop() plays from, after the characters
         ]
+        # opened, the first row is chosen (its files show), the wave says what to do
+        assert browser.chars.selection() == (browser.chars.get_children()[0],)
+        assert "space plays" in browser.wave.itemcget(browser.wave.find_all()[0], "text")
+        shot(app, "browser_open", browser.window)
         browser.sample_query.set("bass")
         pump(app)
         browser.chars.selection_set(browser.chars.get_children()[0])
@@ -336,7 +295,7 @@ def test_log_and_status_can_be_selected_and_copied(app):
 
 def test_console_and_controller_show_hide_and_auto_hide(app, tmp_path):
     until(app, lambda: app._console_shown() and app.log_frame.winfo_ismapped())
-    assert app.console_side == "bottom"  # a first start: below the editor
+    assert app.console_side == "right"  # a first start: beside the editor
     app.set_console_side("right")
     until(app, lambda: app.log_frame.winfo_ismapped())
     assert app.console_side == "right" and app.split.panes()[-1] == str(app.docks["right"])
@@ -361,10 +320,13 @@ def test_console_and_controller_show_hide_and_auto_hide(app, tmp_path):
     app.toggle_console()
     until(app, lambda: app._console_shown() and abs(app.log_frame.winfo_height() - 260) <= 2)
 
-    app.post("controller", app.backend.controller.snapshot([]))
+    apc = "from apc_mini import ApcMini; a = ApcMini(dock=True)"
+    app._run_block(app.tab, blocks.Block(1, 1, apc))
+    state = {**app.backend.apc.snapshot(), "name": "APC mini mk2"}
+    app.post("controller", state)
     pump(app, 0.2)
     assert app.controller is None  # on screen only: it does not take the room by itself
-    app.post("controller", {**app.backend.controller.snapshot([]), "connected": True})
+    app.post("controller", {**state, "connected": True})
     pump(app, 0.2)
     assert app.controller is None  # nor when a device appears: F6 shows it
     app.toggle_controller()  # F6
@@ -458,9 +420,11 @@ def test_a_dialog_is_open_once_and_the_browser_fills_on_connect(app):
 
 
 def test_midi_status_not_green_after_the_runtime_is_gone(app):
-    state = dict(app.backend.controller.snapshot([]), connected=True)
+    app._run_block(app.tab, blocks.Block(1, 1, "from apc_mini import ApcMini; apc = ApcMini()"))
+    pump(app)
+    state = {**app.backend.apc.snapshot(), "name": "APC mini mk2", "connected": True}
     app.post("controller", state)
-    until(app, lambda: app.midi_label.cget("fg") == app.theme["ok"])
+    until(app, lambda: app.midi_label.cget("fg") == app.theme["fg"])
     app.post("status", {"backend": "renardo", "connected": False, "state": "lost"})
     until(app, lambda: app.midi_label.cget("fg") == app.theme["muted"])
     assert "connected" not in app.status_midi.get()
@@ -605,6 +569,8 @@ def test_keyboard_window_plays_with_keys_and_shows_the_midi_keyboard(app):
 
 
 def test_keyboard_counts_in_renardos_scale_until_one_is_chosen(app):
+    app.backend.stop()  # its clock would say its own scale between the test's
+    pump(app, 0.6)  # its last beat is through
     window = app.show_keyboard()
     assert "minor" in window.scale_box.cget("values")
     canvas = window.canvas
@@ -1069,8 +1035,6 @@ def test_apc_mini_on_screen_launches_the_grid(app):
 def test_each_device_keeps_its_place(app):
     app.show_controller.set(True)
     app._controller_toggled()
-    until(app, lambda: app.controller is not None)
-    assert not app.detach_controller.get()  # the nanoKONTROL2: docked
     tab = app.tab
     app._run_block(tab, blocks.Block(1, 1, "from apc_mini import ApcMini; apc = ApcMini()"))
     until(app, lambda: app.detach_controller.get())  # the APC: a window of its own
@@ -1126,12 +1090,9 @@ def test_the_grid_follows_the_controllers_bindings(app):
         'd1 >> play("x")\n\nd2 >> play("o")\n\nb1 >> bass([0])\n\ndrums = Group(d1, d2)\n',
     )
     tab.lint_now()
-    app._controller_state = {"kind": "grid", "bound": {"1": "drums"}, "auto": True}
+    app._controller_state = {"kind": "grid", "bound": {"1": "drums"}}
     grid = app._grid(tab)
     assert grid.columns == ["drums", "b1"] and grid.players_of(1) == ("d1", "d2")
-    app._controller_state = {"kind": "grid", "bound": {"2": "b1"}, "auto": False}
-    assert app._grid(tab).columns == ["-", "b1"]
-    app._controller_state = {"kind": "grid", "bound": {"1": "drums"}, "auto": True}
     app.player_states.update({"d1": {}, "d2": {}, "b1": {}})
     stopped = []
     app.backend.player_action = lambda player, action: stopped.append((player, action))
@@ -1139,68 +1100,17 @@ def test_the_grid_follows_the_controllers_bindings(app):
     assert sorted(p for p, _a in stopped) == ["d1", "d2"]
 
 
-def test_two_devices_one_shown_inputs_go_to_it(app):
+def test_a_pad_controller_shown_its_inputs_go_to_it(app):
     app.show_controller.set(True)
     app._controller_toggled()
     app._run_block(app.tab, blocks.Block(1, 1, "from apc_mini import ApcMini; apc = ApcMini()"))
     until(app, lambda: app.controller is not None and app.controller.apc is not None)
-    assert list(app._controller_states) == ["nanoKONTROL2", "APC mini mk2"]
-    assert app._controller_name == "APC mini mk2"  # the new one is shown
-    app.backend.controller_control("fader", 1, 0.2, "nanoKONTROL2")  # the other one moves
-    pump(app)
-    assert app._controller_name == "APC mini mk2" and app.controller.apc is not None
-    app.select_controller("nanoKONTROL2")
-    until(app, lambda: app.controller.apc is None)
+    assert list(app._controller_states) == ["APC mini mk2"]
+    assert app._controller_name == "APC mini mk2"
     sent = []
     app.backend.controller_button = lambda *args: sent.append(args)
-    app.controller.on_button("s1", True)
-    assert sent == [("s1", True, "nanoKONTROL2")]
-
-
-def test_each_device_its_panel_docked_ones_share_with_tabs(app):
-    app.show_controller.set(True)
-    app._controller_toggled()
-    app._run_block(app.tab, blocks.Block(1, 1, "from apc_mini import ApcMini; apc = ApcMini()"))
-    until(app, lambda: "APC mini mk2" in app._windows)
-    window, apc_panel = app._windows["APC mini mk2"]
-    assert app._dock_up and app._docked_name == "nanoKONTROL2"  # both at once
-    assert app._docked.apc is None and apc_panel.apc is not None
-    assert not app._docked.tabs.winfo_ismapped()  # one docked device: no tabs
-    sent = []
-    app.backend.controller_button = lambda *args: sent.append(args)
-    apc_panel.on_button("shift", True)
-    app._docked.on_button("s1", True)
-    assert sent == [("shift", True, "APC mini mk2"), ("s1", True, "nanoKONTROL2")]
-
-    app.settings["docked"] = {"APC mini mk2": True}  # now both docked
-    app._place_controller()
-    pump(app)
-    assert app._windows == {} and app._docked_name == "APC mini mk2"
-    assert app._docked.tabs.winfo_ismapped() and app._docked.apc is not None
-    app.select_controller("nanoKONTROL2")  # its tab
-    pump(app)
-    assert app._docked_name == "nanoKONTROL2" and app._docked.apc is None
-    shot(app, "two_devices")
-
-
-def test_the_devices_lesson_brings_two_devices_with_tabs(app):
-    from jamcoder import learn
-
-    path = next(p for _, p in learn.files("tutorials") if p.name == "11_devices.py")
-    text = path.read_text()
-    app.show_controller.set(True)
-    app._controller_toggled()
-    cards = text.split("\n\n")
-    upto = next(i for i, card in enumerate(cards) if "ApcMini(dock=True)" in card)
-    for card in cards[1 : upto + 1]:
-        code = "\n".join(line for line in card.splitlines() if not line.startswith("#"))
-        if code.strip():
-            app._run_block(app.tab, blocks.Block(1, 1, code))
-            pump(app)
-    until(app, lambda: {"nanoKONTROL2", "APC mini mk2"} <= set(app._controller_states))
-    until(app, lambda: app._docked.tabs.winfo_ismapped())
-    assert app._windows == {}  # both docked: a tab each
-    shot(app, "lesson_devices")
+    app.controller.on_button("shift", True)
+    assert sent == [("shift", True, "APC mini mk2")]
 
 
 def test_the_devices_page_moves_a_panel_at_once(app):
@@ -1210,7 +1120,7 @@ def test_the_devices_page_moves_a_panel_at_once(app):
     until(app, lambda: "APC mini mk2" in app._windows)
     app.apply_settings({"docked": {"APC mini mk2": True}})  # saved on the devices page
     pump(app)
-    assert app._windows == {} and app._docked.tabs.winfo_ismapped()
+    assert app._windows == {} and app._docked_name == "APC mini mk2"
     assert app.settings["docked"] == {"APC mini mk2": True}
 
 
@@ -1247,7 +1157,7 @@ def test_the_grid_turns_its_page_on_screen_as_on_the_device(app):
 
 def test_older_agent_code_is_said_in_the_status_line(app):
     app._dispatch("stale", {"running": "old", "files": "new"})
-    assert app.status_msg.get() == "agent code changed: Engine > Restart"
+    assert app.status_msg.get() == "agent code changed: Run > Restart engine"
 
 
 def test_a_group_column_sends_its_players_along(app):
@@ -1261,3 +1171,1031 @@ def test_a_group_column_sends_its_players_along(app):
     app._run_block(app.tab, blocks.Block(1, 1, "from apc_mini import ApcMini; apc = ApcMini()"))
     until(app, lambda: sent and sent[-1][0])  # once the text is read
     assert sent[-1] == (["drums"], {"drums": ["d1", "d2"]})  # its line has not run
+
+
+def test_player_view_follows_the_cursor_and_writes_into_the_line(app):
+    type_text(app, "b1 >> bass([0, 2], lpf=800, room=[0, 0.5])")
+    app.toggle_player_view()
+    view = app.player_view
+    until(app, lambda: view.title.cget("text").startswith("b1 · bass"))
+    names = [cell["name"].cget("text") for cell in view.cells]
+    assert names[:3] == ["lpf", "room", ""] and names[7] == ""  # page 1: what the code names
+    assert names[14] == "amp" and names[21] == "atk"  # behind: the rest, effects above
+    assert view.cells[0]["value"].cget("text") == "800"
+    assert view.cells[1]["value"].cget("text") == "pattern"  # a pattern is left alone
+    faint = blend(app.theme["panel"], app.theme["gutter"], 0.35)
+    assert view.groups[1]["line"].cget("bg") == faint  # not in the code: a grey line
+
+    view.cells[0]["knob"].set(1.0)  # lpf to the top
+    view.cells[21]["knob"].set(0.5)  # atk is not in the line: appended
+    pump(app)
+    text = app.tab.get_text()
+    assert "lpf=8000" in text and text.endswith(",\n    atk=1)")  # a line of its own
+    assert [c["name"].cget("text") for c in view.cells][21] == "atk"  # it stays where it was
+    shot(app, "player_view", view)
+
+    app.toggle_player_view()
+    assert app.player_view is None
+
+
+def test_mixer_view_has_a_strip_per_column(app):
+    type_text(app, "d1 >> play('x-o-')\nb1 >> bass([0, 2])")
+    app.run(find_block)
+    app.switch_control_view()  # Shift+F6 with no view: the mixer
+    view = app.mixer_view
+    until(app, lambda: len(view.strips) == 2)
+    assert [s["frame"].winfo_children()[0].cget("text") for s in view.strips] == ["d1", "b1"]
+    assert view.strips[0]["buttons"]["S"].cget("fg") == app.theme["ok"]  # it plays
+
+    view.strips[1]["fader"].set(0.5)
+    until(app, lambda: view.columns[1]["vol"] == 0.5)
+    until(app, lambda: view.strips[1]["value"].cget("text") == "0.50\n-6.0 dB")
+    view._press(1, "M")
+    until(app, lambda: view.strips[0]["buttons"]["M"].cget("fg") == app.theme["led_on"])
+    view._press(2, "S")  # b1 stops
+    until(app, lambda: view.strips[1]["buttons"]["S"].cget("fg") == app.theme["muted"])
+    shot(app, "mixer_view", view)
+
+    view.strips[0]["frame"].winfo_children()[0].event_generate("<Button-1>")
+    until(app, lambda: app.player_view is not None)  # a name: that player, in its place
+    assert app.mixer_view is None and app.player_view.title.cget("text").startswith("d1")
+    app.show_control_view("mixer")
+    assert app.mixer_view is not None and app.player_view is None
+    app.toggle_player_view()  # away, and back as it was
+    assert app.mixer_view is None and app.player_view is None
+    app.toggle_player_view()
+    assert app.mixer_view is not None
+    app.switch_control_view()  # Shift+F6: in the order of F6, F7, Shift+F7, F8
+    assert app.player_view is not None and app.mixer_view is None
+    app.switch_control_view()
+    assert app.fixed_view is not None and app.player_view is None
+    app.switch_control_view()
+    assert app.launcher_view is not None and app.fixed_view is None
+    app.switch_control_view()
+    assert app.mixer_view is not None and app.launcher_view is None
+
+
+def test_knobs_on_a_var_follow_its_value_while_the_player_plays(app):
+    type_text(app, "b1 >> bass([0, 2], lpf=linvar([200, 2000], 8), room=[0, 0.5])")
+    app.run(find_block)
+    app.backend.now_values.update({("b1", "lpf"): 1000.0, ("b1", "room"): 0.5})
+    app.toggle_player_view()
+    view = app.player_view
+    lpf = view.cells[0]
+    until(app, lambda: lpf["value"].cget("text") == "linvar 1000")
+    assert lpf["knob"].untouched and 0.4 < lpf["knob"].value < 0.5  # 1000 Hz, log scale
+    room = next(c for c in view.cells if c["name"].cget("text") == "room")
+    until(app, lambda: room["value"].cget("text") == "pattern 0.5")
+    lpf["knob"].set(0.1)  # locked: the var stays in the line
+    pump(app)
+    assert "lpf=linvar([200, 2000], 8)" in app.tab.text.get("1.0", "1.end")
+    shot(app, "player_view_follow", view)
+
+
+def test_a_device_in_the_instrument_role_writes_into_the_line(app):
+    type_text(app, "b1 >> bass([0, 2], lpf=800)\np1 >> pluck([0])")
+    app.tab.text.mark_set("insert", "1.3")
+    app.tab._cursor_moved()
+    until(app, lambda: app.backend.pages and app.backend.pages[-1][0] == "b1")
+    values = app.backend.pages[-1][1]  # what the device must catch: lpf, the code's
+    assert values["fader"] == [None]  # the volume is the mixer's: b1 has no strip yet
+    assert 0.35 < values["knob"][1] < 0.4 and len(values["knob"]) == 2  # 800 Hz (log)
+    app._dispatch("instrument", {"control": "knob", "slot": 2, "value": 1.0, "device": "nano"})
+    pump(app)
+    app._pv_page(1)  # page 2: what the code does not name, atk first
+    app._dispatch("instrument", {"control": "fader", "slot": 2, "value": 0.5, "device": "nano"})
+    pump(app)
+    assert app.tab.text.get("1.0", "2.end") == "b1 >> bass([0, 2], lpf=8000,\n    atk=1)"
+    app.settings["params_on_new_lines"] = False  # off: at the end of the line
+    app._dispatch("instrument", {"control": "fader", "slot": 3, "value": 0.5, "device": "nano"})
+    pump(app)
+    assert app.tab.text.get("2.0", "2.end") == "    atk=1, decay=1)"  # 0 … 2
+
+    app._dispatch(
+        "nav", {"action": "track_next", "mode": "instrument", "column": "", "device": "nano"}
+    )
+    until(app, lambda: app.backend.pages[-1][0] == "p1")
+    app._dispatch("nav", {"action": "mode", "mode": "mixer", "column": "", "device": "nano"})
+    until(app, lambda: app.mixer_view is not None and app.player_view is None)
+    app._dispatch("nav", {"action": "mode", "mode": "instrument", "column": "", "device": "nano"})
+    until(app, lambda: app.player_view is not None and app.mixer_view is None)
+
+
+def test_a_running_player_hears_a_device_while_its_control_still_turns(app):
+    type_text(app, "b1 >> bass([0, 2], lpf=800)")
+    app.run(find_block)
+    pump(app)
+    heard = []
+    for step in range(12):  # a knob turning: a message every 20 ms for 240 ms
+        unit = 0.4 + step * 0.05
+        app._dispatch("instrument", {"control": "knob", "slot": 2, "value": unit, "device": "n"})
+        pump(app, 0.02)
+        heard.append(app.backend.values.get(("b1", "lpf")))
+    assert any(value is not None for value in heard[:8])  # not only once it stops
+    pump(app, 0.15)
+    written = app.tab.text.get("1.0", "1.end").split("lpf=")[1].rstrip(")")
+    assert app.backend.values[("b1", "lpf")] == float(written)  # the last value at the end
+
+
+def test_views_are_as_high_the_mixer_frames_the_cursors_player_pickups_light_up(app):
+    type_text(app, "d1 >> play('x-o-')\nb1 >> bass([0, 2])")
+    app.run(find_block)
+    app.toggle_player_view()
+    until(app, lambda: app.player_view.winfo_height() > 1)
+    pump(app, 0.2)
+    high = app.player_view.winfo_height()
+    app.show_control_view("mixer")
+    view = app.mixer_view
+    until(app, lambda: len(view.strips) == 2)
+    pump(app, 0.2)
+    assert abs(view.winfo_height() - high) <= 2  # switching moves nothing
+    assert view.focus == "b1"  # the cursor is in b1's line
+    frames = [s["frame"].cget("highlightbackground") for s in view.strips]
+    assert frames == [app.theme["panel"], app.theme["fg"]]
+    app.tab.text.mark_set("insert", "1.2")
+    app.tab._cursor_moved()
+    until(app, lambda: view.focus == "d1")
+
+    app._dispatch("pickup", {"mode": "mixer", "control": "fader", "slot": 2, "device": "n"})
+    assert view.strips[1]["fader"].canvas.cget("bg") == app.theme["flash"]
+    until(app, lambda: view.strips[1]["fader"].canvas.cget("bg") == app.theme["panel"])
+    shot(app, "mixer_focus", view)
+    app.show_control_view("player")
+    app._dispatch("pickup", {"mode": "instrument", "control": "knob", "slot": 2, "device": "n"})
+    assert app.player_view.cells[0]["knob"].canvas.cget("bg") == app.theme["flash"]
+
+
+def test_the_control_of_the_parameter_at_the_cursor_has_a_frame(app):
+    line = "b1 >> bass([0, 2], amp=0.5, lpf=800, chop=4)"
+    type_text(app, line)
+    app.toggle_player_view()
+    view = app.player_view
+    tab, fg = app.tab, app.theme["fg"]
+
+    def cursor(column):
+        tab.text.mark_set("insert", f"1.{column}")
+        tab._cursor_moved()
+        pump(app, 0.2)
+
+    def framed():
+        return [c["param"] for c in view.cells if c["frame"].cget("highlightbackground") == fg]
+
+    cursor(line.index("lpf") + 2)
+    until(app, lambda: framed() == ["lpf"])
+    shot(app, "player_focus", view)
+    cursor(line.index("amp"))
+    until(app, lambda: framed() == ["amp"])  # the synth's amp, a knob
+    cursor(line.index("chop") + 5)  # on a later page: the view turns there
+    until(app, lambda: framed() == ["chop"])
+    cursor(2)
+    until(app, lambda: framed() == [])
+
+
+def test_learn_on_a_control_of_the_player_view_writes_the_device_control(app):
+    type_text(app, "b1 >> bass([0, 2], lpf=800)")
+    app.toggle_player_view()
+    view = app.player_view
+    until(app, lambda: any(c["param"] == "lpf" for c in view.cells))
+    view.learn("lpf")  # right click, learn lpf: offline, knob 1 moves
+    until(app, lambda: "lpf=jcmidi.cc(1)." in app.tab.get_text())
+    assert "default=800" in app.tab.get_text()
+    view.learn("room")  # not in the line yet: it goes there, then is learned
+    until(app, lambda: "room=jcmidi.cc(1)." in app.tab.get_text())
+
+
+def test_a_mixer_strip_waiting_for_the_bar_blinks_its_start_button(app):
+    from jamcoder.mixer_panel import MixerPanel
+
+    none = lambda *args: None  # noqa: E731
+    window = tk.Toplevel(app.root)
+    view = MixerPanel(window, app.theme, none, none, none, None, none)
+    view.pack()
+    column = {"strip": 1, "name": "d1", "players": ["d1"], "vol": 1, "pan": 0, "pending": True}
+    view.show([column], {})
+    pump(app)
+    button = view.strips[0]["buttons"]["S"]
+    seen = set()
+    for _ in range(8):
+        seen.add(button.cget("fg"))
+        pump(app, 0.1)
+    assert seen == {app.theme["ok"], app.theme["muted"]}  # on and off
+    view.show([{**column, "pending": False, "playing": True}], {})
+    pump(app, 0.4)
+    assert button.cget("fg") == app.theme["ok"] and view._blink_job is None
+
+
+def test_the_volume_fader_of_the_player_view_is_its_mixer_strip(app):
+    type_text(app, "d1 >> play('x-o-')\nb1 >> bass([0, 2])")
+    app.run(find_block)
+    app.toggle_player_view()
+    view = app.player_view
+    until(app, lambda: app._pv_column("b1") is not None)
+    view.strip["fader"].set(0.5)  # amplify through the mixer; the line keeps its text
+    until(app, lambda: app._pv_column("b1")["vol"] == 0.5)
+    assert app.tab.text.get("2.0", "2.end") == "b1 >> bass([0, 2])"
+    app._dispatch("instrument", {"control": "fader", "slot": 1, "value": 0.25, "device": "n"})
+    until(app, lambda: app._pv_column("b1")["vol"] == 0.25)
+
+
+def test_a_muted_player_that_stopped_keeps_its_m_dimmed(app):
+    type_text(app, "d1 >> play('x-o-')")
+    app.run(find_block)
+    app.switch_control_view()
+    view = app.mixer_view
+    until(app, lambda: len(view.strips) == 1)
+    view._press(1, "M")
+    m = view.strips[0]["buttons"]["M"]
+    until(app, lambda: m.cget("fg") == app.theme["led_on"])
+    view._press(1, "S")  # it stops: still muted, dimmed
+    until(app, lambda: m.cget("fg") not in (app.theme["led_on"], app.theme["muted"]))
+    assert app.muted_names == {"d1"}
+
+
+def test_the_mixer_shows_every_bank_and_underlines_the_devices(app):
+    lines = [f"p{n} >> pluck([{n}])" for n in range(1, 21)]  # 20 players: three banks
+    type_text(app, "\n".join(lines))
+    app.run(find_block)
+    app.switch_control_view()
+    view = app.mixer_view
+    until(app, lambda: len(view.strips) == 20)
+    assert len(view.groups) == 3
+    lines_bg = lambda: [g["line"].cget("bg") for g in view.groups]  # noqa: E731
+    fg, panel = app.theme["fg"], app.theme["panel"]
+    assert lines_bg() == [fg, panel, panel]
+    shot(app, "mixer_banks", view)
+    app._dispatch("nav", {"action": "bank", "mode": "mixer", "column": "2", "device": "nano"})
+    until(app, lambda: lines_bg() == [panel, panel, fg])
+    pump(app, 0.2)
+    left, right = view.canvas.xview()
+    group = view.groups[2]["frame"]
+    width = view.body.winfo_reqwidth()
+    assert (
+        left * width <= group.winfo_x()
+        and group.winfo_x() + group.winfo_reqwidth() <= right * width + 1
+    )
+
+
+def test_the_launcher_view_shows_the_grid_without_a_device(app):
+    type_text(app, "d1 >> play('x-o-')  # [1]\n\nb1 >> bass([0, 2])  # [2]")
+    app.show_control_view("launcher")
+    view = app.launcher_view
+    until(app, lambda: [h.cget("text") for h in view.heads] == ["d1", "b1"])
+    pad = view.pads[(1, 1)]
+    pad.event_generate("<Button-1>")  # the clip starts
+    until(app, lambda: "d1" in app.player_states)
+    until(app, lambda: view.cells[(1, 1)][0] == "playing")
+    calm = pad.cget("highlightbackground")
+    view.pads[(2, 1)].event_generate("<Enter>")  # the mouse on it: a lit ring
+    pump(app)
+    assert view.pads[(2, 1)].cget("highlightbackground") != calm
+    shot(app, "launcher_view", view)
+    view.pads[(2, 1)].event_generate("<Leave>")
+    assert view.pads[(2, 1)].cget("highlightbackground") == calm
+    view.stops[0].event_generate("<Button-1>")  # the column's stop (at the bar)
+    until(app, lambda: "d1" not in app.player_states)
+    tabs = [
+        w.cget("text")
+        for w in view.winfo_children()[0].winfo_children()[1:]
+        if isinstance(w, tk.Label)
+    ]
+    assert sorted(tabs) == ["fixed", "launcher", "mixer", "player"]
+
+
+def test_the_player_view_shows_every_page_and_its_strip_as_the_mixer(app):
+    type_text(app, "d1 >> play('x-o-')\nb1 >> bass([0, 2], lpf=800)")
+    app.run(find_block)
+    app.toggle_player_view()
+    view = app.player_view
+    until(app, lambda: app._pv_column("b1") is not None and view.strip.title.cget("text") == "b1")
+    count = len(view.groups)
+    assert count >= 3 and len(view.cells) == count * 14  # every page, side by side
+    fg, panel = app.theme["fg"], app.theme["panel"]
+    dim, faint = blend(panel, fg, 0.2), blend(panel, app.theme["gutter"], 0.35)
+    lines = lambda: [g["line"].cget("bg") for g in view.groups]  # noqa: E731
+    assert view.strip_line.cget("bg") == fg and lines()[0] == fg  # page 1: one line
+    assert view.gap_line.cget("bg") == fg
+    assert view.strip.buttons["S"].cget("fg") == app.theme["ok"]  # it plays
+    shot(app, "player_pages", view)
+    assert lines()[1:] == [faint] * (count - 1)  # behind the code's page: faint grey
+    app._pv_page(2)  # page 3: white, though not in the code; page 1 and the strip dimmed
+    until(app, lambda: lines() == [dim, faint, fg] + [faint] * (count - 3))
+    assert view.strip_line.cget("bg") == dim and view.gap_line.cget("bg") == panel
+    shot(app, "player_page3", view)
+    headings = [g["heading"].cget("text") for g in view.groups]
+    assert headings[0] == "in code" and "more" in headings
+    view.on_sort()  # the head's sort button
+    assert app.status_msg.get() == "controls sorted as in the code"
+    view.strip.knob.set(0.25)  # pan, the mixer's
+    until(app, lambda: app._pv_column("b1")["pan"] == -0.5)
+    view.strip.buttons["M"].event_generate("<Button-1>")
+    until(app, lambda: (app.player_states.get("b1") or {}).get("muted"))
+
+
+def test_the_launcher_views_stop_all_button_stops_every_column(app):
+    type_text(app, "d1 >> play('x-o-')  # [1]\n\nb1 >> bass([0, 2])  # [2]")
+    app.run(find_block)
+    app.tab.text.mark_set("insert", "1.0")
+    app.run(find_block)
+    until(app, lambda: {"d1", "b1"} <= set(app.player_states))
+    app.show_control_view("launcher")
+    view = app.launcher_view
+    until(app, lambda: len(view.stops) == 3)
+    view.stops[-1].event_generate("<Button-1>")
+    until(app, lambda: not ({"d1", "b1"} & set(app.player_states)))
+
+
+def test_f6_f7_and_f8_show_mixer_player_view_and_launcher(app):
+    app.tab.text.focus_force()
+    pump(app)
+    press(app, "F6")
+    assert app.mixer_view is not None
+    press(app, "F8")
+    assert app.launcher_view is not None and app.mixer_view is None
+    press(app, "F7")
+    assert app.player_view is not None and app.launcher_view is None
+    press(app, "F7")  # again: away
+    assert not app._control_view_shown()
+    press(app, "F2")
+    pump(app, 0.2)
+    assert app.browser is not None  # the browser is on F2
+
+
+def test_jcmix_bindings_order_the_views_and_jcpar_turns_the_player_view(app):
+    type_text(app, "d1 >> play('x-o-')\n\nb1 >> bass([0, 2])\n\np1 >> pluck([0, 4])")
+    app.tab.lint_now()
+    assert app._view_grid(app.tab).columns[:3] == ["d1", "b1", "p1"]
+    app._dispatch("mixer", {"columns": [], "bound": {"1": "p1"}})
+    assert app._view_grid(app.tab).columns[:3] == ["p1", "d1", "b1"]  # jcmix.strips(p1)
+    app.tab.text.mark_set("insert", "1.0")
+    app._dispatch("nav", {"action": "focus", "column": "b1", "mode": "", "device": "code"})
+    view = app.player_view
+    assert view is not None
+    until(app, lambda: view.title.cget("text").startswith("b1 · bass"))
+    app._dispatch("nav", {"action": "page_to", "column": "2", "mode": "", "device": "code"})
+    assert app._pv_pages["b1"] == 1
+
+
+def test_the_views_can_have_a_window_of_their_own(app):
+    type_text(app, "d1 >> play('x-o-')")
+    app.run(find_block)
+    app.settings["views_window"] = True
+    app.toggle_view("mixer")
+    window = app._views_win
+    assert window is not None and app.mixer_view.master is window
+    assert str(app.mixer_view) not in app.pane.panes()
+    app.toggle_view("launcher")  # switching keeps the window
+    assert app._views_win is window and app.launcher_view.master is window
+    shot(app, "views_window", window)
+    app.toggle_view("launcher")  # away: the window goes, its size is kept
+    assert app._views_win is None and not window.winfo_exists()
+    assert app.settings.get("views_geometry")
+    app.toggle_view("player")
+    app.apply_settings({"views_window": False})  # back under the editor at once
+    assert app.player_view is not None and app.player_view.master is app.pane
+    assert app._views_win is None
+
+
+def test_tracks_have_colours_by_rule_or_free_and_the_block_that_ran_last(app):
+    from jamcoder.track_colours import PALETTE
+
+    app.apply_settings({"track_colours": 'green = ["d*", "drums"]'})
+    type_text(app, "d1 >> play('x-o-')\n\nb1 >> bass([0, 2])\n\nd1 >> play('xxxx')  # [red]")
+    app.show_control_view("launcher")
+    view = app.launcher_view
+    until(app, lambda: [h.cget("text") for h in view.heads] == ["d1", "b1"])
+    assert view.heads[0].cget("fg") == PALETTE["green"]
+    assert view.heads[1].cget("fg") == PALETTE["cyan"]  # free: red is a block's
+    assert view.cells[(1, 1)][1] == "green" and view.cells[(1, 2)][1] == "red"  # marked: red
+    assert view.cells[(2, 1)][1] == "cyan"
+    shot(app, "launcher_colours", view)
+    app.tab.text.mark_set("insert", "5.0")  # the red block of d1 runs
+    app.run(find_block)
+    until(app, lambda: "d1" in app.player_states)
+    app.show_control_view("mixer")
+    mixer = app.mixer_view
+    app.show_mixer(
+        [
+            {"strip": 1, "name": "d1", "players": ["d1"], "vol": 1, "pan": 0, "playing": True},
+            {"strip": 2, "name": "b1", "players": ["b1"], "vol": 1, "pan": 0},
+        ]
+    )
+    until(app, lambda: len(mixer.strips) == 2)
+    assert mixer.strips[0].title.cget("fg") == PALETTE["red"]  # as the block it ran last
+    # b1 does not play: its name is dimmed, in its colour
+    assert mixer.strips[1].title.cget("fg") == mix(PALETTE["cyan"], app.theme["panel"], 0.45)
+    shot(app, "mixer_colours", mixer)
+
+
+def test_controls_follow_the_code_typed_parameters_go_to_its_end(app):
+    app.apply_settings({"pv_order": "code", "pv_exclude": "dur, sus, amp"})
+    type_text(app, "b1 >> bass([0, 2], lpf=800, rel=0.5)")
+    app.toggle_player_view()
+    view = app.player_view
+    until(app, lambda: view.title.cget("text").startswith("b1 · bass"))
+    names = lambda: [cell["name"].cget("text") for cell in view.cells]  # noqa: E731
+    assert names()[:3] == ["lpf", "rel", ""] and "amp" not in names()  # mixed, as in the code
+    assert view.row_labels[0].cget("text") == "knobs"
+    app.tab.text.insert("end", "\nb1.room = 0.3")  # typed: to the end of the code's part
+    app.tab.text.mark_set("insert", "1.3")
+    app.tab._cursor_moved()
+    until(app, lambda: names()[:3] == ["lpf", "rel", "room"])
+    app.sort_controls()
+    until(app, lambda: names()[:3] == ["lpf", "rel", "room"])
+
+
+def test_blocks_have_a_line_in_their_colour_beside_the_code(app):
+    from jamcoder.track_colours import PALETTE
+
+    app.apply_settings({"track_colours": 'green = ["d*"]'})
+    type_text(
+        app, "d1 >> play('x-o-')\n\nb1 >> bass([0, 2])\nb1.amp = 1\n\nd1 >> play('x')  # [pink]"
+    )
+    tab = app.tab
+    until(app, lambda: tab.block_colours.get(3) == PALETTE["red"])
+    assert tab.block_colours[1] == PALETTE["green"] and tab.block_colours[4] == PALETTE["red"]
+    assert 2 not in tab.block_colours and tab.block_colours[6] == PALETTE["pink"]
+    pump(app, 0.2)
+    shot(app, "editor_block_colours")
+    app.apply_settings({"block_colours": False})
+    until(app, lambda: tab.block_colours == {})
+
+
+def test_line_numbers_player_buttons_and_block_colours_can_go(app):
+    type_text(app, "d1 >> play('x-o-')\n\nb1 >> bass([0, 2])")
+    tab = app.tab
+    until(app, lambda: "S" in gutter_texts(tab) and "1" in gutter_texts(tab))
+    wide = int(tab.gutter.cget("width"))
+    app.show_player_strip.set(False)  # View > Player buttons
+    app._player_strip_toggled()
+    pump(app)
+    assert "S" not in gutter_texts(tab) and "1" in gutter_texts(tab)
+    assert int(tab.gutter.cget("width")) < wide and app.settings["player_strip"] is False
+    app.apply_settings({"line_numbers": False, "block_colours": False})
+    pump(app)
+    until(app, lambda: tab.block_colours == {})
+    assert gutter_texts(tab) == [] and int(tab.gutter.cget("width")) == 8
+    shot(app, "editor_bare")
+
+
+def test_a_player_started_by_another_line_is_dimmed_there(app):
+    type_text(app, "d1 >> play('x-o-')\n\nd1 >> play('xxxx')\nb1 >> bass([0])")
+    tab = app.tab
+    tab.text.mark_set("insert", "3.0")
+    app.run(find_block)  # the second block: d1 and b1
+    until(app, lambda: {"d1", "b1"} <= set(app.player_states))
+    until(app, lambda: tab.elsewhere == {1})  # d1 plays what line 3 says
+    pump(app, 0.2)
+    shot(app, "editor_elsewhere")
+    tab.text.mark_set("insert", "1.0")
+    app.run(find_block)
+    until(app, lambda: tab.elsewhere == {3})
+    gutter_click(app, tab, "S", nth=0)  # the buttons still work on any line
+    until(app, lambda: "d1" not in app.player_states)
+    until(app, lambda: tab.elsewhere == frozenset())
+
+
+def test_more_room_for_code_toolbar_in_tabs_row_quiet_console_narrow_margin(app):
+    assert app.toolbar.winfo_manager() == "place"  # no row of its own
+    app.clear_log()
+    pump(app)
+    assert app.log_hint.winfo_ismapped()
+    app.log("ide: hello")
+    pump(app)
+    assert not app.log_hint.winfo_ismapped()
+    tab = app.tab
+    type_text(app, "x = 1")
+    pump(app, 0.4)
+    narrow = int(tab.gutter.cget("width"))
+    type_text(app, "\nd1 >> play('x')")
+    until(app, lambda: int(tab.gutter.cget("width")) > narrow)  # room for the buttons
+    app.clear_log()
+    pump(app, 0.2)
+    shot(app, "more_room")
+
+
+def test_scene_headings_make_the_launchers_rows(app):
+    type_text(app, 'Clock.bpm = 120\n\n# [scene intro]\nk1 >> play("x")\n\n'
+              'h1 >> play("-")\n\n# [scene drop]\nk1 >> play("x-x-")')  # fmt: skip
+    app.show_control_view("launcher")
+    view = app.launcher_view
+    until(app, lambda: view.columns == ["k1", "h1"])
+    assert view.scene_names == {1: "intro", 2: "drop"}
+    app.launch_scene(1)
+    until(app, lambda: {"k1", "h1"} <= set(app.player_states))
+    app.launch_scene(2)
+    assert app.status_msg.get() == "scene 2 drop"
+    until(app, lambda: "h1" not in app.player_states)  # no block in scene 2: it stops
+    assert "k1" in app.player_states
+    app.tab.text.insert("8.13", " keep h1")  # # [scene drop keep h1]
+    app.launch_scene(1)
+    until(app, lambda: "h1" in app.player_states)
+    app.launch_scene(2)
+    pump(app, 0.3)
+    assert "h1" in app.player_states
+    shot(app, "launcher_scenes", view)
+
+
+def test_a_launch_waiting_for_the_bar_can_be_stopped_before_it(app):
+    app.backend.hold_bar = True
+    type_text(app, 'k1 >> play("x")\n\nh1 >> play("-")\n\nk1 >> play("x-x-")')
+    app.show_control_view("launcher")
+    view = app.launcher_view
+    until(app, lambda: view.columns == ["k1", "h1"])
+    app._launch_event({"pad": [1, 1], "other": False})  # k1 waits for the bar
+    assert app.tab.text.tag_names("1.0").count("pending")
+    app.launch_track(1)  # its stop, before the bar
+    pump(app)
+    assert app.status_msg.get() == "k1: start cancelled" and not app._waiting
+    app.backend.next_bar()
+    pump(app)
+    assert "k1" not in app.player_states and "pending" not in app.tab.text.tag_names("1.0")
+    app._launch_event({"pad": [1, 1], "other": False})
+    app._launch_event({"pad": [1, 2], "other": False})  # a newer launch replaces it
+    assert len(app._waiting) == 1
+    app.backend.next_bar()
+    until(app, lambda: "k1" in app.player_states)
+    assert app.backend.executed[-1] == 'k1 >> play("x-x-")'
+    app._launch_event({"pad": [2, 1], "other": False})
+    app._launch_event({"pad": [2, 1], "other": True})  # Shift on the blinking pad
+    assert app.status_msg.get().endswith("start cancelled") and not app._waiting
+
+
+def test_mixer_strips_show_their_players_levels(app):
+    type_text(app, "d1 >> play('x-o-')\n\nb1 >> bass([0, 2])")
+    app.run(find_block)
+    app.show_control_view("mixer")
+    view = app.mixer_view
+    app.show_mixer(
+        [
+            {"strip": 1, "name": "d1", "players": ["d1"], "vol": 1, "pan": 0, "playing": True},
+            {"strip": 2, "name": "b1", "players": ["b1"], "vol": 1, "pan": 0},
+        ]
+    )
+    until(app, lambda: len(view.strips) == 2)
+    until(app, lambda: app.backend.levels_wanted)  # the view is there: meters on
+    assert app.backend.device_modes[-1] == "mixer"  # the device's faders: the strips
+    app.levels_event({"d1": [0.9, 0.4]})
+    pump(app, 0.05)
+    assert view.strips[0].meter.find_withtag("level")
+    shot(app, "mixer_levels", view)
+    high = view.strips[0].bar._rms
+    until(app, lambda: view.strips[0].bar._rms < high - 0.1)  # no new value: it falls, slowly
+    app.show_control_view("mixer")  # away
+    app.toggle_view("mixer")
+    until(app, lambda: not app.backend.levels_wanted)
+
+
+def test_the_handles_light_up_under_the_mouse(app):
+    pane = app.pane
+    pump(app)
+    shot(app, "sash_plain")
+    pane.state(["active"])
+    pump(app)
+    shot(app, "sash_hover")
+    assert pane.instate(["active"])
+
+
+def test_the_mixer_has_a_master_at_the_right_always(app):
+    type_text(app, "d1 >> play('x-o-')")
+    app.run(find_block)
+    app.show_control_view("mixer")
+    view = app.mixer_view
+    until(app, lambda: len(view.strips) == 1)
+    master = view.master_strip
+    assert master.title.cget("text") == "master" and "1.00" in master.value.cget("text")
+    master.fader.set(0.5)  # a drag: to the backend, back as its event
+    until(app, lambda: app.backend.master["level"] == 0.5)
+    pump(app)
+    assert "-6.0 dB" in master.value.cget("text")
+    app.levels_event({"@master": [1.0, 0.6]})  # loud: the peak in red
+    pump(app)
+    assert master.bar.canvas.find_withtag("level")
+    app.learn_master(True)  # offline the fake learns CC 1
+    until(app, lambda: app.backend.master["source"] == "jcmidi.cc(1)")
+    until(app, lambda: master.source == "jcmidi.cc(1)")
+    assert app.settings["master_source"] == "jcmidi.cc(1)"
+    shot(app, "mixer_master", view)
+    app.learn_master(False)
+    until(app, lambda: master.source == "")
+
+
+def test_the_launcher_demo_has_five_scenes_and_its_colours(app):
+    from pathlib import Path
+
+    from jamcoder import track_colours
+
+    app.settings["track_colours"] = track_colours.PRESETS
+    demo = Path(__file__).parent.parent / "examples" / "launcher_demo.py"
+    type_text(app, demo.read_text())
+    app.show_control_view("launcher")
+    view = app.launcher_view
+    columns = ["p1", "lo", "hh", "k1", "b1", "sd", "l1", "fx"]
+    until(app, lambda: view.columns == columns)
+    assert list(view.scene_names.values()) == ["intro", "groove", "build", "drop", "outro"]
+    colours = app.track_colours()
+    assert [colours[c] for c in columns] == [
+        "orange", "blue", "green", "green", "yellow", "green", "magenta", "white"
+    ]  # fmt: skip
+    app.launch_scene(4)  # the drop
+    until(app, lambda: {"k1", "b1", "l1"} <= set(app.player_states))
+    pump(app, 0.3)
+    shot(app, "launcher_demo", view)
+
+
+def test_the_meter_shows_its_zones_and_a_clip_lamp(app):
+    app.show_control_view("mixer")
+    bar = app.mixer_view.master_strip.bar
+    app.levels_event({"@master": [1.0, 0.8]})  # 0 dB peak: clipping
+    pump(app)
+    colours = {bar.canvas.itemcget(i, "fill") for i in bar.canvas.find_withtag("level")}
+    assert {app.theme["ok"], app.theme["warn"], app.theme["error"]} <= colours
+    assert bar.canvas.itemcget(bar.lamp, "fill") == app.theme["error"]
+    shot(app, "meter_zones", app.mixer_view)
+
+
+def test_f9_works_with_the_focus_outside_the_editor(app):
+    app.show_control_view("launcher")
+    app.launcher_view.canvas.focus_force()  # a view has the focus, not the editor
+    pump(app)
+    app.launcher_view.canvas.event_generate("<F9>")
+    pump(app)
+    assert app.keyboard_window is not None
+
+
+def test_a_one_shot_pad_fires_at_once_on_every_press_also_in_toggle_mode(app):
+    app.backend.hold_bar = True  # what waits for the bar stays waiting here
+    app.settings["launcher_mode"] = "toggle"
+    type_text(app, 'fx >> loop("foxdot", dur=12)  # [hit @1]\nonce(fx, now=True)')
+    app.show_control_view("launcher")
+    view = app.launcher_view
+    until(app, lambda: view.columns == ["fx"])
+    pad = view.pads[(1, 1)]
+    pad.event_generate("<Button-1>")
+    until(app, lambda: "fx" in app.player_states)  # at once, not at the bar
+    pad.event_generate("<Button-1>")  # again while it counts as playing: fires, no stop
+    pump(app, 0.2)
+    assert "stop" not in app.status_msg.get() and "fx" in app.player_states
+    assert not app._waiting
+
+
+def test_the_launcher_grows_with_its_rows(app):
+    app.root.geometry("1200x900")
+    type_text(app, 'k1 >> play("x")')
+    app.show_control_view("launcher")
+    view = app.launcher_view
+    until(app, lambda: view.columns == ["k1"])
+    pump(app, 0.3)
+    low = view.winfo_height()
+    rows = "\n\n".join(f'# [scene s{n}]\nk1 >> play("x{"-" * n}")' for n in range(1, 9))
+    app.tab.text.delete("1.0", "end")
+    type_text(app, rows)
+    until(app, lambda: len(view.scene_names) == 8)
+    until(app, lambda: view.winfo_height() > low)
+    pump(app, 0.3)
+    stop = view.stops[0]
+    bottom = stop.winfo_rooty() + stop.winfo_height()
+    assert bottom <= view.canvas.winfo_rooty() + view.canvas.winfo_height()  # the stops in view
+    shot(app, "launcher_grown")
+
+
+def test_f9_closes_the_keyboard_in_its_window_too(app):
+    app.settings["docked"] = {"group:keyboard": False}
+    press(app, "F9")
+    window = app.keyboard_window
+    assert window is not None and not window.docked
+    window.canvas.focus_force()
+    pump(app, 0.1)
+    window.canvas.event_generate("<KeyPress-F9>")  # with its own focus
+    until(app, lambda: app.keyboard_window is None)
+    press(app, "F9")  # from the editor: opens, and again closes
+    assert app.keyboard_window is not None
+    press(app, "F9")
+    until(app, lambda: app.keyboard_window is None)
+
+
+def test_the_view_keys_work_with_the_keyboard_in_front(app):
+    app.settings["docked"] = {"group:keyboard": False}
+    press(app, "F9")
+    window = app.keyboard_window
+    window.canvas.focus_force()
+    pump(app, 0.1)
+    played = list(app.backend.keyboard["pressed"])
+    window.canvas.event_generate("<KeyPress-F6>")
+    until(app, lambda: app.mixer_view is not None)
+    window.canvas.event_generate("<KeyPress-F8>")
+    until(app, lambda: app.launcher_view is not None)
+    assert app.backend.keyboard["pressed"] == played  # no note from the keys
+
+
+def test_the_mixer_takes_the_bank_width_of_the_device_file(app):
+    names = [f"p{n}" for n in range(1, 21)]
+    type_text(app, "\n\n".join(f"{name} >> pluck()" for name in names))
+    app.show_control_view("mixer")
+    view = app.mixer_view
+    until(app, lambda: len(view.strips) == 20)
+    assert len(view.groups) == 3  # banks of 8 without a word from a device
+    app.device_nav({"action": "bank", "mode": "mixer", "column": "1", "width": 16})
+    until(app, lambda: len(view.groups) == 2)
+    assert view.bank == 1 and view.bank_label.cget("text") == "2/2"
+    assert view.groups[1]["line"].cget("bg") == app.theme["fg"]  # the second bank underlined
+    shot(app, "mixer_bank16", view)
+    app._close_mixer_view()
+    app._open_mixer_view()  # opened again: still banks of 16
+    until(app, lambda: app.mixer_view is not None and len(app.mixer_view.groups) == 2)
+
+
+def test_the_player_view_takes_the_page_width_of_the_device_file(app):
+    from jamcoder import player_params as pp
+
+    type_text(app, "b1 >> bass([0, 2], dur=1/2, lpf=800, room=0.3)")
+    app.show_control_view("player")
+    view = app.player_view
+    until(app, lambda: view.cells)
+    assert len(view.cells) % (2 * 7) == 0  # 7 a row and the strip: 8 columns
+    try:
+        app.device_nav({"action": "width", "mode": "instrument", "column": "", "width": 16})
+        until(app, lambda: view._slots == 15)
+        assert len(view.cells) % (2 * 15) == 0
+        shot(app, "player_width16")
+    finally:
+        pp.set_columns(pp.COLUMNS)
+
+
+def test_the_master_stays_at_the_right_in_all_three_views(app):
+    type_text(app, 'd1 >> play("x-o-")  # [beat]')
+    places = {}
+    for name in ("mixer", "player", "launcher"):
+        app.show_control_view(name)
+        view = getattr(app, f"{name}_view")
+        shown = lambda v=view: v.master_strip is not None and v.master_strip.frame.winfo_ismapped()  # noqa: E731
+        until(app, shown)
+        pump(app, 0.2)
+        strip = view.master_strip
+        places[name] = strip.frame.winfo_rootx()
+        shot(app, f"master_in_{name}")
+    assert max(places.values()) - min(places.values()) <= 4, places  # it does not move
+    app.launcher_view.master_strip.fader.set(0.5)
+    app.launcher_view.master_strip.fader.on_change(0.5)
+    until(app, lambda: app.backend.master["level"] == 0.5)
+
+
+def test_esc_cancels_learning_the_master(app):
+    asked = []
+    app.backend.controller_learn = lambda on_done, device=None: asked.append(on_done)
+    app.learn_master(True)
+    assert asked and callable(asked[0]) and app._learning == "master"
+    app.tab_escape(app.tab)
+    assert asked[-1] is None and app._learning is None
+    assert app.status_msg.get() == "learn cancelled"
+
+
+def test_a_devices_mute_on_a_group_column_mutes_its_players(app):
+    tab = app.tab
+    tab.text.insert(
+        "1.0", 'd1 >> play("x")\n\nd2 >> play("o")\n\ndrums = Group(d1, d2)  # [strip]\n'
+    )
+    tab.lint_now()
+    done = []
+    app.backend.player_action = lambda player, action: done.append((player, action))
+    app.device_nav({"action": "mute", "column": "drums"})
+    pump(app)
+    assert sorted(done) == [("d1", "mute"), ("d2", "mute")]
+
+
+FIXED_SET = (
+    'jcfix.page(1, knobs=["b1.lpf", "p9.room"], faders=["d1.amp"])\n'
+    "\n"
+    "b1 >> bass([0], lpf=800)\n"
+    "\n"
+    'd1 >> play("x", amp=var([0.5, 1]))\n'
+)
+
+
+def test_fixed_controls_steer_players_wherever_the_cursor_is(app):
+    tab = app.tab
+    tab.text.insert("1.0", FIXED_SET)
+    tab.lint_now()
+    tab.text.mark_set("insert", "5.0")  # the cursor on d1
+    app.toggle_view("fixed")
+    pump(app)
+    view = app.fixed_view
+    assert view is not None and app.backend.device_modes[-1] == "fixed"
+    player, param, value, movable, _kind, _colour, there = view.entries[0]
+    assert (player, param.name, value, movable, there) == ("b1", "lpf", 800, True, True)
+    assert view.entries[1][6] is False  # p9: no line of it
+    assert view.entries[8][3] is False and view.entries[8][4] == "var"  # d1's amp is a var
+    shot(app, "fixed_view")
+    app._fx_move(0, 1200)  # the knob of b1's lpf
+    pump(app)
+    assert "lpf=1200" in tab.text.get("3.0", "3.end") and tab.cursor_line == 5
+    app.device_fixed({"control": "knob", "slot": 1, "value": 0.0})  # a device's knob 1
+    pump(app)
+    assert "lpf=" in tab.text.get("3.0", "3.end") and "lpf=1200" not in tab.text.get("3.0", "3.end")
+    assert app.backend.fixed_pages[-1]["knob"][0] == 0.0  # the devices hear where it stands now
+    app._fx_remove(1)
+    pump(app)
+    assert tab.text.get("1.0", "1.end") == 'jcfix.page(1, knobs=["b1.lpf"], faders=["d1.amp"])'
+    app._fx_turn(1)  # page 2: free
+    assert app._fx_page == 1 and not any(view.entries)
+    app._fx_turn(1)  # round: page 1 again
+    assert app._fx_page == 0
+
+
+def test_the_player_views_to_fixed_writes_the_page(app):
+    tab = app.tab
+    tab.text.insert("1.0", "b1 >> bass([0], lpf=800)\n")
+    tab.lint_now()
+    tab.text.mark_set("insert", "1.0")
+    app.toggle_view("player")
+    pump(app)
+    app._pv_to_fixed("lpf", "knobs")
+    app._pv_to_fixed("atk", "faders")
+    app._pv_to_fixed("lpf", "faders")  # already there: stays where it is
+    pump(app)
+    assert tab.text.get("1.0", "1.end") == 'jcfix.page(1, knobs=["b1.lpf"], faders=["b1.atk"])'
+    assert tab.text.get("2.0", "2.end").startswith("b1 >> bass")
+    app.device_nav({"action": "mode", "mode": "fixed", "device": "nano"})  # a device's mode button
+    pump(app)
+    assert app.fixed_view is not None and app.player_view is None
+    app.device_nav({"action": "page_next", "mode": "fixed", "device": "nano"})
+    assert app._fx_page == 1
+    app.switch_control_view()  # Shift+F6: on to the launcher
+    pump(app)
+    assert app.launcher_view is not None and app.backend.device_modes[-1] == "launcher"
+
+
+def test_the_looper_window_shows_the_input_and_plays_a_take_from_its_end(app):
+    tab = app.tab
+    tab.text.insert("1.0", "d1 >> play('x-o-')\nd2 >> play('  * ')\n\nb1 >> bass([0])\n")
+    tab.lint_now()
+    tab.text.mark_set("insert", "1.3")  # in the first block
+    app.settings.update(loop_bars=2, loop_gain=6.0)
+    app.root.focus_force()  # not the editor: the window's keys
+    pump(app)
+    app.root.event_generate("<Shift-F11>")  # the window, nothing recorded yet
+    window = app.looper_window
+    assert window is not None and app._loop_state == "" and not getattr(app, "fullscreen", False)
+    assert app.backend.loop_in["gain"] == pytest.approx(10 ** (6 / 20))  # the input is on
+    until(app, lambda: window.meter.find_all() and app._levels.get("@input"))
+    window.monitor.set(True)
+    window._input_changed()
+    assert app.backend.loop_in["monitor"] is True and app.settings["loop_monitor"] is True
+    shot(app, "looper", window.window)
+    app.toggle_loop_record()  # Shift+F11 again: a take of 2 bars
+    until(app, lambda: app._loop_state == "armed")
+    assert "disabled" in window.rec_button.state()  # one take at a time
+    loop = app.backend._loop
+    app.backend._loop_beat(loop["start"])
+    until(app, lambda: app._loop_state == "recording")
+    app.backend._loop_beat(loop["end"] - 4)  # the last bar: the code runs
+    until(app, lambda: "loop(" in tab.get_text())
+    from jamcoder import recording
+
+    wanted = recording.loop_code("l1", "rec/take1", 8, loop["end"], 4, 120)
+    assert tab.text.get("4.0", "4.end") == wanted and loop["start"] % 4 == 0
+    until(app, lambda: "l1" in app.backend.players)  # run, as Ctrl+Enter
+    app.backend._loop_beat(loop["end"])
+    until(app, lambda: app._loop_state == "" and "saved" in window.state_text.get())
+    # free: from the next bar until stopped; it plays from the bar it ends on
+    window.length.set("free")
+    app.loop_rec()
+    until(app, lambda: app._loop_state == "armed")
+    loop = app.backend._loop
+    start = loop["start"]
+    app.backend._loop_beat(start)
+    until(app, lambda: app._loop_state == "recording")
+    app.backend.beat = lambda: start + 12.6  # just past its third bar: it ends there
+    app.toggle_loop_record()  # Shift+F11: stop
+    until(app, lambda: "rec/take2" in tab.get_text())
+    line = next(t for t in tab.get_text().split("\n") if "rec/take2" in t)
+    # its end has passed: a bar at a time, so it joins at the next bar
+    wanted = recording.loop_code("l2", "rec/take2", 12, start + 12, 4, 120, steps_only=True)
+    assert line == wanted and "dur=4" in line
+    app.backend._loop_beat(start + 12)
+    until(app, lambda: app._loop_state == "")
+    import math
+
+    from jamcoder.audio_file import Sound, outline
+
+    hits = [math.sin(i / 2) * math.exp(-(i % 500) / 80) for i in range(6000)]
+    lows, highs = outline(hits, 2000)
+    window.show_take({**app._loop_take, "beats": 12.0}, Sound("x", 6.0, 1000, 1, lows, highs))
+    pump(app, 0.1)
+    shot(app, "looper_take", window.window)
+    app.loop_rec()  # and away with one
+    until(app, lambda: app._loop_state == "armed")
+    app.toggle_loop_record()
+    until(app, lambda: "cancelled" in window.state_text.get())
+    window.close()
+    assert app.looper_window is None and app.backend.loop_in is None
+
+
+def test_the_sample_editor_cuts_a_loop_in_its_line(app, tmp_path):
+    import math
+    import struct
+    import wave
+
+    folder = tmp_path / "samples"
+    (folder / "rec").mkdir(parents=True)
+    with wave.open(str(folder / "rec" / "take1.wav"), "wb") as out:  # 4 s: 8 beats at 120
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(2000)
+        hits = (int(12000 * math.sin(i / 3) * math.exp(-(i % 1000) / 150)) for i in range(8000))
+        out.writeframes(b"".join(struct.pack("<h", v) for v in hits))
+    app.backend.sample_folders = [str(folder)]
+    tab = app.tab
+    app.say("")
+    tab.text.insert("1.0", 'd1 >> play("x")\n\nl1 >> loop("rec/take1", dur=8)\n')
+    tab.lint_now()
+    app.backend.execute('l1 >> loop("rec/take1", dur=8)')  # it plays
+    tab.text.mark_set("insert", "3.4")
+    app.open_sample_editor()
+    until(app, lambda: app.sample_window is not None)
+    window = app.sample_window
+    pump(app, 0.2)
+    assert window.cut.beats == 8.0 and window.cut.tempo == 120.0
+    window.slices.set("4")
+    window._slices_chosen()
+    assert tab.text.get("3.0", "3.end") == 'l1 >> loop("rec/take1", dur=8)'  # not yet
+    assert window.dirty and "●" in window.apply_button.cget("text")
+    window.apply()  # Ctrl+Enter
+    assert not window.dirty and tab.text.get("3.0", "3.end") == (
+        'l1 >> loop("rec/take1", [0, 2, 4, 6], dur=2, tempo=120)'
+    )
+    window.set_step(window._step_at(window._x(2.5)), 2)  # step 2: slice 3 (the menu)
+    window._step_click(window._x(6.5), right=True)  # step 4: left out
+    window.apply()
+    assert tab.text.get("3.0", "3.end") == (
+        'l1 >> loop("rec/take1", [0, 4, 4, 0], dur=[2, 2, 2, rest(2)], tempo=120)'
+    )
+    assert app.backend.previews[-1] == ("file", str(folder / "rec" / "take1.wav"), 4.0, 2.0, 120.0)
+    assert window.order.get() == "1 3 3 -"
+    until(app, lambda: window._head is not None or window._head_next is not None)
+    window.head_at()
+    parts, beat_seconds, t0 = window._head or window._head_next  # where step 2 plays
+    assert parts == [(2.0, 2.0)] and beat_seconds == 0.5
+    assert window.head_at(t0 + 0.5) == 3.0 and window.head_at(t0 - 0.1) is None
+    window.order.set("1 2 x")  # typed wrong: as it was
+    window._order_typed()
+    assert window.order.get() == "1 3 3 -"
+    window.order.set("1 3 3 -")
+    x_end = window._x(8.0) - 1  # the end marker, dragged to beat 6 on the grid
+    window._press(type("E", (), {"x": x_end, "y": 20})())
+    window._motion(type("E", (), {"x": window._x(6.1), "y": 20, "state": 0})())
+    window._release(None)
+    assert window.cut.length == 6.0
+    window.apply()
+    assert tab.text.get("3.0", "3.end") == (  # the same order, slices of the new length
+        'l1 >> loop("rec/take1", [0, 3, 3, 0], dur=[1.5, 1.5, 1.5, rest(1.5)], tempo=120)'
+    )
+    count = len(app.backend.previews)
+    window.play_cut()  # ▶: the steps in their order, round and round
+    played = lambda: [p for p in app.backend.previews[count:] if p[0] == "file"]  # noqa: E731
+    until(app, lambda: len(played()) >= 2)
+    assert [p[2:4] for p in played()[:2]] == [(0.0, 1.5), (3.0, 1.5)]
+    assert app._sample_job is not None
+    until(app, lambda: window._head is not None)  # a round's playhead sweeps the cut
+    assert window._head[0] == [(0.0, 6.0)]
+    window.stop()
+    assert app._sample_job is None and window._head is None
+    # the next round, planned as the last one ends, shows once it is heard
+    window.show_playhead([(0.0, 4.0)], 0.5)
+    start = window._head[2]
+    window.show_playhead([(0.0, 4.0)], 0.5, delay=2.0)
+    assert window.head_at(start + 1.9) == pytest.approx(3.8)  # the last round runs to its end
+    assert window.head_at(start + 2.5) == pytest.approx(1.0, abs=0.01)
+    window.stop()
+    shot(app, "sample_editor", window.window)
+    # a file opened from disk: apply makes a new player of it
+    app.backend.sample_pack = lambda: str(folder)
+    # save…: the cut as it plays (3 s: 4 slices of 1.5 beats), then into l1 with apply
+    trimmed = window.cut.trimmed()  # save trimmed…: only the ends
+    assert trimmed.slices == 1 and trimmed.length == 6.0
+    app.save_sample_cut(window.cut, str(folder / "rec" / "take1_cut.wav"))
+    until(app, lambda: "take1_cut" in window.title.get())
+    assert window.cut.beats == 6.0 and window.dirty
+    with wave.open(str(folder / "rec" / "take1_cut.wav")) as saved:
+        assert saved.getnframes() == 6000
+    window.apply()
+    assert tab.text.get("3.0", "3.end") == 'l1 >> loop("rec/take1_cut", 0, dur=6, tempo=120)'
+    window.stretch.set(True)  # the whole file: stretch can play it, its pitch kept
+    window._stretch_chosen()
+    window.apply()
+    assert tab.text.get("3.0", "3.end") == 'l1 >> stretch("rec/take1_cut", 0, dur=6, tempo=120)'
+    window.play_cut()
+    until(app, lambda: app.backend.previews[-1][0] == "stretch")
+    assert app.backend.previews[-1][2] == 6.0
+    window.stop()
+    window.cut = window.cut.moved(start=1.0)  # a part: loop again
+    window._changed()
+    assert not window.stretch.get()
+    tab.text.mark_set("insert", "1.3")
+    app.open_sample_path(str(folder / "rec" / "take1.wav"))
+    until(app, lambda: "new player" in window.target.get())
+    window.cut = window.cut.moved(start=2.0, end=6.0)
+    window.apply()
+    assert tab.text.get("3.0", "3.end") == 's1 >> loop("rec/take1", 2, dur=4, tempo=120)'
+    assert window.target.get() == "into s1" and "s1" in app.backend.players
+    window.close()
+    assert app.sample_window is None

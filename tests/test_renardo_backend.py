@@ -428,14 +428,10 @@ def test_cut_log_keeps_the_text_and_the_writer_goes_on_at_the_start(tmp_path):
     assert not cut_log(tmp_path / "missing.log", 10)
 
 
-def test_midi_roles_and_the_keyboard_of_earlier_settings():
+def test_midi_roles_are_kept_by_port_name():
     from jamcoder.backends.renardo import RenardoBackend
 
     backend = RenardoBackend(lambda *a: None)
-    backend.configure({"keyboard_port": "Keystation Mini 32 MK3 16:0", "midi_port": "nano"})
-    assert backend.midi_roles == {"keystation mini 32 mk3": "keyboard"}  # now a role
-    assert backend.midi_port == "nano"
-    roles = {"nanoKONTROL2 28:0": "nanoKONTROL2", "APC mini mk2 24:0": "APC mini", "x": ""}
-    backend.configure({"midi_roles": roles, "keyboard_port": "Keystation"})
-    assert backend.midi_roles == {"nanokontrol2": "nanoKONTROL2", "apc mini mk2": "APC mini"}
-    assert backend.midi_port == "nanokontrol2"  # the nanoKONTROL2's port for its default
+    roles = {"nanoKONTROL2 28:0": "Mixer + Instrument", "APC mini mk2 24:0": "Launcher", "x": ""}
+    backend.configure({"midi_roles": roles})
+    assert backend.midi_roles == {"nanokontrol2": "Mixer + Instrument", "apc mini mk2": "Launcher"}

@@ -1,7 +1,7 @@
 {
   "name": "Korg nanoKONTROL2",
   "port": "nanoKONTROL2",
-  "about": "CC mode (hold SET and CYCLE while plugging in). The same numbers as the NanoKontrol2 module, without its mixer and pages.",
+  "about": "CC mode (hold SET and CYCLE while plugging in). Its controls as free groups; with a role it mixes and plays through its device file instead.",
   "groups": [
     {"name": "knobs", "type": "knob", "cc": [16, 17, 18, 19, 20, 21, 22, 23]},
     {"name": "faders", "type": "fader", "cc": [0, 1, 2, 3, 4, 5, 6, 7]},

@@ -7,18 +7,12 @@ from jamcoder.controller_panel import (
     fader_value,
     fader_y,
     knob_point,
-    mode_text,
-    strip_title,
 )
 
 
 def test_texts():
-    assert mode_text({"mode": "mixer", "bank": 2, "page": 3, "pages": 4}) == "MIXER  Bk2/4"
-    assert mode_text({"mode": "param", "bank": 2, "page": 3, "pages": 4}) == "PARAMETER  Pg3/4"
-    assert device_text({"device": "nanoKONTROL2", "connected": True}) == "nanoKONTROL2: connected"
-    assert device_text({"device": "nanoKONTROL2"}) == "nanoKONTROL2: on-screen only"
-    assert strip_title({"channel": 9, "player": "d1"}) == "Ch9 d1"
-    assert strip_title({"channel": 9, "player": ""}) == "Ch9"
+    assert device_text({"device": "APC mini mk2", "connected": True}) == "APC mini mk2: connected"
+    assert device_text({"device": "APC mini mk2"}) == "APC mini mk2: on-screen only"
 
 
 def test_knob_needle_points_up_in_the_middle():

@@ -40,7 +40,7 @@ Two things make this different from programming as you may know it:
 | --- | --- | --- |
 | **SuperCollider** | Makes the sound. It runs the synthesizers, plays the samples and applies the effects. | almost never |
 | **Renardo** | Knows about music and time. It turns your Python code into a stream of timed messages ("play this synth at this pitch now") and sends them to SuperCollider. | through the code you write |
-| **JamCoder** | The editor. It sends your code to Renardo, shows what is playing, and gives you the tools around it: completion, sliders, a controller, a projection, sessions. | all the time |
+| **JamCoder** | The live coding workstation. It sends your code to Renardo, shows what is playing, and gives you the tools around it: completion, sliders, a mixer, a launcher, a projection, sessions. | all the time |
 
 Renardo is a Python library, the successor of FoxDot. So everything you write is Python, with a few names added for music: players, patterns, a clock.
 
@@ -420,7 +420,7 @@ What makes this shape work:
 
 - **Setup and material come first**, because the players below depend on them. Run these blocks before anything else.
 - **One player per block.** You start, change and stop each voice on its own.
-- **Headings as comments** let you find your way under pressure. Code > Insert banner makes large ones, and bookmarks (`Ctrl+B`, `F7`) jump between sections.
+- **Headings as comments** let you find your way under pressure. Code > Insert banner makes large ones, and bookmarks (`Ctrl+B`, `F3`) jump between sections.
 - **Prepared variations** sit next to their player, commented out or as a second block, ready to run.
 - **The end is in the file too:** a block that brings the set down and a `Clock.clear()`.
 
@@ -440,7 +440,7 @@ A few habits that make a performance calmer:
 - **Save a scene** (`Ctrl+Alt+S`) before a risky rebuild. It is a snapshot of the whole text that you can bring back.
 - **A typo does no harm.** The line with the error is marked, and the music goes on as it was.
 
-For hands-on control, a MIDI controller can take over volume, mute and any parameter (lesson 6 of the built-in tutorials), any other controller with knobs, faders, buttons or pads gets the same with a few lines (lesson 8), a keyboard can be played and recorded into the set (lesson 7), an APC mini launches marked blocks as clips (lesson 9), and several devices work together (lesson 11).
+For hands-on control, the mixer (`F6`), the player view (`F7`) and the fixed controls (`Shift+F7`) put volume, mute and every parameter on faders and knobs, with the mouse or a MIDI controller such as the nanoKONTROL2 (lesson 6 of the built-in tutorials). Any other controller with knobs, faders, buttons or pads gets the same with a small device file (lesson 8). A keyboard can be played and recorded into the set (lesson 7), the launcher (`F8`, or the pads of an APC mini) starts your blocks as clips (lesson 9), and several devices work together (lesson 11). The looper (`Shift+F11`) records your audio input as a loop in time, and the sample editor (`Shift+F8`) cuts and slices it.
 
 ## 17. Jamming together
 

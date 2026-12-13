@@ -10,8 +10,8 @@ or at the end of a line:
 Every part is optional and the order free:
 - a number (`3`): the slot that Alt+3 runs (and pad 3 of a simple pad row);
 - `@row` or `@column,row`: a fixed place in the grid;
-- a colour (`red`, `orange`, `yellow`, `green`, `cyan`, `blue`, `purple`,
-  `pink`, `white`);
+- a colour (`red`, `orange`, `yellow`, `lime`, `green`, `mint`, `cyan`,
+  `sky`, `blue`, `purple`, `magenta`, `pink`, `white`; track_colours.py);
 - the rest: the label.
 
 The grid (`grid`) works like a session view: a column per player, in the
@@ -19,6 +19,15 @@ order the players first appear in the text, and in it the player's blocks
 from the top down, one per row. Blocks with players need no mark; a block
 without players joins only when marked, in the column `code` after the
 players. A block with several players spans their columns.
+
+Scenes: a heading `# [scene chorus]` (name and colour optional) puts every
+block below it, up to the next heading, into one row: the first heading's
+blocks into row 1, and so on. Two blocks of the same player under one
+heading: the lower one gets the pad. Once a text has headings, blocks above
+the first one (setup, `Clock.bpm`) get no pad, unless marked with `@row`.
+Launching such a scene stops, at the bar, the players it has no block for,
+as in Ableton; `keep` lets them play on: `# [scene drop keep h1 b1]`, or a
+line `# [keep h1]` under the heading.
 
 What stays off the controller:
 - `# [-]` in a block: the block;
@@ -29,7 +38,7 @@ A group becomes one column when its line is marked,
 `drums = Group(d1, d2, d3)  # [strip]`, or when code binds it to a strip
 (`apc[1].bind(drums)`): its members' blocks go there, at the place of the
 first one. Strips bound in code (`fixed`) keep their column; the others
-follow the text (`auto`), or stay empty without it.
+follow the text.
 """
 
 from __future__ import annotations
@@ -37,6 +46,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from . import track_colours
 from .blocks import Block, block_starts, find_block
 
 _BRACKETS = re.compile(r"\[([^\]\n]*)\]")
@@ -44,9 +54,8 @@ _PLACE = re.compile(r"@(?:(\d+),)?(\d+)\Z")
 _NAME = re.compile(r"[A-Za-z_][\w.]*")
 _CALL = re.compile(r">>\s*(.*)")
 
-COLOURS = ("red", "orange", "yellow", "green", "cyan", "blue", "purple", "pink", "white")
+COLOURS = track_colours.NAMES
 MODES = ("rerun", "toggle")
-FOLLOW = ("cursor", "stage", "off")
 CODE = ""  # the name of the column for blocks without players
 GAP = "-"  # a column nothing is bound to (no player has this name)
 LABEL_CHARS = 16
@@ -65,6 +74,8 @@ class Mark:
     skip_names: tuple[str, ...] = ()  # `# [- d3 p9]`: these players do
     region: str = ""  # `# [- begin]` / `# [- end]`
     strip: bool = False  # `# [strip]` on a Group line: one column for its players
+    scene: bool = False  # `# [scene name colour]`: the blocks below are one row
+    keep: tuple[str, ...] = ()  # `keep h1 b1`: players a scene lets play on
 
 
 @dataclass(frozen=True)
@@ -95,6 +106,9 @@ class Grid:
     columns: list[str] = field(default_factory=list)  # player names; CODE for code
     clips: list[Clip] = field(default_factory=list)
     members: dict[str, tuple[str, ...]] = field(default_factory=dict)  # a group column's
+    scene_names: dict[int, str] = field(default_factory=dict)  # row -> `# [scene name]`
+    scenes: bool = False  # the rows come from scene headings: a scene stops the rest
+    keeps: dict[int, frozenset] = field(default_factory=dict)  # row -> players kept on
 
     def players_of(self, column: int) -> tuple[str, ...]:
         """The players a column stands for: its player, a group's members."""
@@ -158,6 +172,16 @@ def parse_mark(line: str) -> Mark | None:
         return Mark(skip=not region and not names, skip_names=names, region=region)
     if tokens == ["strip"]:
         return Mark(strip=True)
+    if tokens[:1] == ["keep"]:
+        return Mark(keep=tuple(tokens[1:]))
+    if tokens[:1] == ["scene"]:
+        head, keep = tokens[1:], ()
+        if "keep" in head:
+            at = head.index("keep")
+            head, keep = head[:at], tuple(head[at + 1 :])
+        colour = next((c for t in head if (c := track_colours.colour_name(t))), "")
+        words = [t for t in head if not track_colours.colour_name(t)]
+        return Mark(colour=colour, label=" ".join(words), scene=True, keep=keep)
     number = column = row = None
     colour, words = "", []
     for token in tokens:
@@ -169,19 +193,11 @@ def parse_mark(line: str) -> Mark | None:
         elif place is not None and int(place.group(2)) >= 1:
             column = int(place.group(1)) if place.group(1) else None
             row = int(place.group(2))
-        elif token.lower() in COLOURS and not colour:
-            colour = token.lower()
+        elif track_colours.colour_name(token) and not colour:
+            colour = track_colours.colour_name(token)
         else:
             words.append(token)
     return Mark(number, column or None, row, colour, " ".join(words))
-
-
-def mark_in(line: str) -> tuple[int, str] | None:
-    """The slot number and label (maybe "") of a line's mark, if it has a number."""
-    mark = parse_mark(line)
-    if mark is None or mark.number is None:
-        return None
-    return mark.number, mark.label
 
 
 def _code_name(code: str) -> str:
@@ -227,6 +243,7 @@ class _Marked:
     mark_line: int
     players: tuple[str, ...]
     columns: tuple[str, ...] = ()  # where its players are: a group's name for a member
+    scene: int = 0  # the scene heading above it (1-based), 0: none
 
 
 def groups(text: str) -> dict[str, tuple[str, tuple[str, ...], bool]]:
@@ -263,9 +280,37 @@ def skipped(text: str) -> tuple[set[str], list[tuple[int, int]]]:
     return names, ranges
 
 
+def scenes(text: str) -> list[tuple[int, str, str]]:
+    """(line, name, colour) of the text's scene headings, from the top."""
+    out = []
+    for n, line in enumerate(text.split("\n"), start=1):
+        mark = parse_mark(line) if "scene" in line else None
+        if mark is not None and mark.scene:
+            out.append((n, mark.label, mark.colour))
+    return out
+
+
+def scene_keeps(text: str) -> dict[int, frozenset[str]]:
+    """{row: players its launch lets play on}: `keep` in the heading or in a
+    `# [keep …]` line below it."""
+    out: dict[int, set[str]] = {}
+    row = 0
+    for line in text.split("\n"):
+        mark = parse_mark(line) if "scene" in line or "keep" in line else None
+        if mark is None:
+            continue
+        if mark.scene:
+            row += 1
+        if row and mark.keep:
+            out.setdefault(row, set()).update(mark.keep)
+    return {r: frozenset(names) for r, names in out.items()}
+
+
 def _blocks(text: str, players) -> list[_Marked]:
-    """Every block with its first mark and its players, from the top."""
+    """Every block with its first mark (a scene heading is none), its
+    players and its scene, from the top."""
     lines = text.split("\n")
+    headings = [line for line, _name, _colour in scenes(text)]
     out = []
     for start in block_starts(text):
         block = find_block(text, start)
@@ -273,9 +318,9 @@ def _blocks(text: str, players) -> list[_Marked]:
             continue
         mark, mark_line = None, 0
         for n in range(block.first_line, block.last_line + 1):
-            mark = parse_mark(lines[n - 1])
-            if mark is not None:
-                mark_line = n
+            found = parse_mark(lines[n - 1])
+            if found is not None and not found.scene and not found.keep:
+                mark, mark_line = found, n
                 break
         names = tuple(
             dict.fromkeys(
@@ -284,7 +329,8 @@ def _blocks(text: str, players) -> list[_Marked]:
                 if block.first_line <= p.line <= block.last_line
             )
         )
-        out.append(_Marked(block, mark, mark_line, names))
+        scene = sum(1 for line in headings if line <= block.last_line)
+        out.append(_Marked(block, mark, mark_line, names, scene=scene))
     return out
 
 
@@ -353,6 +399,12 @@ def _place(items: list[_Marked], columns: list[str]) -> list[tuple[_Marked, int,
             take(item, mark.row, span)
         else:
             rest.append(item)
+    if any(item.scene for item in items):  # scenes: their row; the lower block wins
+        for item in reversed(rest):
+            span = span_of(item)
+            if item.scene and all((c, item.scene) not in taken for c in span):
+                take(item, item.scene, span)
+        return placed
     for item in rest:
         span, row = span_of(item), 1
         while any((c, row) in taken for c in span):
@@ -364,6 +416,7 @@ def _place(items: list[_Marked], columns: list[str]) -> list[tuple[_Marked, int,
 def _on_controller(text: str, players, fixed: dict) -> list[_Marked]:
     """The blocks that become clips, each with the columns of its players."""
     names, ranges = skipped(text)
+    headed = bool(scenes(text))  # with headings, what is above the first is setup
     folded = {}  # member -> group
     for name, (_line, members, marked) in groups(text).items():
         if marked or name in fixed.values():
@@ -371,7 +424,9 @@ def _on_controller(text: str, players, fixed: dict) -> list[_Marked]:
     out = []
     for item in _blocks(text, players):
         mark = item.mark
-        if mark is not None and (mark.skip or mark.skip_names or mark.region or mark.strip):
+        if mark is not None and (
+            mark.skip or mark.skip_names or mark.region or mark.strip or mark.keep
+        ):
             continue
         block = item.block
         if any(a <= block.first_line and block.last_line <= b for a, b in ranges):
@@ -381,15 +436,17 @@ def _on_controller(text: str, players, fixed: dict) -> list[_Marked]:
             continue
         if not kept and mark is None:
             continue
+        if headed and not item.scene and not (mark and mark.row):
+            continue
         columns = tuple(dict.fromkeys(folded.get(p, p) for p in kept))
-        out.append(_Marked(block, mark, item.mark_line, kept, columns))
+        out.append(_Marked(block, mark, item.mark_line, kept, columns, item.scene))
     return out
 
 
-def _columns(order: list[str], fixed: dict, auto: bool) -> list[str]:
-    """Bound strips at their place, the rest of `order` (if `auto`) in the
-    gaps, from the left; GAP where nothing is."""
-    pool = [n for n in order if n not in fixed.values()] if auto else []
+def _columns(order: list[str], fixed: dict) -> list[str]:
+    """Bound strips at their place, the rest of `order` in the gaps, from
+    the left; GAP where nothing is."""
+    pool = [n for n in order if n not in fixed.values()]
     columns, place = [], 1
     while pool or place <= max(fixed, default=0):
         if place in fixed:
@@ -400,22 +457,17 @@ def _columns(order: list[str], fixed: dict, auto: bool) -> list[str]:
     return columns
 
 
-def grid(text: str, players=(), fixed: dict | None = None, auto: bool = True) -> Grid:
+def grid(text: str, players=(), fixed: dict | None = None) -> Grid:
     """The session view of a text (see the module's docstring). `fixed`:
-    {column: name} the controller's code bound; `auto`: the other columns
-    follow the text."""
+    {column: name} the controller's code bound; the other columns follow
+    the text."""
     fixed = {int(c): str(n) for c, n in (fixed or {}).items() if int(c) >= 1 and n}
     marked = _on_controller(text, players, fixed)
     order: list[str] = []
     for item in marked:
         order.extend(name for name in item.columns if name not in order)
-    columns = _columns(order, fixed, auto)
-    items = []
-    for item in marked:  # without auto, players of no column stay off
-        kept = tuple(c for c in item.columns if c in columns)
-        if item.columns and not kept:
-            continue
-        items.append(_Marked(item.block, item.mark, item.mark_line, item.players, kept))
+    columns = _columns(order, fixed)  # every name of `order` gets one
+    items = marked
     if any(not item.columns for item in items):
         columns.append(CODE)
     placed = _place(items, columns)
@@ -438,15 +490,9 @@ def grid(text: str, players=(), fixed: dict | None = None, auto: bool = True) ->
     clips.sort(key=lambda c: (c.row, c.column))
     found = groups(text)
     members = {name: found[name][1] for name in columns if name in found}
-    return Grid(columns, clips, members)
-
-
-def next_free(taken) -> int:
-    """The lowest slot number not in `taken`."""
-    number = 1
-    while number in taken:
-        number += 1
-    return number
+    headings = scenes(text)
+    names = {row: name for row, (_line, name, _c) in enumerate(headings, start=1) if name}
+    return Grid(columns, clips, members, names, bool(headings), scene_keeps(text))
 
 
 def running(slot, states: dict) -> list[str]:

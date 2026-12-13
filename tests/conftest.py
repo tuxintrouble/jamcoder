@@ -1,13 +1,33 @@
 """Fixtures for all tests."""
 
 import gc
+import sys
 import tkinter as tk
+import weakref
 
 import pytest
 from gui_helpers import pump
 
 from jamcoder.app import App
 from jamcoder.backends.fake import FakeBackend
+
+
+@pytest.fixture(autouse=True)
+def _not_the_users_devices(tmp_path, monkeypatch):
+    """No test reads the user's device files or profiles or meets a device,
+    a learned control or a jcmix strip of an earlier test."""
+    from jamcoder_agent.controllers import jcmidi, mapped
+
+    monkeypatch.setattr(mapped, "user_devices", lambda: tmp_path / "devices")
+    monkeypatch.setattr(mapped, "devices", weakref.WeakSet())
+    monkeypatch.setattr(jcmidi, "jcmidi", jcmidi.Learned())
+    module = sys.modules.get("jamcoder_agent.controllers.midi_controller")
+    if module is not None:
+        monkeypatch.setattr(module, "user_profiles", lambda: tmp_path / "profiles")
+    yield
+    views = sys.modules.get("jamcoder_agent.controllers.views")
+    if views is not None:
+        views.jcmix.clear()  # strips a test bound, even when it failed
 
 
 @pytest.fixture

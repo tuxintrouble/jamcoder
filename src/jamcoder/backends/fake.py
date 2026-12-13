@@ -15,9 +15,10 @@ import wave
 from collections.abc import Callable
 from pathlib import Path
 
+from jamcoder_agent import looper
 from jamcoder_agent.controllers import apc_mini
 from jamcoder_agent.controllers.launchpad import LaunchpadMini, LaunchpadX
-from jamcoder_agent.controllers.live_play import counted, take
+from jamcoder_agent.controllers.live_play import SAMPLE_SYNTHS, counted, take
 
 from .. import inspector
 from .base import Backend, Capabilities, ExecResult
@@ -56,143 +57,22 @@ FAKE_SCALES = {
 _DEFAULT_SCALE = re.compile(r"""^\s*Scale\.default\s*=\s*(?:Scale\.(\w+)|["'](\w+)["'])""", re.M)
 _DEFAULT_ROOT = re.compile(r"""^\s*Root\.default\s*=\s*(?:(-?\d+)|["']([A-Ga-g][#b]?)["'])""", re.M)
 _NOTE_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+# the arguments most of Renardo's synth files have (bass.scd), for the player view
+_ENVELOPED = [["amp", 1], ["sus", 1], ["pan", 0], ["freq", 0], ["vib", 0], ["fmod", 0],
+              ["rate", 0], ["bus", 0], ["blur", 1], ["beat_dur", 1], ["atk", 0.01],
+              ["decay", 0.01], ["rel", 0.01], ["peak", 1], ["level", 0.8]]  # fmt: skip
 FAKE_SYNTHS = [
-    {"name": "pluck", "category": "lead", "args": {"amp": 1, "sus": 1}},
-    {"name": "pads", "category": "pad", "args": {"amp": 1, "sus": 1}},
-    {"name": "bass", "category": "bass", "args": {"amp": 1, "sus": 1}},
+    {"name": "pluck", "category": "lead", "args": {"amp": 1, "sus": 1}, "params": _ENVELOPED},
+    {"name": "pads", "category": "pad", "args": {"amp": 1, "sus": 1}, "params": _ENVELOPED},
+    {"name": "bass", "category": "bass", "args": {"amp": 1, "sus": 1}, "params": _ENVELOPED},
     {"name": "acidbass", "category": "bass", "args": {"amp": 1, "sus": 1}},
     {"name": "keys", "category": "keys", "args": {"amp": 1, "sus": 1}},
     {"name": "play", "category": "perc", "args": {"sample": 0}},
     {"name": "audioin", "category": "input", "args": {"amp": 1, "sus": 1, "channel": 1}},
 ]
-SAMPLE_SYNTHS = ("play", "play1", "play2", "loop")
 MAJOR = (0, 2, 4, 5, 7)  # the first five degrees of C major, in semitones
 LATENCY = 0.25
 BEATS_PER_BAR = 4
-
-PAGES = 4
-BUTTON_HELP = {
-    "play": "start all",
-    "stop": "stop all",
-    "rec": "record keys",
-    "rew": "BPM −1",
-    "ff": "BPM +1",
-    "marker_set": "show mapping",
-    "marker_prev": "unassigned",
-    "marker_next": "unassigned",
-}
-
-
-class FakeController:
-    """A nanoKONTROL2 that controls nothing: same state and events as the real
-    module's snapshot(), so the panel works offline. Channel n is bound to the
-    n-th player seen in executed code."""
-
-    def __init__(self) -> None:
-        self.param_mode = False
-        self.page = 0
-        self.bank = 0
-        self.vol = [0.8] * (8 * PAGES)
-        self.pan = [0.5] * (8 * PAGES)
-        self.mute = [False] * (8 * PAGES)
-        self.stopped: set[str] = set()
-        self.knobs: list[float | None] = [None] * (8 * PAGES)
-        self.faders: list[float | None] = [None] * (8 * PAGES)
-
-    def set_control(self, kind: str, strip: int, value: float) -> None:
-        if kind not in ("knob", "fader") or not 1 <= strip <= 8:
-            raise ValueError(f"no control {kind!r} {strip!r}")
-        value = max(0.0, min(1.0, float(value)))
-        if self.param_mode:
-            (self.knobs if kind == "knob" else self.faders)[self.page * 8 + strip - 1] = value
-        else:
-            (self.pan if kind == "knob" else self.vol)[self.bank * 8 + strip - 1] = value
-
-    def press(self, button: str, players: list[str]) -> str | None:
-        """Handle a button press; returns a log text for transport buttons."""
-        if button == "cycle":
-            self.param_mode = not self.param_mode
-        elif button in ("track_prev", "track_next"):
-            step = -1 if button == "track_prev" else 1
-            if self.param_mode:
-                self.page = (self.page + step) % PAGES
-            else:
-                self.bank = (self.bank + step) % PAGES
-        elif button[:1] in ("s", "m", "r") and button[1:].isdigit():
-            channel = self.bank * 8 + int(button[1:]) - 1
-            if not 0 <= int(button[1:]) - 1 < 8:
-                raise KeyError(button)
-            if button[0] == "m":
-                self.mute[channel] = not self.mute[channel]
-            elif channel < len(players):
-                self.stopped ^= {players[channel]}
-        elif button in BUTTON_HELP:
-            return f"{BUTTON_HELP[button]} (offline)"
-        else:
-            raise KeyError(button)
-        return None
-
-    def snapshot(self, players: list[str]) -> dict:
-        strips = []
-        for i in range(8):
-            channel = self.bank * 8 + i
-            player = players[channel] if channel < len(players) else ""
-            if self.param_mode:
-                n = self.page * 8 + i
-                controls = [
-                    {
-                        "value": values[n],
-                        "untouched": values[n] is None,
-                        "text": f"{prefix}[{n + 1}]\n–",
-                        "linked": False,
-                    }
-                    for prefix, values in (("nkp", self.knobs), ("nkf", self.faders))
-                ]
-            else:
-                mute = "  mute" if self.mute[channel] else ""
-                controls = [
-                    {
-                        "value": self.pan[channel],
-                        "untouched": False,
-                        "text": f"pan {self.pan[channel] * 2 - 1:+.2f}",
-                        "linked": bool(player),
-                    },
-                    {
-                        "value": self.vol[channel],
-                        "untouched": False,
-                        "text": f"vol {self.vol[channel]:.2f}{mute}",
-                        "linked": bool(player),
-                    },
-                ]
-            strips.append(
-                {
-                    "channel": channel + 1,
-                    "player": player,
-                    "knob": controls[0],
-                    "fader": controls[1],
-                    "s": player in self.stopped,
-                    "m": self.mute[channel],
-                    "r": False,
-                }
-            )
-        return {
-            "present": True,
-            "dock": None,
-            "device": "nanoKONTROL2",
-            "connected": False,
-            "port": "",
-            "mode": "param" if self.param_mode else "mixer",
-            "page": self.page + 1,
-            "bank": self.bank + 1,
-            "pages": PAGES,
-            "strips": strips,
-            "buttons": dict(BUTTON_HELP),
-            "groups": [],
-            "auto": False,
-            "bound": {},
-            "mixer": True,
-        }
-
 
 _PLAYER = re.compile(r"^\s*(\w+)\s*>>\s*(\w+)", re.MULTILINE)
 _STOP = re.compile(r"^\s*(\w+)\.stop\(", re.MULTILINE)
@@ -227,7 +107,6 @@ class FakeBackend(Backend):
     # devices plugged in (status, ports); nothing else changes
     staged = False
     STAGED_PORTS = {
-        "nanoKONTROL2": "nanoKONTROL2:nanoKONTROL2 _ CTRL 28:0",
         "APC mini mk2": "APC mini mk2:APC mini mk2 Control 24:0",
         "keyboard": "Keystation Mini 32 MK3:Keystation Mini 32 MK3 MIDI 1 32:0",
     }
@@ -243,10 +122,15 @@ class FakeBackend(Backend):
         self.recording: tuple[str, float] | None = None  # (path, start) of a sound recording
         self.bpm = bpm
         self.players: dict[str, str] = {}
+        self.mix_levels: dict[str, dict] = {}  # the mixer view's columns: vol, pan
+        self.now_values: dict[tuple, float] = {}  # player_values offline, for tests
+        self.pages: list[tuple] = []  # the instrument pages sent, for tests
+        self.fixed_pages: list[dict] = []  # the fixed pages sent, for tests
+        self.device_modes: list[str] = []  # the views shown, as the devices hear it
+        self.master = {"level": 1.0, "source": ""}  # the master fader, as the agent's
         self.muted: set[str] = set()
         self.solo: str | None = None
         self.values: dict[tuple, float] = {}  # what set_attr and set_value received
-        self.controller = FakeController()
         self.apc = None  # a pad controller (launch_grid), once code makes one
         self.configured: dict = {}  # what configure received last
         self.language = RenardoLanguage()
@@ -256,11 +140,19 @@ class FakeBackend(Backend):
         self.samples = {char: dict(entry) for char, entry in FAKE_SAMPLES.items()}
         self.previews: list[tuple] = []  # what would have been played
         self.executed: list[str] = []
+        self.hold_bar = False  # tests: "bar" blocks wait for next_bar()
+        self._waiting: dict[int, tuple] = {}  # run id -> (code, first_line, on_done)
+        self._runs = 0
         self.scale, self.root = "major", 0  # Scale.default and Root.default
         self.panics = 0
         self.osc_wanted = False
+        self.levels_wanted = False
         self._started = time.monotonic()
         self._rec: dict | None = None
+        self._loop: dict | None = None  # a take of the audio input, as the agent's looper
+        self._takes = 0
+        self.loop_in: dict | None = None  # the looper's input, while on
+        self.sample_folders: list[str] = []  # where find_sample looks (tests set them)
         self.keyboard = {
             "dock": None,
             "port": "",
@@ -282,6 +174,7 @@ class FakeBackend(Backend):
     def capabilities(self) -> Capabilities:
         return Capabilities(
             execute=True,
+            quantized_execute=self.hold_bar,  # tests that wait for the bar
             completion=True,
             note_events=True,
             clock_events=True,
@@ -296,6 +189,9 @@ class FakeBackend(Backend):
 
     def watch_osc(self, on: bool) -> None:
         self.osc_wanted = bool(on)
+
+    def watch_levels(self, on: bool) -> None:
+        self.levels_wanted = bool(on)  # tests post the levels themselves
 
     def keyboard_note(self, note: int, velocity: int = 100, on: bool = True) -> None:
         """As the agent's LivePlay: keys down, the last notes, then an event."""
@@ -384,11 +280,7 @@ class FakeBackend(Backend):
         self._post_controller()
 
     def _post_controller(self) -> None:
-        """Everything that follows from the players: controller and `players`."""
-        state = self.controller.snapshot(list(self.players))
-        state["bindings"] = {name: n + 1 for n, name in enumerate(self.players)}
-        state["recording"] = self._rec is not None
-        self.muted &= set(self.players)
+        """Everything that follows from the players: `players`, the devices."""
         self.post(
             "players",
             {
@@ -401,14 +293,14 @@ class FakeBackend(Backend):
                         "solo": name == self.solo,
                     }
                     for name, synth in sorted(self.players.items())
-                ]
+                ],
+                "muted": sorted(self.muted - set(self.players)),
             },
         )
-        # an event per device, as the agent sends them: the one made last last
-        self.post("controller", {**self._dress(state, "nanoKONTROL2"), "name": "nanoKONTROL2"})
         if self.apc is not None:
             apc = self._dress(self.apc.snapshot(), "APC mini mk2")
             self.post("controller", {"present": True, **apc, "name": apc["device"]})
+        self._post_mixer()
 
     def player_action(self, player: str, action: str) -> None:
         if action in ("stop", "stop_at_bar"):
@@ -433,8 +325,25 @@ class FakeBackend(Backend):
     def play_sample(self, char: str, index: int, pack: int = 0) -> None:
         self.previews.append(("sample", char, index, pack) if pack else ("sample", char, index))
 
-    def play_file(self, path: str) -> None:
-        self.previews.append(("file", path))
+    def play_file(self, path: str, pos: float = 0.0, sus: float = 8.0, tempo: float = 0.0,
+                  stretch: bool = False, on_start=None) -> None:  # fmt: skip
+        if on_start is not None:  # heard after the latency, as Renardo's
+            self.post("call", {"fn": on_start, "arg": time.time() + 0.25})
+        if stretch:
+            self.previews.append(("stretch", path, sus))
+            return
+        self.previews.append(("file", path) if (pos, sus, tempo) == (0.0, 8.0, 0.0) else
+                             ("file", path, pos, sus, tempo))  # fmt: skip
+
+    def find_sample(self, name: str, on_done) -> None:
+        """A path as given, or below the fake's sample folders, if the file is there."""
+        found = ""
+        for folder in ["", *self.sample_folders]:
+            for ext in ("", ".wav", ".flac", ".aif", ".aiff"):
+                path = Path(folder) / f"{name}{ext}" if folder else Path(f"{name}{ext}")
+                if path.is_file():
+                    found = found or str(path)
+        self.post("call", {"fn": on_done, "arg": found})
 
     def play_synth(self, synth: str, args: dict | None = None) -> None:
         self.previews.append(("synth", synth, args or {}))
@@ -444,6 +353,13 @@ class FakeBackend(Backend):
 
     def set_attr(self, player: str, attr: str, value: float) -> None:
         self.values[(player, attr)] = value
+
+    def player_values(self, player: str, attrs: list[str], on_done) -> None:
+        """Offline nothing plays: what a test put in `now_values` {(player, attr): v}."""
+        found = (
+            {a: self.now_values.get((player, a)) for a in attrs} if player in self.players else {}
+        )
+        self.post("call", {"fn": on_done, "arg": found})
 
     def set_value(self, target: str, value: float) -> None:
         self.values[(target,)] = value
@@ -455,24 +371,17 @@ class FakeBackend(Backend):
         return device is None or device == self.apc.device
 
     def controller_learn(self, on_done=None, device=None) -> None:
-        if on_done is not None:  # offline: pretend knob 1 was moved
+        if on_done is not None:  # offline: pretend CC 1 was moved (jcmidi.cc(1))
             self.post("call", {"fn": on_done, "arg": {"kind": "knob", "number": 1}})
 
     def controller_control(self, kind: str, strip: int, value: float, device=None) -> None:
         if self._apc_named(device):
             self.apc.set_control(kind, strip, value)
-        else:
-            self.controller.set_control(kind, strip, value)
-        self._post_controller()
+            self._post_controller()
 
     def controller_button(self, button: str, pressed: bool = True, device=None) -> None:
         if self._apc_named(device):
             self.apc.press(button, pressed)
-            self._post_controller()
-        elif pressed:
-            text = self.controller.press(button, list(self.players))
-            if text:
-                self.post("log", {"level": "normal", "text": text})
             self._post_controller()
 
     def _make_apc(self, made=apc_mini.ApcMini, dock=None) -> None:
@@ -486,6 +395,63 @@ class FakeBackend(Backend):
         apc_mini.set_launch_hook(lambda payload: self.post("launch", payload))
         self.apc = made(auto_start=False, var=Var, dock=dock)
 
+    def mixer_columns(self, columns: list[str], members: dict | None = None) -> None:
+        self.mix_columns = list(columns)
+        self.mix_members = {k: list(v) for k, v in (members or {}).items()}
+        self._post_mixer()
+
+    def instrument_page(self, player: str, values: dict, mode: str = "instrument",
+                        page: int = 0) -> None:  # fmt: skip
+        if mode == "instrument":
+            self.pages.append((player, values))
+        else:
+            self.fixed_pages.append(values)
+
+    def device_mode(self, mode: str) -> None:
+        self.device_modes.append(mode)
+
+    def master_source(self, code: str) -> None:
+        self.master = {**self.master, "source": str(code or "")}
+        self._post_mixer()
+
+    def mixer_input(self, strip: int, kind: str, value: float | None = None) -> None:
+        if kind == "master" and value is not None:
+            self.master = {**self.master, "level": max(0.0, min(1.0, float(value)))}
+            self._post_mixer()
+            return
+        columns = getattr(self, "mix_columns", [])
+        name = columns[strip - 1] if 0 < strip <= len(columns) else ""
+        if not name:
+            return
+        levels = self.mix_levels.setdefault(name, {"vol": 1.0, "pan": 0.0})
+        if kind in levels and value is not None:
+            levels[kind] = value
+        elif kind in ("S", "R"):
+            for player in self.mix_members.get(name) or [name]:
+                if player in self.players:
+                    self.players.pop(player)
+                else:
+                    self.players[player] = "pluck"
+            self._post_controller()
+            return
+        self._post_mixer()
+
+    def _post_mixer(self) -> None:
+        if not hasattr(self, "mix_columns"):
+            return
+        columns = []
+        for number, name in enumerate(self.mix_columns, start=1):
+            if not name:
+                continue
+            players = self.mix_members.get(name) or [name]
+            levels = self.mix_levels.get(name, {"vol": 1.0, "pan": 0.0})
+            playing = any(p in self.players for p in players)
+            columns.append(
+                {"strip": number, "name": name, "players": players, **levels,
+                 "playing": playing, "stopping": False, "pending": False, "device": ""}
+            )  # fmt: skip
+        self.post("mixer", {"columns": columns, "master": dict(self.master)})
+
     def launcher(self, columns: list[str], lights: list[list], device=None, members=None) -> None:
         if self._apc_named(device):
             self.apc.set_columns(columns)
@@ -493,6 +459,76 @@ class FakeBackend(Backend):
 
     def stop(self, keep_runtime: bool = False) -> None:
         self._running = False
+
+    def restart(self) -> bool:
+        """Run › Restart engine offline: the clock again, once the old one is gone."""
+        if self._running or (self._thread is not None and self._thread.is_alive()):
+            return False
+        self.start()
+        return True
+
+    def loop_record(self, action: str = "start", **how) -> None:
+        """As the agent's looper, on the fake clock's beats; nothing is recorded."""
+        if action == "cancel":
+            if self._loop is not None and self._loop["state"] in ("armed", "recording"):
+                self._loop_tell("cancelled")
+                self._loop = None
+            return
+        if action == "stop":
+            take = self._loop
+            if take is not None and take["state"] == "recording":  # the nearest bar line
+                bars = round((self.beat() - take["start"]) / BEATS_PER_BAR)
+                end = take["start"] + max(1, bars) * BEATS_PER_BAR
+                if end < take["end"]:
+                    take["end"], take["beats"] = end, end - take["start"]
+                    take["late"] = end <= self.beat()
+                    self._loop_tell("last_bar")
+            return
+        if self._loop is not None:
+            self.post("log", {"level": "normal", "text": "loop record: one at a time"})
+            return
+        bars = int(how.get("bars", 4))
+        beats = (bars or looper.FREE_BARS) * BEATS_PER_BAR
+        start = int(looper.start_beat(self.beat(), BEATS_PER_BAR, bool(how.get("click", True))))
+        self._takes += 1
+        sample = f"{looper.FOLDER}/take{self._takes}"
+        self._loop = {"sample": sample, "beats": beats, "start": start, "end": start + beats}
+        self._loop_tell("armed")
+
+    def _loop_tell(self, state: str) -> None:
+        take = self._loop
+        take["state"] = state
+        fields = ("sample", "beats", "start", "end")
+        path = f"/fake/samples/{take['sample']}.wav"
+        self.post(
+            "loop_record",
+            {
+                "state": state,
+                "path": path,
+                "bar": BEATS_PER_BAR,
+                "late": take.get("late", False),
+                **{k: take[k] for k in fields},
+            },
+        )
+
+    def loop_input(self, on: bool, channel: int = 1, stereo: bool = False, gain: float = 1.0,
+                   monitor: bool = False) -> None:  # fmt: skip
+        """As the agent's: its level comes with the beats while it is on."""
+        self.loop_in = {"channel": channel, "stereo": stereo, "gain": gain,
+                        "monitor": monitor} if on else None  # fmt: skip
+
+    def _loop_beat(self, beat: float) -> None:
+        """The take moves on with the clock."""
+        take = self._loop
+        if take is None:
+            return
+        if take["state"] == "armed" and beat >= take["start"]:
+            self._loop_tell("recording")
+        if take["state"] == "recording" and beat >= max(take["start"], take["end"] - BEATS_PER_BAR):
+            self._loop_tell("last_bar")
+        if take["state"] == "last_bar" and beat >= take["end"]:
+            self._loop_tell("done")
+            self._loop = None
 
     def beat_events(self, beat: int) -> list[tuple[str, dict]]:
         """The events of one beat (pure, so tests need no thread)."""
@@ -524,6 +560,18 @@ class FakeBackend(Backend):
         ]
         if items:
             events.append(("notes", {"items": items, "latency": LATENCY}))
+        if self.loop_in is not None:  # the looper's input: a little louder with more gain
+            gain = float(self.loop_in["gain"])
+            level = min(1.2, 0.25 * gain * (1 + beat % 3) / 2)
+            events.append(
+                ("levels", {"levels": {"@input": [round(level, 3), round(level / 2, 3)]}})
+            )
+        if items and self.levels_wanted:  # a level per player, as the agent's meters
+            levels = {
+                name: [round(0.3 + 0.4 * ((beat + n) % 3) / 2, 3), round(0.15 + 0.05 * n, 3)]
+                for n, name in enumerate(self.players)
+            }
+            events.append(("levels", {"levels": levels}))
         if items and self.osc_wanted:  # what Renardo would send: a group and a synth each
             now = time.time()
             osc = [
@@ -545,6 +593,7 @@ class FakeBackend(Backend):
         while self._running:
             for name, payload in self.beat_events(beat):
                 self.post(name, payload)
+            self._loop_beat(self.beat())
             beat += 1
             time.sleep(60.0 / self.bpm)
 
@@ -554,7 +603,27 @@ class FakeBackend(Backend):
         first_line: int = 1,
         quantize: str = "now",
         on_done: Callable[[ExecResult], None] | None = None,
-    ) -> None:
+    ) -> int | None:
+        self._runs += 1
+        if quantize == "bar" and self.hold_bar:
+            self._waiting[self._runs] = (code, first_line, on_done)
+            return self._runs
+        self._run_now(code, on_done)
+        return self._runs
+
+    def next_bar(self) -> None:
+        """Tests: the blocks waiting for the bar run."""
+        waiting, self._waiting = self._waiting, {}
+        for code, _first, on_done in waiting.values():
+            self._run_now(code, on_done)
+
+    def cancel(self, run: int) -> None:
+        found = self._waiting.pop(run, None)
+        if found is not None and found[2] is not None:
+            result = ExecResult(ok=False, error_type="Cancelled", message="cancelled")
+            self.post("call", {"fn": found[2], "arg": result})
+
+    def _run_now(self, code: str, on_done) -> None:
         self.executed.append(code)
         for name, made in (
             ("ApcMini(", apc_mini.ApcMini),

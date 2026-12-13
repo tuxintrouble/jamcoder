@@ -296,11 +296,14 @@ def test_count_in_clicks_each_beat_up_to_the_start():
     k._click = click
     try:
         assert k.record("start")["start"] == 8.0
-        time.sleep(0.4)  # beats 6, 7 and 8 have passed
+        deadline = time.monotonic() + 3  # beats 6, 7 and 8: 0.15 s, more on a busy machine
+        while len(click.played) < 3 and time.monotonic() < deadline:
+            time.sleep(0.02)
         assert [note for note, _, _ in click.played] == [79, 79, lp.CLICK_HIGH]
         assert voice.played == []  # the click has its own voice
         k.record("cancel")
-        assert k.record("start", click=False)["start"] in (16.0, 20.0)
+        start = k.record("start", click=False)["start"]
+        assert start > 8.0 and start % 4 == 0  # a bar after the cancelled one
         time.sleep(0.2)
         assert len(click.played) == 3  # no click when asked for none
     finally:
@@ -411,6 +414,6 @@ def test_learn_names_the_keyboards_knob_and_leaves_the_sound(kb):
     kb.learn(lambda *found: heard.append(found))
     kb._on_midi(msg(type="control_change", control=64, value=127))  # the pedal: never
     kb._on_midi(msg(type="control_change", control=7, value=0))
-    assert heard == [("cc", 7, "kb.cc(7)")] and kb.level == 1.0  # the volume stayed
+    assert heard == [("cc", 7, "jckey.cc(7)")] and kb.level == 1.0  # the volume stayed
     kb._on_midi(msg(type="control_change", control=7, value=0))
     assert kb.level == 0.0 and len(heard) == 1

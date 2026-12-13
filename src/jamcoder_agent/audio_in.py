@@ -91,7 +91,7 @@ class AudioIn:
             have = load_until(probe, names, lambda: self.server.loadSynthDef(str(DEF_FILE)))
             self.ready = len(have) == len(names)
             if not self.ready:
-                print("[ide-agent] audioin as Renardo plays it (defs not loaded)", flush=True)
+                print("[caw-agent] audioin as Renardo plays it (defs not loaded)", flush=True)
         except Exception as exc:
             self.report(exc)
         finally:

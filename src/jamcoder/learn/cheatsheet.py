@@ -10,25 +10,33 @@
 # Alt+Up / Down   change the number (Shift: finer)
 # Ctrl+E          on a parameter (lpf=800): a slider, drag it or ↑ ↓ (Shift: finer)
 # Ctrl+M          mute player    Ctrl+Shift+M  solo player
-# F8              stop / start the player of the line   Shift+F8  at the bar
+# F10             stop / start the player of the line   Shift+F10  at the bar
 # Ctrl+/ or Ctrl+#  comment the selected lines in or out; their players stop
 # Ctrl+D          copy card      Alt+PgUp/PgDn older / newer version
 # Alt+I           inspect pattern        F1    help for the word
 # Ctrl+I          indent the lines       Ctrl+Shift+I  unindent
 # F2              browser                F5    projection (Shift+F5 fullscreen)
 # Ctrl+Alt+S      save scene             Ctrl+L  MIDI learn
-# Ctrl+B          bookmark the line      F7 / Shift+F7  next / previous bookmark
+# Ctrl+B          bookmark the line      F3 / Shift+F3  next / previous bookmark
 # Alt+letter      open a menu (the underlined letter), then a letter for the entry
 # Ctrl+F / Ctrl+H find / replace         Ctrl+G  find next (Shift: previous)
-# F4 / Shift+F4   console / OSC stream   F6    controller (View > Arrange: where)
+# F4 / Shift+F4   console / OSC stream
+# F6 / F7 / F8    mixer / player view / launcher under the editor (again: away)
+# Shift+F7        fixed controls: parameters of any player, they stay put
+#                 in code: jcmix.strips(d1, b1), jcpar.focus(b1), jclaunch.scene(2), jckey,
+#                 jcfix.page(1, knobs=["b1.lpf"], faders=["b1.atk"])
 # F9              keyboard on screen (docked: show / hide): play with A S D F …, W E T …,
 #                 ← → octave; Space there: record from the next bar, again: stop and paste
 # Shift+F9        next synth for the keyboard    Ctrl+Shift+F9  previous
 # F12 / Shift+F12 record sound / video
+# Shift+F11       looper: opens it; again: record / stop (on the bar)
+# Shift+F8        sample editor: cut and slice the loop(…) line at the cursor, or a file
 # Ctrl+Tab        next tab (Ctrl+Shift+Tab back)   Ctrl+1 … Ctrl+9  a tab directly
 
-# Launcher (Alt+1 … Alt+0, the pads of an APC mini, the grid with F6)
+# Launcher (Alt+1 … Alt+0, the pads of an APC mini, the grid with F8)
 # d1 >> play("x-o-")  # [1 groove green @2]   number, label, colour, row
+# # [scene chorus]      the blocks below, up to the next one: one launcher row
+# # [scene drop keep h1] launching it stops players without a block, but h1
 # p9 >> pads([0])  # [-]                      this block not on the grid
 # drums = Group(d1, d2)  # [strip]            one column for both
 

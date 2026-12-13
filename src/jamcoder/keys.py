@@ -17,11 +17,12 @@ def breaking(command: Callable, *args) -> Callable:
     return run
 
 
-def underlines(labels: list[str | None]) -> list[int]:
+def underlines(labels: list[str | None], avoid: str = "") -> list[int]:
     """For each label the index of the letter to underline: the first letter
     of a word that no label before has taken, else any free letter, else -1.
-    None (a separator) gives -1 and takes nothing."""
-    taken: set[str] = set()
+    None (a separator) gives -1 and takes nothing. Letters in `avoid` are
+    never taken (Alt+letter is another command's)."""
+    taken: set[str] = set(avoid.lower())
     out = []
     for label in labels:
         index = -1

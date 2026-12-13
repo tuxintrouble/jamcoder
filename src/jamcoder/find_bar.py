@@ -12,6 +12,8 @@ from tkinter import ttk
 from typing import TYPE_CHECKING
 
 from . import finding
+from .controller_panel import Tooltip
+from .theme import FONT_FAMILY, UI_FONT_SIZE
 from .tkindex import offset
 
 if TYPE_CHECKING:
@@ -26,6 +28,7 @@ class FindBar:
         self.query = tk.StringVar(value="")
         self.new = tk.StringVar(value="")
         self.case = tk.BooleanVar(value=False)
+        self.word = tk.BooleanVar(value=False)
         self.count = tk.StringVar(value="")
         self.found: list[tuple[int, int]] = []
         self.current: int | None = None
@@ -42,9 +45,12 @@ class FindBar:
         ttk.Checkbutton(frame, text="Aa", variable=self.case, command=self.update).grid(
             row=0, column=4, padx=(8, 0)
         )
-        ttk.Label(frame, textvariable=self.count, width=10).grid(row=0, column=5, padx=8)
+        word = ttk.Checkbutton(frame, text="word", variable=self.word, command=self.update)
+        word.grid(row=0, column=5, padx=(8, 0))
+        Tooltip(word, lambda: "whole word: d1, not d12", tab.theme, (FONT_FAMILY, UI_FONT_SIZE))
+        ttk.Label(frame, textvariable=self.count, width=10).grid(row=0, column=6, padx=8)
         ttk.Button(frame, text="×", width=2, style="Small.TButton", command=self.close).grid(
-            row=0, column=6
+            row=0, column=7
         )
         self.replace_label = ttk.Label(frame, text="replace")
         self.replace_entry = ttk.Entry(frame, textvariable=self.new, width=28)
@@ -65,6 +71,11 @@ class FindBar:
         self.replace_entry.unbind("<Return>")
         self.replace_entry.bind("<Return>", lambda e: self.replace() or "break")
         self.query.trace_add("write", lambda *args: self.update(jump=True))
+
+    def _matches(self) -> list[tuple[int, int]]:
+        return finding.matches(
+            self.tab.get_text(), self.query.get(), self.case.get(), self.word.get()
+        )
 
     @property
     def shown(self) -> bool:
@@ -100,7 +111,7 @@ class FindBar:
         """Mark every match again (the text may have changed); with `jump`
         the next match from the cursor is chosen as one types."""
         text = self.tab.text
-        self.found = finding.matches(self.tab.get_text(), self.query.get(), self.case.get())
+        self.found = self._matches()
         text.tag_remove("found", "1.0", "end")
         for start, end in self.found:
             text.tag_add("found", offset(start), offset(end))
@@ -112,7 +123,7 @@ class FindBar:
 
     def go(self, direction: int, from_start_of_selection: bool = False) -> int | None:
         """Select the next (1) or previous (-1) match and show it."""
-        self.found = finding.matches(self.tab.get_text(), self.query.get(), self.case.get())
+        self.found = self._matches()
         text = self.tab.text
         anchor = "sel.first" if from_start_of_selection and text.tag_ranges("sel") else "insert"
         if direction < 0 and text.tag_ranges("sel"):
@@ -146,7 +157,7 @@ class FindBar:
 
     def replace_all(self) -> int:
         """Every match at once, as one undo step; how many."""
-        self.found = finding.matches(self.tab.get_text(), self.query.get(), self.case.get())
+        self.found = self._matches()
         count = len(self.found)
         if count:
             self.tab.replace_ranges(self.found, self.new.get())

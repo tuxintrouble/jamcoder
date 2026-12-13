@@ -1,13 +1,11 @@
-# 9 · Launching clips (APC mini)
+# 9 · Launching clips
 #
-# A grid of pads that starts your blocks like clips: every player has a
-# column, its variations lie one below the other. Works with an Akai APC
-# mini mk2, and without one: F6 shows it on screen, worked with the mouse.
-# Run the cards one by one (Ctrl+Enter) and watch the grid.
-
-# Switch it on. Without the device it is a copy on screen.
-from apc_mini import ApcMini
-apc = ApcMini()
+# A grid that starts your blocks like clips: every player has a column, its
+# variations lie one below the other. F8 shows it under the editor, worked
+# with the mouse. A pad controller (APC mini mk2, Launchpad) works it too:
+# Tools > Settings > devices, set its MIDI input to "device" and tick
+# launcher (and mixer, for its faders to mix). Run the cards one by one
+# (Ctrl+Enter) and watch the grid.
 
 # Every block with a player is a clip. Its column is the player,
 # its row the how-manyth block of that player from the top.
@@ -43,18 +41,20 @@ once(s1, now=True)
 s1 >> play("#", amp=0.7)  # [crash yellow]
 once(s1, now=True)
 
-# The buttons on the right start a whole row together, at the bar: a scene.
-# The buttons below the pads stop a column's player at the bar.
-# Shift with a pad stops its player; shift with one of the first four
-# buttons below mutes it. More than 8 players? Shift with the four right
-# buttons below (printed ▲ ▼ ◀ ▶) shows the next 8 columns or rows.
-# On screen: Shift+click, or the SHIFT button (it stays down until clicked again).
+# The ▶ at the right of a row starts the whole row together, at the bar: a
+# scene. The ■ under a column stops its player at the bar, the last ■ all.
+# Shift+click on a pad stops its player. On an APC mini the same buttons are
+# on the device; shift with the four right buttons below (▲ ▼ ◀ ▶) shows the
+# next 8 columns or rows, and faders 1 to 8 are the columns' volume. Shift
+# with the first four buttons below chooses the mode: mixer, instrument,
+# fixed, launcher. The pads launch in every mode; the faders follow it.
 
-# Faders 1 to 8 are the volume of the column's player, fader 9 of all.
-# Docked (View > Arrange) they stand right of the pads, in a window below.
-apc = ApcMini(dock=True)
+# From code: launch a pad (column, row), a row, stop a column or all.
+jclaunch.launch(2, 1)
+jclaunch.scene(2)
+jclaunch.stop(2)
 
-# Off the controller: a block with # [-], players with # [- p9] anywhere,
+# Off the grid: a block with # [-], players with # [- p9] anywhere,
 # everything between # [- begin] and # [- end].
 p9 >> pluck([0], dur=4)  # [-]
 
@@ -65,28 +65,14 @@ d2 >> play(" * *", amp=0.6)
 # act on both.
 drums = Group(d1, d2)  # [strip]
 
-# Or say in code which column is what; the rest follows the text
-# (ApcMini(auto=False): the rest stays empty). The same on every controller.
-apc[3].bind(b1)
+# Or say in code which column is what; the rest follows the text.
+# The mixer (F6) and every device that mixes use the same strips.
+jcmix[3].bind(b1)
 
-apc.strips(d1, b1, p1)
+jcmix.strips(d1, b1, p1)
 
-# Another pad controller works the same: a Novation Launchpad X or Mini MK3
-# (experimental: not yet tried on a device) ...
-from launchpad import LaunchpadX, LaunchpadMini
-lp = LaunchpadMini()
-
-# ... or your own: say which note each pad sends, the rest is done for you
-# (more in the manual: "Your own pad controller").
-from launch_grid import GridController
-
-class MyPads(GridController):
-    device, port = "my pads", "MyPads"
-    columns, rows, tracks, scenes = 4, 4, 0, 0
-    def pad(self, column, row):
-        return ("note", 36 + (4 - row) * 4 + column - 1)
-
-mp = MyPads()
+# Your own pad controller: describe it in a device file (the manual's page
+# "Describe your own controller"), set it to "device", tick launcher, done.
 
 # Everything off.
 Clock.clear()

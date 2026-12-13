@@ -64,3 +64,18 @@ def test_own_snippets_are_files_one_can_create_and_edit(tmp_path):
     again = {s.name: s for s in snippets.load([snippets.BUILTIN_DIR, own])}
     assert again["drums"].path == copy and again["drums"].description.startswith("mine,")
     assert again["drums"].body == drums.body
+
+
+def test_the_launcher_snippets_say_what_the_launcher_reads():
+    from jamcoder import launcher
+
+    found = {s.name: s for s in snippets.load([snippets.BUILTIN_DIR])}
+    assert {"scene", "scene keep", "keep", "colour", "strip", "off controller"} <= set(found)
+    scene, _stops = snippets.expand(found["scene"].body)
+    assert launcher.scenes(scene) == [(1, "chorus", "")]
+    keep, _stops = snippets.expand(found["scene keep"].body)
+    assert launcher.scene_keeps(keep) == {1: {"h1"}}
+    colour, _stops = snippets.expand(found["colour"].body)
+    assert launcher.parse_mark(colour).colour == "red"
+    strip, _stops = snippets.expand(found["strip"].body)
+    assert launcher.parse_mark(strip).strip

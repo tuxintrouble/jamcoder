@@ -1,44 +1,54 @@
-# 6 · MIDI controller
+# 6 · Mixer, player view and fixed controls
 #
-# For a nanoKONTROL2 (or any controller that sends the same messages).
-# F6 shows it on the screen; without the hardware that panel does the same.
-# The status line says "midi: ..." once a controller is connected.
+# Views under the editor that work with the mouse, and with a MIDI
+# controller such as the nanoKONTROL2 if you have one. F6 shows the mixer,
+# F7 the player view, Shift+F7 the fixed controls; the same key again hides
+# it.
+# Run the cards one by one (Ctrl+Enter).
 
-# Switch the controller on. Nothing listens to MIDI before this card ran.
-# JamCoder can also start it by itself: Settings > Settings > devices,
-# role "nanoKONTROL2" (it then names nkp and nkf for you as well). In
-# code, as here, you decide its options yourself.
-from nanokontrol2 import NanoKontrol2
-nk = NanoKontrol2(start_vol=0.7)
-nkp, nkf = nk.knobs, nk.faders
-
-# A player ...
+# Some players to mix.
 d1 >> play("x-o-")
+b1 >> bass([0, 0, 3, 4], dur=1/2)
+p1 >> pluck([0, 2, 4, 7], dur=1/4, amp=0.6)
 
-# ... on channel 1: the fader is its volume, the knob its panning,
-# M mutes it, S stops and starts it now, R at the next bar.
-nk[1].bind(d1)
+# F6: a strip per player, in the order they appear in the text. The fader
+# is its volume, the knob its panning; S stops and starts it now, R at the
+# next bar, M mutes, ◎ solos. The master at the right is everything.
+# The fader does not touch your code: run a line again, the level stays.
 
-# A second channel. The definition lets S and R start a player
-# that has never run.
-nk[2].bind(b1, bass([0, 3, 4], dur=1/2))
+# Which strip is what can be said in code; the rest follows the text.
+jcmix.strips(d1, b1, p1)
 
-# CYCLE switches the knobs and faders from the mixer to free controls:
-# nkp[1] is knob 1, nkf[1] fader 1. Say what a control means where you use it.
-p1 >> pluck([0, 2, 4, 7], dur=1/2, lpf=nkp[1].hz(200, 8000), room=nkf[1].f(0, 1))
+# A group is one strip: its fader and buttons act on all its players.
+drums = Group(d1)  # [strip]
 
-# More ways to read a control: whole numbers, octaves, one of a list.
-p1 >> pluck([0, 2, 4, 7], dur=nkp[2].choice([1, 1/2, 1/4]), oct=nkp[3].oct(4, 6))
+# F7: the player at the cursor, its strip on the left, then a knob per
+# parameter. Put the cursor on the pluck line and turn the lpf knob: the
+# number in the line changes, and the player plays it at once.
+p1 >> pluck([0, 2, 4, 7], dur=1/4, amp=0.6, lpf=1200, room=0.3)
 
-# Ctrl+L on a number or behind a bare lpf= , then move a control:
-# the IDE writes the link for you.
-p1 >> pluck([0, 2, 4, 7], dur=1/2, amp=0.8)
+# The view follows the cursor. From code: show b1, turn to its second page.
+jcpar.focus(b1)
+jcpar.page(2)
 
-# What is bound and linked, in the console (F4).
-nk.bindings()
+# Shift+F7: the fixed controls. Parameters of any player on one page, knobs
+# above, faders below; they do not follow the cursor, so the pluck's filter
+# stays at hand while you write the drums. Right-click a knob in the player
+# view, "p1.lpf to fixed", and JamCoder writes a line like this one. A move
+# writes the number into the player's line, as in the player view.
+jcfix.page(1, knobs=["p1.lpf", "p1.room"], faders=["b1.amp"])
 
-# The transport buttons can run your own functions.
-nk.on_button("stop", lambda: Clock.clear(), "stop all")
+# A controller: Tools > Settings > devices, set its MIDI input to "device"
+# and tick mixer, instrument and fixed. Its faders now move the strips of
+# the mixer, and its mode button (CYCLE on the nanoKONTROL2) goes on to the
+# player view and the fixed controls, where its knobs and faders turn the
+# parameters. A control takes over a value only when it reaches it:
+# nothing jumps.
 
-# Stop everything; the controller stays on until Renardo ends.
+# One knob just for you: right-click a knob in the player view (or Ctrl+L
+# on a number), then move a knob on the device. The line gets jcmidi.cc(...),
+# and that knob drives the parameter whatever the view shows.
+p1 >> pluck([0, 2, 4, 7], dur=1/4, amp=0.6, lpf=jcmidi.cc(16).hz(200, 8000))
+
+# Stop everything.
 Clock.clear()

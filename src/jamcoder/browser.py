@@ -192,6 +192,18 @@ class Browser:
         query.trace_add("write", lambda *a: shown())
         search = self._entry(top, query)
         search.pack(side=tk.LEFT)
+        empty = self._label(search, "search: name, words …", fg=self.theme["gutter"])
+        empty.configure(bg=self.theme["bg"], cursor="xterm")
+        empty.bind("<Button-1>", lambda e: search.focus_set())
+
+        def placeholder(*_args) -> None:  # grey in the empty field, gone with the first key
+            if query.get():
+                empty.place_forget()
+            else:
+                empty.place(x=6, rely=0.5, anchor="w")
+
+        query.trace_add("write", placeholder)
+        placeholder()
         search.bind("<Down>", breaking(lambda: self._focus_list(self._page_list())))
         search.bind("<Return>", breaking(lambda: self._focus_list(self._page_list())))
         only = tk.BooleanVar(value=False)
@@ -330,6 +342,23 @@ class Browser:
             ],
         )
         self._fill(self.files, [])
+        self._wave_hint()
+        self._first(self.chars)
+
+    def _first(self, tree: ttk.Treeview) -> None:
+        """Nothing chosen: the first row, so that what belongs to it shows."""
+        rows = tree.get_children()
+        if rows and not tree.selection():
+            tree.selection_set(rows[0])
+            tree.focus(rows[0])
+
+    def _wave_hint(self) -> None:
+        self.wave.delete("all")
+        self.sample_info.configure(text="")
+        self.wave.create_text(
+            12, WAVE_H / 2, anchor="w", text="choose a file · space plays it · enter inserts it",
+            fill=self.theme["gutter"], font=(FONT_FAMILY, UI_FONT_SIZE),
+        )  # fmt: skip
 
     def selected_char(self) -> str | None:
         """The character (or loop folder, "name/") chosen on the left."""
@@ -530,6 +559,7 @@ class Browser:
             for preset, body in self.language.presets.get(name, {}).items():
                 rows.append((f"{name}/{preset}", ("", f"  ↳ {preset}", body)))
         self._fill(self.synths, rows)
+        self._first(self.synths)
 
     def selected_synth(self) -> tuple[str, str | None] | None:
         row = self._selected(self.synths)
@@ -640,6 +670,7 @@ class Browser:
             for name in self._names("effect", {n: f"{texts[n]} {docs[n]}" for n in texts})
         ]
         self._fill(self.effects, rows)
+        self._first(self.effects)
 
     def _effect_context(self, event) -> str:
         """Right click: the effect under the pointer is chosen, then the menu:

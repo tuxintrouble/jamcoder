@@ -81,7 +81,8 @@ def test_completion_then_template_with_tab_stops(app):
     assert [i.label for i in tab.popup.items] == ["pads", "play", "pluck"]
     shot(app, "completion")
     press(app, "Down", "Tab")
-    assert tab.get_text() == "d1 >> play" and not tab.popup.visible
+    assert tab.get_text() == "d1 >> play()" and not tab.popup.visible
+    assert tab.text.index("insert") == "1.11"  # in the brackets, to go on writing
 
     press(app, "Tab")  # the synth's template
     assert tab.get_text() == 'd1 >> play("x-o-", dur=1/2, amp=0.8, sample=0)'
@@ -314,8 +315,8 @@ def test_midi_learn_replaces_the_number(app):
     tab.text.mark_set("insert", "1.22")
     press(app, "Control-l")
     pump(app, 0.2)  # offline the fake controller answers with knob 1
-    assert tab.get_text() == "p1 >> pluck([0], lpf=nkp[1].hz(200, 8000, default=2000))"
-    assert app.status_msg.get().startswith("learned: nkp[1].hz")
+    assert tab.get_text() == "p1 >> pluck([0], lpf=jcmidi.cc(1).hz(200, 8000, default=2000))"
+    assert app.status_msg.get().startswith("learned: jcmidi.cc(1).hz")
     tab.text.mark_set("insert", "1.3")
     app.midi_learn()
     assert app.status_msg.get() == "put the cursor on a number or behind a ="
@@ -326,11 +327,11 @@ def test_midi_learn_fills_a_missing_value(app):
     type_text(app, "p1 >> pluck([0], lpf=, room=)")
     tab.text.mark_set("insert", "1.21")  # behind lpf=
     press(app, "Control-l")
-    until(app, lambda: tab.get_text() == "p1 >> pluck([0], lpf=nkp[1].hz(200, 8000), room=)")
+    until(app, lambda: tab.get_text() == "p1 >> pluck([0], lpf=jcmidi.cc(1).hz(200, 8000), room=)")
     tab.text.mark_set("insert", "1.end - 1c")  # behind room=
     press(app, "Control-l")
     pump(app, 0.2)
-    assert tab.get_text().endswith("room=nkp[1].f(0, 1))")
+    assert tab.get_text().endswith("room=jcmidi.cc(1).f(0, 1))")
 
 
 def test_duplicate_block_and_load_display(app):
@@ -342,7 +343,10 @@ def test_duplicate_block_and_load_display(app):
     app._dispatch("monitor", {"cpu": 12.0, "ram": 40.0, "sc_cpu": None})
     app._dispatch("server", {"avg_cpu": 3.0, "peak_cpu": 90.0, "synths": 5})
     assert app.status_load.get() == "CPU 12%  RAM 40%  sc 3% (peak 90%) 5 synths"
-    assert all(label.cget("fg") == app.theme["error"] for label in app.load_labels)
+    shown = [app.meters[n] for n in ("CPU", "RAM", "SC")]
+    assert [m.label.cget("text") for m in shown] == ["12%", "40%", "3%"]
+    colours = [m.label.cget("fg") for m in shown]
+    assert colours == [app.theme["muted"], app.theme["muted"], app.theme["error"]]  # sc's peak
 
 
 def test_scene_snapshot_and_block_history(app, tmp_path):
@@ -595,13 +599,13 @@ def test_bookmarks_follow_the_text_and_come_back_with_the_file(app, tmp_path):
     tab.text.delete("4.0", "5.0")
     assert tab.bookmarks() == [4, 8]
     tab.text.mark_set("insert", "1.0")
-    press(app, "F7")
+    press(app, "F3")
     assert tab.cursor_line == 4
-    press(app, "F7")
+    press(app, "F3")
     assert tab.cursor_line == 8
-    press(app, "F7")
+    press(app, "F3")
     assert tab.cursor_line == 4  # round again
-    press(app, "Shift-F7")
+    press(app, "Shift-F3")
     assert tab.cursor_line == 8
     tab.text.mark_set("insert", "4.0")
     press(app, "Control-b")  # off again
@@ -645,7 +649,7 @@ def test_edit_keys_undo_redo_select_all_and_f8(app):
     app.run(blocks.find_block)
     until(app, lambda: "p1" in app.player_states)  # the IDE knows it plays
     tab.text.mark_set("insert", "1.3")
-    press(app, "F8")  # stop the player of the line
+    press(app, "F10")  # stop the player of the line
     until(app, lambda: "p1" not in app.backend.players)
 
 
@@ -708,14 +712,21 @@ def test_completion_opens_while_typing(app):
     typed("l")
     assert tab.popup.visible and any(i.label == "pluck" for i in tab.popup.items)
     shot(app, "completion_while_typing")
-    chosen = tab.popup.selected.insert
+    chosen, items = tab.popup.selected.insert, list(tab.popup.items)
     press(app, "Return")  # Return takes the item, as Tab does
     assert not tab.popup.visible and tab.get_text() == f"x = {chosen}"
     tab.text.delete("1.0", "end")
-    typed("x = pluck")  # nothing left to complete: Return is a new line
-    tab.popup.show("1.4", tab.popup.items or [])  # even if a list were open
+    typed("x = pluck")  # the word is whole, a list still open: Return takes the item
+    tab.popup.show("1.4", [i for i in items if i.insert == "pluck"])
+    assert tab.popup.visible
     press(app, "Return")
-    assert not tab.popup.visible and tab.get_text() == "x = pluck\n"
+    assert not tab.popup.visible and tab.get_text() == "x = pluck"
+    assert "\n" not in tab.get_text()  # no new line with the list open
+    tab.text.delete("1.0", "end")
+    typed("x = pluck")
+    tab.popup.hide()
+    press(app, "Return")  # no list: a new line
+    assert tab.get_text() == "x = pluck\n"
     typed('d1 >> play("xo')
     assert not tab.popup.visible  # inside a string: a pattern, not a name
     tab.text.delete("2.0", "end")  # that takes the line break, too
@@ -876,14 +887,19 @@ def test_new_files_start_with_the_header(app):
     assert tab.get_text().startswith("# untitled 2")
 
 
-def test_the_settings_menu_only_opens_the_settings(app):
+def test_settings_are_under_tools_the_engine_under_run(app):
     menubar = app.root.nametowidget(app.root.cget("menu"))
     titles = {menubar.entrycget(i, "label"): i for i in range(menubar.index("end") + 1)
               if menubar.type(i) == "cascade"}  # fmt: skip
-    menu = app.root.nametowidget(menubar.entrycget(titles["Settings"], "menu"))
-    labels = [menu.entrycget(i, "label") for i in range(menu.index("end") + 1)
-              if menu.type(i) != "separator"]  # fmt: skip
-    assert labels == ["Settings…", "Projection settings…"]  # theme, commenting: in the dialog
+
+    def labels(title):
+        menu = app.root.nametowidget(menubar.entrycget(titles[title], "menu"))
+        return [menu.entrycget(i, "label") for i in range(menu.index("end") + 1)
+                if menu.type(i) not in ("separator", "cascade")]  # fmt: skip
+
+    assert labels("Tools")[-2:] == ["Settings…", "Projection settings…"]
+    assert labels("Run")[-2:] == ["Restart engine", "Keep engine running on quit"]
+    assert "Settings" not in titles and "Engine" not in titles
 
 
 def test_an_empty_editor_says_how_to_go_on(app):
@@ -959,3 +975,146 @@ def test_value_slider_in_a_parameters_list(app):
     tab.text.mark_set("insert", f"1.{line.index('2]')}")  # the notes: none
     press(app, "Control-e")
     assert tab._slider is None
+
+
+def test_a_completed_call_brings_its_brackets_with_the_cursor_inside(app):
+    tab = app.tab
+    type_text(app, "x = linv")
+    tab.complete()
+    pump(app)
+    press(app, "Tab")
+    assert tab.get_text() == "x = linvar()" and tab.text.index("insert") == "1.11"
+    tab.text.delete("1.0", "end")
+    type_text(app, "p1 >> pl([0, 2])")
+    tab.text.mark_set("insert", "1.8")  # behind "pl", the bracket is there already
+    tab.complete()
+    pump(app)
+    tab.popup.move(1)  # pluck after play
+    press(app, "Tab")
+    assert tab.get_text() == "p1 >> pluck([0, 2])" and tab.text.index("insert") == "1.12"
+
+
+def _put(app, text, cursor):
+    t = app.tab.text
+    t.delete("1.0", "end")
+    t.insert("1.0", text)
+    t.tag_remove("sel", "1.0", "end")
+    t.mark_set("insert", cursor)
+    pump(app, 0.05)
+    return t
+
+
+def test_words_go_with_ctrl_backspace_and_home_goes_to_the_code(app):
+    t = _put(app, "    d1 >> pluck", "1.15")
+    press(app, "Control-BackSpace")
+    assert t.get("1.0", "end-1c") == "    d1 >> "
+    t = _put(app, "d1 >> pluck", "1.0")
+    press(app, "Control-Delete")
+    assert t.get("1.0", "end-1c") == " >> pluck"
+    t = _put(app, "    d1 >> pluck()", "1.10")
+    press(app, "Home")
+    assert t.index("insert") == "1.4"
+    press(app, "Home")
+    assert t.index("insert") == "1.0"
+    t.mark_set("insert", "1.10")
+    press(app, "Shift-Home")
+    assert selection(app.tab) == "d1 >> "
+
+
+def test_brackets_and_quotes_come_in_pairs(app):
+    t = _put(app, "d1 >> pluck", "1.11")
+    press(app, "parenleft")
+    assert t.get("1.0", "end-1c") == "d1 >> pluck()" and t.index("insert") == "1.12"
+    press(app, "bracketleft", "bracketright", "parenright")  # over the ] and the )
+    assert t.get("1.0", "end-1c") == "d1 >> pluck([])" and t.index("insert") == "1.15"
+    t = _put(app, "x = f(", "1.6")
+    press(app, "quotedbl", "BackSpace")  # the empty pair goes at once
+    assert t.get("1.0", "end-1c") == "x = f("
+    t = _put(app, "x = 0, 1", "1.4")
+    t.tag_add("sel", "1.4", "1.8")
+    press(app, "bracketleft")  # the selection goes inside
+    assert t.get("1.0", "end-1c") == "x = [0, 1]" and selection(app.tab) == "0, 1"
+    t = _put(app, "f()", "1.2")
+    press(app, "Return")  # the ) on a line below, the cursor in between
+    assert t.get("1.0", "end-1c") == "f(\n    \n)" and t.index("insert") == "2.4"
+    app.apply_settings({"auto_pair": False})
+    t = _put(app, "f", "1.1")
+    press(app, "parenleft")
+    assert t.get("1.0", "end-1c") == "f("
+
+
+def test_lines_move_and_go_with_ctrl_shift(app):
+    t = _put(app, "a\nb\nc\nd", "2.0")
+    t.tag_add("sel", "2.0", "3.1")
+    press(app, "Control-Shift-Up")
+    assert t.get("1.0", "end-1c") == "b\nc\na\nd" and selection(app.tab) == "b\nc"
+    press(app, "Control-Shift-Up")  # at the top: nothing
+    assert t.get("1.0", "end-1c") == "b\nc\na\nd"
+    press(app, "Control-Shift-Down", "Control-Shift-Down")
+    assert t.get("1.0", "end-1c") == "a\nd\nb\nc"
+    t.event_generate("<<Undo>>")
+    pump(app)
+    assert t.get("1.0", "end-1c") == "a\nb\nc\nd"  # one step a move
+    t = _put(app, "a\nb\nc", "2.0")
+    press(app, "Control-K")
+    assert t.get("1.0", "end-1c") == "a\nc"
+    t.mark_set("insert", "2.0")
+    press(app, "Control-K")
+    assert t.get("1.0", "end-1c") == "a"
+
+
+def test_the_partner_bracket_and_the_same_names_are_marked(app):
+    t = _put(app, "d1 >> pluck([0, (1, 2)])\nd1.stop()\n", "1.16")
+    t.focus_force()
+    press(app, "Right", "Left")  # a cursor move marks
+    pump(app, 0.1)
+    assert tagged(app.tab, "bracket") == [("1.16", "1.17"), ("1.21", "1.22")]
+    t.mark_set("insert", "2.1")
+    press(app, "Right")
+    pump(app, 0.1)
+    assert tagged(app.tab, "same_word") == [("1.0", "1.2"), ("2.0", "2.2")]
+    shot(app, "editor_marks")
+
+
+def test_undo_takes_back_a_word_and_paste_indents(app):
+    t = _put(app, "", "1.0")
+    t.edit_reset()
+    for key in ("d", "1", "space", "greater", "greater", "space", "p", "l"):
+        press(app, key)
+    t.event_generate("<<Undo>>")
+    pump(app)
+    assert t.get("1.0", "end-1c") == "d1 >> "
+    t = _put(app, "def f():\n    ", "2.4")
+    app.copy("x = 1\nif x:\n    y = 2")
+    t.event_generate("<<Paste>>")
+    pump(app)
+    assert t.get("1.0", "end-1c") == "def f():\n    x = 1\n    if x:\n        y = 2"
+    t = _put(app, "a\nb", "1.1")
+    press(app, "Control-D")
+    assert t.get("1.0", "end-1c") == "a\na\nb" and t.index("insert") == "2.1"
+
+
+def test_the_line_marks_the_longest_line_and_players_can_be_found(app):
+    app.set_console_side("bottom")  # room for 80 characters in the test window
+    t = _put(app, "d1 >> pluck()\n" + "#" * 80 + "x\nb1 >> bass()\n", "1.0")
+    pump(app, 0.2)
+    tab = app.tab
+    assert tab.ruler.winfo_ismapped()
+    assert tab.ruler.winfo_x() == t.bbox("2.80")[0]  # right before the 81st character
+    shot(app, "editor_ruler")
+    app.apply_settings({"ruler": 0})
+    pump(app)
+    assert not tab.ruler.winfo_ismapped()
+    app.player_palette()
+    pump(app)
+    assert [line for _label, line in app.palette.shown] == [1, 3]
+    app.palette.query.set("b1")
+    pump(app)
+    app.palette.accept()
+    pump(app)
+    assert t.index("insert") == "3.0"
+    find = tab.show_find()
+    find.query.set("d1")
+    find.word.set(True)
+    find.update()
+    assert find.found == [(0, 2)]

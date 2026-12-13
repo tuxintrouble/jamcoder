@@ -1,7 +1,7 @@
 JamCoder
 ========
 
-A live coding music editor. It plays Renardo.
+A live coding DAW. It plays Renardo.
 
 
 1. Install Renardo first

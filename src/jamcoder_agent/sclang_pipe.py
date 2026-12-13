@@ -135,7 +135,7 @@ def keep_draining(process: Any, say: Callable[[str], None] | None = None) -> int
         except AttributeError:
             pass  # a stream without attributes: drained twice at worst
         threading.Thread(
-            target=_drain, args=(stream, say), name=f"ide-agent-sclang-{name}", daemon=True
+            target=_drain, args=(stream, say), name=f"caw-agent-sclang-{name}", daemon=True
         ).start()
         started += 1
     return started

@@ -61,3 +61,11 @@ def line_at(text: str, cursor_line: int) -> Block | None:
     if idx < 0 or idx >= len(lines) or _is_blank(lines[idx]):
         return None
     return Block(cursor_line, cursor_line, lines[idx])
+
+
+def whole(text: str, cursor_line: int) -> Block | None:
+    """All of the text as one Block (None if it is blank): Run all."""
+    lines = text.rstrip("\n").split("\n")
+    if all(_is_blank(line) for line in lines):
+        return None
+    return Block(1, len(lines), "\n".join(lines))

@@ -1,4 +1,5 @@
-"""Controller panel: mirrors the nanoKONTROL2 that lives in the runtime.
+"""Controller panel: mirrors a device that lives in the runtime, a pad
+controller (the launcher's grid) or a `Controller` of live code (its groups).
 
 The panel owns no controller state: it draws what a `controller` event says
 and hands every input back through two callbacks; the next event shows the
@@ -12,35 +13,13 @@ import tkinter as tk
 from collections.abc import Callable
 
 from .popups import place_popup
-from .theme import DARK, FONT_FAMILY
+from .theme import DARK, FONT_FAMILY, blend
 
-STRIPS = 8
 KNOB_SIZE = 40
 FADER_W, FADER_H = 28, 104
 WHEEL_STEP = 0.02
 TOOLTIP_MS = 500
 
-LEFT_BUTTONS = [
-    ("TRACK", [("◀", "track_prev", 3), ("▶", "track_next", 3)]),
-    (
-        "CYCLE  MARKER",
-        [("CYCLE", "cycle", 6), ("SET", "marker_set", 4), ("◀", "marker_prev", 2)]
-        + [("▶", "marker_next", 2)],
-    ),
-    (
-        "TRANSPORT",
-        [("◀◀", "rew", 3), ("▶▶", "ff", 3), ("■", "stop", 3), ("▶", "play", 3), ("●", "rec", 3)],
-    ),
-]
-FIXED_HELP = {
-    "cycle": "mixer / parameter",
-    "track_prev": "prev bank / page",
-    "track_next": "next bank / page",
-    "s": "stop / start",
-    "m": "mute",
-    "r": "stop / start at bar",
-}
-STATEFUL = ("s", "m", "r")  # LEDs follow the controller, not the mouse
 CUSTOM_COLUMNS = 12  # controls of a group in one row; more go on in the next
 
 
@@ -51,21 +30,9 @@ def clamp(value: float) -> float:
     return max(0.0, min(1.0, value))
 
 
-def mode_text(state: dict) -> str:
-    """ "MIXER  Bk1/4" or "PARAMETER  Pg2/4"."""
-    pages = state.get("pages", 4)
-    if state.get("mode") == "param":
-        return f"PARAMETER  Pg{state.get('page', 1)}/{pages}"
-    return f"MIXER  Bk{state.get('bank', 1)}/{pages}"
-
-
 def device_text(state: dict) -> str:
     device = state.get("device") or "controller"
     return f"{device}: {'connected' if state.get('connected') else 'on-screen only'}"
-
-
-def strip_title(strip: dict) -> str:
-    return f"Ch{strip.get('channel', '?')} {strip.get('player') or ''}".strip()
 
 
 def knob_point(value: float | None, size: int = KNOB_SIZE) -> tuple[float, float]:
@@ -171,26 +138,27 @@ class Knob(_Control):
 class Fader(_Control):
     rest = 0.0
 
-    def __init__(self, parent: tk.Misc, on_change, theme: dict) -> None:
+    def __init__(self, parent: tk.Misc, on_change, theme: dict, height: int = FADER_H) -> None:
+        self.height = height  # the mixer's are longer, to be set finer
         canvas = tk.Canvas(
             parent,
             width=FADER_W,
-            height=FADER_H,
+            height=height,
             bg=theme["panel"],
             highlightthickness=0,
             cursor="hand2",
         )
         x = FADER_W / 2
-        canvas.create_line(x, 10, x, FADER_H - 10, fill=theme["bg"], width=6)
-        self.fill = canvas.create_line(x, FADER_H - 10, x, FADER_H - 10, width=2)
+        canvas.create_line(x, 10, x, height - 10, fill=theme["bg"], width=6)
+        self.fill = canvas.create_line(x, height - 10, x, height - 10, width=2)
         self.thumb = canvas.create_rectangle(3, 0, FADER_W - 3, 14, outline=theme["gutter"])
         super().__init__(canvas, on_change, theme)
         self._draw()
 
     def _draw(self) -> None:
-        x, y = FADER_W / 2, fader_y(self.value)
+        x, y = FADER_W / 2, fader_y(self.value, self.height)
         self.canvas.coords(self.thumb, 3, y - 7, FADER_W - 3, y + 7)
-        self.canvas.coords(self.fill, x, FADER_H - 10, x, y)
+        self.canvas.coords(self.fill, x, self.height - 10, x, y)
         self.canvas.itemconfigure(
             self.thumb, fill=self.theme["gutter"] if self.dim else self.theme["fg"]
         )
@@ -200,10 +168,20 @@ class Fader(_Control):
 
     def _press(self, event) -> None:
         self.dragging = True
-        self.set(fader_value(event.y))
+        self.set(fader_value(event.y, self.height))
 
     def _drag(self, event) -> None:
-        self.set(fader_value(event.y))
+        self.set(fader_value(event.y, self.height))
+
+
+def hover_ring(widget: tk.Widget, theme: dict, rest: str | None = None) -> None:
+    """A 1-px ring that lights while the mouse is on a button (audit U25): the
+    button's own colour stays the state's."""
+    calm = rest or theme["panel"]
+    lit = blend(calm, theme["fg"], 0.45)
+    widget.configure(highlightthickness=1, highlightbackground=calm, highlightcolor=calm)
+    widget.bind("<Enter>", lambda e: widget.configure(highlightbackground=lit), add="+")
+    widget.bind("<Leave>", lambda e: widget.configure(highlightbackground=calm), add="+")
 
 
 class Tooltip:
@@ -244,7 +222,7 @@ class Tooltip:
             self.tip = None
 
 
-GRID_KINDS = ("grid", "apc_mini")  # pad controllers (launch_grid.py)
+GRID_KINDS = ("grid",)  # pad controllers (launch_grid.py)
 
 
 class ControllerPanel(tk.Frame):
@@ -265,7 +243,6 @@ class ControllerPanel(tk.Frame):
         self.font = (FONT_FAMILY, 8)
         self.bold = (FONT_FAMILY, 9, "bold")
         self.buttons: dict[str, tk.Label] = {}
-        self.strips: list[dict] = []
         self._lit: dict[str, bool] = {}
         self._labels: dict[str, dict] = {}  # options last given to each label
         self.custom: tk.Frame | None = None  # any other controller, see _show_custom
@@ -339,71 +316,20 @@ class ControllerPanel(tk.Frame):
         # several devices docked: a tab per device above them (`set_tabs`)
         self.tabs = tk.Frame(self, bg=theme["panel"])
         self._tab_names: tuple = ()
-        self.nano = tk.Frame(self, bg=theme["panel"])
-        self.nano.grid(row=1, column=0, sticky="nw")
-        left = tk.Frame(self.nano, bg=theme["panel"])
-        left.grid(row=0, column=0, sticky="nw", padx=(0, 12))
-        self.device = self._label(left, anchor="w", width=28)
-        self.device.pack(anchor="w")
-        self.mode = self._label(left, anchor="w", font=self.bold, fg=theme["fg"])
-        self.mode.pack(anchor="w", pady=(0, 6))
-        for title, items in LEFT_BUTTONS:
-            self._label(left, title).pack(anchor="w")
-            row = tk.Frame(left, bg=theme["panel"])
-            row.pack(anchor="w", pady=(1, 5))
-            for text, name, width in items:
-                self._button(row, text, name, width).pack(side=tk.LEFT, padx=2)
-
-        for i in range(STRIPS):
-            n = i + 1
-            frame = tk.Frame(self.nano, bg=theme["panel"], padx=2)
-            frame.grid(row=0, column=n, sticky="n")
-            head = self._label(frame, f"Ch{n}", font=self.bold, fg=theme["fg"], width=11)
-            head.pack()
-            knob = Knob(frame, lambda v, n=n: self.on_control("knob", n, v), theme)
-            knob.canvas.pack(pady=(2, 0))
-            knob_text = self._label(frame, width=15, height=2, wraplength=104)
-            knob_text.pack()
-            middle = tk.Frame(frame, bg=theme["panel"])
-            middle.pack(pady=(2, 0))
-            column = tk.Frame(middle, bg=theme["panel"])
-            column.pack(side=tk.LEFT, padx=(0, 8), anchor="n")
-            for letter in STATEFUL:
-                self._button(column, letter.upper(), f"{letter}{n}", 2).pack(pady=4)
-            fader = Fader(middle, lambda v, n=n: self.on_control("fader", n, v), theme)
-            fader.canvas.pack(side=tk.LEFT)
-            fader_text = self._label(frame, width=15, height=2, wraplength=104)
-            fader_text.pack()
-            self.strips.append(
-                {"head": head, "knob": knob, "knob_text": knob_text}
-                | {"fader": fader, "fader_text": fader_text}
-            )
 
     # --- input --------------------------------------------------------------------
 
     def _help(self, name: str) -> str:
-        if name in FIXED_HELP:
-            return FIXED_HELP[name]
-        if ":" in name:
-            group, _, n = name.rpartition(":")
-            for g in self.state.get("groups") or []:
-                if g.get("name") == group and n.isdigit():
-                    controls = g.get("controls") or []
-                    return controls[int(n) - 1].get("text", "") if int(n) <= len(controls) else ""
-            return ""
-        if name[0] in STATEFUL and name[1:].isdigit():
-            return FIXED_HELP[name[0]]
-        return (self.state.get("buttons") or {}).get(name, "")
-
-    def _stateful(self, name: str) -> bool:
-        if ":" in name:  # a button of another controller: its LED says what it does
-            return True
-        return name == "cycle" or (name[0] in STATEFUL and name[1:].isdigit())
+        """A button's tooltip ("group:3"): what its control drives."""
+        group, _, n = name.rpartition(":")
+        for g in self.state.get("groups") or []:
+            if g.get("name") == group and n.isdigit():
+                controls = g.get("controls") or []
+                return controls[int(n) - 1].get("text", "") if int(n) <= len(controls) else ""
+        return ""
 
     def _press(self, name: str, pressed: bool) -> None:
-        if not self._stateful(name):
-            self._led(name, pressed)  # transport lights while held
-        self.on_button(name, pressed)
+        self.on_button(name, pressed)  # its LED says what it does: the next event
 
     # --- display ------------------------------------------------------------------
 
@@ -427,36 +353,13 @@ class ControllerPanel(tk.Frame):
         if self.apc is not None:
             self.apc.destroy()
             self.apc = None
-            self.nano.grid()
         if state.get("groups"):
             self._show_custom(state)
             return
         if self.custom is not None:
             self.custom.destroy()
             self.custom, self._shape = None, None
-            self.nano.grid()
-        theme = self.theme
         self.state = state
-        param = state.get("mode") == "param"
-        self._set_label(self.device, text=device_text(state))
-        self._set_label(
-            self.mode, text=mode_text(state), fg=theme["led_on"] if param else theme["fg"]
-        )
-        self._led("cycle", param)
-        self._led("rec", bool(state.get("recording")))  # count-in or recording
-        for i, strip in enumerate((state.get("strips") or [])[:STRIPS]):
-            widgets = self.strips[i]
-            self._set_label(widgets["head"], text=strip_title(strip))
-            for kind in ("knob", "fader"):
-                control = strip.get(kind) or {}
-                widgets[kind].show(control.get("value"), bool(control.get("untouched")))
-                self._set_label(
-                    widgets[f"{kind}_text"],
-                    text=control.get("text", ""),
-                    fg=theme["fg"] if control.get("linked") else theme["muted"],
-                )
-            for letter in STATEFUL:
-                self._led(f"{letter}{i + 1}", bool(strip.get(letter)))
 
     # --- a pad controller (APC mini, Launchpad, …): the launcher's grid ------------------
 
@@ -468,7 +371,6 @@ class ControllerPanel(tk.Frame):
             self.apc.destroy()
             self.apc = None
         if self.apc is None:
-            self.nano.grid_remove()
             if self.custom is not None:
                 self.custom.destroy()
                 self.custom, self._shape = None, None
@@ -522,7 +424,6 @@ class ControllerPanel(tk.Frame):
 
     def _build_custom(self, state: dict) -> None:
         theme = self.theme
-        self.nano.grid_remove()
         if self.custom is not None:
             self.custom.destroy()
         for name in [b for b in self.buttons if ":" in b]:

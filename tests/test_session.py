@@ -184,20 +184,43 @@ def test_settings_values_are_cleaned():
         "session_token": False,
         "session_port": 6000,
         "theme": "x",
-        "console_side": "bottom",
+        "console_side": "right",
         "complete_after": 1,  # the default
         "comment_stops": True,  # Ctrl+/ stops the players of the lines
+        "auto_pair": True,  # ( [ { " ' typed with their partner
+        "ruler": 80,  # the line after 80 characters
+        "block_colours": True,  # a line beside the code in the block's colour
+        "line_numbers": True,
+        "params_on_new_lines": True,  # the player view: a parameter a line
+        "pv_outside": True,  # parameters the code does not name: controls behind
+        "pv_order": "split",
+        "launcher_mode": "rerun",  # a playing pad pressed again runs again
+        "launcher_follow": "cursor",
+        "pv_fill": "rows",
+        "pv_exclude": "dur, sus",
+        "views_window": False,  # mixer, player view, launcher under the editor
         "new_file_header": "",
+        "track_colours": "",
         "record_folder": "",
         "record_format": "flac",
         "record_fps": 25,
         "keep_runtime": False,
+        "loop_bars": 4,  # a take of the audio input (Shift+F11)
+        "loop_channel": 1,
+        "loop_stereo": False,
+        "loop_click": True,
+        "loop_offset": 0,
+        "loop_gain": 0.0,
+        "loop_monitor": False,
         "osc_side": "right",
         "auto_hide_bottom": False,
         "auto_hide_right": False,
     }
     assert cleaned({"record_format": "ogg", "record_fps": "7"})["record_format"] == "flac"
     assert cleaned({"record_fps": "30"})["record_fps"] == 30
+    loop = cleaned({"loop_bars": "3", "loop_channel": "0", "loop_offset": "900", "loop_gain": 30})
+    assert (loop["loop_bars"], loop["loop_channel"], loop["loop_offset"]) == (4, 1, 500)
+    assert loop["loop_gain"] == 24.0 and cleaned({"loop_bars": 0})["loop_bars"] == 0  # free
     assert cleaned({"comment_stops": False})["comment_stops"] is False
     assert cleaned({"complete_after": "off"})["complete_after"] == 0
     assert cleaned({"complete_after": "3"})["complete_after"] == 3

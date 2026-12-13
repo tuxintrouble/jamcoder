@@ -9,12 +9,13 @@ from __future__ import annotations
 
 import itertools
 import re
+import time
 import tkinter as tk
 from collections.abc import Callable
 from tkinter import font as tkfont
 from tkinter import ttk
 
-from . import bookmarks, collab, indent, snippets
+from . import bookmarks, collab, editing, indent, snippets
 from .blocks import Block, find_block
 from .documents import Document
 from .editor_live import InlineSlider, LivePart
@@ -37,6 +38,9 @@ EMPTY_HINT = (
     "Ctrl+Space completes  ·  Ctrl+P all commands  ·  Help > Tutorials"
 )
 COMPLETE_WINDOW = 200  # lines above and below the cursor that completion sees
+DIMMED = ("ok", "knob", "warn", "led_on", "muted")  # what a strip lights, dimmed elsewhere
+BRACKET_WINDOW = 60  # lines above and below the cursor searched for a bracket's partner
+PAIR_CHARS = "([{)]}\"'"  # typed with their partner, or over it
 INDENT = "    "
 _serial = itertools.count(1)
 
@@ -100,6 +104,13 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
         self.host = host or Host()
         self.find: FindBar | None = None  # made with the first Ctrl+F
         self.auto_complete = AUTO_CHARS  # letters before the list opens by itself; 0: never
+        self.auto_pair = True  # ( [ { " ' come with their partner
+        self._marks_job: str | None = None  # the matching bracket and the same words, soon
+        self._typed: tuple[int, float] | None = None  # kind of the last typed character, when
+        self.ruler_column = 0  # the thin line after this many characters; 0: none
+        self.block_colours: dict[int, str] = {}  # line -> #rrggbb: a thin line beside the code
+        self.elsewhere: frozenset[int] = frozenset()  # lines whose player another line started
+        self._origin = 6  # x of column 0 (the text's padx), less any sideways scroll
         self._failures: set[tuple[str, str]] = set()  # reported once each
         self.serial = next(_serial)
         self.players: list[PlayerLine] = []
@@ -114,6 +125,9 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
         self.linting = True
         self._live_job: str | None = None
         self._has_strip = type(self.language).players is not Language.players
+        self.show_strip = True  # the players' buttons left of the numbers (View menu)
+        self.show_numbers = True  # the line numbers (settings, page editor)
+        self._sized_strip = -1
         self.problems: list[Problem] = []
         self._lint_job: str | None = None
         self._stops: list[tuple[str, str]] = []  # marks of the snippet being filled in
@@ -158,7 +172,7 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
             insertwidth=2,
         )
         self.scroll = ttk.Scrollbar(self, orient=tk.VERTICAL, command=self.text.yview)
-        self.text.configure(yscrollcommand=self._on_scroll)
+        self.text.configure(yscrollcommand=self._on_scroll, xscrollcommand=self._on_xscroll)
         self.gutter.pack(side=tk.LEFT, fill=tk.Y)
         self.gutter.bind("<Button-1>", self._strip_clicked)
         self.scroll.pack(side=tk.RIGHT, fill=tk.Y)
@@ -174,9 +188,20 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
         )
         self.text.tag_configure("warning", underline=True, underlinefg=theme["warn"])
         self.text.tag_configure("note", background=theme["note"])
+        self.text.tag_configure(
+            "same_word", background=blend(theme["current_line"], theme["select"], 0.45)
+        )
+        self.text.tag_configure(
+            "bracket", background=blend(theme["bg"], theme["select"], 0.8), foreground=theme["fg"]
+        )
         self.text.tag_raise("note")
+        self.text.tag_lower("same_word")
         self.text.tag_lower("current_line")
         self.text.tag_raise("sel")
+        self.ruler = tk.Frame(
+            self.text, width=1, bg=blend(theme["bg"], theme["gutter"], 0.45), cursor="xterm"
+        )
+        self.ruler.bind("<Button-1>", self._ruler_clicked)
         self.popup = CompletionPopup(self.text, theme)
         self.help = HelpPopup(self.text, theme)
         # an empty editor says how to go on; the first letter takes it away
@@ -212,6 +237,13 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
             except tk.TclError:
                 pass  # no such key on this system
         self.text.bind("<BackSpace>", self._backspace)
+        self.text.bind("<Control-BackSpace>", lambda e: self.delete_word(-1))
+        self.text.bind("<Control-Delete>", lambda e: self.delete_word(1))
+        self.text.bind("<Home>", lambda e: self.home(select=False))
+        self.text.bind("<Shift-Home>", lambda e: self.home(select=True))
+        self.text.bind("<KeyPress>", self._undo_step, add=True)
+        self.text.bind("<KeyPress>", self._pair_key, add=True)
+        self.text.bind("<<Paste>>", self._paste)
         self.text.bind("<KeyPress-space>", self._space, add=True)
         self.text.bind("<KP_Enter>", self._return)
         for sequence, direction, fine in (
@@ -288,9 +320,66 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
         self.font = (FONT_FAMILY, size)
         self.text.configure(font=self.font)
         self._char = tkfont.Font(font=self.font).measure("0")
-        strip = 10 * self._char if self._has_strip else 0
-        self.gutter.configure(width=strip + 4 * self._char + 14)
+        self._size_gutter()
+        self._place_ruler()
+
+    # --- the line at the longest line ---------------------------------------------
+
+    def _strip_width(self) -> int:
+        """The players' buttons take room only when the text has players."""
+        shown = self._has_strip and self.show_strip and bool(self.players)
+        return 10 * self._char if shown else 0
+
+    def _size_gutter(self) -> None:
+        self._sized_strip = strip = self._strip_width()
+        numbers = 4 * self._char + 14 if self.show_numbers else 8  # 8: bookmark and colour
+        self.gutter.configure(width=strip + numbers)
         self._draw_gutter()
+
+    def set_gutter(self, strip: bool | None = None, numbers: bool | None = None) -> None:
+        """Show or hide the players' buttons and the line numbers."""
+        if strip is not None:
+            self.show_strip = strip
+        if numbers is not None:
+            self.show_numbers = numbers
+        self._size_gutter()
+
+    def set_block_colours(self, colours: dict[int, str]) -> None:
+        """{line: #rrggbb} of the blocks that have a colour (the app's tracks)."""
+        if colours != self.block_colours:
+            self.block_colours = colours
+            self._draw_gutter()
+
+    def set_ruler(self, column: int) -> None:
+        self.ruler_column = column
+        self._place_ruler()
+
+    def _on_xscroll(self, first: str, last: str) -> None:
+        self._place_ruler()
+
+    def _place_ruler(self) -> None:
+        """At its column, also when the text is scrolled sideways: the cursor's
+        place on screen says where column 0 is."""
+        if not self.ruler_column:
+            self.ruler.place_forget()
+            return
+        box = self.text.bbox("insert")
+        if box is not None:
+            line_text = self.text.get("insert linestart", "insert")
+            self._origin = box[0] - len(line_text.expandtabs(4)) * self._char
+        elif float(self.text.xview()[0]) == 0:
+            self._origin = int(self.text.cget("padx"))
+        x = self._origin + self.ruler_column * self._char
+        if 0 < x < self.text.winfo_width():
+            self.ruler.place(x=x, y=0, relheight=1, width=1, bordermode="outside")
+        else:
+            self.ruler.place_forget()
+
+    def _ruler_clicked(self, event) -> None:
+        """A click on the line goes to the text below it."""
+        self.text.focus_set()
+        self.text.mark_set("insert", f"@{event.x + self.ruler.winfo_x()},{event.y}")
+        self._clicked()
 
     # --- change tracking -------------------------------------------------------
 
@@ -473,6 +562,36 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
         self.text.tag_add("current_line", "insert linestart", "insert lineend+1c")
         self._draw_gutter()
         self._inform()
+        self._place_ruler()
+        if self._marks_job is None:
+            self._marks_job = self.after_idle(self._mark_around)
+
+    def _mark_around(self) -> None:
+        """The bracket's partner at the cursor, and the other places of the
+        name the cursor is in (not with a selection)."""
+        self._marks_job = None
+        text = self.text
+        text.tag_remove("bracket", "1.0", "end")
+        text.tag_remove("same_word", "1.0", "end")
+        line, col = self._cursor()
+        first = max(1, line - BRACKET_WINDOW)
+        window = text.get(f"{first}.0", f"{line + BRACKET_WINDOW}.0 lineend")
+        cursor = len(text.get(f"{first}.0", "insert"))
+        found = editing.matching(editing.brackets(window), window, cursor)
+        if found is not None:
+            for spot in found:
+                start = f"{first}.0 + {spot}c"
+                text.tag_add("bracket", start, f"{start} + 1c")
+        if text.tag_ranges("sel"):
+            return
+        row = self._line_text()
+        word = editing.word_at(row, col)
+        if word is None:
+            return
+        spans = editing.occurrences(self.get_text(), row[word[0] : word[1]])
+        if len(spans) > 1:
+            for start, end in spans:
+                text.tag_add("same_word", offset(start), offset(end))
 
     def _clicked(self, event=None) -> None:
         self.popup.hide()
@@ -503,11 +622,6 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
         hint = "" if self.plain else self.language.hint(self._line_text(), col)
         self.on_info(self, hint, False)
 
-    def set_linting(self, on: bool) -> None:
-        """Off for files that are not code to run, such as snippets."""
-        self.linting = on
-        self.lint_now()
-
     def _failed_once(self, where: str, exc: Exception) -> None:
         """Tell the host about a skipped step, once per step and kind of error."""
         key = (where, type(exc).__name__)
@@ -527,7 +641,10 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
             self.problems, self.players = [], []
             self._failed_once("lint", exc)
         self._scan_sliders()
-        self._draw_gutter()
+        if self._strip_width() != self._sized_strip:
+            self._size_gutter()  # the first player came, or the last went
+        else:
+            self._draw_gutter()
         self.text.tag_remove("warning", "1.0", "end")
         for p in self.problems:
             self.text.tag_add("warning", at(p.line, p.start), at(p.line, p.end))
@@ -575,7 +692,15 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
         if item is not None:
             line, col = self._cursor()
             typed = re.search(r"\w*\Z", self._line_text()[:col]).group()
-            self._replace(at(line, col - len(typed)), "insert", item.insert)
+            new, after = item.insert, self.text.get("insert", "insert lineend")
+            if new.endswith("(") and after[:1] == "(":  # the bracket is there: into it
+                self._replace(at(line, col - len(typed)), "insert", new[:-1])
+                self.text.mark_set("insert", "insert +1c")
+            elif new.endswith("(") and not re.match(r"\w", after):  # the pair, the cursor in it
+                self._replace(at(line, col - len(typed)), "insert", new + ")")
+                self.text.mark_set("insert", "insert -1c")
+            else:
+                self._replace(at(line, col - len(typed)), "insert", new)
         return "break"
 
     def _space(self, event) -> None:
@@ -599,9 +724,13 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
             self.shift_lines()
             return "break"
         line, col = self._cursor()
-        template = self.language.template(self._line_text(), col)
+        row = self._line_text()
+        end = "insert"
+        if row[col - 1 : col] == "(" and row[col:].strip() == ")":  # in the empty pair
+            row, col, end = row[: col - 1], col - 1, "insert lineend"  # `play(|)`: as `play`
+        template = self.language.template(row, col)
         if template is not None:
-            self.text.delete(at(line, template[0]), "insert")
+            self.text.delete(at(line, template[0]), end)
             self.insert_snippet(template[1])
         else:
             self.text.insert("insert", INDENT)
@@ -627,11 +756,9 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
 
     def _return(self, event=None) -> str | None:
         if self.popup.visible:
-            item = self.popup.selected
-            typed = re.search(r"\w*\Z", self._line_text()[: self._cursor()[1]]).group()
-            if item is not None and item.insert != typed:
-                return self.accept_completion()  # Return takes the item, as Tab does
-            self.popup.hide()  # the word is complete already: a new line
+            if self.popup.selected is not None:  # Return takes the item, as Tab does,
+                return self.accept_completion()  # never a new line with the list open
+            self.popup.hide()
         if self._stops:
             self.end_snippet(to_end=True)
             return "break"
@@ -646,13 +773,181 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
         text.edit_separator()
         if before and not before.strip():
             text.delete("insert linestart", "insert")  # no blanks on an empty line
-        text.insert("insert", "\n" + indent.after_return(before))
+        inner = indent.after_return(before)
+        if before[-1:] in editing.OPENERS and text.get("insert") == editing.OPENERS[before[-1]]:
+            base = before[: len(before) - len(before.lstrip())]  # f(|) : the ) on a line below
+            text.insert("insert", "\n" + inner + "\n" + base)
+            text.mark_set("insert", f"insert -{len(base) + 1}c")
+        else:
+            text.insert("insert", "\n" + inner)
         text.see("insert")
         return "break"
+
+    # --- keys of every editor -------------------------------------------------------
+
+    def delete_word(self, direction: int) -> str:
+        """Ctrl+Backspace / Ctrl+Delete: the word (or run of signs) before or
+        after the cursor; at the line's edge the line break."""
+        text = self.text
+        if text.tag_ranges("sel"):
+            text.delete("sel.first", "sel.last")
+            return "break"
+        line, col = self._cursor()
+        row = self._line_text()
+        if direction < 0:
+            to = editing.word_left(row, col)
+            start, end = ("insert -1c", "insert") if to < 0 else (at(line, to), "insert")
+        else:
+            to = editing.word_right(row, col)
+            start, end = ("insert", "insert +1c") if to < 0 else ("insert", at(line, to))
+        text.edit_separator()
+        text.delete(start, end)
+        text.see("insert")
+        return "break"
+
+    def home(self, select: bool) -> str:
+        """Home goes to the code first, then to the line start; Shift selects."""
+        line, col = self._cursor()
+        target = at(line, editing.smart_home(self._line_text(), col))
+        if select:
+            self.text.tk.call("tk::TextKeySelect", self.text._w, target)
+        else:
+            self.text.tag_remove("sel", "1.0", "end")
+            self.text.mark_set("insert", target)
+        self.text.see("insert")
+        return "break"
+
+    def _undo_step(self, event) -> None:
+        """Typing makes an undo step a word (or run of blanks or signs), and
+        one after a pause; Tk alone would take back the whole line at once."""
+        char = event.char
+        if not char or not char.isprintable() or event.state & CONTROL:
+            return
+        kind, now = editing.kind(char), time.monotonic()
+        if self._typed is not None and (kind != self._typed[0] or now - self._typed[1] > 1):
+            self.text.edit_separator()
+        self._typed = (kind, now)
+
+    def _paste(self, event=None) -> str:
+        """Paste in the place of the selection, lines indented as the cursor's
+        line (editing.reindent), as one undo step."""
+        text = self.text
+        try:
+            pasted = text.clipboard_get().replace("\r\n", "\n")
+        except tk.TclError:
+            return "break"  # nothing to paste
+        if text.tag_ranges("sel"):
+            start, end = text.index("sel.first"), text.index("sel.last")
+        else:
+            start = end = text.index("insert")
+        new = editing.reindent(pasted, text.get(f"{start} linestart", start))
+        self._replace(start, end, new)
+        text.tag_remove("sel", "1.0", "end")
+        text.mark_set("insert", f"{start} + {len(new)}c")
+        text.see("insert")
+        return "break"
+
+    def duplicate_lines(self) -> None:
+        """Ctrl+Shift+D: the selected lines (or the cursor's) once more below;
+        cursor and selection go to the copy."""
+        text = self.text
+        first, last = self.selected_lines()
+        block = text.get(f"{first}.0", f"{last}.end")
+        selection = [text.index(i) for i in text.tag_ranges("sel")]
+        line, col = self._cursor()
+        self._replace(f"{last}.end", f"{last}.end", "\n" + block)
+        step = last - first + 1
+        text.tag_remove("sel", "1.0", "end")
+        if selection:
+            text.tag_add(
+                "sel", *(f"{int(i.split('.')[0]) + step}.{i.split('.')[1]}" for i in selection)
+            )
+        text.mark_set("insert", at(line + step, col))
+        text.see("insert")
+
+    def _pair_key(self, event) -> str | None:
+        """( [ { " ' with their partner, ) ] } " ' over the one there; a
+        selection gets put in the pair."""
+        char = event.char
+        if not self.auto_pair or self.plain or not char or char not in PAIR_CHARS:
+            return None
+        if self.popup.visible:
+            self.popup.hide()
+        text = self.text
+        if text.tag_ranges("sel"):
+            if char in editing.CLOSERS:
+                return None
+            inner = text.get("sel.first", "sel.last")
+            start = text.index("sel.first")
+            self._replace("sel.first", "sel.last", char + inner + editing.closing(char))
+            text.tag_add("sel", f"{start} +1c", f"{start} +{len(inner) + 1}c")
+            text.mark_set("insert", f"{start} +{len(inner) + 1}c")
+            return "break"
+        what = editing.typed(
+            char, text.get("insert linestart", "insert"), text.get("insert", "insert lineend")
+        )
+        if what == "over":
+            text.mark_set("insert", "insert +1c")
+        elif what == "pair":
+            text.edit_separator()
+            text.insert("insert", char + editing.closing(char))
+            text.mark_set("insert", "insert -1c")
+        else:
+            return None
+        text.see("insert")
+        return "break"
+
+    def move_lines(self, direction: int) -> bool:
+        """Ctrl+Shift+Up / Down: the selected lines (or the cursor's) one line
+        up or down, as one undo step; cursor and selection go along."""
+        text = self.text
+        first, last = self.selected_lines()
+        total = int(text.index("end-1c").split(".")[0])
+        top, bottom = (first - 1, last) if direction < 0 else (first, last + 1)
+        if top < 1 or bottom > total:
+            return False
+        old = text.get(f"{top}.0", f"{bottom}.end").split("\n")
+        start, end = first - top, last - top
+        new = editing.move_lines(old, start, end, direction)
+        selection = [text.index(i) for i in text.tag_ranges("sel")]
+        line, col = self._cursor()
+        self._replace(f"{top}.0", f"{bottom}.end", "\n".join(new))
+        text.tag_remove("sel", "1.0", "end")
+        text.mark_set("insert", at(line + direction, col))
+        if selection:
+            lines = [(int(i.split(".")[0]) + direction, i.split(".")[1]) for i in selection]
+            text.tag_add("sel", *(f"{n}.{c}" for n, c in lines))
+        text.see("insert")
+        self._draw_gutter()
+        return True
+
+    def delete_lines(self) -> None:
+        """Ctrl+Shift+K: the selected lines (or the cursor's) go."""
+        text = self.text
+        first, last = self.selected_lines()
+        col = self._cursor()[1]
+        total = int(text.index("end-1c").split(".")[0])
+        if last < total:
+            self._replace(f"{first}.0", f"{last + 1}.0", "")
+        elif first > 1:
+            self._replace(f"{first - 1}.end", f"{last}.end", "")
+            first -= 1
+        else:
+            self._replace("1.0", "end-1c", "")
+        text.tag_remove("sel", "1.0", "end")
+        row = text.get(f"{first}.0", f"{first}.end")
+        text.mark_set("insert", at(first, min(col, len(row))))
+        text.see("insert")
+        self._draw_gutter()
 
     def _backspace(self, event=None) -> str | None:
         if self.text.tag_ranges("sel"):
             return None
+        if self.auto_pair and editing.empty_pair(
+            self.text.get("insert linestart", "insert"), self.text.get("insert", "insert lineend")
+        ):
+            self.text.delete("insert -1c", "insert +1c")
+            return "break"
         count = indent.backspace(self.text.get("insert linestart", "insert"))
         if count < 2:
             return None  # Tk's own
@@ -799,28 +1094,36 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
                 gutter.create_rectangle(
                     0, info[1] + 2, 4, info[1] + info[3] - 2, fill=self.theme["knob"], width=0
                 )
-            player = players.get(line)
+            colour = self.block_colours.get(line)
+            if colour:  # the block's track colour, a thin line right beside the code
+                gutter.create_rectangle(
+                    width - 3, info[1], width - 1, info[1] + info[3], fill=colour, width=0
+                )
+            player = players.get(line) if self.show_strip else None
             if player is not None:
                 self._draw_player(player, info[1] + info[3] // 2)
-            gutter.create_text(
-                width - 8,
-                info[1] + info[3] // 2,
-                anchor="e",
-                text=str(line),
-                font=self.font,
-                fill=self.theme["fg"] if line == current else self.theme["gutter"],
-            )
+            if self.show_numbers:
+                gutter.create_text(
+                    width - 8,
+                    info[1] + info[3] // 2,
+                    anchor="e",
+                    text=str(line),
+                    font=self.font,
+                    fill=self.theme["fg"] if line == current else self.theme["gutter"],
+                )
             index = text.index(f"{line + 1}.0")
             if int(index.split(".")[0]) == line:  # last line
                 break
 
     def _draw_player(self, player: PlayerLine, y: int) -> None:
-        """Channel, running dot and S/M/R, with the LED logic of the nanoKONTROL2:
+        """Mixer strip, running dot and S/M/R, with the LED logic of a mixer:
         S lit = stopped, M lit = muted, R lit = stop at the bar is pending."""
         gutter, theme, char = self.gutter, self.theme, self._char
         state = self.player_states.get(player.name)
         channel = self.bindings.get(player.name)
         font = (FONT_FAMILY, max(7, self.font[1] - 2))
+        if player.line in self.elsewhere:  # it plays, but what another line started
+            theme = {**theme, **{k: blend(theme["bg"], theme[k], 0.4) for k in DIMMED}}
         if channel:
             gutter.create_text(
                 2 * char + 2, y, anchor="e", text=str(channel), font=font, fill=theme["muted"]
@@ -870,6 +1173,24 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
         if (states, bindings) != (self.player_states, self.bindings):
             self.player_states, self.bindings = states, bindings
             self._draw_gutter()
+
+    def set_elsewhere(self, lines) -> None:
+        """Lines of running players that another line (block) started: their
+        strip is dimmed, the line that runs stays lit."""
+        lines = frozenset(lines)
+        if lines != self.elsewhere:
+            self.elsewhere = lines
+            self._draw_gutter()
+
+    def current_players(self) -> list[PlayerLine]:
+        """The players of the text as it is now, not as the last lint saw it."""
+        if self.plain:
+            return []
+        try:
+            return self.language.players(self.get_text())
+        except Exception as exc:  # a parser bug must never get in the way of playing
+            self._failed_once("players", exc)
+            return []
 
     def player_at_cursor(self) -> PlayerLine | None:
         line = self.cursor_line

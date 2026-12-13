@@ -5,18 +5,17 @@ it with a timestamp, which is right for patterns and far too late for keys.
 This module builds the very same OSC bundle a Player would send (synth plus
 its effect chain, see `Server.get_bundle`) and sends it with timestamp 0, which
 SuperCollider plays at once. Parameters are evaluated per note like in a
-Player, so TimeVars (var, linvar, nanoKONTROL2 knobs) stay live.
+Player, so TimeVars (var, linvar, knobs as jcmidi.cc(21)) stay live.
 
-    from live_play import LivePlay
-    kb = LivePlay(pluck, amp=0.8, sus=1, lpf=2000, room=0.3)
-    kb.synth(pads, sus=4, room=0.6)          # another sound, like >>
-    kb.set(lpf=nkp[1].hz(200, 8000))         # change single parameters
-    kb.hold = False                          # the synth's own length, not the key's
-    kb.release = 0.5                         # the fade after key up, in seconds
-    kb.stats()                               # how long Python takes per note
+    jckey.synth(pluck, amp=0.8, sus=1, lpf=2000, room=0.3)  # jckey: the keyboard
+    jckey.synth(pads, sus=4, room=0.6)       # another sound, like >>
+    jckey.set(lpf=jcmidi.cc(21).hz(200, 8000))      # change single parameters
+    jckey.hold = False                       # the synth's own length, not the key's
+    jckey.release = 0.5                      # the fade after key up, in seconds
+    jckey.stats()                            # how long Python takes per note
 
 Runs inside the Renardo process. Needs mido (with python-rtmidi) only for the
-MIDI input; `kb.note(60)` plays without any keyboard.
+MIDI input; `jckey.note(60)` plays without any keyboard.
 """
 
 from __future__ import annotations
@@ -33,7 +32,7 @@ from ..oscmsg import bundle, message, typed
 LOG_LEVELS = {"quiet": 0, "normal": 1, "verbose": 2, "debug": 3}
 SKIP_PORTS = ("midi through", "nanokontrol")
 PREFERRED_PORTS = ("keystation",)
-SAMPLE_SYNTHS = ("play", "play1", "play2", "loop")
+SAMPLE_SYNTHS = ("play", "play1", "play2", "loop")  # no pitch: their degree picks a sample
 RECENT_NOTES = 8
 CLICK_HIGH, CLICK_LOW = 84, 79  # the count-in: C6 on the one, G5 on the other beats
 RELEASE_SECONDS = 0.2  # a key let go fades out in this time
@@ -260,6 +259,48 @@ def take(rec: dict[str, Any], end: float) -> dict[str, Any]:
     return {"notes": notes, "bars": bars, "beats_per_bar": bar}
 
 
+def click_voice(name: str, say: Any = lambda level, text: None) -> RenardoVoice | None:
+    """A voice of its own for a count-in's click (its Player's name starts
+    with "_", so its notes are not shown); None if Renardo has none."""
+    try:
+        voice = RenardoVoice(name)
+        voice.configure("blip", {"amp": 0.6, "sus": 0.15}, replace=True)
+        return voice
+    except Exception as exc:
+        say(1, f"no click: {exc!r}")
+        return None
+
+
+def count_in(
+    clock: Any, voice: Any, start: float, bar: float, going: Any,
+    say: Any = lambda level, text: None, since: float = -math.inf, on_start: bool = True,
+) -> None:  # fmt: skip
+    """A click on each beat from `since` until `start` (the one of the
+    recording: the last click; not with `on_start=False`), higher on the
+    one, while `going()`. Waits for the beat one hears (`clock.beat()`) and
+    plays at once, like a key."""
+    clicked = -math.inf
+    since = math.ceil(since) if math.isfinite(since) else -math.inf
+    while going():
+        try:
+            now = clock.beat()
+            # the next whole beat; waking a hair early must not click it twice
+            beat = max(math.floor(now + 1e-6) + 1, clicked + 1, since)
+            if beat > start or (beat >= start and not on_start):
+                return
+            time.sleep(max(0.0, (beat - now) * 60.0 / clock.bpm()))
+            if not going():
+                return
+            accent = beat % bar == 0
+            voice.play(CLICK_HIGH if accent else CLICK_LOW, 1.0 if accent else 0.7)
+            clicked = beat
+            if beat >= start:
+                return
+        except Exception as exc:  # no click is better than a broken Renardo
+            say(1, f"click failed: {exc!r}")
+            return
+
+
 class RenardoVoice:
     """Turns a note into Renardo's OSC bundle and sends it immediately."""
 
@@ -481,11 +522,11 @@ class LivePlay:
         self.max_hold_beats = 32.0
         self.bend_range = BEND_RANGE  # semitones up and down
         # the volume fader (CC 7) sets how loud the keyboard plays, with the
-        # curve of .amp(); full until it is moved. False: kb.volume is free
-        # for other things (d1 >> play(..., amp=kb.volume.amp()))
+        # curve of .amp(); full until it is moved. False: jckey.volume is free
+        # for other things (d1 >> play(..., amp=jckey.volume.amp()))
         self.own_volume = True
         self.level = 1.0
-        self._ccs: dict[int, Any] = {}  # CC number -> Control (kb.cc(7), kb.volume)
+        self._ccs: dict[int, Any] = {}  # CC number -> Control (jckey.cc(7), jckey.volume)
         self._cc_values: dict[int, float] = {}  # the last value of every CC, 0..1
         self._voice = voice if voice is not None else RenardoVoice()
         if voice is None:
@@ -702,44 +743,24 @@ class LivePlay:
         return take(rec, end)
 
     def _count_in(self, rec: dict[str, Any]) -> None:
-        """A click on each beat until the recording starts, higher on the one.
-        Waits for the beat one hears and plays at once, like a key."""
         voice = self._click_voice()
-        if voice is None:
-            return
-        clicked = -math.inf
-        while self._rec is rec:
-            try:
-                now = self._voice.beat()
-                # the next whole beat; waking a hair early must not click it twice
-                beat = max(math.floor(now + 1e-6) + 1, clicked + 1)
-                if beat > rec["start"]:
-                    return
-                time.sleep(max(0.0, (beat - now) * 60.0 / self._voice.bpm()))
-                if self._rec is not rec:
-                    return  # stopped or cancelled meanwhile
-                accent = beat % rec["bar"] == 0
-                voice.play(CLICK_HIGH if accent else CLICK_LOW, 1.0 if accent else 0.7)
-                clicked = beat
-                if beat >= rec["start"]:
-                    return  # the one of the recording: the last click
-            except Exception as exc:  # no click is better than a broken Renardo
-                self._print(1, f"click failed: {exc!r}")
-                return
+        if voice is not None:
+            going = lambda: self._rec is rec  # noqa: E731 - stopped or cancelled meanwhile
+            count_in(self._voice, voice, rec["start"], rec["bar"], going, self._print)
 
     def _click_voice(self) -> Any:
-        """A voice of its own for the click (its Player's name starts with "_",
-        so its notes are not shown); made at the first count-in."""
         if self._click is None:
-            try:
-                self._click = RenardoVoice("_live_click")
-                self._click.configure("blip", {"amp": 0.6, "sus": 0.15}, replace=True)
-            except Exception as exc:
-                self._print(1, f"no click: {exc!r}")
-                return None
+            self._click = click_voice("_live_click", self._print)
         return self._click
 
     def _on_midi(self, msg: Any) -> None:
+        """mido's callback, in its thread: an error is told, the next key works."""
+        try:
+            self._midi(msg)
+        except Exception as exc:
+            self._print(0, f"{msg}: {exc!r}")
+
+    def _midi(self, msg: Any) -> None:
         kind = getattr(msg, "type", "")
         if kind == "note_on" and getattr(msg, "velocity", 0) > 0:
             self.key_down(msg.note, msg.velocity)
@@ -757,14 +778,14 @@ class LivePlay:
             self._cc(int(getattr(msg, "control", -1)), getattr(msg, "value", 0) / 127)
 
     def cc(self, number: int):
-        """A knob or fader of the keyboard by its CC number, to use as the
-        nanoKONTROL2's: `kb.cc(74).hz(200, 8000)`, `kb.cc(7).amp()`."""
+        """A knob or fader of the keyboard by its CC number, read like any
+        control: `jckey.cc(74).hz(200, 8000)`, `jckey.cc(7).amp()`."""
         number = int(number)
         control = self._ccs.get(number)
         if control is None:
-            from .nanokontrol2 import Control  # Renardo's TimeVar: only when used
+            from .controls import Control  # Renardo's TimeVar: only when used
 
-            control = Control("kb.cc", number)
+            control = Control("jckey.cc", number)
             if number in self._cc_values:
                 control._set(self._cc_values[number])
             self._ccs[number] = control
@@ -772,12 +793,12 @@ class LivePlay:
 
     @property
     def volume(self):
-        """The volume fader (CC 7): `l1 >> pluck(amp=kb.volume.amp())`."""
+        """The volume fader (CC 7): `l1 >> pluck(amp=jckey.volume.amp())`."""
         return self.cc(VOLUME_CC)
 
     def learn(self, func) -> None:
         """Calls `func(kind, number, code)` for the next knob or fader of the
-        keyboard that is moved ("cc", its number, "kb.cc(7)"). None cancels."""
+        keyboard that is moved ("cc", its number, "jckey.cc(7)"). None cancels."""
         self._learn = func
 
     def _cc(self, number: int, value: float) -> None:
@@ -785,13 +806,13 @@ class LivePlay:
         if func is not None and number not in LEARN_NOT:
             self._learn = None  # learning must not change the sound
             try:
-                func("cc", number, f"kb.cc({number})")
+                func("cc", number, f"jckey.cc({number})")
             except Exception as exc:
                 self._print(1, f"learn: {exc!r}")
             return
         value = max(0.0, min(1.0, value))
         self._cc_values[number] = value
-        if number == VOLUME_CC:
+        if number == VOLUME_CC and not getattr(self, "volume_is_master", False):
             self.level = value * value
         control = self._ccs.get(number)
         try:
@@ -853,7 +874,7 @@ class LivePlay:
         try:
             import mido
         except ImportError:
-            self._print(1, "mido missing: play with kb.note(60)")
+            self._print(1, "mido missing: play with jckey.note(60)")
             return False
         try:
             name = choose_port(list(mido.get_input_names()), port_name)

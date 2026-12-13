@@ -13,7 +13,7 @@ Rules:
 
 from __future__ import annotations
 
-__version__ = "0.0.8"
+__version__ = "0.1.0"
 
 _server = None
 
@@ -33,13 +33,12 @@ def start(port: int, token: str, host: str = "127.0.0.1", keepalive_fd: int | No
         from . import controllers
         from .server import AgentServer
 
-        controllers.hosted = True
         controllers.install_aliases()
 
         if _server is not None:
             _server.stop()
         _server = AgentServer(host=host, port=port, token=token, keepalive_fd=keepalive_fd)
         _server.start()
-        print(f"[ide-agent] listening on {host}:{port}", flush=True)
+        print(f"[caw-agent] listening on {host}:{port}", flush=True)
     except Exception as exc:  # never break Renardo
-        print(f"[ide-agent] failed to start: {exc!r}", flush=True)
+        print(f"[caw-agent] failed to start: {exc!r}", flush=True)

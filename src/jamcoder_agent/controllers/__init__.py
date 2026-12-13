@@ -1,9 +1,8 @@
 """Controllers that live in the Renardo process (their values are TimeVars).
 
-`nanokontrol2` and `live_play` are imported only when live code asks for them,
-because they need `mido`. Sets keep their old line
-`from nanokontrol2 import NanoKontrol2`: an import alias maps that name to the
-module in this package; `from live_play import LivePlay` works the same way.
+The device modules are imported only when they are used, because they need
+`mido`. An import alias maps `from live_play import LivePlay` (and the like)
+to the module in this package.
 """
 
 from __future__ import annotations
@@ -13,14 +12,13 @@ import importlib.abc
 import importlib.util
 import re
 import sys
+import threading
 from typing import Any
 
 ALIASES = {
-    "nanokontrol2": __name__ + ".nanokontrol2",
     "live_play": __name__ + ".live_play",
     "midi_controller": __name__ + ".midi_controller",
     "apc_mini": __name__ + ".apc_mini",
-    "launchpad_mini": __name__ + ".launchpad_mini",
     "launchpad": __name__ + ".launchpad",
     "launch_grid": __name__ + ".launch_grid",
 }
@@ -55,26 +53,6 @@ def members(thing: Any) -> list:
     return list(d["players"]) if isinstance(d.get("players"), list) else [thing]
 
 
-hosted = False
-"""True once the IDE agent runs: the IDE mirrors the controller in its own
-panel, so the module's Tk window stays closed unless asked for."""
-
-
-port = ""
-"""Part of the name of the MIDI port the IDE's settings ask for; "" = the
-controller's own default. A `port_name` given in live code is stronger."""
-
-
-def set_port(name: str) -> None:
-    """A controller that is running notices within two seconds and reconnects."""
-    global port
-    port = str(name or "").strip()
-
-
-def preferred_port() -> str:
-    return port
-
-
 def port_key(name: str) -> str:
     """A port's name without what changes from one start to the next: ALSA
     ends it with its client and port numbers ("nanoKONTROL2 MIDI 1 28:0"),
@@ -99,8 +77,8 @@ def find_port(names: list[str], wanted: str) -> str | None:
 
 
 keyboard_port = ""
-"""The same for the keyboard that LivePlay listens to; "" = a Keystation, or
-the first input that is no controller."""
+"""The port of the keyboard LivePlay listens to (part of its name, from the
+role *keyboard*); "" = a Keystation, or the first input that is no controller."""
 
 
 def set_keyboard_port(name: str) -> None:
@@ -123,20 +101,14 @@ def set_roles(new: dict[str, str]) -> None:
     global midi_roles
     from . import roles
 
-    old, midi_roles = midi_roles, roles.clean(new)
-    roles.apply(midi_roles, old)
+    with roles.lock:
+        old, midi_roles = midi_roles, roles.clean(new)
+        roles.apply(midi_roles, old)
     keys = [k for k, role in midi_roles.items() if role == roles.KEYBOARD]
     if keys and keys[0] != keyboard_port:
         set_keyboard_port(keys[0])
     elif not keys and any(role == roles.KEYBOARD for role in old.values()):
         set_keyboard_port("")
-
-
-def mixes(role: str) -> bool:
-    """A device of this kind mixes, unless the IDE's settings say "no mixer"."""
-    from . import roles
-
-    return roles.mixes(role, midi_roles)
 
 
 def plug_tick(names: list[str] | None = None) -> None:
@@ -151,7 +123,8 @@ def plug_tick(names: list[str] | None = None) -> None:
     if midi_roles:
         from . import roles
 
-        roles.start(midi_roles, names)
+        with roles.lock:  # midi_roles read inside: set_roles may be changing it
+            roles.start(midi_roles, names)
     if keyboard is not None:
         keyboard.replug(names)
     elif find_port(names, keyboard_port) is not None:
@@ -167,7 +140,7 @@ def midi_ports() -> list[str]:
     except ImportError:
         return []
     except Exception as exc:
-        print(f"[ide-agent] MIDI ports not listed: {exc!r}", flush=True)
+        print(f"[caw-agent] MIDI ports not listed: {exc!r}", flush=True)
         return []
 
 
@@ -192,40 +165,23 @@ def install_aliases() -> None:
         sys.meta_path.insert(0, _AliasFinder())
 
 
-def active() -> Any:
-    """The controller live code created last, or None. Never imports anything."""
-    module = sys.modules.get(ALIASES["nanokontrol2"])
-    return getattr(getattr(module, "NanoKontrol2", None), "_active", None)
-
-
-_record_hook: Any = None
-
-
-def set_record_hook(hook: Any) -> None:
-    """The IDE agent's way to start or stop a keyboard recording (the take goes
-    to the IDE, which pastes it as code)."""
-    global _record_hook
-    _record_hook = hook
-
-
-def toggle_recording() -> bool:
-    """For a controller's REC button; False without the IDE."""
-    if _record_hook is None:
-        return False
-    _record_hook()
-    return True
-
-
-def recording() -> bool:
-    """Is a keyboard recording armed or running (for a REC LED)?"""
-    keyboard = active_keyboard()
-    return keyboard is not None and getattr(keyboard, "_rec", None) is not None
-
-
 def active_keyboard() -> Any:
     """The LivePlay live code created last, or None. Never imports anything."""
     module = sys.modules.get(ALIASES["live_play"])
     return getattr(getattr(module, "LivePlay", None), "_active", None)
+
+
+_keyboard_lock = threading.Lock()
+
+
+def keyboard() -> Any:
+    """The LivePlay keyboard; one with `pluck` if live code made none. Made
+    under a lock: the reader thread and running code may ask at once."""
+    with _keyboard_lock:
+        found = active_keyboard()
+        if found is None:
+            found = importlib.import_module(ALIASES["live_play"]).LivePlay("pluck")
+        return found
 
 
 _shown: Any = None
@@ -254,10 +210,8 @@ def hide(controller: Any) -> None:
 
 
 def shown() -> Any:
-    """The controller created last (a nanoKONTROL2 or any other), or None."""
-    if _shown is not None:
-        return _shown
-    return active()
+    """The controller created last, or None."""
+    return _shown
 
 
 def devices() -> dict[str, Any]:
@@ -265,12 +219,9 @@ def devices() -> dict[str, Any]:
     name is the device's ("APC mini mk2", "nanoKONTROL2"), with " 2" … for
     a second one of the same kind."""
     found = list(_devices)
-    nano = active()
-    if nano is not None and not any(d is nano for d in found):
-        found.insert(0, nano)
     named: dict[str, Any] = {}
     for device in found:
-        base = str(getattr(device, "device", "") or "nanoKONTROL2")
+        base = str(getattr(device, "device", "") or "device")
         name, n = base, 1
         while name in named:
             n += 1
@@ -290,7 +241,3 @@ def Controller(*args: Any, **kwargs: Any) -> Any:  # noqa: N802 - a class to liv
     """Any MIDI controller (see midi_controller.py). Loads mido only when used."""
     module = importlib.import_module(ALIASES["midi_controller"])
     return module.MidiController(*args, **kwargs)
-
-
-def hosted_default() -> bool:
-    return hosted
