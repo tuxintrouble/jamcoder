@@ -96,10 +96,6 @@ The launcher (`F8`) shows your set as a grid: every player is a column, every va
 
 The looper (`Shift+F11`) records your audio input in time with the music and plays the take back as a loop, started and stopped on the bar. The sample editor (`Shift+F8`) cuts a loop: set start and end, slice it, reorder the slices, and stretch it to the tempo. The file stays as it is; the cut is a line of code. `audioin` plays a live input as a player, and `bounce()` records players into a new sample.
 
-### Try it without sound
-
-JamCoder also starts without Renardo and SuperCollider (offline mode), so you can look around first.
-
 ## Install
 
 **Renardo first.** JamCoder does not make sound on its own: it needs Renardo and SuperCollider. [renardo.org](https://renardo.org/) explains step by step how to install them on every system. Python comes with it (JamCoder needs 3.11 or newer, with tkinter).
