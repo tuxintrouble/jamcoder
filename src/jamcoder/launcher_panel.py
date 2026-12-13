@@ -17,10 +17,10 @@ from collections.abc import Callable
 from tkinter import font as tkfont
 from tkinter import ttk
 
-from .controller_panel import Tooltip, hover_ring
 from .grid_view import BLINK_MS, PAD_CHARS, mix, pad_look
 from .view_style import HALF, HEAD_FONT, PAD, VALUE_FONT
 from .view_tabs import view_tabs
+from .widgets import Tooltip, hover_ring
 
 MIN_ROWS = 4  # an empty grid still shows a few rows to fill
 WIDEST = 18  # characters a pad grows to when the view has the room

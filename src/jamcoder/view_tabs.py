@@ -7,8 +7,8 @@ from __future__ import annotations
 import tkinter as tk
 from collections.abc import Callable
 
-from .controller_panel import Tooltip
 from .view_style import PAD
+from .widgets import Tooltip
 
 VIEWS = ("mixer", "player", "fixed", "launcher")
 KEYS = {"mixer": "F6", "player": "F7", "fixed": "Shift+F7", "launcher": "F8"}

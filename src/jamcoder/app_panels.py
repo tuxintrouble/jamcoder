@@ -9,10 +9,8 @@ import tkinter as tk
 from tkinter import ttk
 
 from . import (
-    docking,
     panels,
 )
-from .controller_panel import ControllerPanel
 from .keys import breaking
 from .osc_window import OscView, OscWindow
 
@@ -47,10 +45,8 @@ class PanelPart:
 
     def _controller_event(self, state: dict) -> None:
         """A device's state (`name` tells which; the agent sends one event per
-        device). Each device has a panel: those in a window of their own, one
-        each; the docked ones share the panel below the editor, a tab each.
-        `_controller_name` is the device chosen last (the newest, or the tab
-        clicked): the View menu and learning are about it."""
+        device): the status line says which are connected. `_controller_name`
+        is the newest; learning is about it."""
         name = str(state.get("name") or "")
         states = self._controller_states
         if state.get("present", True):
@@ -70,36 +66,6 @@ class PanelPart:
             self._pad_page = page[0]
             self.device_bank(int(page[0]))
         self._show_midi()
-        # never shown from here: importing or creating a controller in code, or
-        # plugging the device in, leaves the panels as the user set them (F6)
-        self._place_controller()
-
-    def select_controller(self, name: str) -> None:
-        """Choose this device: its tab below, or its window to the front."""
-        if name not in self._controller_states:
-            return
-        self._controller_name = name
-        self._controller_state = self._controller_states[name]
-        self._place_controller()
-        found = self._windows.get(name)
-        if found is not None:
-            found[0].lift()
-
-    def _places(self) -> tuple[list[str], list[str]]:
-        """The devices docked and those in a window, in the order they came."""
-        docked, windowed = [], []
-        chosen = self.settings.get("docked")
-        for name, state in self._controller_states.items():
-            (docked if docking.docked(state, chosen) else windowed).append(name)
-        return docked, windowed
-
-    def _panel_of(self, name: str | None):
-        """The panel that shows this device now, or None."""
-        if name in self._windows:
-            return self._windows[name][1]
-        if self._dock_up and name == self._docked_name:
-            return self._docked
-        return None
 
     def _show_midi(self) -> None:
         """Status line: is a MIDI controller connected, and which."""
@@ -110,38 +76,6 @@ class PanelPart:
         self.status_midi.set(midi_text_all(states))
         # neutral, not green: green means "plays" (audit U26)
         self.midi_label.configure(fg=self.theme["fg" if connected else "muted"])
-
-    def _controller_toggled(self) -> None:
-        """The user showed or hid the panel: remembered for the next start."""
-        self.settings["controller"] = self.show_controller.get()
-        self._place_controller()
-        self._save_settings_soon()
-
-    def _detach_toggled(self) -> None:
-        """View > Arrange > Controller in a window: for the device shown,
-        remembered; unless its code says `dock=`."""
-        state = self._controller_state or {}
-        if docking.from_code(state):
-            self.detach_controller.set(not state.get("dock"))
-            self.say(f"dock={bool(state.get('dock'))} in the code")
-            return
-        if state:
-            chosen = self.settings.setdefault("docked", {})
-            chosen[docking.device_key(state)] = not self.detach_controller.get()
-            self._save_settings_soon()
-        self._place_controller()
-
-    def toggle_controller(self) -> None:
-        if self.backend.capabilities.controller:
-            self.show_controller.set(not self.show_controller.get())
-            self._controller_toggled()
-
-    def _controller_wanted(self) -> bool:
-        """Shown for good (View menu, F6), or for now while the pointer is
-        at the bottom edge and there is a controller to show."""
-        if self.show_controller.get():
-            return True
-        return self._hover("bottom") and bool(self._places()[0])
 
     # --- docks: console and OSC stream at the right or the bottom -----------------
     # Each edge has a dock: at the right the panels in it are stacked, at the
@@ -357,14 +291,10 @@ class PanelPart:
         if self.console_side == edge:
             self.show_console.set(not hide)
             self.settings["console"] = not hide
-        if edge == "bottom":
-            # hiding takes it away; back, it is as the user left it
-            self.show_controller.set(not hide and bool(self.settings.get("controller", False)))
         self.autohide[edge].reset()
         self._revealed[edge] = False
         self.settings[f"auto_hide_{edge}"] = hide
         self._place_docks()
-        self._place_controller()
         self._save_settings()
         self.say(f"{edge} panels hide (the edge shows them)" if hide else f"{edge} panels stay")
 
@@ -377,8 +307,6 @@ class PanelPart:
             return
         self._revealed[edge] = revealed
         self._place_docks()
-        if self._controller_wanted() != self._dock_up:
-            self._place_controller()
 
     def _hover_tick(self) -> None:
         if self._closed:
@@ -448,8 +376,7 @@ class PanelPart:
                 and not pressed
                 and not _is_scrollbar(under)
             )
-        docked = self._docked if self._dock_up else None
-        mine = [(docked, self.show_controller.get())] if edge == "bottom" else []
+        mine = []
         if console_here:
             mine.append((self.log_frame, self.show_console.get()))
         if self.osc_side == edge:
@@ -475,60 +402,6 @@ class PanelPart:
             mine.append(self.osc_dock)
         return any(str(focus).startswith(str(widget)) for widget in mine)
 
-    def _place_controller(self) -> None:
-        """Every panel where it belongs: a window per device that wants one
-        (while the panels are shown, F6), the docked ones together below the
-        editor (also while the pointer is at the bottom edge). The docked
-        panel is built once (`_docked`) and only taken out while hidden:
-        building it takes long enough to be felt with auto-hide. `controller`
-        is the panel of the chosen device, or None."""
-        wanted = self._controller_wanted()
-        windows_wanted = self.show_controller.get()
-        docked, windowed = self._places()
-        chosen = self._controller_name
-        if chosen in docked:
-            self._docked_name = chosen
-        elif self._docked_name not in docked:
-            self._docked_name = docked[-1] if docked else None
-        for name in list(self._windows):
-            if not windows_wanted or name not in windowed:
-                self._windows.pop(name)[0].destroy()
-        if windows_wanted:
-            for name in windowed:
-                if name not in self._windows:
-                    self._windows[name] = self._new_window(name)
-        dock_wanted = wanted and bool(docked)  # no pad controller: no panel
-        if self._dock_up and not dock_wanted:
-            self.pane.forget(self._docked)
-            self._dock_up = False
-            self._docked_shape = None
-        if dock_wanted and not self._dock_up:
-            if self._docked is None:
-                self._docked = self._new_controller(self.pane)
-            below = self._dock_shown("bottom")
-            self.pane.insert(self.docks["bottom"] if below else "end", self._docked, weight=0)
-            self._restore_size("bottom")
-            self._dock_up = True
-        found = self._windows.get(chosen)
-        self._controller_window = found[0] if found else None
-        self.controller = found[1] if found else (self._docked if self._dock_up else None)
-        if self.detach_controller.get() != (chosen in windowed):
-            self.detach_controller.set(chosen in windowed)
-        if self._dock_up:
-            self._docked.set_tabs(docked, self._docked_name, self.select_controller)
-            self._show_on(self._docked, self._docked_name)
-            shape = (tuple(docked), self._docked_name)
-            if shape != self._docked_shape:  # other tabs or another device: other height
-                self._docked_shape = shape
-                self.root.after_idle(self._fit_docked)
-        for name, (_window, panel) in self._windows.items():
-            self._show_on(panel, name)
-
-    def _fit_docked(self) -> None:
-        """The docked panel as high as it wants to be: the handle above it moves."""
-        if self._dock_up:
-            self.fit_in_pane(self._docked)
-
     def fit_in_pane(self, panel) -> None:
         """A panel under the editor as high as it wants to be."""
         if self._closed or panel is None:
@@ -542,41 +415,6 @@ class PanelPart:
         if index > 0:
             sash = self.pane.sashpos(index - 1)
             self.pane.sashpos(index - 1, max(0, sash - (need - have)))
-
-    def _show_on(self, panel, name: str | None) -> None:
-        """A panel shows the device's state, if it is not showing it already."""
-        state = self._controller_states.get(name) if name is not None else None
-        if state is not None and getattr(panel, "shown_state", None) is not state:
-            panel.shown_state = state
-            panel.show(state)
-
-    def _new_window(self, name: str):
-        window = tk.Toplevel(self.root, bg=self.theme["panel"])
-        window.title(f"{name or 'Controller'} – JamCoder")
-        window.resizable(False, False)
-        window.protocol("WM_DELETE_WINDOW", self._controller_closed)
-        panel = self._new_controller(window, name)
-        panel.pack()
-        return window, panel
-
-    def _new_controller(self, parent: tk.Misc, device: str | None = None) -> ControllerPanel:
-        """A panel for one device (`device`), or the docked one, which shows
-        the device of its tab."""
-
-        def named() -> str | None:
-            return (device if device is not None else self._docked_name) or None
-
-        return ControllerPanel(
-            parent,
-            lambda kind, strip, value: self.backend.controller_control(kind, strip, value, named()),
-            lambda button, pressed=True: self.backend.controller_button(button, pressed, named()),
-            self.theme,
-            docked=parent is self.pane,
-        )
-
-    def _controller_closed(self) -> None:
-        self.show_controller.set(False)
-        self._controller_toggled()
 
 
 def _is_scrollbar(widget) -> bool:

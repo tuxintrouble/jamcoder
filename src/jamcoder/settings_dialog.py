@@ -15,11 +15,11 @@ from jamcoder_agent.controllers import roles
 from . import camera, capture, dialogs, docking, panels, prompts, stage, track_colours
 from . import player_params as pp
 from .backends.base import Option, option_values
-from .controller_panel import Tooltip
 from .language import AUTO_CHARS, AUTO_CHOICES
 from .projection import pillow
 from .session import DEFAULT_PORT
 from .theme import DARK, FONT_FAMILY, UI_FONT_SIZE
+from .widgets import Tooltip
 
 DEFAULTS = {
     "name": "",

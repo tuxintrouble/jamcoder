@@ -12,9 +12,9 @@ from tkinter import ttk
 from typing import TYPE_CHECKING
 
 from . import finding
-from .controller_panel import Tooltip
 from .theme import FONT_FAMILY, UI_FONT_SIZE
 from .tkindex import offset
+from .widgets import Tooltip
 
 if TYPE_CHECKING:
     from .editor import EditorTab

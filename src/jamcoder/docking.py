@@ -1,36 +1,28 @@
-"""Where a controller's or the keyboard's panel goes: docked in the main
-window or in a window of its own (no Tk, unit-tested).
+"""Where the keyboard's panel goes: docked in the main window or in a
+window of its own (no Tk, unit-tested).
 
-What the code says wins (`ApcMini(dock=True)`, `LivePlay(dock=False)`,
-`Controller(…, dock=…)`); then what the user chose
-for that device (View > Arrange, kept in the settings under "docked"); then
-the choice for its kind of panel (the settings' page general: pad controller,
-keyboard, other controllers, kept as "group:pads" …); then the default:
-big panels (the APC mini, the keyboard) get a window, flat ones (any
-other controller) are docked.
+What the code says wins (`LivePlay(dock=False)`); then what the user chose
+(View > Arrange, kept in the settings under "docked"); then the choice for
+its kind of panel (the settings' page general, kept as "group:keyboard");
+then the default: a window.
 """
 
 from __future__ import annotations
 
-WINDOW_FIRST = frozenset({"grid", "keyboard"})
 KEYBOARD = "keyboard"  # the key for the keyboard's choice
 
 
 # the kinds of panel the settings place (with or without a device)
-GROUPS = {"pads": "pad controller", "keyboard": "keyboard", "controllers": "other controllers"}
+GROUPS = {"keyboard": "keyboard"}
 # the devices whose own choice a new choice for their kind replaces
 GROUP_DEVICES = {
-    "pads": ("APC mini mk2", "Launchpad X (experimental)", "Launchpad Mini MK3 (experimental)"),
     "keyboard": (KEYBOARD,),
-    "controllers": ("nanoKONTROL2",),
 }
 
 
 def group_of(kind: str) -> str:
-    """The kind of panel a controller kind (or "keyboard") has."""
-    if kind == KEYBOARD:
-        return "keyboard"
-    return "pads" if kind in WINDOW_FIRST else "controllers"
+    """The kind of panel a kind of device has."""
+    return "keyboard" if kind == KEYBOARD else "controllers"
 
 
 def group_docked(group: str, remembered: dict | None) -> bool:

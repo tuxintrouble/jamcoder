@@ -354,7 +354,6 @@ class CommandsPart:
         shows = [
             ("Console", "F4", self.show_console, self._console_toggled, True),
             ("OSC stream", "Shift+F4", self.osc_on, self._osc_toggled, True),
-            ("Pad controller", "", self.show_controller, self._controller_toggled, caps.controller),
             (
                 "Player buttons",
                 "",
@@ -388,15 +387,8 @@ class CommandsPart:
                     command=lambda setter=setter, side=side: setter(side),
                     **check,
                 )
-        if self.backend.capabilities.controller:
-            arrange.add_separator()
-            arrange.add_checkbutton(
-                label="Controller in a window",
-                variable=self.detach_controller,
-                command=self._detach_toggled,
-                **check,
-            )
         if self.backend.capabilities.keyboard:
+            arrange.add_separator()
             arrange.add_checkbutton(
                 label="Keyboard in a window",
                 variable=self.detach_keyboard,

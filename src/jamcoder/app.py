@@ -51,7 +51,6 @@ from .app_stage import StagePart
 from .backends.base import Backend, ExecResult
 from .blocks import Block
 from .browser import Browser
-from .controller_panel import ControllerPanel, Tooltip
 from .documents import Document
 from .editor import EditorTab
 from .keyboard_window import KeyboardWindow
@@ -66,6 +65,7 @@ from .recorder import Recorder
 from .settings_dialog import LIVE_KEYS, SettingsDialog, ruler
 from .theme import FONT_FAMILY, UI_FONT_SIZE, blend
 from .tkindex import at
+from .widgets import Tooltip
 
 OSC_KEPT = 300  # OSC lines kept for the projection
 SIZE = "1200x800"  # of the main window at the start
@@ -191,17 +191,7 @@ class App(
         )
         self.tabs: list[EditorTab] = []
         self.recorder = Recorder(self)
-        # shown only when the user asks (F6, View menu), never because code made one
-        self.show_controller = tk.BooleanVar(value=False)
-        self.detach_controller = tk.BooleanVar(value=False)
         self.detach_keyboard = tk.BooleanVar(value=True)  # see _keyboard_docked
-        self.controller: ControllerPanel | None = None
-        self._controller_window: tk.Toplevel | None = None
-        self._docked: ControllerPanel | None = None  # built once, kept while hidden
-        self._dock_up = False  # the docked panel is in the window
-        self._docked_name: str | None = None  # the device the docked panel shows
-        self._windows: dict = {}  # device name -> (Toplevel, ControllerPanel)
-        self._docked_shape: tuple | None = None  # its tabs and device, for its height
         self.settings_dialog = self.projection_dialog = self.about_dialog = None
         self.osc_window: OscWindow | None = None
         self.keyboard_window: KeyboardWindow | None = None
@@ -237,11 +227,6 @@ class App(
         self._mouse: tuple | None = None  # (x, y, widget) on screen, from Tk's events
         self._mouse_events = False
         self._hover_failed = False
-        self.show_controller.set(
-            bool(self.settings.get("controller", False))
-            and self.backend.capabilities.controller
-            and not self.auto_hide["bottom"].get()
-        )
         self._run_id = 0
         # blocks that wait for the bar: mark -> (tab, the backend's run id, players)
         self._waiting: dict[str, tuple] = {}
@@ -258,7 +243,6 @@ class App(
         self._closed = False
         self._load_presets()
         self._build()
-        self._place_controller()  # if the user had it open last time
         self._report_theme(self._theme_rejected)
         self._recover_untitled()
         if not self.tabs:
@@ -569,7 +553,7 @@ class App(
         for found in (self.midi_label, keys_label):  # too narrow: cut at the end, not both
             found.configure(anchor="w")
         self.midi_label.configure(cursor="hand2")
-        self.midi_label.bind("<Button-1>", lambda e: self.toggle_controller())
+        self.midi_label.bind("<Button-1>", lambda e: self.show_settings())
         keys_label.configure(cursor="hand2")
         keys_label.bind("<Button-1>", lambda e: self.show_keyboard())
         self._show_midi()
@@ -1370,8 +1354,7 @@ class App(
         self.backend.configure(self.settings.get(self.backend.name) or {})
         if self._control_view_shown() and self._views_window_wanted() != self._views_in_window():
             self.show_control_view(self._view_mode, again=True)  # into its new place
-        if "docked" in values:  # the devices page: panels move at once
-            self._place_controller()
+        if "docked" in values:  # the keyboard moves at once
             self._keyboard_placed()
         if theme and theme != self.theme_name.get():
             self.set_theme(theme)  # saves the settings, too

@@ -1,18 +1,12 @@
 import pytest
 
-from jamcoder.controller_panel import (
+from jamcoder.widgets import (
     FADER_H,
     KNOB_SIZE,
-    device_text,
     fader_value,
     fader_y,
     knob_point,
 )
-
-
-def test_texts():
-    assert device_text({"device": "APC mini mk2", "connected": True}) == "APC mini mk2: connected"
-    assert device_text({"device": "APC mini mk2"}) == "APC mini mk2: on-screen only"
 
 
 def test_knob_needle_points_up_in_the_middle():

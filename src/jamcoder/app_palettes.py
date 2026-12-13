@@ -241,7 +241,6 @@ class PalettesPart:
         panel = [
             ("View: Console", "F4", self.toggle_console),
             ("View: OSC stream", "Shift+F4", self.toggle_osc),
-            ("View: Pad controller", "", self.toggle_controller),
             ("View: Clear log", "", self.clear_log),
         ]
         for label, key, command in panel:

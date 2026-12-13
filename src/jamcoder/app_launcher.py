@@ -6,10 +6,10 @@ from __future__ import annotations
 
 from . import launcher, track_colours
 from .blocks import Block, find_block
-from .controller_panel import GRID_KINDS
 from .editor import EditorTab
 from .launcher_panel import LauncherPanel
 
+GRID_KINDS = ("grid",)  # pad controllers (launch_grid.py)
 LAUNCH_TICK_MS = 120  # how often the grid's lights are worked out
 CLIP_MARK = "clip:"  # a Tk mark per player: the block it ran last
 
@@ -406,10 +406,6 @@ class LauncherPart:
                         name or None,
                         {k: list(v) for k, v in members.items()},
                     )
-                panel = self._panel_of(name)  # a tab switch shows another grid too
-                if panel is not None and getattr(panel, "grid_key", None) != (name, sent):
-                    panel.grid_key = (name, sent)
-                    panel.show_grid(columns, lights)
         except Exception as exc:  # the lights must not stop the window
             self.log(f"caw: launcher: {exc!r}")
         self.root.after(LAUNCH_TICK_MS, self._launcher_tick)

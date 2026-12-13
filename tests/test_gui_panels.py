@@ -20,68 +20,6 @@ from jamcoder.theme import blend
 pytestmark = pytest.mark.gui
 
 
-def test_controller_panel_opens_only_when_asked_and_is_remembered(app, tmp_path):
-    # code that imports or creates a controller, a device plugged in: no panel
-    apc = "from apc_mini import ApcMini; apc = ApcMini(dock=True)"
-    app._run_block(app.tab, blocks.Block(1, 1, apc))
-    pump(app)
-    assert not app.show_controller.get() and app.controller is None
-    app.toggle_controller()  # View > Pad controller
-    until(app, lambda: app.controller is not None)
-    assert app.settings["controller"] is True
-    app._controller_event({**app.backend.apc.snapshot(), "name": "APC mini mk2"})
-    pump(app)
-    assert app.controller is not None  # the user's choice stays
-    app.close(force=True)
-    again = App(tk.Tk(), FakeBackend, autosave_dir=tmp_path / "a2", config_dir=tmp_path / "cfg")
-    pump(again)
-    assert again.show_controller.get() and again.controller is None  # no pad controller yet
-    again._run_block(again.tab, blocks.Block(1, 1, apc))
-    until(again, lambda: again.controller is not None)
-    again.toggle_controller()
-    pump(again)
-    assert again.controller is None and again.settings["controller"] is False
-    again.close(force=True)
-
-
-def test_any_other_controller_shows_its_groups(app):
-    from jamcoder.controller_panel import ControllerPanel
-
-    window = tk.Toplevel(app.root)  # as a code-made controller has it: a window
-    panel, sent = ControllerPanel(window, None, None, app.theme), []
-    panel.pack()
-    pump(app)
-    panel.on_control = lambda kind, n, v: sent.append((kind, n, round(v, 2)))
-    panel.on_button = lambda name, pressed: sent.append((name, pressed))
-
-    def control(value, text="", lit=False):
-        return {"label": "", "value": value, "untouched": value is None, "text": text,
-                "linked": bool(text), "lit": lit}  # fmt: skip
-
-    state = {
-        "device": "MiniLab", "connected": True, "mode": "custom", "strips": [],
-        "groups": [
-            {"name": "knobs", "type": "knob", "controls": [control(0.5, "l1.lpf\n= 1265"),
-                                                           control(None)]},
-            {"name": "pads", "type": "button", "controls": [control(None, "mute d1", True)]},
-        ],
-    }  # fmt: skip
-    panel.show(state)
-    pump(app)
-    assert panel.custom.winfo_ismapped()
-    assert panel._widgets[("knobs", 1)]["text"].cget("text") == "l1.lpf\n= 1265"
-    assert panel._lit["pads:1"] is True and panel._help("pads:1") == "mute d1"
-    panel._widgets[("knobs", 2)]["control"].set(0.25)
-    panel.buttons["pads:1"].event_generate("<ButtonPress-1>")
-    assert sent == [("knobs", 2, 0.25), ("pads:1", True)]
-    shot(app, "controller_custom")
-    panel.show(state)  # the same groups: nothing is built again
-    assert panel._widgets[("knobs", 1)]["text"].winfo_exists()
-    panel.show({"device": "MiniLab", "groups": []})
-    pump(app)
-    assert panel.custom is None
-
-
 def test_player_strip_shows_state_and_starts_stops_mutes(app):
     tab = app.tab
     type_text(app, "d1 >> play('x-o-')\n\np1 >> pluck([0, 2, 4])\n\nx = 1")
@@ -293,7 +231,7 @@ def test_log_and_status_can_be_selected_and_copied(app):
     assert app.root.clipboard_get() == "line 3: NameError: nope"
 
 
-def test_console_and_controller_show_hide_and_auto_hide(app, tmp_path):
+def test_console_show_hide_and_auto_hide(app, tmp_path):
     until(app, lambda: app._console_shown() and app.log_frame.winfo_ismapped())
     assert app.console_side == "right"  # a first start: beside the editor
     app.set_console_side("right")
@@ -320,67 +258,43 @@ def test_console_and_controller_show_hide_and_auto_hide(app, tmp_path):
     app.toggle_console()
     until(app, lambda: app._console_shown() and abs(app.log_frame.winfo_height() - 260) <= 2)
 
-    apc = "from apc_mini import ApcMini; a = ApcMini(dock=True)"
-    app._run_block(app.tab, blocks.Block(1, 1, apc))
-    state = {**app.backend.apc.snapshot(), "name": "APC mini mk2"}
-    app.post("controller", state)
-    pump(app, 0.2)
-    assert app.controller is None  # on screen only: it does not take the room by itself
-    app.post("controller", {**state, "connected": True})
-    pump(app, 0.2)
-    assert app.controller is None  # nor when a device appears: F6 shows it
-    app.toggle_controller()  # F6
-    until(app, lambda: app.controller is not None)
-    app.toggle_controller()
-    until(app, lambda: app.controller is None)
-    assert app._console_shown()
-    app.toggle_controller()
-    until(app, lambda: app.controller is not None and app.controller.winfo_ismapped())
-    panes = app.pane.panes()
-    assert panes.index(str(app.controller)) == 1 and panes[-1] == str(app.docks["bottom"])
-    shot(app, "panels")
-
     for auto in app.autohide.values():  # the same steps, shorter waits
         auto.dwell, auto.linger = 0.05, 0.15
     stays = 0.35  # longer than dwell plus linger and a few ticks
     app.auto_hide["bottom"].set(True)
     app._auto_hide_toggled("bottom")
-    until(app, lambda: not app._console_shown() and app.controller is None)
+    until(app, lambda: not app._console_shown())
     for edge in ("bottom", "right"):  # measuring works wherever the pointer is
         assert app._pointer(edge)[0] in (True, False)
     away = (False, False, False)
     where = {"bottom": (True, False, False), "right": away}  # it rests at the bottom edge
     app._pointer = lambda edge: where[edge]
-    until(app, lambda: app._console_shown() and app.controller is not None)
+    until(app, app._console_shown)
     until(app, lambda: abs(app.log_frame.winfo_height() - 260) <= 2)
     where["bottom"] = (False, True, False)  # over the panels: they stay
     pump(app, stays)
     assert app._console_shown()
     where["bottom"] = away  # back in the editor
-    until(app, lambda: not app._console_shown() and app.controller is None)
+    until(app, lambda: not app._console_shown())
     app.toggle_console()  # F4 still shows it for good
     until(app, app._console_shown)
-    where["bottom"] = (True, False, False)
-    until(app, lambda: app.controller is not None)
     where["bottom"] = away
-    until(app, lambda: app.controller is None)
     pump(app, stays)
-    assert app._console_shown()  # only the console stays
+    assert app._console_shown()
     saved = library.load_settings(tmp_path / "cfg")
     assert saved["auto_hide_bottom"] is True and saved["console"] is True
     assert "auto_hide_right" not in saved  # the right edge is another switch
     app.auto_hide["bottom"].set(False)
     app._auto_hide_toggled("bottom")
-    until(app, lambda: app._console_shown() and app.controller is not None)
+    until(app, app._console_shown)
     app.set_console_side("right")  # back beside the editor, as wide as before
     until(app, lambda: app.split.panes()[-1] == str(app.docks["right"]))
-    assert list(app.pane.panes()) == [str(app.split), str(app.controller)]
+    assert list(app.pane.panes()) == [str(app.split)]
     until(app, lambda: abs(app.log_frame.winfo_width() - 300) <= 2)
-    # the right edge hides and shows the console alone; the controller stays below
+    # the right edge hides and shows the console alone
     app.auto_hide["right"].set(True)
     app._auto_hide_toggled("right")
     until(app, lambda: list(app.split.panes()) == [str(app.notebook)])
-    assert app.controller is not None
     where["bottom"] = (True, False, False)  # the bottom edge does not bring it
     pump(app, stays)
     assert not app._console_shown()
@@ -389,7 +303,6 @@ def test_console_and_controller_show_hide_and_auto_hide(app, tmp_path):
     until(app, lambda: abs(app.log_frame.winfo_width() - 300) <= 2)
     where["right"] = away
     until(app, lambda: not app._console_shown())
-    assert app.controller is not None
     app.auto_hide["right"].set(False)
     app._auto_hide_toggled("right")
     until(app, app._console_shown)
@@ -970,14 +883,11 @@ def test_the_browser_works_from_the_keyboard(app):
     browser.close()
 
 
-def test_a_click_on_midi_in_the_status_line_shows_the_controller(app):
-    before = app.show_controller.get()
+def test_a_click_on_midi_in_the_status_line_opens_the_settings(app):
     app.midi_label.event_generate("<Button-1>")
     pump(app)
-    assert app.show_controller.get() is not before
-    app.midi_label.event_generate("<Button-1>")
-    pump(app)
-    assert app.show_controller.get() is before
+    assert app.settings_dialog is not None
+    app.settings_dialog.close()
 
 
 APC_SET = """from apc_mini import ApcMini
@@ -993,62 +903,20 @@ b1 >> bass([0, 2])
 """
 
 
-def test_apc_mini_on_screen_launches_the_grid(app):
+def test_a_pad_controller_launches_scenes_and_stops_columns(app):
     tab = app.tab
     tab.text.insert("1.0", APC_SET)
+    tab.lint_now()
     app._run_block(tab, blocks.Block(1, 2, "from apc_mini import ApcMini\napc = ApcMini()"))
-    app.show_controller.set(True)
-    app._controller_toggled()
-    until(app, lambda: app.controller is not None and app.controller.apc is not None)
-    view = app.controller.apc
-    until(app, lambda: view.heads[0].cget("text") == "d1")
-    assert [h.cget("text") for h in view.heads[:3]] == ["d1", "b1", "code"]
-    assert view.cells[(1, 2)][2] == "fill" and view.cells[(3, 1)][2] == "tempo"
-
-    def click(widget, shift=False):
-        widget.event_generate("<ButtonPress-1>", state=0x1 if shift else 0)
-        widget.event_generate("<ButtonRelease-1>")
-        pump(app)
-
-    click(view.pads[(1, 2)])  # d1, the fill
-    until(app, lambda: app.backend.executed[-1].startswith('d1 >> play("x-o-[--]")'))
-    until(app, lambda: view.cells[(1, 2)][0] == "playing" and view.cells[(1, 1)][0] == "clip")
-    click(view.pads[(1, 1)])  # the other d1: switches
-    until(app, lambda: view.cells[(1, 1)][0] == "playing" and view.cells[(1, 2)][0] == "clip")
-    click(view.pads[(2, 1)])
-    assert set(app.backend.players) == {"d1", "b1"}
-    click(view.pads[(2, 1)], shift=True)  # shift: stops b1
-    until(app, lambda: "b1" not in app.backend.players)
-    click(view.pads[(3, 1)])  # code without players runs too
-    assert app.backend.executed[-1] == "Clock.bpm = 120  # [tempo blue]"
-    app.backend.executed.clear()
-    click(view.pads[(3, 2)])  # empty
-    assert app.backend.executed == [] and "empty" in app.status_msg.get()
+    pump(app)
     app._launch_event({"scene": 1})  # the whole first row
     until(app, lambda: set(app.backend.players) == {"d1", "b1"})
     app._launch_event({"track": 1})  # stop d1's column
     until(app, lambda: set(app.backend.players) == {"b1"})
-    view.faders[1].set(0.25)  # b1's fader
-    until(app, lambda: (app._controller_state or {}).get("faders", [0, 0])[1] == 0.25)
 
 
-def test_each_device_keeps_its_place(app):
-    app.show_controller.set(True)
-    app._controller_toggled()
-    tab = app.tab
-    app._run_block(tab, blocks.Block(1, 1, "from apc_mini import ApcMini; apc = ApcMini()"))
-    until(app, lambda: app.detach_controller.get())  # the APC: a window of its own
-    until(app, lambda: app.controller is not None and app.controller.apc is not None)
-    assert app._controller_window is not None
-    assert app.controller.apc.faders[0].canvas.master is app.controller.apc  # below the pads
-    app.detach_controller.set(False)  # View > Arrange > Controller in a window: off
-    app._detach_toggled()
-    until(app, lambda: app.controller is not None and app.controller.apc is not None)
-    assert app._controller_window is None
-    assert app.settings["docked"] == {"APC mini mk2": True}
-    assert app.controller.apc.faders[0].canvas.master is not app.controller.apc  # at the right
-
-    app.settings["docked"]["keyboard"] = True
+def test_the_keyboard_keeps_its_place(app):
+    app.settings.setdefault("docked", {})["keyboard"] = True
     keyboard = app.show_keyboard()
     pump(app)
     assert keyboard.docked and str(keyboard.window) in app.pane.panes()
@@ -1070,19 +938,6 @@ def test_each_device_keeps_its_place(app):
     assert not app.show_keyboard().docked  # a window again
 
 
-def test_another_pad_controller_draws_its_own_layout(app):
-    tab = app.tab
-    app.show_controller.set(True)
-    app._controller_toggled()
-    code = "from launchpad_mini import LaunchpadMini; lp = LaunchpadMini()"
-    app._run_block(tab, blocks.Block(1, 1, code))
-    until(app, lambda: app.controller is not None and app.controller.apc is not None)
-    view = app.controller.apc
-    assert view.layout["scenes"] == 7 and view.layout["tracks_at"] == "top"
-    assert view.faders == [] and view.shift is not None
-    assert int(view.shift.grid_info()["row"]) == int(view.pads[(1, 8)].grid_info()["row"])
-
-
 def test_the_grid_follows_the_controllers_bindings(app):
     tab = app.tab
     tab.text.insert(
@@ -1100,30 +955,6 @@ def test_the_grid_follows_the_controllers_bindings(app):
     assert sorted(p for p, _a in stopped) == ["d1", "d2"]
 
 
-def test_a_pad_controller_shown_its_inputs_go_to_it(app):
-    app.show_controller.set(True)
-    app._controller_toggled()
-    app._run_block(app.tab, blocks.Block(1, 1, "from apc_mini import ApcMini; apc = ApcMini()"))
-    until(app, lambda: app.controller is not None and app.controller.apc is not None)
-    assert list(app._controller_states) == ["APC mini mk2"]
-    assert app._controller_name == "APC mini mk2"
-    sent = []
-    app.backend.controller_button = lambda *args: sent.append(args)
-    app.controller.on_button("shift", True)
-    assert sent == [("shift", True, "APC mini mk2")]
-
-
-def test_the_devices_page_moves_a_panel_at_once(app):
-    app.show_controller.set(True)
-    app._controller_toggled()
-    app._run_block(app.tab, blocks.Block(1, 1, "from apc_mini import ApcMini; apc = ApcMini()"))
-    until(app, lambda: "APC mini mk2" in app._windows)
-    app.apply_settings({"docked": {"APC mini mk2": True}})  # saved on the devices page
-    pump(app)
-    assert app._windows == {} and app._docked_name == "APC mini mk2"
-    assert app.settings["docked"] == {"APC mini mk2": True}
-
-
 def test_running_a_block_sends_the_columns_again(app):
     app._run_block(app.tab, blocks.Block(1, 1, "from apc_mini import ApcMini; apc = ApcMini()"))
     until(app, lambda: "APC mini mk2" in app._lights_sent)
@@ -1133,26 +964,6 @@ def test_running_a_block_sends_the_columns_again(app):
     assert sent == []  # the same grid: nothing new
     app._run_block(app.tab, blocks.Block(1, 1, "drums = Group(d1, d2)"))
     until(app, lambda: sent)  # a Group the agent did not have before gets its fader
-
-
-def test_the_grid_turns_its_page_on_screen_as_on_the_device(app):
-    names = ["d1", "d2", "d3", "b1", "b2", "p1", "p2", "p3", "k1", "k2"]
-    app.tab.text.insert("1.0", "\n\n".join(f"{n} >> pluck([0], amp=0.1)" for n in names) + "\n")
-    app.show_controller.set(True)
-    app._controller_toggled()
-    app._run_block(app.tab, blocks.Block(1, 1, "from apc_mini import ApcMini; apc = ApcMini()"))
-    until(app, lambda: "APC mini mk2" in app._windows)
-    view = app._windows["APC mini mk2"][1].apc
-    until(app, lambda: view.heads[0].cget("text") == "d1")
-    view.on_button("shift", True)
-    view.on_button("track 8", True)  # ▶
-    view.on_button("shift", False)
-    until(app, lambda: view.heads[0].cget("text") == "k1")
-    assert view.heads[1].cget("text") == "k2" and view.heads[2].cget("text") == ""
-    assert "columns 9-16" in view.device.cget("text")
-    assert (1, 1) in view.cells  # k1's clip, at the left on this page
-    view.on_button("pad 2 1", True)  # k2's block, launched
-    until(app, lambda: any("k2 >>" in code for code in app.backend.executed))
 
 
 def test_older_agent_code_is_said_in_the_status_line(app):

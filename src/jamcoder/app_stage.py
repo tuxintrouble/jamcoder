@@ -127,8 +127,7 @@ class StagePart:
             window.close()
         for child in self.root.winfo_children():
             child.destroy()
-        self.tabs, self.controller, self._controller_window = [], None, None
-        self._docked, self._dock_up, self._windows = None, False, {}
+        self.tabs = []
         self.browser, self.palette, self.projection = None, None, None
         self.player_view = self.mixer_view = self.launcher_view = None  # gone with the window
         self._views_win = None  # their own window too
@@ -161,7 +160,6 @@ class StagePart:
             var.set(value)
         self.conn_label.configure(fg=self.theme[self._conn_colour()])
         self._show_load()
-        self._place_controller()
         if projecting:
             self.toggle_projection()
             self.projection.set_fullscreen(fullscreen)

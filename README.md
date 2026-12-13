@@ -82,7 +82,7 @@ The mixer (`F6`) gives every player a strip with fader, pan, level meter and mut
 
 Play a MIDI keyboard (or the on-screen piano, `F9`) and record what you play straight into your code.
 
-**Several devices at once.** A nanoKONTROL2, an APC mini and a keyboard can play together, each with its panel. In the settings every MIDI input gets a role, and JamCoder starts the device as soon as it is plugged in, without a line of code. Each device gets the modes it is there for (mixer, instrument, fixed controls, launcher), and picks up a value only when it reaches it, so nothing jumps. `Ctrl+L` learns any knob for any parameter.
+**Several devices at once.** A nanoKONTROL2, an APC mini and a keyboard can play together. In the settings every MIDI input gets a role, and JamCoder starts the device as soon as it is plugged in, without a line of code. Each device gets the modes it is there for (mixer, instrument, fixed controls, launcher), and picks up a value only when it reaches it, so nothing jumps. `Ctrl+L` learns any knob for any parameter.
 
 ### Launch clips
 

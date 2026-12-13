@@ -74,10 +74,10 @@ For the newest fixes and features before they are released: `git clone https://g
 - **Left of the text** is the player strip: channel number, state and the switches `S`, `M`, `B` for each player (section 4). It takes room only when the text has players.
 - **In the middle** is the editor. What is sounding is highlighted in the text.
 - **At the right** (or at the bottom, View > Arrange) is the console with Renardo's messages (`F4` shows and hides it; in the picture it is hidden; while empty it says what it is for), with a `clear` button, and, if you want it, the OSC stream (`Shift+F4`, off at first), also at the right.
-- **Below**, when it is shown, is one of four views in one place: the mixer (`F6`), a strip per launcher column; the player view (`F7`), the mixer strip and all parameters of the player at the cursor; the fixed controls (`Shift+F7`), pages of parameters you chose from any player; the launcher (`F8`), the grid of clips. The same key again hides it, `Shift+F6` goes on to the next view. A pad controller such as the APC mini can show its own picture there too (View > Pad controller).
+- **Below**, when it is shown, is one of four views in one place: the mixer (`F6`), a strip per launcher column; the player view (`F7`), the mixer strip and all parameters of the player at the cursor; the fixed controls (`Shift+F7`), pages of parameters you chose from any player; the launcher (`F8`), the grid of clips. The same key again hides it, `Shift+F6` goes on to the next view.
 - **At the very bottom** is the status line. At the left MIDI and the keyboard: a click on *midi* shows or hides the controller, a click on *keys* opens the keyboard. At the right the last message, tempo and bar, and the state of the connection. In a narrow window MIDI and keyboard give way first.
 
-View > Arrange sets where the console and the OSC stream sit: at the bottom, at the right or in a window of their own. *Controller in a window* and *Keyboard in a window* there take a device out of the dock or put it back.
+View > Arrange sets where the console and the OSC stream sit: at the bottom, at the right or in a window of their own. *Keyboard in a window* there takes the keyboard out of the dock or puts it back.
 
 An empty editor shows the most important keys until you type the first letter.
 
@@ -328,7 +328,7 @@ l1 >> saw([0, 2, 4], lpf=knobs[1].hz(200, 8000), room=knobs[2].f(0, 1))
 hits[1].press(lambda: d1.stop())           # something to do; .mute(b1) mutes and unmutes
 ```
 
-The controller panel then shows a row for each group, with what each control drives; the mouse works its controls too. Knobs and faders are read as `jcmidi.cc(n)` is: `.f(lo, hi)`, `.i()`, `.hz()`, `.amp()`, `.pan()`, `.oct()`, `.deg()`, `.choice([...])`, `.on_change(function)`. `mc.learn()` names in the log what you move (`cc 74 (channel 1)`), `mc.learn("knobs", 8)` takes the next 8 controls you move as `knobs` and shows the line to keep. `mc.save("my minilab")` keeps the groups as a profile in `JamCoder/controllers` in your music folder; `Controller(profile="my minilab")` loads it, and `Controller()` alone finds the device that has one. Lesson 8 of the tutorials goes through it. Lines you need in every set can go into the startup code (settings, page *engine*).
+Knobs and faders are read as `jcmidi.cc(n)` is: `.f(lo, hi)`, `.i()`, `.hz()`, `.amp()`, `.pan()`, `.oct()`, `.deg()`, `.choice([...])`, `.on_change(function)`. `mc.learn()` names in the log what you move (`cc 74 (channel 1)`), `mc.learn("knobs", 8)` takes the next 8 controls you move as `knobs` and shows the line to keep. `mc.save("my minilab")` keeps the groups as a profile in `JamCoder/controllers` in your music folder; `Controller(profile="my minilab")` loads it, and `Controller()` alone finds the device that has one. Lesson 8 of the tutorials goes through it. Lines you need in every set can go into the startup code (settings, page *engine*).
 
 **Pad controllers on real devices.** Tried on a device so far: none (the APC mini mk2 will be first). If you own one, or write a device file for another one, this is what to check, with the log open (`F4`):
 
@@ -341,7 +341,7 @@ The controller panel then shows a row for each group, with what each control dri
 
 Then tell us which model, which system, and what you changed.
 
-**Docked or in a window.** The panels of devices (View > Pad controller) and the keyboard can be docked below the editor or have a window of their own. The settings change that for each kind (page *general*, *in a window*: pad controller, keyboard, other controllers); View > Arrange > *Controller in a window* and *Keyboard in a window* change it for the device shown. A docked keyboard plays the letter keys while it has the focus (click it); `Escape` or its `×` closes it.
+**Docked or in a window.** The keyboard can be docked below the editor or have a window of its own: settings, page *general*, *in a window*, or View > Arrange > *Keyboard in a window*. A docked keyboard plays the letter keys while it has the focus (click it); `Escape` or its `×` closes it.
 
 **MIDI instruments.** `m1 >> MidiOut([0, 2, 4], channel=0)` plays a hardware synth, a drum machine or a DAW instead of a synth of Renardo's, on the same clock. Renardo sends through SuperCollider's first MIDI output; on Linux connect it to the device once, e.g. `aconnect SuperCollider:0 "MySynth"` (`aconnect -o` lists the outputs). `channel` counts from 0, `amp` is the velocity, `Clock.midi_nudge` moves all MIDI notes in time (seconds). Fixed note numbers, for a drum machine, need the chromatic scale: `scale=Scale.chromatic, oct=3, root=0` makes degree 0 note 36. Lesson 10 shows it step by step.
 
@@ -414,7 +414,7 @@ A session is made for one stage or one room: the sound comes from one machine. F
 
 `Ctrl+,` opens the settings. Their pages:
 
-- **general:** the theme, where the console and the OSC stream are, what goes *in a window* (the views, the pad controller, the keyboard, other controllers; else they are docked, and `dock=` in code wins), and which edges hide their panels (they come up when the pointer rests at the edge; at the right, the editor's scrollbar does not count, so you can scroll without them).
+- **general:** the theme, where the console and the OSC stream are, what goes *in a window* (the views, the keyboard; else they are docked, and `dock=` in code wins), and which edges hide their panels (they come up when the pointer rests at the edge; at the right, the editor's scrollbar does not count, so you can scroll without them).
 - **colours:** the tracks' colours, a colour a line (`green = ["d*", "drums"]`); a line that is no such rule is named below the field. The palette is shown underneath.
 - **editor:** when completion opens, *typing* (brackets in pairs, the line at the line length), *left of the code* (line numbers, the coloured line beside each block), what commenting out does, and the text every new file starts with.
 - **player view:** the order of the controls (synth below and effects above, or mixed as in the code, row by row or column by column), whether parameters the code does not name get controls behind, which parameters never get one, and where new parameters go in the line.

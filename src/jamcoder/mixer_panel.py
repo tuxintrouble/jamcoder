@@ -17,12 +17,12 @@ import tkinter as tk
 from collections.abc import Callable
 from tkinter import ttk
 
-from .controller_panel import FADER_H, KNOB_SIZE, Fader, Knob, Tooltip, hover_ring
 from .grid_view import BLINK_MS, mix
 from .player_panel import LINE_BELOW, LINE_GAP, LINE_HIGH, flash
 from .theme import blend
 from .view_style import GROUP, HALF, HEAD_FONT, PAD, TIGHT, VALUE_FONT
 from .view_tabs import view_tabs
+from .widgets import FADER_H, KNOB_SIZE, Fader, Knob, Tooltip, hover_ring
 
 BANK = 8
 BUTTONS = ("S", "R", "M", "solo")
@@ -39,7 +39,7 @@ def db_text(volume: float) -> str:
 
 
 METER_W = 4  # the level bar beside the fader
-METER_TOP = 10  # it runs as long as the fader's track (controller_panel.fader_y)
+METER_TOP = 10  # it runs as long as the fader's track (widgets.fader_y)
 METER_FLOOR = -60.0  # dB at the bar's foot
 METER_FALL = 0.5  # of the bar a second, falling (30 dB/s): it does not jitter
 PEAK_HOLD = 0.8  # seconds the peak line waits before it falls

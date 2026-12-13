@@ -680,11 +680,11 @@ def test_settings_pages_apply_panel_places_at_once_and_restart_on_demand(app, mo
     shot(app, "settings_devices", dialog.window)
     assert dialog.values()[app.backend.name]["midi_roles"] == {"apc mini mk2": "Fixed + Launcher"}
     # where panels go is on the page general, for each kind, with or without a device
-    window = dialog.panel_windows["pads"]
-    assert window.get() is True  # a pad controller's own default
+    window = dialog.panel_windows["keyboard"]
+    assert window.get() is True and list(dialog.panel_windows) == ["keyboard"]
     assert "docked" not in dialog.values()  # nothing moved: nothing stored
     window.set(False)
-    assert dialog.values()["docked"] == {"group:pads": True}
+    assert dialog.values()["docked"] == {"group:keyboard": True}
     stopped = []
     monkeypatch.setattr(app.backend, "stop", lambda keep_runtime=False: stopped.append(1))
     monkeypatch.setattr(app.backend, "restart", lambda: True)

@@ -18,11 +18,11 @@ from collections.abc import Callable
 from tkinter import ttk
 
 from . import player_params as pp
-from .controller_panel import Knob, Tooltip
 from .grid_view import BLINK_MS
 from .theme import blend
 from .view_style import GROUP, HALF, HEAD_FONT, PAD, VALUE_FONT
 from .view_tabs import view_tabs
+from .widgets import Knob, Tooltip
 
 LINE_HIGH, LINE_GAP, LINE_BELOW = 3, 6, 4  # a bank's line: thick, apart, above the scroll
 

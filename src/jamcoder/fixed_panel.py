@@ -14,10 +14,10 @@ from collections.abc import Callable
 
 from . import fixed
 from . import player_params as pp
-from .controller_panel import Knob, Tooltip
 from .player_panel import NAME_CHARS, VALUE_CHARS, flash
 from .view_style import HALF, HEAD_FONT, PAD, VALUE_FONT
 from .view_tabs import view_tabs
+from .widgets import Knob, Tooltip
 
 # a place's entry: (player, Param, value, movable, kind, colour, there) or None;
 # `there` False: no line of that player in the text
