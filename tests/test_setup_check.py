@@ -37,6 +37,45 @@ def test_renardos_python_from_its_starter(tmp_path):
     assert sc.renardo_python(None) is None
 
 
+def test_renardos_python_on_windows_in_the_venv_uv_or_pipx_made(tmp_path):
+    exe = tmp_path / ".local/bin/renardo.exe"  # uv's starter: no python.exe beside it
+    exe.parent.mkdir(parents=True)
+    exe.write_text("")
+    env = {"APPDATA": str(tmp_path / "AppData/Roaming")}
+    assert sc.renardo_python(str(exe), "windows", env, tmp_path) is None
+    pipx = tmp_path / "pipx/venvs/renardo/Scripts/python.exe"
+    pipx.parent.mkdir(parents=True)
+    pipx.write_text("")
+    assert sc.renardo_python(str(exe), "windows", env, tmp_path) == str(pipx)
+    uv = tmp_path / "AppData/Roaming/uv/tools/renardo/Scripts/python.exe"
+    uv.parent.mkdir(parents=True)
+    uv.write_text("")
+    assert sc.renardo_python(str(exe), "windows", env, tmp_path) == str(uv)
+    elsewhere = tmp_path / "tools"
+    env["UV_TOOL_DIR"] = str(elsewhere)
+    (elsewhere / "renardo/Scripts").mkdir(parents=True)
+    (elsewhere / "renardo/Scripts/python.exe").write_text("")
+    assert sc.renardo_python(str(exe), "windows", env, tmp_path) == str(
+        elsewhere / "renardo/Scripts/python.exe"
+    )
+
+
+def test_writing_the_classes_makes_the_extensions_folder(tmp_path, monkeypatch):
+    places = sc.Places("linux", tmp_path, {})
+    starter = tmp_path / "renardo"
+    starter.write_text("#!/bin/sh\n")
+    monkeypatch.setattr(sc, "find_renardo", lambda: str(starter))
+    seen = []
+
+    def run(command, say):
+        seen.append(places.extensions.is_dir())
+        return True
+
+    monkeypatch.setattr(sc, "run", run)
+    sc.fix("classes", lambda text: None, places)
+    assert seen == [True]
+
+
 def test_classes_and_plugins_are_found_by_their_files(tmp_path):
     places = Places("macos", tmp_path)
     assert not sc.classes_written(places)

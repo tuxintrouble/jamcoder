@@ -1,6 +1,6 @@
 # The one-command install (packaging/get-jamcoder.*) on each system, with
 # JamCoder from this commit: Renardo, its SuperCollider classes, the
-# samples, then JamCoder starts once without sound. Run by hand, and for
+# samples, then JamCoder starts once without sound. Run by hand, for changes to them and for
 # each release tag.
 name: install
 
@@ -8,6 +8,11 @@ on:
   workflow_dispatch:
   push:
     tags: ["v*"]
+    branches: [main]
+    paths:
+      - "packaging/get-jamcoder.*"
+      - "src/jamcoder/setup_check.py"
+      - ".github/workflows/install.yml"
 
 jobs:
   install:
@@ -19,7 +24,7 @@ jobs:
     env:
       JAMCODER_SOURCE: ${{ github.workspace }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: SuperCollider (Linux, from the system)
         if: runner.os == 'Linux'
@@ -41,7 +46,8 @@ jobs:
       - name: What the setup check says
         shell: bash
         run: |
-          jamcoder --setup --check | tee setup.txt || true
+          jamcoder --setup --check 2>&1 | tee setup.txt || true
+          while IFS= read -r line; do echo "::notice title=setup check::$line"; done < setup.txt
           grep -q "^ok  Renardo:" setup.txt
           grep -q "^ok  Renardo's SuperCollider classes:" setup.txt
           grep -q "^ok  samples:" setup.txt

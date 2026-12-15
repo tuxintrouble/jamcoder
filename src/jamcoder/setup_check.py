@@ -110,16 +110,36 @@ class Check:
 # --- finding things ---------------------------------------------------------------
 
 
-def renardo_python(starter: str | None, kind: str | None = None) -> str | None:
-    """The Python that runs Renardo, from its starter: next to renardo.exe on
-    Windows, else the starter's first line (pipx and uv write it there)."""
+def renardo_python(
+    starter: str | None,
+    kind: str | None = None,
+    environ: dict[str, str] | None = None,
+    home: Path | None = None,
+) -> str | None:
+    """The Python that runs Renardo, from its starter: the starter's first
+    line (pipx and uv write it there), else its folder. On Windows the
+    starter is an .exe: next to it (pip), or in the venv uv or pipx made."""
     if not starter:
         return None
     kind = kind or system()
     path = Path(starter).resolve()
     if kind == "windows":
-        python = path.parent / "python.exe"
-        return str(python) if python.is_file() else None
+        environ = os.environ if environ is None else environ
+        home = home or Path(environ.get("USERPROFILE") or Path.home())
+        appdata = Path(environ.get("APPDATA") or home / "AppData/Roaming")
+        uv = environ.get("UV_TOOL_DIR")
+        pipx = environ.get("PIPX_HOME")
+        venvs = [
+            Path(uv) if uv else appdata / "uv/tools",
+            Path(pipx) / "venvs" if pipx else home / "pipx/venvs",
+            home / ".local/pipx/venvs",
+        ]
+        for python in [path.parent / "python.exe"] + [
+            venv / "renardo/Scripts/python.exe" for venv in venvs
+        ]:
+            if python.is_file():
+                return str(python)
+        return None
     try:
         with open(path, "rb") as f:
             first = f.readline().decode("utf-8", errors="replace").strip()
@@ -195,7 +215,7 @@ def checks(places: Places | None = None, wanted_sclang: str = "") -> list[Check]
         )
     )  # fmt: skip
     starter = find_renardo()
-    python = renardo_python(starter, kind)
+    python = renardo_python(starter, kind, places.environ, places.home)
     out.append(
         Check(
             "renardo", "Renardo", starter is not None, starter or "not found",
@@ -300,7 +320,7 @@ def fix(key: str, say: Say, places: Places | None = None) -> bool:
     places = places or Places.here()
     kind = places.kind
     starter = find_renardo()
-    python = renardo_python(starter, kind)
+    python = renardo_python(starter, kind, places.environ, places.home)
     if key == "sclang":
         if kind == "windows":
             return run(["winget", "install", "-e", "--id", "SuperCollider.SuperCollider"], say)
@@ -316,6 +336,9 @@ def fix(key: str, say: Say, places: Places | None = None) -> bool:
         command = [uv, "tool", "install", "--python", "3.12", f"renardo=={RENARDO_VERSION}"]
         return run([*command, "--with", "mido[ports-rtmidi]"], say)
     if key == "classes" and starter:
+        # Renardo writes into Extensions but does not make it: on a machine
+        # where SuperCollider never ran, that folder is not there yet
+        places.extensions.mkdir(parents=True, exist_ok=True)
         return run([starter, "-c", "-N"], say) and classes_written(places)
     if key == "samples" and python:
         return (
