@@ -437,16 +437,43 @@ def test_the_looper_is_heard_through_its_effects_by_a_hidden_player():
         Runtime._live_monitor(host, True, 1, False, 1.0, "lpf=800 room")
 
 
-def test_midi_out_names_the_port_for_sclang():
-    from jamcoder_agent.runtime import midi_out_code, port_name
+def test_midi_out_sends_each_channel_to_its_output():
+    from jamcoder_agent.runtime import midi_out_code, midi_routes
 
-    assert port_name("Scarlett 2i4 USB:Scarlett 2i4 USB MIDI 1 20:0") == "Scarlett 2i4 USB MIDI 1"
-    assert port_name("loopMIDI Port 1") == "loopMIDI Port 1"  # Windows: no device part
-    assert port_name("") == ""
-    code = midi_out_code('Synth:Out "1" 24:0')
-    assert 'var wanted = "Out 1";' in code and "OSCdef(\\jamcoderMidi" in code
-    assert 'var wanted = "";' in midi_out_code("")  # SuperCollider's own, as Renardo
+    assert midi_routes() == ("", [])  # SuperCollider's own, as Renardo
+    assert midi_routes("scarlett", amsynth=0, helm=[1, 2]) == (
+        "scarlett",
+        [(0, "amsynth"), (1, "helm"), (2, "helm")],
+    )
+    for wrong in [{"amsynth": 16}, {"amsynth": "0"}, {"a": 0, "b": [1, 0]}]:
+        with pytest.raises(ValueError):
+            midi_routes(**wrong)
+    with pytest.raises(ValueError):
+        midi_routes("a", "b")
+    code = midi_out_code("scar\\lett", [(0, 'am"synth'), (1, "helm")])
+    assert 'var routes = [[0, "amsynth"], [1, "helm"]];' in code  # nothing to break sclang
+    assert 'var fallback = "scarlett";' in code and "OSCdef(\\jamcoderMidi" in code
+    assert 'var fallback = "";' in midi_out_code() and "MIDIOut(0)" in code
     # a muted player (amplify 0) gets velocity -1 from Renardo: no note goes out
-    assert "clip(0, 127)" in code and "if (vel > 0)" in code
-    assert "out.latency = 0;" in code  # MIDIOut's 0.2 s would put MIDI behind the synths
+    assert "clip(0, 127)" in code and "if (vel > 0" in code
+    assert "latency_(0)" in code  # MIDIOut's 0.2 s would put MIDI behind the synths
     assert "if (held[key].notNil) { out.noteOff" in code  # a held pitch ends before it sounds again
+
+
+def test_midi_out_in_a_set_reaches_sclang(tmp_path, monkeypatch):
+    import jamcoder_agent.runtime as runtime
+    from jamcoder_agent.runtime import RenardoRuntime as Runtime
+
+    loaded = []
+    host = types.SimpleNamespace(
+        namespace={"Server": types.SimpleNamespace(loadSynthDef=loaded.append)},
+        _midi_routes=("", []),
+    )
+    host.apply_midi_out = lambda: Runtime.apply_midi_out(host)
+    monkeypatch.setattr(runtime, "_cache", lambda: tmp_path)
+    Runtime.midi_out(host, amsynth=0)
+    assert host._midi_routes == ("", [(0, "amsynth")])
+    assert loaded == [str(tmp_path / "jamcoder_midi_out.scd")]
+    assert '[0, "amsynth"]' in (tmp_path / "jamcoder_midi_out.scd").read_text()
+    Runtime.apply_midi_out(host)  # after a start: the same routing again
+    assert len(loaded) == 2 and '[0, "amsynth"]' in (tmp_path / "jamcoder_midi_out.scd").read_text()

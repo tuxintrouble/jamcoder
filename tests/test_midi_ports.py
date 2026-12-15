@@ -38,6 +38,22 @@ def test_the_exact_name_wins_over_a_twin():
     assert controllers.find_port(twins, twins[1]) == twins[1]
 
 
+def test_our_own_ports_are_no_devices(monkeypatch):
+    """python-rtmidi opens a port for every reader, sclang's MIDIClient one
+    for every device: none is a device to choose."""
+    own = [
+        "RtMidiIn Client:RtMidi input 140:0",
+        "RtMidiOut Client:RtMidi output 131:0",
+        "SuperCollider:in0 139:0",
+        "SuperCollider:out3 139:15",
+    ]
+    # a virtual port of another program, made with rtmidi too, is a device
+    other = "RtMidiOut Client:JC Test Keys 128:0"
+    mido = types.SimpleNamespace(get_input_names=lambda: [*NAMES, *own, other])
+    monkeypatch.setitem(sys.modules, "mido", mido)
+    assert controllers.midi_ports() == [*NAMES, other]
+
+
 class FakeMido:
     """mido as far as LivePlay uses it: a list of inputs and ports to open."""
 

@@ -30,7 +30,7 @@ TEMPLATES = {
 }
 NAME_HELP = {
     "MidiOut": "plays no sound: sends MIDI notes to a synth, a drum machine or a DAW "
-    "(SuperCollider's first MIDI out) · amp is the velocity · channel from 0",
+    "(midi_out() says where) · amp is the velocity · channel from 0",
     "Clock": "the tempo clock. Clock.bpm = 120 · Clock.clear() stops everything",
     "Scale": "Scale.default = Scale.minor sets the scale for all players",
     "Root": "Root.default = 2 transposes everything (semitones or note name)",
@@ -59,6 +59,9 @@ NAME_HELP = {
     "rest": "rest(1): a pause of 1 beat in a dur pattern",
     "bounce": 'bounce(p1, dur=4, filename="loop.wav", path="x"): records players '
     "into a sample of exactly dur beats (inaudibly, from the bar after next)",
+    "midi_out": "midi_out(amsynth=0, helm=[1, 2]): MidiOut's channel 0 to the MIDI output "
+    'named like amsynth, 1 and 2 to Helm; midi_out("scarlett", …) the other channels too. '
+    "Without: SuperCollider's own",
     "once": "once(p1): p1 plays its next event once, then stops (a sample plays out); "
     "once(p1, now=True): at once, not at the bar, and ends p1's last once sound (cut=False: not)",
 }

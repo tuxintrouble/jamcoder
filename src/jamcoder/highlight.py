@@ -42,6 +42,7 @@ RENARDO_NAMES = frozenset(
         "expvar",
         "bounce",
         "once",
+        "midi_out",
         "sinvar",
         "Pvar",
         "PRand",
@@ -101,6 +102,7 @@ RENARDO_CALLS = frozenset(
         "sinvar",
         "bounce",
         "once",
+        "midi_out",
         "nextBar",
         "futureBar",
     }
@@ -235,8 +237,10 @@ def tokenize_line(
 class Highlighter:
     """Keeps per-line results and reports which lines need new tags."""
 
-    def __init__(self, synths: Iterable[str] = ()) -> None:
+    def __init__(self, synths: Iterable[str] = (), tokenize=None) -> None:
+        """`tokenize`: another language's tokenize_line (same signature)."""
         self.synths = frozenset(synths)
+        self.tokenize = tokenize or tokenize_line
         self._lines: list[str] = []
         self._starts: list[State] = []
         self._ends: list[State] = []
@@ -275,7 +279,7 @@ class Highlighter:
                 starts += self._starts[i + shift :]
                 ends += self._ends[i + shift :]
                 break
-            tokens, end = tokenize_line(lines[i], state, self.synths)
+            tokens, end = self.tokenize(lines[i], state, self.synths)
             changed.append((i + 1, tokens))
             starts.append(state)
             ends.append(end)

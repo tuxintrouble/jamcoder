@@ -15,6 +15,8 @@ import sys
 import threading
 from typing import Any
 
+from ..protocol import own_midi_port
+
 ALIASES = {
     "live_play": __name__ + ".live_play",
     "apc_mini": __name__ + ".apc_mini",
@@ -145,25 +147,12 @@ def plug_tick(names: list[str] | None = None) -> None:
         importlib.import_module(ALIASES["live_play"]).LivePlay("pluck")
 
 
-def midi_outputs() -> list[str]:
-    """Names of the MIDI outputs, or [] without mido. Opens nothing."""
-    try:
-        import mido
-
-        return [str(name) for name in mido.get_output_names()]
-    except ImportError:
-        return []
-    except Exception as exc:
-        print(f"[caw-agent] MIDI outputs not listed: {exc!r}", flush=True)
-        return []
-
-
 def midi_ports() -> list[str]:
     """Names of the MIDI inputs, or [] without mido. Opens nothing."""
     try:
         import mido
 
-        return [str(name) for name in mido.get_input_names()]
+        return [str(n) for n in mido.get_input_names() if not own_midi_port(str(n))]
     except ImportError:
         return []
     except Exception as exc:

@@ -128,6 +128,8 @@ class FakeBackend(Backend):
         self.fixed_pages: list[dict] = []  # the fixed pages sent, for tests
         self.master = {"level": 1.0, "pan": 0.0, "source": ""}  # the master fader, as the agent's
         self.muted: set[str] = set()
+        self.cued: set[str] = set()  # players, "@keyboard", "@input": in the headphones
+        self.own_synths: list[str] = []  # loaded with load_synth, as a .scd would be
         self.solo: str | None = None
         self.values: dict[tuple, float] = {}  # what set_attr and set_value received
         self.apc = None  # a pad controller (launch_grid), once code makes one
@@ -200,6 +202,8 @@ class FakeBackend(Backend):
             osc_stream=True,
             keyboard=True,
             record=True,
+            cue=True,
+            own_synths=True,
         )
 
     def watch_osc(self, on: bool) -> None:
@@ -344,10 +348,12 @@ class FakeBackend(Backend):
                         "stopping": False,
                         "muted": name in self.muted,
                         "solo": name == self.solo,
+                        "cued": name in self.cued,
                     }
                     for name, synth in sorted(self.players.items())
                 ],
                 "muted": sorted(self.muted - set(self.players)),
+                "cued": sorted(self.cued),
             },
         )
         if self.apc is not None:
@@ -358,10 +364,41 @@ class FakeBackend(Backend):
     def player_action(self, player: str, action: str) -> None:
         if action in ("stop", "stop_at_bar"):
             self.players.pop(player, None)
+            self.cued.discard(player)  # as the agent: a cued player that stops is not cued
         elif action == "mute":
             self.muted ^= {player}
         elif action == "solo":
             self.solo = None if self.solo == player else player
+        self._post_controller()
+
+    def load_synth(self, name: str, code: str, on_done) -> None:
+        """Offline: a SynthDef of that name loads, anything else is an error
+        as sclang prints it (the app reads the log)."""
+        from jamcoder_agent.own_synths import def_name
+
+        if def_name(code) == name:
+            if name not in self.own_synths:
+                self.own_synths.append(name)
+            self.language.set_synths(self.synths())
+            self.post("synths", {"synths": self.synths()})
+            self.post("call", {"fn": lambda pair: on_done(*pair), "arg": (True, f"{name}: loaded")})
+            return
+        text = "ERROR: syntax error, unexpected ';'\n  in interpreted text\n  line 1 char 1:"
+        self.post("log", {"text": text})
+        self.post(
+            "call", {"fn": lambda pair: on_done(*pair), "arg": (False, f"{name}: not loaded")}
+        )
+
+    def cue(self, players: list[str], on: bool | None = None) -> None:
+        for name in players:
+            want = (name not in self.cued) if on is None else on
+            self.cued = self.cued | {name} if want else self.cued - {name}
+        self._post_controller()
+
+    def cue_stop(self) -> None:
+        for name in [n for n in self.cued if not n.startswith("@")]:
+            self.players.pop(name, None)
+            self.cued.discard(name)
         self._post_controller()
 
     def fetch(self, kind: str, on_done) -> None:
@@ -746,7 +783,7 @@ class FakeBackend(Backend):
         self._post_controller()
 
     def synths(self):
-        return list(FAKE_SYNTHS)
+        return list(FAKE_SYNTHS) + [{"name": n, "args": {}} for n in self.own_synths]
 
     def live_synths(self) -> list[str]:
         """As with Renardo: no sample players and no live input on a keyboard."""

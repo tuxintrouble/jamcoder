@@ -341,10 +341,17 @@ def test_inspect_patterns(renardo):
 def test_tutorials_and_examples_run(renardo):
     """Every card of every lesson is valid in a real Renardo."""
     from jamcoder import learn
+    from jamcoder.backends.supercollider.language import TEMPLATE
     from jamcoder.blocks import find_block
 
     paths = [p for kind in ("tutorials", "examples") for _, p in learn.files(kind)]
     assert len(paths) >= 8
+    # the synth tutorial plays the synth one makes with File > New synth: there
+    # is no server to load it, but its name is there at once
+    code = TEMPLATE.format(name="buzz")
+    # no server: not loaded after a while, but never refused as Renardo's own
+    reply = renardo.result(renardo.send("load_synth", name="buzz", code=code), timeout=20)
+    assert "Renardo's own" not in str(reply), reply
     try:
         for path in [*paths, learn.CHEATSHEET]:
             # never open the hardware here: no keyboard
@@ -653,11 +660,50 @@ def test_a_midi_player_reports_its_notes(renardo):
         renardo.request("exec", code="m7.stop()")
 
 
-def test_midi_outputs_are_listed_and_midi_out_writes_its_file(renardo):
-    ports = renardo.request("midi_ports")
-    assert isinstance(ports["outputs"], list)
-    assert renardo.request("midi_out", port="Midi Through:Midi Through Port-0 14:0")["ok"]
+def test_midi_out_in_a_set_writes_its_file_and_a_start_keeps_it(renardo):
+    assert isinstance(renardo.request("midi_ports")["ports"], list)
+    assert renardo.request("exec", code="midi_out('midi through', amsynth=1)")["ok"]
     from jamcoder_agent.runtime import _cache
 
-    code = (_cache() / "jamcoder_midi_out.scd").read_text()
-    assert 'var wanted = "Midi Through Port-0";' in code
+    path = _cache() / "jamcoder_midi_out.scd"
+    code = path.read_text()
+    assert 'var routes = [[1, "amsynth"]];' in code and 'var fallback = "midi through";' in code
+    path.unlink()
+    assert renardo.request("midi_out")["ok"]  # the IDE after a start: the set's routing again
+    assert path.read_text() == code
+
+
+def test_a_cued_player_ends_in_the_cue_pair(renardo):
+    assert renardo.request("cue", players=["c1"], on=True)["ok"] is True
+    code = (
+        "import jamcoder_agent.cue as cue\n"
+        "found = cue.ACTIVE\n"
+        "assert found.names == {'c1'}, found.names\n"
+        "found.ready, sent = True, []\n"
+        "found._send = sent.append\n"
+        "with found.building('c1'):\n"
+        "    msg, node = Clock.server.get_exit_node(0, 66, 10, {'sus': 1})\n"
+        "assert cue.EXIT in str(msg) and node > 0, str(msg)\n"
+        "msg, _ = Clock.server.get_exit_node(0, 66, 10, {'sus': 1})\n"
+        "assert 'makeSound' in str(msg), str(msg)\n"
+        "found.ready = False"
+    )
+    assert renardo.request("exec", code=code)["ok"] is True
+    assert renardo.request("cue_stop")["stopped"] == ["c1"]
+    assert renardo.request("exec", code="assert not cue.ACTIVE.names")["ok"] is True
+
+
+def test_an_own_synth_is_registered_as_renardos(renardo):
+    code = "SynthDef.new(\\jcfluffy, { |bus=0| ReplaceOut.ar(bus, In.ar(bus, 2)) }).add;"
+    # no server here: it waits for the def, then says it is not loaded
+    reply = renardo.result(renardo.send("load_synth", name="jcfluffy", code=code), timeout=20)
+    assert reply["ok"] is False and "not loaded" in reply["error"]["message"]
+    check = (
+        "assert 'jcfluffy' in SynthDefs and SynthDefs['jcfluffy'] is jcfluffy\n"
+        "assert jcfluffy.filename.endswith('own_synths/jcfluffy.scd')"
+    )
+    assert renardo.request("exec", code=check)["ok"] is True
+    names = {s["name"]: s for s in renardo.request("list_synths")["synths"]}
+    assert names["jcfluffy"]["params"][0][0] == "bus"
+    reply = renardo.request("load_synth", name="pluck", code=code.replace("jcfluffy", "pluck"))
+    assert "Renardo's own" in reply["error"]["message"]

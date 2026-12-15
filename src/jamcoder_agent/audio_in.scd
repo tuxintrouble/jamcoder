@@ -17,11 +17,11 @@ SynthDef.new(\jamcoder_audioin, {
 }).add;
 
 SynthDef.new(\jamcoder_makesound_live, {
-	|bus=0, sus=1|
+	|bus=0, sus=1, out=0|
 	var osc, on;
 	osc = In.ar(bus, 2);
 	osc = EnvGen.ar(Env([1, 1, 0], [sus * 8, 0.1]), doneAction: 14) * osc;
 	on = EnvGen.ar(Env([1, 1, 0], [sus + 0.1, 0]));  // no silence test while the note runs
 	DetectSilence.ar(osc.abs + on, amp: 0.0001, time: 0.1, doneAction: 14);
-	Out.ar(0, osc)
+	Out.ar(out, osc)  // out: the hall's 0, or the cue's (cue.py)
 }).add;

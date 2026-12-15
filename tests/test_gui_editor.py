@@ -1130,3 +1130,37 @@ def test_a_sideways_scroll_bar_only_while_a_line_is_too_long(app):
     shot(app, "editor_xscroll")
     tab.text.delete("1.18", "end")
     until(app, lambda: not tab.xscroll.winfo_ismapped())
+
+
+def test_a_synth_of_ones_own_in_a_scd_tab(app, tmp_path, monkeypatch):
+    from jamcoder import paths, prompts
+
+    monkeypatch.setattr(paths, "synth_dir", lambda: tmp_path / "synths")
+    monkeypatch.setattr(prompts, "ask_text", lambda *a, **k: "fluffy")
+    tab = app.new_synth()
+    assert tab.document.path == tmp_path / "synths" / "fluffy.scd"
+    assert tab.language.name == "supercollider" and not tab.players
+    pump(app)
+    assert tab.text.tag_ranges("builtin") and tab.text.tag_ranges("synth")  # SinOsc, \fluffy
+    shot(app, "synth_tab")
+    app.run(find_block)  # Ctrl+Enter: the whole synth
+    until(app, lambda: "fluffy" in app.backend.own_synths)
+    until(app, lambda: app.status_msg.get().startswith("fluffy: loaded"))
+    tab.text.insert("1.0", "x = SinOsc.ar(440 +;\n")  # the fake prints sclang's error for line 1
+    tab.document.path = tmp_path / "synths" / "other.scd"
+    app.run(find_block)
+    until(app, lambda: app.status_msg.get().startswith("line 1:"))
+    assert tab.text.tag_ranges("error")
+    tab.text.delete("1.0", "2.0")
+    tab.text.insert("end", "(")
+    app.run(find_block)  # a bracket not closed: told before sclang sees it
+    assert "never closed" in app.status_msg.get()
+
+
+def test_f1_shows_help_and_no_completion_covers_it(app):
+    type_text(app, "p1 >> pluck([0, 2], dur=1)\n")
+    app.tab.text.mark_set("insert", "1.9")  # in "pluck"
+    press(app, "F1")
+    pump(app, 0.1)
+    assert app.tab.help.window is not None  # the help is there
+    assert not app.tab.popup.visible  # and no list over it

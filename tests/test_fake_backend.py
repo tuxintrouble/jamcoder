@@ -76,6 +76,7 @@ def test_the_fake_speaks_the_agents_protocol():
     seen = {name for name, _ in events}
     # no scsynth, no device: no pad controller, nothing with a mapping
     gone = {"server", "launch", "instrument", "nav", "pickup", "controller", "midi_heard"}
+    gone |= {"synth_loaded"}  # the synth folder loads with the engine
     assert seen == protocol.EVENT_NAMES - gone
     assert {name for name, _ in posted} - seen <= {"call", "status"}  # the IDE's own
     full = {"clock", "notes", "osc", "players", "recorded", "keyboard"}

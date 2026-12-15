@@ -65,7 +65,7 @@ def midi(tmp_path_factory):
         pytest.skip("needs mido in Renardo's venv and ALSA's Midi Through")
     folder = tmp_path_factory.mktemp("midi")
     scd = folder / "handler.scd"
-    scd.write_text(midi_out_code("Midi Through:Midi Through Port-0 14:0"))
+    scd.write_text(midi_out_code("midi through"))
     procs, said, heard = [], [], []
     sc = subprocess.Popen(["sclang", "-u", "57120", str(scd)], stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT, text=True,

@@ -1,4 +1,4 @@
-"""File > Looper (Shift+F11): live looping with the audio input.
+"""Tools > Looper (Shift+F11): live looping with the audio input.
 
 Before a take the input's level shows, with its gain and whether it is
 heard (live monitor); with effects in *fx* ("lpf=800, room=0.4") it is
@@ -19,6 +19,7 @@ from tkinter import ttk
 
 from .audio_file import Sound
 from .theme import FONT_FAMILY, blend
+from .widgets import CueSwitch
 
 LENGTHS = ("free", "1", "2", "4", "8", "16")  # bars
 GAIN_DB = (-24.0, 24.0)
@@ -65,8 +66,10 @@ class LooperWindow:
         on_cancel: Callable[[], None],
         on_edit: Callable[[], None],
         on_close: Callable[[], None],
+        cue: Callable[[], None] | None = None,
     ) -> None:
-        """`values`: the settings loop_* (bars 0: free), shown and changed here."""
+        """`values`: the settings loop_* (bars 0: free), shown and changed here.
+        `cue()`: the input's monitor to the headphones or back to the hall."""
         self.theme, self.on_input = theme, on_input
         self.on_rec, self.on_stop, self.on_cancel = on_rec, on_stop, on_cancel
         self.on_edit, self.on_close = on_edit, on_close
@@ -109,6 +112,9 @@ class LooperWindow:
         self.meter.pack(side=tk.LEFT, padx=(4, 12))
         ttk.Checkbutton(top, text="live monitor", variable=self.monitor,
                         command=self._input_changed).pack(side=tk.LEFT)  # fmt: skip
+        self.cue_switch = CueSwitch(top, theme, cue) if cue is not None else None
+        if self.cue_switch is not None:  # the monitor heard in the hall or the headphones
+            self.cue_switch.pack(side=tk.LEFT, padx=(8, 0))
 
         effects = ttk.Frame(window, style="Panel.TFrame", padding=(8, 2))
         effects.pack(side=tk.TOP, fill=tk.X)

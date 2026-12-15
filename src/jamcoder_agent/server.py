@@ -30,6 +30,7 @@ import queue
 import socket
 import threading
 import time
+from pathlib import Path
 from typing import Any
 
 from . import protocol, sclang_pipe
@@ -398,6 +399,50 @@ class AgentServer:
             self._cancel_scheduled()
         return protocol.result_ok(msg_id)
 
+    def on_cue(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
+        """Cue players ("@keyboard", "@input" too), `on` true or false, or
+        null: each the other way."""
+        on = message.get("on")
+        self.runtime.cue(list(message.get("players") or []), None if on is None else bool(on))
+        return protocol.result_ok(msg_id)
+
+    def on_cue_stop(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
+        return protocol.result_ok(msg_id, stopped=self.runtime.cue_stop())
+
+    def on_cue_config(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
+        out, volume = message.get("out"), message.get("volume")
+        self.runtime.cue_config(
+            None if out is None else int(out), None if volume is None else float(volume)
+        )
+        return protocol.result_ok(msg_id)
+
+    def on_load_synth(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any] | None:
+        """A synth of one's own: answered once the server has it (or not)."""
+
+        def done(ok: bool, text: str) -> None:
+            if ok:
+                self.send(protocol.result_ok(msg_id, message=text))
+            else:
+                self.send(protocol.result_error(msg_id, "SynthError", text))
+
+        self.runtime.own_synths().load(
+            str(message.get("name") or ""), str(message.get("code") or ""), done
+        )
+        return None
+
+    def on_load_synths(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
+        """Every .scd of a folder; `synth_loaded` events tell how each went."""
+        folder = str(message.get("folder") or "")
+        names: list[str] = []
+
+        def done_for(ok: bool, text: str) -> None:
+            name = text.split(":", 1)[0]
+            self.emit("synth_loaded", name=name, ok=ok, message=text)
+
+        if folder:
+            names = self.runtime.own_synths().load_folder(Path(folder), done_for)
+        return protocol.result_ok(msg_id, names=names)
+
     def on_panic(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
         try:
             self.runtime.panic()
@@ -457,7 +502,7 @@ class AgentServer:
         return result
 
     def on_midi_out(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
-        self.runtime.midi_out(str(message.get("port") or ""))
+        self.runtime.apply_midi_out()
         return protocol.result_ok(msg_id)
 
     def on_keyboard_fx(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
@@ -796,6 +841,7 @@ class AgentServer:
         for name, args, without in (
             ("install_smooth_time", (), "note times as Renardo sets them"),
             ("install_audio_in", (), "audioin as Renardo plays it"),
+            ("install_cue", (), "no cueing"),  # after audio_in: its exit comes first
             ("install_bounce", (self.log,), "no bounce"),
             ("install_looper", (self.emit, self.log), "no loop recording"),
             ("install_meters", (), "no level meters"),  # after bounce: both tap notes
@@ -841,9 +887,10 @@ class AgentServer:
                 if "players" in self._events:
                     states = self.runtime.player_states()
                     muted = self.runtime.muted_names()
-                    if (conn, states, muted) != sent:
-                        sent = (conn, states, muted)
-                        self.emit("players", players=states, muted=muted)
+                    cued = getattr(self.runtime, "cued_names", list)()
+                    if (conn, states, muted, cued) != sent:
+                        sent = (conn, states, muted, cued)
+                        self.emit("players", players=states, muted=muted, cued=cued)
                 if "server" in self._events and tick % SERVER_EVERY == 0:
                     status = self.runtime.server_status()
                     if status is not None:

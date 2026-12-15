@@ -17,6 +17,8 @@ import threading
 from collections.abc import Callable
 from typing import Any
 
+from .protocol import PROBE_LOUD, PROBE_QUIET
+
 WORTH_SHOWING = ("ERROR", "FAILURE", "WARNING", "Exception")
 # The agent's own questions to the server (synthcheck.py) are not news: while
 # it asks, "SynthDef <name> not found" for these names and the line after it
@@ -73,6 +75,8 @@ def is_known_line(line: str, after_hidden: bool) -> bool:
 def is_probe_line(line: str, after_hidden: bool) -> bool:
     """A line about the agent's own probing, not worth showing."""
     if any(f"Node {node} not found" in line for node in QUIET_NODES):
+        return True
+    if PROBE_QUIET in line or PROBE_LOUD in line:  # the markers around a question
         return True
     if "SynthDef " in line and line.rstrip().endswith(" not found") and "ERROR" in line:
         name = line.rstrip()[: -len(" not found")].rsplit(" ", 1)[-1]

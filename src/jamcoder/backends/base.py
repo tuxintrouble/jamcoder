@@ -36,6 +36,8 @@ class Capabilities:
     osc_stream: bool = False  # what goes to the sound server, as `osc` events
     keyboard: bool = False  # notes played at once (on-screen keyboard, MIDI keys)
     record: bool = False  # what is heard, written to a file by the sound server
+    cue: bool = False  # players heard in the headphones first (cue output)
+    own_synths: bool = False  # .scd SynthDefs loaded and played as the language's own
     extra: frozenset[str] = field(default_factory=frozenset)
 
 
@@ -48,7 +50,7 @@ class Option:
     of paths), "code" (lines of the language, run when the runtime is
     ready), "roles" (what each MIDI input is for; choices: the ports) or
     "choice" (one of `choices`, the first being the default).
-    page: where the settings window shows it ("engine", "advanced",
+    page: where the settings window shows it ("engine", "advanced", "audio",
     "samples", "devices"); at_start: it applies when the runtime starts again.
     """
 
@@ -181,6 +183,40 @@ class Backend(ABC):
     # {players: [{name, synth, stopping, muted, solo}]}, running players only.
     def player_action(self, player: str, action: str) -> None:
         """ "stop", "stop_at_bar", "mute" (toggle) or "solo" (toggle)."""
+        return
+
+    def language_for(self, path) -> Language:
+        """The language of a file: SuperCollider for .scd, else the backend's."""
+        if path is not None and str(path).lower().endswith(".scd"):
+            from .supercollider.language import SuperColliderLanguage
+
+            if self._sc_language is None:
+                self._sc_language = SuperColliderLanguage()
+            return self._sc_language
+        return self.language
+
+    _sc_language: Language | None = None
+
+    # Synths of one's own (capabilities.own_synths): .scd files of the synth folder.
+    def synth_folders(self) -> list[tuple[str, str]]:
+        """(what, folder) of synth code to read: the runtime's own, one's own."""
+        return []
+
+    def load_synth(self, name: str, code: str, on_done: Callable[[bool, str], None]) -> None:
+        """Load the SynthDef `code` as the synth `name`; `on_done(ok, message)`
+        in the GUI thread."""
+        on_done(False, "no synths of one's own here")
+
+    # Cueing (capabilities.cue): `players` events say `cued` per player and
+    # `cued: [name]`, the keyboard ("@keyboard") and input ("@input") among them.
+    def cue(self, players: list[str], on: bool | None = None) -> None:
+        """Cue players (or "@keyboard", "@input") or take them back to the
+        main output; None: each the other way. One that plays changes at the
+        next bar."""
+        return
+
+    def cue_stop(self) -> None:
+        """Stop every cued player."""
         return
 
     def set_attr(self, player: str, attr: str, value: float) -> None:

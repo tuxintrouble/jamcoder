@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import re
 import tkinter as tk
 from pathlib import Path
 
@@ -11,6 +12,7 @@ from . import (
     bookmarks,
     dialogs,
     documents,
+    paths,
     prompts,
     scenes,
 )
@@ -19,7 +21,12 @@ from .editor import EditorTab
 from .language import AUTO_CHARS
 from .settings_dialog import complete_after, ruler
 
-FILETYPES = [("Python", "*.py"), ("Text", "*.txt *.md"), ("All files", "*")]
+FILETYPES = [
+    ("Python", "*.py"),
+    ("Text", "*.txt *.md"),
+    ("All files", "*"),
+    ("SuperCollider", "*.scd"),
+]
 
 
 class FilesPart:
@@ -44,7 +51,7 @@ class FilesPart:
             self.font_size,
             self._tab_edited,
             self.theme,
-            self.backend.language,
+            self.backend.language_for(document.path),
             self._tab_info,
             self,
         )
@@ -105,6 +112,32 @@ class FilesPart:
         document = self._untitled()
         document.text = True
         return self._add_tab(document, "")
+
+    def new_synth(self) -> EditorTab | None:
+        """A synth of one's own: a .scd in the synth folder, from the template;
+        Ctrl+Enter loads it, and it loads with each engine start."""
+        from .backends.supercollider.language import TEMPLATE
+
+        name = prompts.ask_text(self.root, "New synth", "name (a-z, 0-9, _):", self.theme)
+        name = (name or "").strip().lower()
+        if not name:
+            return None
+        if not re.fullmatch(r"[a-z_]\w*", name):
+            self.say(f"{name}: a-z, 0-9 and _, a letter first", error=True)
+            return None
+        if any(s["name"] == name for s in self.backend.synths()):
+            self.say(f"{name}: there is such a synth already", error=True)
+            return None
+        folder = paths.synth_dir()
+        path = folder / f"{name}.scd"
+        if not path.exists():
+            try:
+                folder.mkdir(parents=True, exist_ok=True)
+                path.write_text(TEMPLATE.format(name=name), encoding="utf-8")
+            except OSError as exc:
+                self._failed("cannot write", exc)
+                return None
+        return self.open_file(path)
 
     def new_file(self) -> EditorTab:
         """A new tab, starting with the header from the settings."""
@@ -243,7 +276,7 @@ class FilesPart:
         documents.remove_backup(document, self._backup_dir(document))  # old name's backup
         tab.document.path = path
         tab.mark_saved()
-        tab.kind_changed()  # saved as .txt: plain text from now on
+        tab.kind_changed(self.backend.language_for(path))  # .txt: plain text; .scd: SuperCollider
         self._tab_edited(tab)
         self._tab_changed()
         self._keep_bookmarks(tab)

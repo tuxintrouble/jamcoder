@@ -14,9 +14,10 @@ p1 >> pluck([0, 2, 4, 7], dur=1/4, amp=0.6)
 
 # F6: a strip per player, in the order they appear in the text. The fader
 # is its volume, the knob its panning; S stops and starts it now, B at the
-# next bar, M mutes, ◎ solos. ↳ jumps to its code, ▤ shows it in Player.
-# The master at the right is everything. The fader does not touch your
-# code: run a line again, the level stays.
+# next bar, M mutes, ◎ solos, cue sends it to the headphones only (a sound
+# card with a second output; settings page Audio). ↳ jumps to its code,
+# ▤ shows it in Player. The master at the right of every view is everything.
+# The fader does not touch your code: run a line again, the level stays.
 
 # Which strip is what can be said in code; the rest follows the text.
 jcmix.strips(d1, d2, b1, p1)

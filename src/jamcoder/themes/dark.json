@@ -18,6 +18,7 @@
   "knob_dim": "#8a6a30",
   "led_on": "#ff4a3d",
   "led_off": "#3d3e42",
+  "cue": "#4cc3ff",
   "syntax": {
     "comment": "#6b7280",
     "string": "#98c379",

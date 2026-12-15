@@ -16,6 +16,7 @@ import threading
 import time
 from typing import Any
 
+from ..protocol import own_midi_port
 from . import port_key
 
 LOOK_SECONDS = 2.0  # how often it looks for inputs plugged in or out
@@ -130,7 +131,7 @@ class Monitor:
                 except Exception as exc:  # pulled out: nothing to close
                     print(f"[midi monitor] closing {name}: {exc!r}", flush=True)
         for name in names:
-            if name in self._ports or "through" in name.lower():
+            if name in self._ports or "through" in name.lower() or own_midi_port(name):
                 continue
             try:
                 self._ports[name] = mido.open_input(

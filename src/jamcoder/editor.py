@@ -61,7 +61,10 @@ class Host:
 
 
 CONTROL = 0x4  # the Ctrl bit in a Tk event's state
-_QUIET_KEYS = {"Up", "Down", "Return", "KP_Enter", "Tab", "Escape", "space"}
+# keys that type nothing open no completion: F1's help would be covered
+_QUIET_KEYS = {"Up", "Down", "Return", "KP_Enter", "Tab", "Escape", "space"} | {
+    f"F{n}" for n in range(1, 25)
+}
 _MOVE_KEYS = {"Left", "Right", "Home", "End", "Prior", "Next"}
 _MODIFIER_KEYS = {
     "Shift_L",
@@ -132,7 +135,7 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
         self._lint_job: str | None = None
         self._stops: list[tuple[str, str]] = []  # marks of the snippet being filled in
         self._stop = 0
-        self.highlighter = Highlighter()
+        self.highlighter = Highlighter(tokenize=self.language.tokenizer())
         self._was_plain = self.plain
         # shared editing: local edits go out through `on_edit`, see apply_remote
         self.on_edit: Callable[[collab.Change], None] | None = None
@@ -531,11 +534,15 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
             return self.document.text
         return path.suffix.lower() in PLAIN_SUFFIXES
 
-    def kind_changed(self) -> None:
-        """After a save under another name: code became text or text code."""
+    def kind_changed(self, language: Language | None = None) -> None:
+        """After a save under another name: code became text or text code,
+        or another language (`language`: the new name's, .py or .scd)."""
+        if language is not None and language is not self.language:
+            self.language = language
+            self._was_plain = not self.plain  # colours, completion and lint from scratch
         if self.plain != self._was_plain:
             self._was_plain = self.plain
-            self.highlighter = Highlighter(self.highlighter.synths)  # colours from scratch
+            self.highlighter = Highlighter(self.highlighter.synths, self.language.tokenizer())
             self.popup.hide()
             self.highlight_now()
             self.lint_now()
@@ -1136,11 +1143,14 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
             gutter.create_text(
                 2 * char + 2, y, anchor="e", text=str(channel), font=font, fill=theme["muted"]
             )
-        dot = theme["knob"] if state and state.get("solo") else theme["ok"]
+        cued = bool(state and state.get("cued"))
+        dot = (
+            theme["cue"] if cued else theme["knob"] if state and state.get("solo") else theme["ok"]
+        )
         gutter.create_text(
             3 * char + 2,
             y,
-            text="●" if state else "○",
+            text=("◉" if cued else "●") if state else "○",  # ◉: in the headphones only
             font=font,
             fill=dot if state else theme["gutter"],
         )

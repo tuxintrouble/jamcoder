@@ -20,6 +20,7 @@ from pathlib import Path
 
 from . import sclang_pipe
 from .oscmsg import bundle, message, parse
+from .protocol import PROBE_LOUD, PROBE_QUIET
 
 PROBE_NODE = 1_999_998  # far above the node ids Renardo uses
 PRIVATE_BUS = 1000  # an audio and a control bus nothing reads
@@ -85,7 +86,15 @@ class Probe:
         """The server knows the SynthDef; None if it does not answer."""
         self._sync += 1
         try:
-            self.sock.send(message("/s_new", name, self.node, 1, 0, "bus", PRIVATE_BUS, "amp", 0.0))
+            # one bundle: its lines in the log stand together, between the
+            # markers (the IDE leaves them out)
+            self.sock.send(
+                bundle(
+                    message(PROBE_QUIET),
+                    message("/s_new", name, self.node, 1, 0, "bus", PRIVATE_BUS, "amp", 0.0),
+                    message(PROBE_LOUD),
+                )
+            )
             # quiet: a def sclang has not compiled yet made no node to free
             self.sock.send(bundle(message("/error", -1), message("/n_free", self.node)))
             self.sock.send(message("/sync", self._sync))

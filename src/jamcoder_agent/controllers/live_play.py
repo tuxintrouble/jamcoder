@@ -20,6 +20,7 @@ MIDI input; `jckey.note(60)` plays without any keyboard.
 
 from __future__ import annotations
 
+import contextlib
 import math
 import socket
 import threading
@@ -97,6 +98,9 @@ MOD_WHEEL = 1  # CC
 VOLUME_CC = 7  # the volume fader of most keyboards, the Keystation's too
 LEARN_NOT = (64, 120, 123)  # sustain, sound off, notes off: never learned
 BEND_RANGE = 2.0  # semitones the pitch wheel bends up and down
+# A note's last synth: Renardo's makeSound, or the cue's copy (cue.py)
+EXITS = ("makeSound", "jamcoder_makesound_cue")
+
 # In place of Renardo's startSound (hold_synths.scd): bends and modulates.
 LIVE_START = "jamcoder_live_start"
 DEFAULT_GROUP = 1  # Renardo puts each note's group in it
@@ -127,7 +131,7 @@ def live_bundle(
         address, tags, *args = item
         if address == "/s_new" and args and variant is not None and args[0] == synth:
             args = [variant, *args[1:]]
-        elif address == "/s_new" and args and variant is not None and args[0] == "makeSound":
+        elif address == "/s_new" and args and variant is not None and args[0] in EXITS:
             if "sus" in args:
                 args = list(args)
                 args[args.index("sus") + 1] = GATE_LIMIT_SECONDS / 8
@@ -146,6 +150,14 @@ def bend_ratio(amount: float, semitones: float = BEND_RANGE) -> float:
 QUIET = message("/error", -1)
 """First in a bundle: scsynth does not report its failures. A key let go may
 find its note already ended (died away, or panic), which is fine."""
+
+
+def cue_context() -> Any:
+    """Notes built in here are the keyboard's, for cueing; nothing without it."""
+    from .. import cue
+
+    found = cue.ACTIVE
+    return found.building(cue.KEYBOARD) if found is not None else contextlib.nullcontext()
 
 
 def quietly(*messages: bytes) -> bytes:
@@ -477,7 +489,8 @@ class RenardoVoice:
             message["freq"] = midi_to_freq(note)
             message["midinote"] = note
             synth = p.get_synth_name()
-            notes = self.server.get_bundle(synth, message, timestamp=at)
+            with cue_context():  # the keyboard may be cued (cue.py)
+                notes = self.server.get_bundle(synth, message, timestamp=at)
         gated = gate and synth in self.gates
         if gated or self.live_start:
             try:

@@ -94,6 +94,7 @@ class Projection:
         self._resized = 0.0  # when the window last changed its size
         self._image_late = False  # the picture still has the old size
         self._flash: tuple[int, int] | None = None
+        self._cued: dict[int, frozenset[int]] = {}  # tab id: its cued players' lines
         self._closed = False
         self._failed = False  # an error in a frame was reported
         self._source: tk.PhotoImage | None = None  # the picture as loaded
@@ -330,14 +331,15 @@ class Projection:
         if self.on_close is not None:
             self.on_close()
 
-    def _public(self, text: str, synths) -> list:
+    def _public(self, text: str, synths, tokenize=None) -> list:
         """The tokenized lines of a text; a cursor move keeps the text, so the
-        last few are kept (one per tab shown). Nobody may change them."""
-        key = (text, frozenset(synths))
+        last few are kept (one per tab shown). Nobody may change them.
+        `tokenize`: the tab's language's (.scd), else Python's."""
+        key = (text, frozenset(synths), tokenize)
         if key not in self._publics:
             if len(self._publics) >= 8:
                 self._publics.clear()
-            self._publics[key] = stage.public_lines(text, synths)
+            self._publics[key] = stage.public_lines(text, synths, tokenize)
         return self._publics[key]
 
     def _font(self, **options) -> _Font:
@@ -416,6 +418,8 @@ class Projection:
             (id(t), t.view_lines(), None if t is tab else t.get_text(), t.plain) for t in shown
         )
         lit = tuple((id(t), tuple(t.lit())) for t in shown) if self.look.notes else ()
+        cued_names = getattr(self.host, "cued_names", set())
+        self._cued = {id(t): stage.cued_lines(t.players, cued_names) for t in shown}
         self._want_osc(any(a.kind == "osc" for a in areas))
         markdown = self._markdown_key() if any(a.kind == "markdown" for a in areas) else None
         # layers, each drawn again only when its own part changed: notes and
@@ -433,11 +437,13 @@ class Projection:
             edits,
             self.look,
         )
-        seen += (everyone, markdown, tabs_seen)
+        seen += (everyone, markdown, tabs_seen, tuple(self._cued.items()))
         if seen != self._seen:
             self._seen, self._seen_lit, self._seen_clock = seen, lit, clock
             publics = {
-                id(t): self._public(text if t is tab else t.get_text(), t.highlighter.synths)
+                id(t): self._public(
+                    text if t is tab else t.get_text(), t.highlighter.synths, t.highlighter.tokenize
+                )
                 for t in shown
             }
             for t in shown:  # a text file: in the text colour, no syntax colours
@@ -1033,7 +1039,8 @@ class Projection:
                     tags="code",
                 )
             self._draw_selections(line, y, (left, line_height, font), selection, everyone)
-            self._draw_line(line, left, left + usable_w, y + line_height / 2, font, colour)
+            dim = line.number in self._cued.get(key, ())
+            self._draw_line(line, left, left + usable_w, y + line_height / 2, font, colour, dim)
         self._draw_cursors(everyone, lines, layout)
         self._draw_caret(caret, lines, layout)
 
@@ -1073,9 +1080,12 @@ class Projection:
                 )  # fmt: skip
                 return
 
-    def _draw_line(self, line, left: float, right: float, middle: float, font, colour) -> None:
+    def _draw_line(
+        self, line, left: float, right: float, middle: float, font, colour, dim: bool = False
+    ) -> None:
         """One line of code in its colours; nothing reaches past `right` (the
-        next panel): a run that would is cut, with an ellipsis."""
+        next panel): a run that would is cut, with an ellipsis. `dim`: a cued
+        player's, faded towards the background."""
         for start, end, syntax in self._segments(line, colour is None):
             x = left + font.measure(line.text[:start])
             if x >= right:
@@ -1085,11 +1095,14 @@ class Projection:
                 while piece and x + font.measure(piece + "…") > right:
                     piece = piece[:-1]
                 piece += "…"
+            fill = colour or syntax
+            if dim and fill.startswith("#") and len(fill) == 7:
+                fill = blend(fill, self.theme["bg"], stage.CUE_DIM)
             self.canvas.create_text(
                 x,
                 middle,
                 text=piece,
-                fill=colour or syntax,
+                fill=fill,
                 font=font,
                 anchor="w",
                 tags=("code", "text"),

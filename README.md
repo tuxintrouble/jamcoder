@@ -12,7 +12,7 @@
 
 **A live coding audio workstation.** It plays [Renardo](https://renardo.org/), the Python library for making music with code (the successor of FoxDot). JamCoder helps you learn Renardo, play it on stage and jam with friends.
 
-> **New to live coding?** The free book *Live Coding Music with Renardo and JamCoder* takes you from your first line of code to the stage: [Learn-Live-Coding-1.7.pdf](docs/pdf/Learn-Live-Coding-1.7.pdf) (English) · [Lerne-Live-Coding-1.7.pdf](docs/pdf/Lerne-Live-Coding-1.7.pdf) (Deutsch)
+> **New to live coding?** The free book *Live Coding Music with Renardo and JamCoder* takes you from your first line of code to the stage: [Learn-Live-Coding-1.8.pdf](docs/pdf/Learn-Live-Coding-1.8.pdf) (English) · [Lerne-Live-Coding-1.8.pdf](docs/pdf/Lerne-Live-Coding-1.8.pdf) (Deutsch)
 
 ![The JamCoder window](docs/images/window.png)
 
@@ -32,7 +32,7 @@ Type a line and press `Ctrl+Enter`: it plays. Change it, press again, and the mu
 
 ### Learn as you go
 
-Help > Tutorials walks you through twelve short lessons, from the first sound through patterns, sound and the views to the clip launcher, controllers, MIDI instruments and your own samples. Examples (among them *Showcase*, a whole set) and a cheat sheet are in the same menu.
+Help > Tutorials walks you through thirteen short lessons, from the first sound through patterns, sound and the views to the clip launcher, controllers, MIDI instruments, your own samples and synths of your own. Examples (among them *Showcase*, a whole set) and a cheat sheet are in the same menu.
 
 ![Snippets](docs/images/snippets.png)
 
@@ -60,7 +60,7 @@ Completion knows Renardo's synths, parameters, effects, samples and scales. `F1`
 
 ### Show your code, record the jam
 
-![The projection window: code, the OSC stream and a video behind them](docs/images/projection_video.png)
+![The projection window: code, a Markdown text and the camera in panels over the wallpaper](docs/images/projection_video.png)
 
 `F5` opens a second window for the projector on stage or for a stream. You decide what it shows: split it into panels with your code, a second tab with messages for the audience, a set list, pictures, the camera or a video, over a wallpaper or a slideshow that changes in time with the music. Save a look under a name and bring it back with one click.
 
@@ -82,7 +82,7 @@ The mixer (`F6`) gives every player a strip with fader, pan, level meter and mut
 
 Play a MIDI keyboard (or the on-screen piano, `F9`) and record what you play straight into your code, on a grid of your choice, also after the take. The arpeggiator (`Alt+F9`) plays held chords in step with the clock and turns the arpeggio into a player with one key.
 
-**Play your hardware.** `m1 >> MidiOut([0, 2, 4], channel=0)` plays a hardware synth, a drum machine or a DAW on the same clock; the settings choose the MIDI port.
+**Play your hardware.** `m1 >> MidiOut([0, 2, 4], channel=0)` plays a hardware synth, a drum machine or a DAW on the same clock; `midi_out(amsynth=0, helm=1)` in the set says which channel goes where.
 
 **Several devices at once.** A nanoKONTROL2, an APC mini and a keyboard can play together. In the settings every MIDI input gets a role, and JamCoder starts the device as soon as it is plugged in, without a line of code. Each device gets the modes it is there for (mixer, player, controls, launcher), and picks up a value only when it reaches it, so nothing jumps. `Ctrl+L` learns any knob for any parameter.
 
@@ -122,7 +122,7 @@ Later, Help › Check setup (or `jamcoder --setup` in a terminal) shows the same
 
 ### From PyPI
 
-JamCoder is a Python package too: `uv tool install jamcoder` or `pipx install jamcoder` (with extras: `"jamcoder[collab,images,banners]"` for sessions, pictures and more banner fonts). Renardo and SuperCollider you install yourself then; `jamcoder --setup` checks the rest and `jamcoder --install-starter` adds the start menu entry. The one-command install takes JamCoder from PyPI as well.
+JamCoder is a Python package too: `uv tool install jamcoder` or `pipx install jamcoder` (with extras: `"jamcoder[collab,images,camera,banners]"` for sessions, pictures, the camera in the projection and more banner fonts). Renardo and SuperCollider you install yourself then; `jamcoder --setup` checks the rest and `jamcoder --install-starter` adds the start menu entry. The one-command install takes JamCoder from PyPI as well.
 
 ### From the zip file
 
@@ -170,8 +170,8 @@ JamCoder is developed on Linux and runs on Windows. macOS has not been tried yet
 
 | | |
 | --- | --- |
-| [Learn-Live-Coding-1.7.pdf](docs/pdf/Learn-Live-Coding-1.7.pdf) | **the book** *Live Coding Music with Renardo and JamCoder*, for beginners from about 15: the basics, sound design, recipes for techno, ambient, trance, jungle and synthwave, practising and performing |
-| [Lerne-Live-Coding-1.7.pdf](docs/pdf/Lerne-Live-Coding-1.7.pdf) | the same book in German (the original) |
+| [Learn-Live-Coding-1.8.pdf](docs/pdf/Learn-Live-Coding-1.8.pdf) | **the book** *Live Coding Music with Renardo and JamCoder*, for beginners from about 15: the basics, sound design, recipes for techno, ambient, trance, jungle and synthwave, practising and performing |
+| [Lerne-Live-Coding-1.8.pdf](docs/pdf/Lerne-Live-Coding-1.8.pdf) | the same book in German (the original) |
 | [User manual](docs/manual.md) ([PDF](docs/pdf/JamCoder-Manual.pdf)) | every part of the program and all its keys |
 | [Short tutorial](docs/tutorial.md) | the main ideas on a few pages |
 

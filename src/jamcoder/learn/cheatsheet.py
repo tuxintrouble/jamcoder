@@ -27,7 +27,7 @@
 # Shift+F7        controls: parameters of any player, they stay put
 #                 in code: jcmix.strips(d1, b1), jcpar.focus(b1), jclaunch.scene(2), jckey,
 #                 jcctl.page(1, knobs=["b1.lpf"], faders=["b1.atk"])
-# F9              keyboard on screen (docked: show / hide): play with A S D F …, W E T …,
+# F9              keyboard on screen (show / hide): play with A S D F …, W E T …,
 #                 ← → octave; Space there: record from the next bar, again: stop and paste
 # Shift+F9        next synth for the keyboard    Ctrl+Shift+F9  previous
 # Alt+F9          arpeggiator on / off           Alt+Shift+F9   the arpeggio as a player

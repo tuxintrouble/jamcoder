@@ -138,3 +138,79 @@ def test_print_devices_says_what_supercollider_lists(monkeypatch):
     assert said == ["out  Speakers", "in   Mic"]
     monkeypatch.setattr(sclang, "list_devices", lambda exe: None)
     assert sclang.print_devices(said.append) == 1
+
+
+def test_the_log_panel_leaves_out_the_agents_questions_and_the_loading():
+    log = "\n".join([
+        "Loading SynthDef from /x/tmp_code/sceffects/vibrato.scd",
+        "FAILURE IN SERVER: /jamcoder_quiet Command not found",
+        "*** ERROR: SynthDef buzz not found",
+        "FAILURE IN SERVER /s_new SynthDef not found",
+        "FAILURE IN SERVER: /jamcoder_loud Command not found",
+        "*** ERROR: SynthDef played not found",  # a player's: news
+        "FAILURE IN SERVER /s_new SynthDef not found",
+        "late 0.000011742",
+    ])  # fmt: skip
+    shown = sclang.LogFilter()
+    assert shown.lines(log).split("\n") == [
+        "*** ERROR: SynthDef played not found",
+        "FAILURE IN SERVER /s_new SynthDef not found",
+        "late 0.000011742",
+    ]
+    # the closing marker lost: no more than a few lines stay out
+    shown = sclang.LogFilter()
+    lines = ["FAILURE IN SERVER: /jamcoder_quiet Command not found"] + [f"l{i}" for i in range(20)]
+    assert shown.lines("\n".join(lines)).split("\n") == [f"l{i}" for i in range(8, 20)]
+
+
+def test_the_agents_questions_carry_the_markers(monkeypatch):
+    import socket
+
+    from jamcoder_agent import synthcheck
+
+    monkeypatch.setattr(synthcheck, "ANSWER_SECONDS", 0.05)
+
+    server = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    server.bind(("127.0.0.1", 0))
+    server.settimeout(1)
+    probe = synthcheck.Probe("127.0.0.1", server.getsockname()[1])
+    try:
+        probe.has("buzz")  # no answer: None, but the question went out
+        data = server.recv(4096)
+    finally:
+        probe.close()
+        server.close()
+    assert data.startswith(b"#bundle")
+    assert b"/jamcoder_quiet" in data and b"/s_new" in data and b"/jamcoder_loud" in data
+    assert data.index(b"/jamcoder_quiet") < data.index(b"buzz") < data.index(b"/jamcoder_loud")
+
+
+def test_the_log_panel_leaves_out_renardos_known_trouble_but_not_ones_own():
+    conflict = [
+        "ERROR: syntax error, unexpected BINOP, expecting end of file",
+        "  in interpreted text",
+        "  line 1 char 7:",
+        "  <<<<<<< HEAD:renardo_lib/renardo_lib/osc/scsyndef/brass.scd",
+        "  ^^^^^^^",
+        "-----------------------------------",
+        "ERROR: Command line parse failed",
+    ]
+    own = [
+        "ERROR: syntax error, unexpected ';'",
+        "  in interpreted text",
+        "  line 11 char 52:",
+        "-----------------------------------",
+        "ERROR: Command line parse failed",
+    ]
+    deprecated = [
+        "WARNING: Called from SynthDef:buildUgenGraph, method Meta_AudioIn:ar is deprecated"
+        " and will be removed. Use Meta_SoundIn:ar instead.",
+        "The definition of 'Meta_AudioIn:ar' is to be found here: '/usr/share/x.sc'",
+    ]
+    shown = sclang.LogFilter()
+    text = "\n".join([*conflict, *deprecated, "ready", *own])
+    assert shown.lines(text).split("\n") == ["ready", *own]
+    # an error split over two reads of the file
+    shown = sclang.LogFilter()
+    assert shown.lines("\n".join(own[:2])) == ""
+    assert shown.lines("\n".join(own[2:])).split("\n") == own

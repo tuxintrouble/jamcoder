@@ -26,10 +26,22 @@ from .view_tabs import view_tabs
 from .widgets import FADER_H, KNOB_SIZE, Fader, Knob, Tooltip, hover_ring
 
 BANK = 8
-BUTTONS = ("S", "R", "M", "solo")
-HELP = {"S": "stop / start", "R": "stop / start at bar", "M": "mute", "solo": "solo"}
+BUTTONS = ("S", "R", "M", "solo", "cue")
+HELP = {
+    "S": "stop / start",
+    "R": "stop / start at bar",
+    "M": "mute",
+    "solo": "solo",
+    "cue": "cue / main (headphones)",
+}
 JUMPS = (("code", "↳", "to its code"), ("view", "▤", "in Player (F7)"))  # a strip's small buttons
-COLOURS = {"S": "ok", "R": "pending", "M": "led_on", "solo": "warn"}  # theme keys, lit
+COLOURS = {
+    "S": "ok",
+    "R": "pending",
+    "M": "led_on",
+    "solo": "warn",
+    "cue": "cue",
+}  # theme keys, lit
 
 
 def db_text(volume: float) -> str:
@@ -103,6 +115,7 @@ def lights(column: dict, player: dict | None) -> dict[str, bool]:
         "M": bool(player.get("muted")),
         "M_dim": bool(player.get("stopped")),  # muted, but it does not play
         "solo": bool(player.get("solo")),
+        "cue": bool(player.get("cued")),
         "wait": bool(column.get("pending") or column.get("stopping")),  # S blinks
     }
 
@@ -197,7 +210,10 @@ class Strip:
             Tooltip(button, lambda b=letter: HELP[b], theme, font)
             self.buttons[letter] = button
         # two lines from the start: the view measures its height when built
-        self.value = tk.Label(self.frame, text="", font=font, fg=theme["muted"], bg=back, height=2)
+        # as wide as its longest text ("-60.0 dB"): the strip keeps its width
+        self.value = tk.Label(
+            self.frame, text="", font=font, fg=theme["muted"], bg=back, height=2, width=8
+        )
         self.value.pack()
 
     def __getitem__(self, part: str):
@@ -384,7 +400,10 @@ class MasterStrip:
         self.fader.canvas.bind("<Double-Button-1>", as_written, add=True)
         self.bar = LevelBar(body, theme, MIXER_FADER_H)
         self.bar.canvas.grid(row=1, column=0, padx=(0, TIGHT))
-        self.value = tk.Label(self.frame, text="", font=font, fg=theme["muted"], bg=back, height=2)
+        # as wide as its longest text ("-60.0 dB"): the strip keeps its width
+        self.value = tk.Label(
+            self.frame, text="", font=font, fg=theme["muted"], bg=back, height=2, width=8
+        )
         self.value.pack()
         for widget in (self.title, self.fader.canvas, self.value):
             widget.bind("<Button-3>", self._menu, add=True)
@@ -432,7 +451,9 @@ class MixerPanel(tk.Frame):
         on_resize: Callable[[], None] | None = None,
         on_mode: Callable[[str], None] | None = None,
         on_learn_master: Callable[[bool], None] | None = None,
+        own_master: bool = True,
     ) -> None:
+        """`own_master` False: the app puts its one master into master_holder."""
         super().__init__(parent, bg=theme["panel"], padx=PAD, pady=HALF)
         self.theme = theme
         self.on_input, self.on_player, self.on_focus = on_input, on_player, on_focus
@@ -464,18 +485,20 @@ class MixerPanel(tk.Frame):
         self.pages.pack(side="right", padx=(0, PAD))
         # the master at the right, always; the strips scroll left of it
         row = tk.Frame(self, bg=theme["panel"])
-        row.pack(fill="both", expand=True)
+        row.pack(fill="both", expand=True, pady=(HALF, 0))  # as the other views: one master
         self.master_holder = tk.Frame(row, bg=theme["panel"])
         self.master_holder.pack(side="right", fill="y")
-        self.master_strip = master_column(
-            self.master_holder,
-            theme,
-            lambda unit: on_input(0, "master", unit),
-            on_learn_master,
-            lambda pan: on_input(0, "master_pan", pan),
-        )
+        self.master_strip: MasterStrip | None = None
+        if own_master:
+            self.master_strip = master_column(
+                self.master_holder,
+                theme,
+                lambda unit: on_input(0, "master", unit),
+                on_learn_master,
+                lambda pan: on_input(0, "master_pan", pan),
+            )
         area = tk.Frame(row, bg=theme["panel"])
-        area.pack(side="left", fill="both", expand=True, anchor="n", pady=(HALF, 0))
+        area.pack(side="left", fill="both", expand=True, anchor="n")
         self.canvas = tk.Canvas(area, bg=theme["panel"], highlightthickness=0, height=1, width=1)
         self.canvas.pack(side="left", anchor="n")
         # room round the strips for the device's frame, FRAME_GAP off them
@@ -702,7 +725,8 @@ class MixerPanel(tk.Frame):
     def show_levels(self, levels: dict[str, list[float]]) -> None:
         """{player: [peak, rms]}: a strip shows the loudest of its players;
         "@master" the master's."""
-        self.master_strip.bar.show(*(levels.get("@master") or [0.0, 0.0])[:2])
+        if self.master_strip is not None:
+            self.master_strip.bar.show(*(levels.get("@master") or [0.0, 0.0])[:2])
         for strip, column in zip(self.strips, self._shown(), strict=False):
             names = column.get("players") or [column.get("name")]
             found = [levels[n] for n in names if n in levels]
@@ -725,5 +749,8 @@ class MixerPanel(tk.Frame):
         elif button == "M":  # mute and solo are the editor's, per player
             for player in column["players"]:
                 self.on_player(player, "mute")
+        elif button == "cue":  # cue / main: a group's players all
+            for player in column["players"]:
+                self.on_player(player, "cue")
         else:  # one player soloed: a group by its first
             self.on_player(column["players"][0], "solo")

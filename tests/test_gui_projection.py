@@ -285,11 +285,11 @@ def test_projection_settings_fit_on_the_screen_and_scroll(app, monkeypatch):
     from jamcoder import settings_dialog
 
     screen = app.root.winfo_screenheight()
-    monkeypatch.setattr(settings_dialog, "SCREEN_MARGIN", screen - 500)  # a small screen
+    monkeypatch.setattr(settings_dialog, "SCREEN_MARGIN", screen - 260)  # a small screen
     dialog = app.projection_settings()
     pump(app, 0.3)
     until(app, lambda: dialog.scrolls)
-    assert dialog.window.winfo_height() <= 520 and dialog._scroll.winfo_ismapped()
+    assert dialog.window.winfo_height() <= 280 and dialog._scroll.winfo_ismapped()
     canvas = dialog._canvas
     assert canvas.yview()[0] == 0.0
     dialog.window.event_generate("<Button-5>")  # the wheel, down
@@ -303,7 +303,7 @@ def test_projection_settings_fit_on_the_screen_and_scroll(app, monkeypatch):
     def entries(widget):
         for child in widget.winfo_children():
             yield from entries(child)
-            if isinstance(child, ttk.Entry):
+            if isinstance(child, ttk.Entry) and child.winfo_ismapped():  # not a hidden row
                 yield child
 
     field = list(entries(page))[-1]  # the lowest field of the first page
@@ -866,3 +866,27 @@ def test_the_projection_shows_a_launched_block_until_the_editor_moves(app):
     assert not any("far away" in t for t in projection.shown_text())  # switched off
     press(app, "F5")
     press(app, "F5")
+
+
+def test_the_projection_dims_what_only_the_headphones_hear(app):
+    from jamcoder.theme import blend
+
+    type_text(app, 'd1 >> play("x-o-")\n\np1 >> pluck([0, 2])')
+    app.tab.lint_now()
+    app.tab.text.mark_set("insert", "1.3")
+    app.run_cue()
+    until(app, lambda: app.cued_names == {"d1"})
+    press(app, "F5")
+    canvas = app.projection.canvas
+
+    def colours(word):
+        return {
+            canvas.itemcget(i, "fill")
+            for i in canvas.find_withtag("text")
+            if canvas.itemcget(i, "text") == word
+        }
+
+    syntax = app.projection.theme["syntax"]["player"]
+    until(app, lambda: colours("p1") == {syntax})
+    assert colours("d1") == {blend(syntax, app.projection.theme["bg"], stage.CUE_DIM)}
+    shot(app, "projection_cue", app.projection.window)

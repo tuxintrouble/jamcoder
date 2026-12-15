@@ -306,18 +306,29 @@ def image_scale(image: tuple[int, int], window: tuple[int, int], limit: int = 8)
     return best
 
 
+def cued_lines(players, cued) -> frozenset[int]:
+    """The lines of the players heard in the headphones only (`cued`: their
+    names); the projection shows them dimmed: the hall does not hear them."""
+    return frozenset(n for p in players if p.name in cued for n in range(p.line, p.end_line + 1))
+
+
+CUE_DIM = 0.6  # how far a cued line fades towards the background
+
+
 class PublicLine(NamedTuple):
     number: int  # line number in the editor, 1-based
     text: str
     tokens: list[Token]
 
 
-def public_lines(text: str, synths=frozenset()) -> list[PublicLine]:
-    """All lines the audience may see, with their syntax tokens."""
+def public_lines(text: str, synths=frozenset(), tokenize=None) -> list[PublicLine]:
+    """All lines the audience may see, with their syntax tokens; `tokenize`:
+    another language's (.scd), else Python's."""
+    tokenize = tokenize or tokenize_line
     out = []
     state = START
     for number, line in enumerate(text.split("\n"), start=1):
-        tokens, state = tokenize_line(line, state, synths)
+        tokens, state = tokenize(line, state, synths)
         comment = tokens[-1] if tokens and tokens[-1].tag == "comment" else None
         if comment is not None and line[comment.start :].startswith(PRIVATE):
             continue

@@ -1,4 +1,5 @@
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -203,8 +204,7 @@ def test_session_file_is_private(tmp_path):
 
 
 def test_command_and_env():
-    assert build_command("renardo", boot=True) == ["renardo", "--pipe", "--boot"]
-    assert build_command("renardo", boot=False) == ["renardo", "--pipe"]
+    assert build_command("renardo") == ["renardo", "--pipe"]
     env = build_env(True, {"SC3_PLUGINS": "0", "HOME": "/h"})
     assert env["SC3_PLUGINS"] == "1" and env["PYTHONUNBUFFERED"] == "1" and env["HOME"] == "/h"
     assert "SC3_PLUGINS" not in build_env(False, {"SC3_PLUGINS": "1"})
@@ -297,33 +297,24 @@ def test_no_boot_when_sclang_is_already_running(monkeypatch, tmp_path):
     booted = []
     monkeypatch.setattr(backend, "_boot_sclang", lambda: booted.append(1) or True)
     assert backend._launch() is False  # JamCoder boots it, Renardo gets no --boot
-    backend.boot_by = "Renardo"
-    assert backend._launch() is False
-    assert commands == [["/x/renardo", "--pipe"]] * 2 + [["/x/renardo", "--pipe", "--boot"]]
+    assert commands == [["/x/renardo", "--pipe"]] * 2
     assert booted == [1]
     assert "renardo: sclang is already running, not booting another one" in logs
 
 
-def test_launch_arguments_and_sample_folders():
-    from jamcoder.backends.renardo.launch import (
-        build_command,
-        sample_path_code,
-        split_arguments,
-    )
+def test_launch_command_and_sample_folders():
+    from jamcoder.backends.renardo.launch import build_command, sample_path_code
 
-    assert split_arguments("--pipe") == ["--pipe"]
-    assert split_arguments("-m,renardo,--pipe") == ["-m", "renardo", "--pipe"]
-    assert split_arguments("") == ["--pipe"]
-    assert build_command("renardo", True) == ["renardo", "--pipe", "--boot"]
-    assert build_command("python", False, ["-m", "renardo", "--pipe", "--boot"]) == [
-        "python",
+    assert build_command("/home/x/.local/bin/renardo") == ["/home/x/.local/bin/renardo", "--pipe"]
+    # a python: Renardo as its module
+    assert build_command("/opt/venv/bin/python3") == [
+        "/opt/venv/bin/python3",
         "-m",
         "renardo",
         "--pipe",
     ]
-    assert build_command("renardo", True, ["-N"]) == ["renardo", "-N", "--pipe", "--boot"]
     starter = r"C:\Users\x\AppData\Local\Python\pythoncore-3.15-64\Scripts\renardo.exe"
-    assert build_command(starter, False, ["-m", "renardo", "--pipe"]) == [starter, "--pipe"]
+    assert build_command(starter) == [starter, "--pipe"]
     assert sample_path_code([]) == ""
     code = sample_path_code(["/a/loops", ""])
     assert code == "[Samples.addAPath(_p) for _p in ['/a/loops'] if _p not in Samples._paths]"
@@ -337,19 +328,19 @@ def test_backend_takes_settings_and_the_command_line_wins():
     backend.configure(
         {
             "executable": "/opt/py",
-            "arguments": "-m renardo --pipe",
             "boot": True,
             "sample_folders": "/a",
         }
     )
-    assert backend.executable == "/opt/py" and backend.arguments == ["-m", "renardo", "--pipe"]
-    assert backend.boot is False and backend.sample_folders == ["/a"]
+    assert backend.executable == "/opt/py"
+    assert backend.boot is False and backend.sample_folders == ["/a"]  # --no-boot wins
     backend.configure({})
-    assert backend.arguments == ["--pipe"] and backend.sample_folders == []
+    assert backend.sample_folders == []
     backend.configure({"executable": ' "C:\\Py\\renardo.exe" '})  # Explorer's "Copy as path"
     assert backend.executable == "C:\\Py\\renardo.exe"
-    values = option_values(backend.options(), {"boot": 0, "sample_folders": [" /a ", ""], "x": 1})
-    assert values["boot"] is False and values["sample_folders"] == ["/a"] and "x" not in values
+    values = option_values(backend.options(), {"sample_folders": [" /a ", ""], "x": 1})
+    assert values["sample_folders"] == ["/a"] and "x" not in values
+    assert "boot" not in values and "arguments" not in values  # JamCoder boots, always
     assert values["startup"] == ""
     backend.configure({"startup": "\n\nfrom x import y\nif y:\n    y()  \n\n"})
     assert backend.startup == "from x import y\nif y:\n    y()"
@@ -442,26 +433,19 @@ def test_midi_roles_are_kept_by_port_name():
     assert backend.midi_roles == {"nanokontrol2": "Mixer + Player", "apc mini mk2": "Launcher"}
 
 
-def test_midi_outputs_show_as_their_port():
-    from jamcoder.backends.renardo import short_port
-
-    assert short_port("Scarlett 2i4 USB:Scarlett 2i4 USB MIDI 1 20:0") == "Scarlett 2i4 USB MIDI 1"
-    assert short_port("loopMIDI Port 1") == "loopMIDI Port 1"
-
-
 def test_audio_devices_come_from_supercollider_when_asked(tmp_path, monkeypatch):
     import jamcoder.backends.renardo as backend_module
     from jamcoder.backends.renardo import sclang
 
+    monkeypatch.setattr(backend_module, "jack", lambda: False)
     backend = RenardoBackend(
         lambda name, payload: None, executable="/x/renardo", state_dir=tmp_path
     )
     options = {o.key: o for o in backend.options()}
     assert options["audio_device"].kind == "pick" and options["audio_device"].choices == ()
-    assert options["audio_input"].page == "advanced"
+    assert options["audio_input"].page == "audio"
     asked = []
     found = sclang.Devices(["ASIO : Card", "MME : Speakers"], ["ASIO : Card", "MME : Mic"])
-    monkeypatch.setattr(backend_module, "jack", lambda: False)
     monkeypatch.setattr(sclang, "find_sclang", lambda wanted="": "sclang.exe")
     monkeypatch.setattr(sclang, "list_devices", lambda exe: asked.append(exe) or found)
     backend.look_for_choices()
@@ -485,4 +469,40 @@ def test_on_linux_jack_has_the_devices_and_nothing_is_asked(tmp_path, monkeypatc
     )
     backend.look_for_choices()
     assert backend.audio_devices == sclang.Devices([], [], listed=False)
-    assert "JACK" in {o.key: o for o in backend.options()}["audio_device"].hint
+    keys = {o.key for o in backend.options()}
+    assert "audio_device" not in keys and "audio_input" not in keys  # JACK connects it
+    backend.configure({"audio_device": "an old card"})
+    assert backend.audio_device == ""
+
+
+def test_cue_settings_go_to_the_agent_and_to_pipewire(tmp_path, monkeypatch):
+    import jamcoder.backends.renardo as backend_module
+    from jamcoder import jack_ports
+    from jamcoder.backends.renardo import cue_out, cue_volume
+
+    assert (cue_out("5/6"), cue_out("x"), cue_volume("70%"), cue_volume("?")) == (4, 2, 0.7, 1.0)
+    pair = jack_ports.Pair("alsa_output.usb-Card", "playback_FL", "playback_FR")
+    monkeypatch.setattr(backend_module, "jack", lambda: True)
+    monkeypatch.setattr(jack_ports, "list_pairs", lambda: [pair])
+    linked = []
+    monkeypatch.setattr(
+        jack_ports, "connect", lambda out, label: linked.append((out, label)) or "ok"
+    )
+    backend = RenardoBackend(
+        lambda name, payload: None, executable="/x/renardo", state_dir=tmp_path
+    )
+    options = {o.key: o for o in backend.options()}
+    assert options["cue_device"].choices == ("usb-Card FL/FR",)
+    assert backend.capabilities.cue
+    sent = []
+    monkeypatch.setattr(type(backend._client), "connected", property(lambda self: True))
+    monkeypatch.setattr(backend._client, "request", lambda kind, *a, **kw: sent.append((kind, kw)))
+    backend.configure({"cue_channels": "5/6", "cue_volume": "50%", "cue_device": "usb-Card FL/FR"})
+    for thread in threading.enumerate():
+        if thread.name == "cue-device":
+            thread.join(5)
+    assert ("cue_config", {"out": 4, "volume": 0.5}) in sent
+    assert linked == [(4, "usb-Card FL/FR")]
+    backend.cue(["d1"], None)
+    backend.cue_stop()
+    assert sent[-2:] == [("cue", {"players": ["d1"], "on": None}), ("cue_stop", {})]

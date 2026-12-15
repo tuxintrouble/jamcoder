@@ -243,6 +243,63 @@ def launch(
     return proc, log_path
 
 
+class LogFilter:
+    """What of sclang's log is worth the log panel. Not the agent's questions
+    to the server (between the markers of jamcoder_agent.protocol), the
+    "Loading SynthDef from" of every file Renardo loads, nor Renardo's own
+    known trouble: the error of a .scd with a merge conflict (the agent
+    mends the file) and a deprecation warning. The file keeps all."""
+
+    LOADING = "Loading SynthDef from "
+    DEPRECATED = "is deprecated and will be removed"
+    DEFINITION = "The definition of '"
+    ERROR_START = "ERROR: syntax error"
+    ERROR_END = "ERROR: Command line parse failed"
+    CONFLICT = "<<<<<<<"
+    MOST_HIDDEN = 8  # a question is 2 lines: a lost marker hides no more
+    MOST_HELD = 16  # an error longer than this is shown as it is
+
+    def __init__(self) -> None:
+        self.hiding = -1  # lines hidden since the opening marker; -1: none open
+        self.held: list[str] | None = None  # a syntax error, until its end
+
+    def lines(self, text: str) -> str:
+        out: list[str] = []
+        for line in text.split("\n"):
+            out += self._feed(line)
+        return "\n".join(out)
+
+    def _feed(self, line: str) -> list[str]:
+        from jamcoder_agent.protocol import PROBE_LOUD, PROBE_QUIET
+
+        if PROBE_QUIET in line:
+            self.hiding = 0
+            return []
+        if self.hiding >= 0:
+            if PROBE_LOUD in line:
+                self.hiding = -1
+                return []
+            self.hiding += 1
+            if self.hiding <= self.MOST_HIDDEN:
+                return []
+            self.hiding = -1
+        if PROBE_LOUD in line or line.startswith(self.LOADING) or self.DEPRECATED in line:
+            return []
+        if line.startswith(self.DEFINITION) and "is to be found here" in line:
+            return []  # the deprecation's second line
+        if self.held is None and line.startswith(self.ERROR_START):
+            self.held = [line]
+            return []
+        if self.held is not None:
+            self.held.append(line)
+            if line.startswith(self.ERROR_END) or len(self.held) > self.MOST_HELD:
+                held, self.held = self.held, None
+                renardos = line.startswith(self.ERROR_END) and any(self.CONFLICT in h for h in held)
+                return [] if renardos else held
+            return []
+        return [line]
+
+
 def problem(line: str) -> str | None:
     """What to tell about a line of sclang's output, if it is a known problem."""
     return next((said for key, said in PROBLEMS.items() if key in line), None)

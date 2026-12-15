@@ -26,11 +26,13 @@ from . import (
     audio_in,
     bounce,
     controllers,
+    cue,
     executor,
     loop_back,
     looper,
     meters,
     osc,
+    own_synths,
     smooth_time,
     synthcheck,
 )
@@ -101,7 +103,7 @@ def _plain(item: Any, depth: int = 0) -> Any:
 
 
 PREVIEW_PLAYER = "_ide_preview"  # hidden from players and notes events
-LIVE_PLAYER = "_jc_live"  # the looper's live monitor with effects, hidden as well
+LIVE_PLAYER = cue.LIVE  # the looper's live monitor with effects, hidden as well
 LIVE_DUR = 4  # beats a note of it lasts (audioin fades its notes into each other)
 SYNC_WAIT_STEPS = 40
 SYNC_WAIT_SECONDS = 0.25  # per step
@@ -196,69 +198,89 @@ def _effects_source() -> str:
 _TWO_LETTERS = re.compile(r"[a-z][a-z0-9]\Z")
 
 
-MIDI_OUT_SCD = """// JamCoder: Renardo's MidiOut to the MIDI output chosen by name
+MIDI_OUT_SCD = """// JamCoder: Renardo's MidiOut to the MIDI outputs midi_out() names
 (
-var wanted = "%s";
-var out, dest, said, held = IdentityDictionary.new, count = 0;
-if (MIDIClient.initialized.not) { MIDIClient.init };
-if (wanted.isEmpty) {
-    out = MIDIOut(0);  // as Renardo.midi: SuperCollider's own, connected by hand
-    said = "SuperCollider's own";
-} {
-    dest = MIDIClient.destinations.detect { |d| (d.device ++ " " ++ d.name).containsi(wanted) };
-    dest !? {
-        out = MIDIOut.newByName(dest.device, dest.name);
-        said = dest.device ++ " / " ++ dest.name;
+var routes = [%s];  // [channel, part of a name], from midi_out(amsynth=0)
+var fallback = "%s";  // the other channels; "": SuperCollider's own, as Renardo
+var outs = IdentityDictionary.new, other, held = IdentityDictionary.new, count = 0;
+var plain = { |s| s.asString.toLower.select(_.isAlphaNum) };
+var find = { |wanted|
+    var dest = MIDIClient.destinations.detect { |d|
+        plain.(d.device ++ d.name).contains(plain.(wanted))
     };
+    if (dest.isNil) {
+        ("JamCoder MIDI out: no " ++ wanted.quote ++ " in "
+            ++ MIDIClient.destinations.collect(_.device).asSet.asArray.sort.reject { |d|
+                d == "SuperCollider" or: { d.beginsWith("RtMidi") }
+            }.join(", ")).postln;
+        nil
+    } {
+        ("JamCoder MIDI out: " ++ wanted ++ " is " ++ dest.device ++ " / " ++ dest.name).postln;
+        MIDIOut.newByName(dest.device, dest.name).latency_(0)
+    }
 };
-if (out.isNil) {
-    ("JamCoder MIDI out: no port " ++ wanted).postln;
-} {
-    AbstractResponderFunc.allFuncProxies.do { |list|
-        list.copy.do { |f|
-            if (f.isKindOf(OSCFunc) and: { f.path.asString == "/foxdot_midi" }) { f.free }
-        }
-    };
-    // MIDIOut's own latency (0.2 s) would put every note behind Renardo's synths,
-    // which play at the bundle's time: the clock here already schedules them
-    out.latency = 0;
-    OSCdef(\\jamcoderMidi, { |msg, time|
-        var note = msg[2], vel = msg[3].round.clip(0, 127).asInteger;
-        var sus = msg[4], channel = msg[5], nudge = msg[6], key = channel * 128 + note;
-        // amp 0 (a muted player: amplify 0) gives Renardo's velocity -1: no note
-        if (vel > 0) {
-            SystemClock.schedAbs(time + nudge, {
-                var id = count = count + 1;
-                // a pitch still sounding ends first, as from a sequencer; its own
-                // end later (or at this very moment) is left out, it would cut this one
-                if (held[key].notNil) { out.noteOff(channel, note, 0) };
-                held[key] = id;
-                out.noteOn(channel, note, vel);
-                SystemClock.sched(sus, {
-                    if (held[key] == id) { out.noteOff(channel, note, 0); held.removeAt(key) };
-                    nil
-                });
+// init lists the ports; later, list again: a synth started since (amsynth) is found too
+if (MIDIClient.initialized.not) { MIDIClient.init } { MIDIClient.list };
+// MIDIOut's own latency (0.2 s) would put every note behind Renardo's synths,
+// which play at the bundle's time: the clock here already schedules them
+other = if (fallback.isEmpty) { MIDIOut(0).latency_(0) } { find.(fallback) ? \\none };
+routes.do { |route| outs[route[0]] = find.(route[1]) ? \\none };
+AbstractResponderFunc.allFuncProxies.do { |list|
+    list.copy.do { |f|
+        if (f.isKindOf(OSCFunc) and: { f.path.asString == "/foxdot_midi" }) { f.free }
+    }
+};
+OSCdef(\\jamcoderMidi, { |msg, time|
+    var note = msg[2], vel = msg[3].round.clip(0, 127).asInteger;
+    // a channel from a pattern may come as 1.0: the table has 1
+    var sus = msg[4], channel = msg[5].asInteger, nudge = msg[6], key = channel * 128 + note;
+    var out = outs[channel] ? other;  // \\none: a synth not found, its notes fall away
+    // amp 0 (a muted player: amplify 0) gives Renardo's velocity -1: no note
+    if (vel > 0 and: { out != \\none }) {
+        SystemClock.schedAbs(time + nudge, {
+            var id = count = count + 1;
+            // a pitch still sounding ends first, as from a sequencer; its own
+            // end later (or at this very moment) is left out, it would cut this one
+            if (held[key].notNil) { out.noteOff(channel, note, 0) };
+            held[key] = id;
+            out.noteOn(channel, note, vel);
+            SystemClock.sched(sus, {
+                if (held[key] == id) { out.noteOff(channel, note, 0); held.removeAt(key) };
                 nil
             });
-        };
-    }, '/foxdot_midi');
-    ("JamCoder MIDI out: " ++ said).postln;
-};
+            nil
+        });
+    };
+}, '/foxdot_midi');
 )
 """
 
 
-def port_name(port: str) -> str:
-    """The port's own name from mido's "Device:Port 20:0": "Port"."""
-    name = str(port or "").strip()
-    name = re.sub(r"\s+\d+:\d+\Z", "", name)
-    return name.partition(":")[2] or name
+def _sc_string(text: str) -> str:
+    return str(text).replace("\\", "").replace('"', "")
 
 
-def midi_out_code(port: str) -> str:
-    """sclang code that sends Renardo's MIDI to `port` ("": the first output)."""
-    wanted = port_name(port).replace("\\", "").replace('"', "")
-    return MIDI_OUT_SCD % wanted
+def midi_out_code(fallback: str = "", routes: list[tuple[int, str]] | None = None) -> str:
+    """sclang code that sends Renardo's MIDI channel by channel to the outputs
+    whose names hold the given part ("" for the others: SuperCollider's own)."""
+    pairs = ", ".join(f'[{int(c)}, "{_sc_string(name)}"]' for c, name in routes or [])
+    return MIDI_OUT_SCD % (pairs, _sc_string(fallback))
+
+
+def midi_routes(*default: str, **channels: Any) -> tuple[str, list[tuple[int, str]]]:
+    """midi_out()'s arguments as (the output for the other channels, [(channel,
+    name)]); raises ValueError for what cannot be meant."""
+    if len(default) > 1:
+        raise ValueError("midi_out: one output for the other channels, the rest by channel")
+    routes: list[tuple[int, str]] = []
+    for name, wanted in channels.items():
+        for channel in wanted if isinstance(wanted, (list, tuple)) else [wanted]:
+            if not isinstance(channel, int) or not 0 <= channel <= 15:
+                raise ValueError(f"midi_out: {name}={wanted!r}, channels are 0 to 15")
+            if any(c == channel for c, _ in routes):
+                raise ValueError(f"midi_out: channel {channel} named twice")
+            routes.append((channel, name))
+    return (str(default[0]) if default else ""), routes
 
 
 def renardo_names() -> list[str]:
@@ -332,8 +354,11 @@ class RenardoRuntime:
         self._looper: looper.Looper | None = None
         self._loop_click: Any = None
         self._audio_in: audio_in.AudioIn | None = None
+        self._cue: cue.Cue | None = None
         self.namespace["slider"] = self.slider
         self.namespace["once"] = self.once
+        self.namespace["midi_out"] = self.midi_out
+        self._midi_routes: tuple[str, list[tuple[int, str]]] = ("", [])
         self._once_local = threading.local()  # notes of a once(now=True) being sent
         self._once_notes: dict[int, list[tuple[int, int | None, int | None, float]]] = {}
         self._once_hooked = False
@@ -376,7 +401,21 @@ class RenardoRuntime:
             "renardo_version": renardo_version,
             "python": platform.python_version(),
             "bpm": self._clock.get_bpm(),
+            "synth_folders": self.synth_folders(),
         }
+
+    def synth_folders(self) -> dict[str, str]:
+        """Where Renardo's synths and effects are (.scd): to read, for ideas."""
+        try:
+            from .sclang_pipe import renardo_scd_folder
+
+            folder = renardo_scd_folder()
+            if folder is None:
+                return {}
+            return {"synths": str(folder), "effects": str(folder.parent / "sceffects")}
+        except Exception as exc:
+            _report(exc)
+            return {}
 
     def clock(self) -> dict[str, Any]:
         clock = self._clock
@@ -952,11 +991,17 @@ class RenardoRuntime:
                         "stopping": bool(attrs.get("stopping")),
                         "muted": self._is_muted(name, player),
                         "solo": any(player is other for other in solo),
+                        "cued": self._cue is not None and name in self._cue.names,
                     }
                 )
             except Exception as exc:
                 _report(exc)
                 continue
+        if self._cue is not None:
+            try:
+                self._cue.tidy({p["name"] for p in out})
+            except Exception as exc:
+                _report(exc)
         return sorted(out, key=lambda p: p["name"])
 
     def _player(self, name: str) -> Any:
@@ -1211,6 +1256,54 @@ class RenardoRuntime:
         audio.install(load=not os.environ.get("JAMCODER_NO_SYNTHCHECK"))
         self._audio_in = audio
 
+    def own_synths(self) -> own_synths.OwnSynths:
+        """Synths of one's own, from the IDE's .scd files (own_synths.py)."""
+        found = getattr(self, "_own_synths", None)
+        if found is None:
+            found = own_synths.OwnSynths(self.namespace, _cache() / "own_synths", _report)
+            self._own_synths = found
+        return found
+
+    def install_cue(self) -> None:
+        """Cueing: players heard in the headphones first (cue.py)."""
+        if self._cue is not None:
+            return
+        found = cue.Cue(
+            self.namespace["Clock"].server, _report,
+            schedule_bar=self.schedule_next_bar, on_input=self._cue_input,
+        )  # fmt: skip
+        found.install(self.namespace["Player"], load=not os.environ.get("JAMCODER_NO_SYNTHCHECK"))
+        self._cue = found
+
+    def _cue_input(self, out: int) -> None:
+        found = getattr(self, "_meters", None)
+        if found is not None:
+            found.monitor_to(out)
+
+    def cue(self, names: list[str], on: bool | None = None) -> None:
+        """Cue players (or "@keyboard", "@input"), or take them back to the
+        hall; `on` None: each the other way. A player that plays changes
+        at the next bar."""
+        if self._cue is None:
+            raise RuntimeError("cueing is not installed")
+        playing = {str(p.__dict__.get("id")) for p in list(getattr(self._clock, "playing", []))}
+        for name in names:
+            name = str(name)
+            want = (name not in self._cue.names) if on is None else bool(on)
+            self._cue.set(name, want, name in playing)
+
+    def cue_stop(self) -> list[str]:
+        """Stop every cued player."""
+        return self._cue.stop_all(self.namespace) if self._cue is not None else []
+
+    def cue_config(self, out: int | None = None, volume: float | None = None) -> None:
+        if self._cue is not None:
+            self._cue.configure(out, volume)
+
+    def cued_names(self) -> list[str]:
+        """What is cued now, the keyboard and input among them."""
+        return sorted(self._cue.names) if self._cue is not None else []
+
     def install_meters(self) -> None:
         """Level meters per player, while the IDE wants them (meters.py)."""
         if getattr(self, "_meters", None) is not None:
@@ -1333,16 +1426,23 @@ class RenardoRuntime:
         return out
 
     def midi_ports(self) -> dict[str, Any]:
-        return {"ports": controllers.midi_ports(), "outputs": controllers.midi_outputs()}
+        return {"ports": controllers.midi_ports()}
 
-    def midi_out(self, port: str) -> None:
-        """Where `MidiOut` plays: the output whose name holds `port`'s (as
-        mido names it, "Device:Port 20:0"); "" is SuperCollider's first, as
-        Renardo has it. sclang does it (a file through /foxdot): Renardo's
-        OSCFunc for /foxdot_midi gives way to one of ours, so no note goes twice."""
+    def midi_out(self, *default: str, **channels: Any) -> None:
+        """In a set: `midi_out(amsynth=0, helm=[1, 2])` sends MidiOut's channel
+        0 to the output whose name holds "amsynth" (letters and digits, any
+        case), 1 and 2 to Helm; `midi_out("scarlett")` the other channels too.
+        Without: SuperCollider's own, as Renardo has it. sclang does it (a
+        file through /foxdot): Renardo's OSCFunc for /foxdot_midi gives way to
+        ours, so no note goes twice and a muted player sends none."""
+        self._midi_routes = midi_routes(*default, **channels)
+        self.apply_midi_out()
+
+    def apply_midi_out(self) -> None:
+        """The routing midi_out() set last, to sclang (again after a start)."""
         path = _cache() / "jamcoder_midi_out.scd"
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(midi_out_code(port), encoding="utf-8")
+        path.write_text(midi_out_code(*self._midi_routes), encoding="utf-8")
         self.namespace["Server"].loadSynthDef(str(path))
 
     def keyboard(self) -> dict[str, Any] | None:

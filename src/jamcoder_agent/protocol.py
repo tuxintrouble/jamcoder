@@ -12,6 +12,25 @@ from typing import Any
 PROTOCOL_VERSION = 1
 MAX_LINE_BYTES = 4 * 1024 * 1024  # guard against runaway messages
 
+
+# Around each question to the server whether it has a SynthDef: scsynth says
+# "Command not found" for both, so the "SynthDef … not found" of the
+# question stands between them in sclang's log, and the IDE leaves it out.
+def own_midi_port(name: str) -> bool:
+    """A MIDI port of JamCoder's own making, not a device: the ports
+    python-rtmidi opens for each reader ("RtMidiIn Client:RtMidi input 140:0")
+    and the ones sclang's MIDIClient makes ("SuperCollider:in0 139:0").
+    A virtual port another program opens with rtmidi keeps its own name
+    ("RtMidiOut Client:JC Test Keys 128:0"): a device like any other."""
+    name = str(name or "")
+    return name.startswith(
+        ("RtMidiIn Client:RtMidi input", "RtMidiOut Client:RtMidi output", "SuperCollider:")
+    )
+
+
+PROBE_QUIET = "/jamcoder_quiet"
+PROBE_LOUD = "/jamcoder_loud"
+
 # What is said, and with which fields: the one list. The handlers of the
 # server, the requests of the IDE, the events of the fake backend and the
 # tables in docs/agent-protocol.md are all checked against it (test_protocol).
@@ -34,6 +53,11 @@ REQUESTS: dict[str, tuple[str, ...]] = {
     "player_values": ("player", "attrs"),
     "player_action": ("player", "action"),
     "stop_all": (),
+    "cue": ("players", "on"),
+    "cue_stop": (),
+    "cue_config": ("out", "volume"),
+    "load_synth": ("name", "code"),
+    "load_synths": ("folder",),
     "cancel_exec": ("exec",),
     "panic": (),
     "shutdown": (),
@@ -47,7 +71,7 @@ REQUESTS: dict[str, tuple[str, ...]] = {
     "keyboard_note": ("note", "velocity", "on"),
     "keyboard_synth": ("synth",),
     "keyboard_fx": ("fx",),
-    "midi_out": ("port",),
+    "midi_out": (),
     "keyboard_hold": ("hold",),
     "keyboard_arp": ("settings", "sources", "handover"),
     "midi_monitor": ("on",),
@@ -66,7 +90,7 @@ EVENTS: dict[str, tuple[str, ...]] = {
     "notes": ("items", "latency"),
     "osc": ("items", "dropped"),
     "clock": ("bpm", "beat", "bar", "beats_per_bar", "latency", "scale", "scale_steps", "root"),
-    "players": ("players", "muted"),
+    "players": ("players", "muted", "cued"),
     "server": ("avg_cpu", "peak_cpu", "synths", "ugens"),
     "levels": ("levels",),
     "log": ("level", "text"),
@@ -105,6 +129,7 @@ EVENTS: dict[str, tuple[str, ...]] = {
     ),
     "recorded": ("notes", "bars", "beats_per_bar", "arp"),
     "midi_heard": ("port", "name", "text"),
+    "synth_loaded": ("name", "ok", "message"),
     "loop_record": ("state", "sample", "path", "beats", "start", "end", "bar", "late", "message"),
     "launch": ("pad", "track", "scene", "stop_all", "other", "device", "action"),
     "mixer": ("columns", "bound", "master"),
@@ -116,7 +141,7 @@ EVENTS: dict[str, tuple[str, ...]] = {
 ITEMS: dict[str, tuple[str, ...]] = {
     "notes": ("player", "synth", "n", "sec", "pitch"),
     "osc": ("t", "ahead", "lines"),
-    "players": ("name", "synth", "stopping", "muted", "solo"),
+    "players": ("name", "synth", "stopping", "muted", "solo", "cued"),
     "groups": ("name", "type", "controls"),
     "widget": ("label", "value", "untouched", "text", "linked", "lit"),
     "columns": (

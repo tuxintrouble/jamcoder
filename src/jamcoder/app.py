@@ -8,6 +8,7 @@ in app_session and app_panels.
 
 from __future__ import annotations
 
+import collections
 import getpass
 import queue
 import re
@@ -243,6 +244,8 @@ class App(
         self.palette: Palette | None = None
         self.player_states: dict[str, dict] = {}
         self.muted_names: set[str] = set()  # muted players that do not play
+        self._log_recent: collections.deque = collections.deque(maxlen=400)  # (serial, line)
+        self.cued_names: set[str] = set()  # cued: players, "@keyboard", "@input"
         self.bindings: dict[str, int] = {}
         self._system: dict | None = None
         self._server: dict | None = None
@@ -342,6 +345,8 @@ class App(
                         self._controller_name, dict(self._controller_state, connected=False)
                     )
                     self._show_midi()
+        elif name == "synth_loaded":  # the synth folder, at each engine start
+            self.log(f"caw: synth {payload.get('message', '')}")
         elif name == "log":
             self.log(payload.get("text", ""))
         elif name == "stale":  # Renardo runs the agent's code of before a change
@@ -353,6 +358,8 @@ class App(
         elif name == "players":
             self.player_states = {p["name"]: p for p in payload.get("players") or []}
             self.muted_names = set(payload.get("muted") or [])  # muted, not playing
+            self.cued_names = set(payload.get("cued") or [])  # players, @keyboard, @input
+            self.show_cued()
             self.player_view_follow()
             self.mixer_players_changed()
             self._players_changed()
@@ -762,6 +769,7 @@ class App(
 
     def log(self, text: str) -> None:
         self.log_serial += 1
+        self._log_recent.extend((self.log_serial, line) for line in text.split("\n"))
         box = self.logbox
         at_end = box.yview()[1] >= 0.999
         box.configure(state="normal")
@@ -942,6 +950,104 @@ class App(
         else:
             self.tab_player(tab, player, letter)
 
+    # --- synths of one's own (.scd) -----------------------------------------------------
+
+    def load_synth(self, tab: EditorTab) -> None:
+        """The SynthDef of a .scd tab, loaded: `p1 >> name()` plays it."""
+        from .backends.supercollider.language import sclang_error
+
+        path = tab.document.path
+        if path is None:
+            self.say("save it as name.scd first", error=True)
+            return
+        last = int(tab.text.index("end-1c").split(".")[0])
+        tab.lint_now()
+        tab.clear_errors(1, last)
+        if tab.problems:
+            problem = tab.problems[0]
+            tab.mark_error(problem.line)
+            self.say(f"line {problem.line}: {problem.message}", error=True)
+            return
+        tab.flash(1, last)
+        since, name = self.log_serial, path.stem
+
+        def done(ok: bool, message: str) -> None:
+            if ok:
+                self.say(f"{message}: {name}() plays it")
+                return
+            lines = [line for serial, line in self._log_recent if serial > since]
+            found = sclang_error(lines)
+            if found is not None and tab in self.tabs:
+                text, line, _col = found
+                if line:
+                    tab.mark_error(line)
+                self.say(f"line {line}: {text}" if line else text, error=True)
+            else:
+                self.say(message, error=True)
+
+        self.say(f"{name}: loading")
+        self.backend.load_synth(name, tab.get_text(), done)
+
+    # --- cueing: heard in the headphones first ----------------------------------------
+
+    def run_cue(self) -> None:
+        """The block at the cursor, its players cued: the hall does not hear them."""
+        tab = self.tab
+        if tab is None:
+            return
+        if self._guest():
+            self.say("cue: the host's sound")
+            return
+        block = find_block(tab.get_text(), tab.cursor_line)
+        if block is None:
+            return
+        tab.lint_now()
+        names = sorted(
+            {p.name for p in tab.current_players() if block.first_line <= p.line <= block.last_line}
+        )
+        if not names:
+            self.say("no player to cue")
+            return
+        playing = [n for n in names if n in self._states(tab) and n not in self.cued_names]
+        self.backend.cue(names, True)  # before the code: its first note is cued
+        self._run_block(tab, block, "now")
+        self.say(f"cue: {', '.join(names)}" + (" (at bar)" if playing else ""))
+
+    def cue_key(self) -> None:
+        """The player at the cursor: cue / main, at the next bar if it plays."""
+        tab = self.tab
+        player = tab.player_at_cursor() if tab is not None else None
+        if player is None:
+            self.say("no player in this line")
+            return
+        cued = player.name in self.cued_names
+        self.backend.cue([player.name], not cued)
+        when = " at bar" if player.name in self._states(tab) else ""
+        self.say(f"{player.name}: {'main' if cued else 'cue'}{when}")
+
+    def cue_source(self, name: str) -> None:
+        """The keyboard ("@keyboard") or the looper's input ("@input"): cue / main."""
+        cued = name in self.cued_names
+        self.backend.cue([name], not cued)
+        self.say(f"{name.lstrip('@')}: {'main' if cued else 'cue'}")
+
+    def _cue_keyboard(self) -> None:
+        self.cue_source("@keyboard")
+
+    def _cue_input(self) -> None:
+        self.cue_source("@input")
+
+    def show_cued(self) -> None:
+        """The cue switches of the keyboard and the looper, as the runtime says."""
+        for window, name in ((self.keyboard_window, "@keyboard"), (self.looper_window, "@input")):
+            switch = getattr(window, "cue_switch", None)
+            if switch is not None:
+                switch.show(name in self.cued_names)
+
+    def stop_cued(self) -> None:
+        self.backend.cue_stop()
+        self.say("cued players stopped")
+
     def tab_live(self, tab: EditorTab, line: int, col: int) -> None:
         """A number was stepped: let a running player hear it right away."""
         found = tab.text.get(f"{line}.0", f"{line}.end")
@@ -1044,6 +1150,9 @@ class App(
     def run(self, finder, quantize: str = "now") -> None:
         tab = self.tab
         if tab is None:
+            return
+        if tab.language.name == "supercollider":  # a .scd: the whole synth loads
+            self.load_synth(tab)
             return
         block: Block | None = finder(tab.get_text(), tab.cursor_line)
         if block is not None:
@@ -1196,7 +1305,9 @@ class App(
                 set_fx=self.keyboard_fx,
                 regrid=self.regrid_take,
                 fx=str(self.settings.get("keyboard_fx") or ""),
+                cue=self._cue_keyboard if self.backend.capabilities.cue else None,
             )
+            self.show_cued()
             if self.keyboard_window.effects():  # a Renardo started anew hears them too
                 self.backend.keyboard_fx(self.keyboard_window.effects())
             if docked:  # under the editor, above the bottom dock, as the controller
@@ -1466,6 +1577,7 @@ class App(
             refresh_options=self.backend.options,
             monitor=self.backend.midi_monitor,
             look=self.backend.look_for_choices,
+            folders=self.backend.synth_folders(),
         )
         return self.settings_dialog
 

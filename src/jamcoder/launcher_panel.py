@@ -23,7 +23,6 @@ from .view_tabs import view_tabs
 from .widgets import Tooltip, hover_ring
 
 MIN_ROWS = 4  # an empty grid still shows a few rows to fill
-GROW_ROWS = 8  # the view grows with its rows up to these, then scrolls
 WIDEST = 18  # characters a pad grows to when the view has the room
 
 
@@ -125,17 +124,6 @@ class LauncherPanel(tk.Frame):
         )
 
     # --- showing ------------------------------------------------------------------------
-
-    def wanted_height(self) -> int:
-        """As high as its rows and the stop buttons below them need, up to
-        GROW_ROWS rows; more scroll."""
-        self.update_idletasks()
-        high = self.body.winfo_reqheight()
-        rows = self._shape[1] if self._shape else 0
-        if rows > GROW_ROWS and len(self.scenes) > GROW_ROWS:
-            pitch = self.scenes[1].winfo_y() - self.scenes[0].winfo_y()
-            high -= (rows - GROW_ROWS) * max(0, pitch)
-        return self.winfo_reqheight() - self.canvas.winfo_reqheight() + high
 
     def show_grid(self, columns: list[str], lights: list, colours: dict | None = None) -> None:
         """[column, row, state, colour, label] per pad (1-based), as for a device;

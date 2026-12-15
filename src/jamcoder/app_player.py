@@ -24,7 +24,6 @@ from .widgets import Tooltip
 FOLD_FONT = (FONT_FAMILY, 14, "bold")  # the head's ▾ / ▴: to be hit at a glance
 REFRESH_MS = 60  # the view follows the cursor at most this often
 FOLLOW_MS = 100  # how often knobs on a var or a pattern ask for the value
-VIEW_SHARE = 0.6  # the most of the window a view takes by itself (the launcher, many rows)
 PAGING = ("page_prev", "page_next", "track_prev", "track_next")  # a device's ◀ ▶ buttons
 
 
@@ -33,6 +32,7 @@ class PlayerViewPart:
 
     player_view: PlayerPanel | None = None
     _pv_height: int | None = None  # the room both views take, see _control_height
+    _view_room: int | None = None  # the room under the editor as last left (a sash moved)
     _view_mode: str = "player"  # what F6 opens: "player" or "mixer"
     _pv_name: str = ""  # the focused player
     _pv_cursor: tuple | None = None  # (tab, line) of the cursor when last looked at
@@ -88,7 +88,7 @@ class PlayerViewPart:
     def _fold_or_close(self) -> None:
         """Under the editor the view folds and unfolds; in its own window it goes."""
         panel = self._shown_view()
-        if panel is not None and panel.master is self.pane:
+        if panel is not None and self._docked(panel):
             self.fold_views(not self._views_folded)
         else:
             self._close_control_views()
@@ -101,7 +101,7 @@ class PlayerViewPart:
         """The head's arrow: the view down to its head at the window's lower
         edge (its tabs stay), or up again."""
         panel = self._shown_view()
-        if panel is None or panel.master is not self.pane or fold == self._views_folded:
+        if panel is None or not self._docked(panel) or fold == self._views_folded:
             return
         head = getattr(panel, "head", None)
         if fold:
@@ -116,6 +116,7 @@ class PlayerViewPart:
                     widget.pack(**options)
             self._folded_parts = []
         self._views_folded = fold
+        self.hide_master(fold)
         self._remember_views()
         self._show_fold(panel)
         self.root.after_idle(lambda: self.fit_control_view(panel))
@@ -123,7 +124,7 @@ class PlayerViewPart:
     def _show_fold(self, panel) -> None:
         """The arrow in the middle of the view's head."""
         head = getattr(panel, "head", None)
-        if head is None or panel.master is not self.pane:
+        if head is None or not self._docked(panel):
             return
         arrow = getattr(panel, "fold_arrow", None)
         if arrow is None or not arrow.winfo_exists():
@@ -155,13 +156,35 @@ class PlayerViewPart:
         """One of the three views in its place: under the editor, or in a
         window of their own (settings, in a window: views). `again`: the
         place changed, the window too."""
-        self._close_control_views(keep_window=not again)
-        opened = {
-            "mixer": self._open_mixer_view,
-            "controls": self._open_fixed_view,
-            "launcher": self._open_launcher_view,
-        }.get(name, self._open_player_view)
-        opened()
+        shown = self._shown_view()
+        docked = shown is not None and self._docked(shown) and not self._views_folded
+        if docked and shown.winfo_height() > 1:  # the next view takes the same room
+            self._view_room = shown.winfo_height()
+        old = None
+        if shown is not None and self._docked(shown) and not again:
+            # it stays in sight while the next is built in the same slot under
+            # the editor, then gives way: nothing else on screen moves
+            old = shown
+            self._forget_view_attribute(old)
+        self._view_holder = old
+        try:
+            self._close_control_views(keep_window=not again)
+            opened = {
+                "mixer": self._open_mixer_view,
+                "controls": self._open_fixed_view,
+                "launcher": self._open_launcher_view,
+            }.get(name, self._open_player_view)
+            opened()
+        finally:
+            self._view_holder = None
+            if old is not None:
+                old.destroy()
+
+    def _forget_view_attribute(self, panel) -> None:
+        """The app no longer knows `panel` as its view (it goes soon)."""
+        for attribute in ("player_view", "mixer_view", "fixed_view", "launcher_view"):
+            if getattr(self, attribute, None) is panel:
+                setattr(self, attribute, None)
 
     # --- where the views go: under the editor or in a window ----------------------
 
@@ -174,10 +197,22 @@ class PlayerViewPart:
         window = self._views_win
         return window is not None and bool(window.winfo_exists())
 
+    _view_slot: tk.Frame | None = None  # under the editor: the views take turns in it
+
+    def _docked(self, panel) -> bool:
+        """`panel` is a view under the editor (not in a window of its own)."""
+        slot = self._view_slot
+        return slot is not None and panel is not None and panel.master is slot
+
     def _view_parent(self) -> tk.Misc:
-        """The parent of a view: the pane under the editor, or the window."""
+        """The parent of a view: the slot under the editor, or the window.
+        One slot for all views: switching swaps what is in it, and the
+        panes around it (editor, console, docks) are not laid out anew."""
         if not self._views_window_wanted():
-            return self.pane
+            slot = self._view_slot
+            if slot is None or not slot.winfo_exists():
+                slot = self._view_slot = tk.Frame(self.pane, bg=self.theme["panel"])
+            return slot
         if not self._views_in_window():
             window = self._views_win = tk.Toplevel(self.root, bg=self.theme["panel"])
             window.title("JamCoder · views")
@@ -190,25 +225,38 @@ class PlayerViewPart:
     def _place_view(self, panel) -> None:
         """Put a view made on `_view_parent()` where it belongs."""
         self._mark_tabs(panel)
-        if panel.master is self.pane:
-            keyboard = self.keyboard_window
-            if keyboard is not None and str(keyboard.window) in self.pane.panes():
-                where = keyboard.window  # above the docked keyboard
-            else:
-                where = self.docks["bottom"] if self._dock_shown("bottom") else "end"
-            self.pane.insert(where, panel, weight=0)
+        if self._docked(panel):
+            slot = self._view_slot
+            holder = getattr(self, "_view_holder", None)
+            if holder is not None and holder.winfo_exists():
+                holder.pack_forget()  # the view before gives way in the same slot
+            panel.pack(fill="both", expand=True)
+            self.seat_master(panel)
+            if str(slot) not in self.pane.panes():
+                keyboard = self.keyboard_window
+                if keyboard is not None and str(keyboard.window) in self.pane.panes():
+                    where = keyboard.window  # above the docked keyboard
+                else:
+                    where = self.docks["bottom"] if self._dock_shown("bottom") else "end"
+                self.pane.insert(where, slot, weight=0)
             self.root.after_idle(lambda: self.fit_control_view(panel))
         else:
             panel.pack(fill="both", expand=True)
+            self.seat_master(panel)
         self.keyboard_tabs()
         self._views_folded, self._folded_parts = False, []  # a view comes open
         self._show_fold(panel)
         self._remember_views()
 
     def _unplace_view(self, panel) -> None:
-        if panel.master is self.pane:
-            self.pane.forget(panel)
+        slot = self._view_slot
+        docked = self._docked(panel)
         panel.destroy()
+        if docked and slot is not None and not slot.winfo_children():
+            if str(slot) in self.pane.panes():
+                self.pane.forget(slot)  # no view: the editor takes the room
+            slot.destroy()
+            self._view_slot = None
         self.root.after_idle(self.keyboard_tabs)
 
     def keyboard_tabs(self) -> None:
@@ -229,25 +277,25 @@ class PlayerViewPart:
             window.destroy()
 
     def fit_control_view(self, panel) -> None:
-        """Player view and mixer take the same room under the editor: as high
-        as the higher of the two wants, so switching moves nothing."""
+        """All views take the same room under the editor, so switching moves
+        nothing: as the one before left it (its sash moved by hand), at first
+        as high as the highest of them wants. A launcher with more rows scrolls."""
         if self._closed or panel is None:
+            return
+        slot = self._view_slot
+        if not self._docked(panel) or not panel.winfo_exists():
             return
         self.pane.update_idletasks()
         panes = list(self.pane.panes())
-        if str(panel) not in panes or panel.winfo_height() <= 1:
+        if str(slot) not in panes or slot.winfo_height() <= 1:
             return
-        index = panes.index(str(panel))
+        index = panes.index(str(slot))
         if index > 0:
-            high = self._control_height()
+            high = self._view_room or self._control_height()
             if self._views_folded:  # its head only, at the window's lower edge
                 high = panel.winfo_reqheight()
-            wanted = getattr(panel, "wanted_height", None)
-            if wanted is not None:  # the launcher grows with its rows, to a limit
-                limit = int(self.pane.winfo_height() * VIEW_SHARE)
-                high = high if self._views_folded else max(high, min(wanted(), limit))
             sash = self.pane.sashpos(index - 1)
-            self.pane.sashpos(index - 1, max(0, sash - (high - panel.winfo_height())))
+            self.pane.sashpos(index - 1, max(0, sash - (high - slot.winfo_height())))
 
     def _control_height(self) -> int:
         """The highest of the views (the launcher grows past it), measured
@@ -265,9 +313,11 @@ class PlayerViewPart:
                 dummies.append(FixedPanel(self.root, self.theme, none, none, none))
             except TypeError:  # its arguments changed: the other two still count
                 pass
+            from .mixer_panel import master_column
+
             for dummy in dummies:  # with the master, as on screen
                 if getattr(dummy, "master_strip", None) is None and hasattr(dummy, "master_holder"):
-                    self.attach_master(dummy)
+                    dummy.master_strip = master_column(dummy.master_holder, self.theme, none)
             self.root.update_idletasks()
             self._pv_height = max(d.winfo_reqheight() for d in dummies)
             for dummy in dummies:

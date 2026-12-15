@@ -34,7 +34,7 @@ bounce(b1, p1, dur=4, filename="riff.wav", path="loops")
 # Then it plays like any file (the name without .wav):
 l2 >> loop("loops/riff", dur=4)
 
-# Your own sound, live: Shift+F11 (File > Looper) records the audio input
+# Your own sound, live: Shift+F11 (Tools > Looper) records the audio input
 # in step, from the next bar, and plays the take back as a loop.
 
 # Done.

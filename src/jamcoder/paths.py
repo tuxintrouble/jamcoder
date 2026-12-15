@@ -28,3 +28,8 @@ def user_dir(kind: str) -> Path:
         except OSError:
             return old  # cannot move it (another disk, rights): keep using it
     return folder
+
+
+def synth_dir() -> Path:
+    """Synths of one's own (.scd), loaded each time the engine starts."""
+    return user_dir("config") / "synths"

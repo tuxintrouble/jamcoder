@@ -450,3 +450,11 @@ def test_the_projection_follows_a_launch_or_a_control_until_the_editor_moves():
     assert focus_line(Look(follow_controls=True), moved, tab, editor) == 7
     assert focus_line(Look(follow_launch=False), launched, tab, editor) is None
     assert focus_line(look, None, tab, editor) is None
+
+
+def test_cued_lines_are_the_cued_players_lines():
+    from jamcoder.language import PlayerLine
+
+    players = [PlayerLine("d1", 1, 2, 0, 2), PlayerLine("p1", 4, 4, 0, 2)]
+    assert stage.cued_lines(players, {"d1"}) == {1, 2}
+    assert stage.cued_lines(players, set()) == frozenset()

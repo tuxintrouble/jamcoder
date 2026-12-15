@@ -186,7 +186,7 @@ def test_hover_help_inspector_and_error_hint(app):
 
 def test_tutorials_examples_and_cheat_sheet(app):
     assert [t.split(" · ")[0] for t, _ in learn.files("tutorials")] == [
-        str(n) for n in range(1, 13)
+        str(n) for n in range(1, 14)
     ]
     assert [t for t, _ in learn.files("tutorials")][:2] == ["1 · First sound", "2 · Drums"]
     assert len(learn.files("examples")) == 7
@@ -197,6 +197,10 @@ def test_tutorials_examples_and_cheat_sheet(app):
     assert len(app.tabs) == 2 and app.tab.get_text().startswith("# 1 · First sound")
     assert app.tab.document.path is None and not app.tab.document.dirty
     shot(app, "tutorial")
+    from jamcoder.backends.supercollider.language import TEMPLATE
+
+    # tutorial 13 plays the synth one makes in it
+    app.backend.load_synth("buzz", TEMPLATE.format(name="buzz"), lambda ok, text: None)
     for _, path in [*learn.files("tutorials"), *learn.files("examples")]:
         problems = app.backend.language.lint(path.read_text())
         assert problems == [], path.name
@@ -482,6 +486,25 @@ def test_keyboard_window_plays_with_keys_and_shows_the_midi_keyboard(app):
     pump(app, 0.05)
     window.close()  # a key still down is let go
     assert app.keyboard_window is None and app.backend.keyboard["pressed"] == []
+
+
+def test_keyboard_events_while_the_synth_list_is_open(app):
+    """The focus in the open list of a combobox (a widget Tk made itself):
+    Tk's focus_get fails there with KeyError('popdown')."""
+    window = app.show_keyboard()
+    pump(app, 0.1)
+    box = window.synth_box
+    window.window.tk.call("ttk::combobox::Post", str(box))
+    pump(app, 0.1)
+    listbox = f"{box}.popdown.f.l"
+    window.window.tk.call("focus", "-force", listbox)
+    pump(app, 0.05)
+    from jamcoder.widgets import focused
+
+    assert focused(window.window) is box
+    window.show_state({"pressed": [60], "synth": "saw", "hold": True})
+    window.window.tk.call("ttk::combobox::Unpost", str(box))
+    window.close()
 
 
 def test_keyboard_counts_in_renardos_scale_until_one_is_chosen(app):
@@ -795,13 +818,17 @@ def test_a_right_click_on_a_synth_opens_its_file(app, monkeypatch, tmp_path):
     browser._synth_menu.unpost()
     assert browser.selected_synth() == ("pads", None)
     assert browser._synth_menu.entrycget(0, "state") == "normal"
-    browser.open_synth_file()
+    browser.open_synth_file()  # in a tab of JamCoder, with SuperCollider's colours
+    pump(app)
+    assert app.tab.document.path == scd.resolve()
+    assert app.tab.language.name == "supercollider"
     browser.open_synth_folder()
-    assert opened == [str(scd)] and shown == [str(scd)]
+    assert opened == [] and shown == [str(scd)]
+    tabs = len(app.tabs)
     browser.synths.selection_set("pluck")  # no file: nothing to open, it says so
     pump(app)
     browser.open_synth_file()
-    assert opened == [str(scd)]
+    assert len(app.tabs) == tabs
 
 
 def test_a_right_click_on_an_effect_opens_its_file_and_the_definition(app, monkeypatch, tmp_path):
@@ -826,9 +853,11 @@ def test_a_right_click_on_an_effect_opens_its_file_and_the_definition(app, monke
     browser._effect_menu.unpost()
     assert browser._selected(browser.effects) == name
     assert [browser._effect_menu.entrycget(i, "state") for i in range(3)] == ["normal"] * 3
-    browser._effect_menu.invoke(0)
-    browser._effect_menu.invoke(2)
-    assert opened == [str(scd), str(source)]
+    browser._effect_menu.invoke(0)  # the .scd in a tab
+    pump(app)
+    assert app.tab.document.path == scd.resolve()
+    browser._effect_menu.invoke(2)  # the Python definition: in the system's program
+    assert opened == [str(source)]
 
 
 def test_shift_f9_steps_through_the_live_synths_without_the_window(app):
@@ -1015,7 +1044,7 @@ def test_the_docked_keyboard_has_the_view_tabs_while_no_view_is_open(app):
     pump(app)
     panes = list(app.pane.panes())
     assert app.mixer_view is not None and not keyboard.view_bar.winfo_children()
-    assert panes.index(str(app.mixer_view)) < panes.index(str(keyboard.window))  # above it
+    assert panes.index(str(app._view_slot)) < panes.index(str(keyboard.window))  # above it
     app._close_mixer_view()
     until(app, lambda: keyboard.view_bar.winfo_children())
 
@@ -1522,7 +1551,7 @@ def test_the_views_can_have_a_window_of_their_own(app):
     assert app.settings.get("views_geometry")
     app.toggle_view("player")
     app.apply_settings({"views_window": False})  # back under the editor at once
-    assert app.player_view is not None and app.player_view.master is app.pane
+    assert app.player_view is not None and app.player_view.master is app._view_slot
     assert app._views_win is None
 
 
@@ -1804,32 +1833,54 @@ def test_a_one_shot_pad_fires_at_once_on_every_press_also_in_toggle_mode(app):
     assert not app._waiting
 
 
-def test_the_launcher_grows_with_its_rows(app):
+def test_the_views_keep_one_height_the_launcher_scrolls(app):
     app.root.geometry("1200x900")
-    type_text(app, 'k1 >> play("x")')
+    rows = "\n\n".join(f'# [scene s{n}]\nk1 >> play("x{"-" * n}")' for n in range(1, 9))
+    type_text(app, rows)
+    app.show_control_view("mixer")
+    pump(app, 0.3)
+    high = app.mixer_view.winfo_height()
     app.show_control_view("launcher")
     view = app.launcher_view
-    until(app, lambda: view.columns == ["k1"])
-    pump(app, 0.3)
-    low = view.winfo_height()
-    rows = "\n\n".join(f'# [scene s{n}]\nk1 >> play("x{"-" * n}")' for n in range(1, 9))
-    app.tab.text.delete("1.0", "end")
-    type_text(app, rows)
     until(app, lambda: len(view.scene_names) == 8)
-    until(app, lambda: view.winfo_height() > low)
     pump(app, 0.3)
+    assert abs(view.winfo_height() - high) <= 2  # switching moves nothing
+    assert view.yscroll.winfo_manager()  # more rows scroll
     stop = view.stops[0]
-    bottom = stop.winfo_rooty() + stop.winfo_height()
-    assert bottom <= view.canvas.winfo_rooty() + view.canvas.winfo_height()  # the stops in view
-    shot(app, "launcher_grown")
-    eight = view.winfo_height()
-    rows = "\n\n".join(f'# [scene s{n}]\nk1 >> play("x{"-" * n}")' for n in range(1, 25))
-    app.tab.text.delete("1.0", "end")
-    type_text(app, rows)
-    until(app, lambda: len(view.scene_names) == 24)
+    assert stop.winfo_ismapped()  # the stops stay in view below the rows
+    shot(app, "launcher_one_height")
+    # a sash moved by hand: every view keeps that room
+    index = list(app.pane.panes()).index(str(app._view_slot))
+    app.pane.sashpos(index - 1, app.pane.sashpos(index - 1) - 120)
+    pump(app, 0.2)
+    taller = view.winfo_height()
+    assert taller > high + 100
+    app.show_control_view("player")
     pump(app, 0.3)
-    assert view.winfo_height() == eight  # no higher than 8 rows: the rest scrolls
-    assert view.yscroll.winfo_manager()  # and says so
+    assert abs(app.player_view.winfo_height() - taller) <= 2
+
+
+def test_switching_views_never_lets_the_editor_grow_for_a_moment(app):
+    """One view goes and the next is built: its room is kept meanwhile, else
+    the editor grows to the window's foot and shrinks again (it jumps)."""
+    app.root.geometry("1200x900")
+    type_text(app, 'p1 >> pluck([0, 2])\nd1 >> play("x-")')
+    app.show_control_view("mixer")
+    pump(app, 0.5)
+    editor = app.pane.nametowidget(app.pane.panes()[0])
+    high = editor.winfo_height()
+    seen = []
+    editor.bind("<Configure>", lambda e: seen.append(e.height), add=True)
+    box = app._master_box
+    places = set()
+    for name in ["player", "launcher", "controls", "mixer"]:
+        app.show_control_view(name)
+        pump(app, 0.3)
+        # one master for all views, lent to the one shown: not drawn anew, not moved
+        assert app._master_box is box and box.winfo_ismapped()
+        places.add((box.winfo_rootx(), box.winfo_rooty()))
+    assert set(seen) <= {high}, seen
+    assert len(places) == 1, places
 
 
 def test_f9_closes_the_keyboard_in_its_window_too(app):
@@ -2404,3 +2455,52 @@ def test_player_and_controls_say_which_device_works_them(app):
     app.device_mode_heard({"device": "nanoKONTROL2", "mode": ""})  # unplugged
     pump(app)
     assert texts(app.fixed_view) == []
+
+
+def test_cue_runs_a_block_into_the_headphones_and_back(app):
+    tab = app.tab
+    type_text(app, "d1 >> play('x-o-')\n\np1 >> pluck([0, 2, 4])")
+    tab.lint_now()
+    tab.text.mark_set("insert", "1.3")
+    app.run_cue()
+    assert app.status_msg.get() == "cue: d1"
+    until(app, lambda: app.player_states.get("d1", {}).get("cued"))
+    assert app.cued_names == {"d1"}
+    assert "◉" in gutter_texts(tab)
+    tab.text.mark_set("insert", "3.3")
+    app.run(find_block)
+    until(app, lambda: "p1" in app.player_states)
+    app.show_control_view("mixer")
+    view = app.mixer_view
+    until(app, lambda: view is not None and len(view.strips) >= 2)
+    shot(app, "cue")
+    number = next(c["strip"] for c in view.columns if c["name"] == "p1")
+    view._press(number, "cue")
+    until(app, lambda: app.player_states["p1"]["cued"])
+    app.cue_source("@keyboard")
+    until(app, lambda: "@keyboard" in app.cued_names)
+    tab.text.mark_set("insert", "1.3")
+    app.cue_key()  # d1 back to the hall
+    until(app, lambda: not app.player_states["d1"]["cued"])
+    app.stop_cued()  # p1 stops; the keyboard stays cued
+    until(app, lambda: set(app.player_states) == {"d1"})
+    assert app.cued_names == {"@keyboard"}
+
+
+def test_keyboard_and_looper_have_a_cue_switch(app):
+    keys = app.show_keyboard()
+    looper = app.show_looper()
+    pump(app, 0.2)
+    assert keys.cue_switch is not None and looper.cue_switch is not None
+    assert not keys.cue_switch.cued
+    keys.cue_switch.canvas.event_generate("<Button-1>")
+    until(app, lambda: keys.cue_switch.cued)
+    assert "@keyboard" in app.cued_names and not looper.cue_switch.cued
+    looper.cue_switch.canvas.event_generate("<Button-1>")
+    until(app, lambda: looper.cue_switch.cued)
+    shot(app, "keyboard_cue_switch", keys.window)
+    shot(app, "looper_cue_switch", looper.window)
+    keys.cue_switch.canvas.event_generate("<Button-1>")  # back to the hall
+    until(app, lambda: not keys.cue_switch.cued)
+    keys.close()
+    looper.close()

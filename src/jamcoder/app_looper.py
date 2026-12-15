@@ -38,7 +38,9 @@ class LooperPart:
             self.looper_window = LooperWindow(
                 self.root, self.theme, self._loop_values(), self._loop_input, self.loop_rec,
                 self.loop_stop, self.loop_cancel, self._loop_edit, self._looper_closed,
+                cue=self._cue_input if self.backend.capabilities.cue else None,
             )  # fmt: skip
+            self.show_cued()
             self._loop_input(self._loop_values())
             if self._loop_take is not None:
                 self.looper_window.show_take(self._loop_take, self._loop_take.get("sound"))

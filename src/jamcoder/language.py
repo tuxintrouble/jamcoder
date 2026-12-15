@@ -78,6 +78,11 @@ class Language:
     name: str = "text"
     snippet_dirs: list = field(default_factory=list)
 
+    def tokenizer(self):
+        """Its own `tokenize_line` (as highlight.tokenize_line), or None:
+        Python's colours."""
+        return
+
     def complete(self, lines: list[str], line: int, col: int) -> Completion | None:
         """Suggestions at the cursor (`line` 1-based, `col` 0-based)."""
         return None

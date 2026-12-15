@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import json
 import os
-import shlex
 import shutil
 import signal
 import subprocess
@@ -77,22 +76,12 @@ def bootstrap_line(
 def sclang_running() -> bool:
     """True if a SuperCollider language process exists (ours or someone else's).
 
-    Renardo's `--boot` crashes in that case: it starts no sclang of its own
-    and then reads from one it does not have.
+    Then JamCoder boots no other: the running SuperCollider is used.
     """
     try:
         return any("sclang" in (p.info["name"] or "") for p in psutil.process_iter(["name"]))
     except psutil.Error:
         return False
-
-
-def split_arguments(text: str) -> list[str]:
-    """'--pipe', '-m renardo --pipe' or Pulsardo's '-m,renardo,--pipe' as a list."""
-    try:
-        parts = shlex.split(text.replace(",", " "))
-    except ValueError:  # an open quote
-        parts = text.replace(",", " ").split()
-    return parts or ["--pipe"]
 
 
 def is_starter(executable: str) -> bool:
@@ -101,15 +90,13 @@ def is_starter(executable: str) -> bool:
     return name.removesuffix(".exe") == "renardo"
 
 
-def build_command(executable: str, boot: bool, arguments: list[str] | None = None) -> list[str]:
-    """The program with its arguments. Pipe mode is always on, because the
-    agent arrives over stdin; `boot` alone decides about --boot."""
-    arguments = [a for a in (arguments or ["--pipe"]) if a not in ("--boot", "-b")]
-    if arguments[:2] == ["-m", "renardo"] and is_starter(executable):
-        arguments = arguments[2:]  # for a python; renardo itself does not know -m
-    if "--pipe" not in arguments and "-p" not in arguments:
-        arguments.append("--pipe")
-    return [executable, *arguments] + (["--boot"] if boot else [])
+def build_command(executable: str) -> list[str]:
+    """Renardo in pipe mode (the agent arrives over stdin): `renardo --pipe`,
+    or for a python `python -m renardo --pipe`. Never `--boot`: JamCoder
+    boots SuperCollider itself."""
+    if is_starter(executable):
+        return [executable, "--pipe"]
+    return [executable, "-m", "renardo", "--pipe"]
 
 
 def sample_path_code(folders: list[str]) -> str:

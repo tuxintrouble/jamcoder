@@ -20,7 +20,7 @@ from .library import BLACK_KEYS
 from .looper_window import fx_problem
 from .recording import GRIDS
 from .theme import FONT_FAMILY, UI_FONT_SIZE, blend
-from .widgets import Tooltip
+from .widgets import CueSwitch, Tooltip, focused
 
 KEY_W, KEY_H = 22, 112  # a white key, in pixels
 RELEASE_MS = 30  # a key up this soon followed by a key down is the key repeat
@@ -59,6 +59,7 @@ class KeyboardWindow:
         set_fx: Callable[[str], None] | None = None,
         fx: str = "",
         regrid: Callable[[str], None] | None = None,
+        cue: Callable[[], None] | None = None,
     ) -> None:
         """`dock`: a pane of the main window to sit in; without one it gets a
         window of its own. `arp(settings)`: the arpeggiator's settings changed
@@ -121,6 +122,10 @@ class KeyboardWindow:
         ttk.Label(bar, textvariable=self.octave_text).pack(side=tk.LEFT)
         ttk.Label(bar, text="velocity").pack(side=tk.LEFT, padx=(14, 6))
         ttk.Scale(bar, from_=1, to=127, variable=self.velocity, length=120).pack(side=tk.LEFT)
+        # main / cue: what is played heard in the hall or in the headphones only
+        self.cue_switch = CueSwitch(bar, theme, cue) if cue is not None else None
+        if self.cue_switch is not None:
+            self.cue_switch.pack(side=tk.LEFT, padx=(14, 0))
         prefs = dict(arp_prefs or {})
         self.arp_on = tk.BooleanVar(value=False)
         self.arp_pattern = tk.StringVar(value=prefs.get("pattern", "up"))
@@ -371,10 +376,11 @@ class KeyboardWindow:
         before, self.remote = self.remote, set(state.get("pressed") or ())
         for note in before ^ self.remote:
             self._paint(note)
-        if "hold" in state and self.window.focus_get() is not getattr(self, "length_box", None):
+        focus = focused(self.window)
+        if "hold" in state and focus is not getattr(self, "length_box", None):
             self.length.set("key" if state.get("hold") else "controls")
         synth = str(state.get("synth") or "")
-        if synth and self.window.focus_get() is not self.synth_box:
+        if synth and focus is not self.synth_box:
             self.synth.set(synth)
         if "recording" in state:
             self.show_recording(str(state.get("recording") or ""), int(state.get("recorded") or 0))
@@ -550,7 +556,7 @@ class KeyboardWindow:
 
     def show_arp(self, arp: dict) -> None:
         """The runtime's arpeggiator: a knob may have moved the step or the gate."""
-        focus = self.window.focus_get()
+        focus = focused(self.window)
         for key, var in (("pattern", self.arp_pattern), ("rate", self.arp_rate),
                          ("velocity", self.arp_velocity)):  # fmt: skip
             if key in arp and focus is not getattr(self, f"arp_{key}_box", None):

@@ -10,6 +10,7 @@ strip's name shows that player in the player view.
 from __future__ import annotations
 
 import time
+import tkinter as tk
 
 from .mixer_panel import MixerPanel, master_column
 
@@ -46,7 +47,9 @@ class MixerViewPart:
             lambda: self.fit_control_view(self.mixer_view),
             self.show_control_view,
             self.learn_master,
+            own_master=False,
         )
+        self.attach_master(self.mixer_view)
         self.mixer_view.on_code = self.jump_to_player
         self._place_view(self.mixer_view)
         self._show_master()
@@ -66,23 +69,94 @@ class MixerViewPart:
         self.mixer_players_changed()
         self.player_view_follow()  # its volume fader is the player's strip
 
+    _master_box: tk.Frame | None = None  # the one master of the views, and its strip
+    _master_one = None
+
     def attach_master(self, view) -> None:
-        """The master at the right of the player view and the launcher too,
-        as in the mixer: always in the same place."""
+        """The master at the right of every view, always in the same place:
+        one for all views, made in the place they take turns in (the slot
+        under the editor, or their window) and lent to the view shown
+        (seat_master), so that switching views does not draw it anew."""
         if view is None or getattr(view, "master_strip", None) is not None:
             return
-        view.master_strip = master_column(
-            view.master_holder,
-            self.theme,
-            lambda unit: self.backend.mixer_input(0, "master", unit),
-            self.learn_master,
-            lambda pan: self.backend.mixer_input(0, "master_pan", pan),
-        )
+        place = view.master
+        box = self._master_box
+        if box is None or not box.winfo_exists() or box.master is not place:
+            if box is not None and box.winfo_exists():
+                box.destroy()
+            box = self._master_box = tk.Frame(place, bg=self.theme["panel"])
+            self._master_spot = None  # a new place: measured anew
+            self._master_one = master_column(
+                box,
+                self.theme,
+                lambda unit: self.backend.mixer_input(0, "master", unit),
+                self.learn_master,
+                lambda pan: self.backend.mixer_input(0, "master_pan", pan),
+            )
+        view.master_strip = self._master_one
         self._show_master()
+
+    _master_spot: tuple[int, int] | None = None  # (gap to the right edge, top) in its place
+
+    def seat_master(self, view) -> None:
+        """The views' master over `view`, where its master_holder is: placed
+        once at a fixed spot of the place the views take turns in, so a
+        switch neither lays it out nor draws it anew; the holder only keeps
+        the room free. On top of the view, which was made after it."""
+        box = self._master_box
+        if box is None or not box.winfo_exists() or view is None:
+            return
+        holder = getattr(view, "master_holder", None)
+        if holder is None or not holder.winfo_exists():
+            return
+        holder.configure(width=box.winfo_reqwidth())
+        holder.pack_propagate(False)
+        spot = self._master_spot
+        if spot is not None:
+            self._place_master(spot)
+        self.root.after_idle(lambda: self._measure_master(holder))
+
+    def _place_master(self, spot: tuple[int, int]) -> None:
+        box = self._master_box
+        if box is None or not box.winfo_exists():
+            return
+        gap, top = spot
+        box.place(relx=1.0, x=-gap, y=top, anchor="ne", relheight=1.0, height=-top)
+        box.lift()
+
+    def _measure_master(self, holder, tries: int = 40) -> None:
+        """Where the holder is in the place: the master's spot (once, and
+        again should the views' padding ever differ). Not laid out yet: soon."""
+        box = self._master_box
+        if box is None or not box.winfo_exists() or not holder.winfo_exists():
+            return
+        if not holder.winfo_ismapped() or holder.winfo_height() <= 1:
+            if tries > 0:
+                self.root.after(25, lambda: self._measure_master(holder, tries - 1))
+            return
+        place = box.master
+        gap = (
+            place.winfo_rootx() + place.winfo_width() - holder.winfo_rootx() - holder.winfo_width()
+        )
+        spot = (gap, holder.winfo_rooty() - place.winfo_rooty())
+        if spot != self._master_spot:
+            self._master_spot = spot
+            self._place_master(spot)
+
+    def hide_master(self, hidden: bool) -> None:
+        """A folded view shows its head only: the master goes with the rest."""
+        box = self._master_box
+        if box is None or not box.winfo_exists():
+            return
+        if hidden:
+            box.place_forget()
+        elif self._master_spot is not None:
+            self._place_master(self._master_spot)
 
     def _master_strips(self) -> list:
         views = (self.mixer_view, self.player_view, self.fixed_view, self.launcher_view)
-        return [v.master_strip for v in views if v is not None and v.master_strip is not None]
+        strips = [v.master_strip for v in views if v is not None and v.master_strip is not None]
+        return list({id(s): s for s in strips}.values())
 
     def _show_master(self) -> None:
         master = getattr(self, "_mix_master", None) or {}
@@ -206,6 +280,11 @@ class MixerViewPart:
                 view.master_strip.bar.show(*master[:2])
 
     def _mix_player(self, name: str, action: str) -> None:
+        if action == "cue":  # at the next bar if it plays
+            cued = name in self.cued_names
+            self.backend.cue([name], not cued)
+            self.say(f"{name}: {'main' if cued else 'cue'}")
+            return
         self._sound(self.launch_tab, "player_action", player=name, action=action)
         self.say(f"{name} {action}")
 

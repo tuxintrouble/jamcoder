@@ -10,6 +10,7 @@ from . import inspector, numbers
 from .language import SliderCall, sounding_lines
 from .popups import ROLL_SIZE
 from .tkindex import at, position
+from .widgets import focused
 
 if TYPE_CHECKING:
     from .editor import EditorTab
@@ -244,7 +245,7 @@ class LivePart:
 
     def _slider_lost_focus(self) -> None:
         slider = self._slider
-        if slider is not None and self.focus_get() is not slider["canvas"]:
+        if slider is not None and focused(self) is not slider["canvas"]:
             self.close_slider()
 
     def _slider_step(self, steps: int, fine: bool) -> None:

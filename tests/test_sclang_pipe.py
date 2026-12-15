@@ -53,6 +53,8 @@ def test_the_agents_own_probes_are_not_news(monkeypatch):
     assert not probe("*** ERROR: SynthDef mysynth not found", False)  # someone else's
     assert not probe("FAILURE IN SERVER /s_new SynthDef not found", False)
     assert not probe("ERROR: syntax error, unexpected BINOP", False)
+    assert probe("FAILURE IN SERVER: /jamcoder_quiet Command not found", False)
+    assert probe("FAILURE IN SERVER: /jamcoder_loud Command not found", False)
 
 
 def test_renardos_own_known_errors_stay_out_once_per_conflict(tmp_path, monkeypatch):

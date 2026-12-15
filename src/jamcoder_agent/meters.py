@@ -69,12 +69,12 @@ SynthDef(\\{TAP}, {{ |bus = 0, out = 0|
 SynthDef(\\{METER}, {{ |in = 0, id = 0|
     SendPeakRMS.kr(In.ar(in, 2), {RATE}, 3, '{REPLY}', id);
 }}).add;
-SynthDef(\\{INPUT}, {{ |in = 0, stereo = 0, gain = 1, monitor = 0, bus = 0, id = 0|
+SynthDef(\\{INPUT}, {{ |in = 0, stereo = 0, gain = 1, monitor = 0, bus = 0, id = 0, mout = 0|
     var left = SoundIn.ar(in), right = Select.ar(stereo, [left, SoundIn.ar(in + 1)]);
     var sig = [left, right] * Lag.kr(gain, 0.05);
     SendPeakRMS.kr(sig, {RATE}, 3, '{REPLY}', id);
     Out.ar(bus, sig);
-    Out.ar(0, sig * Lag.kr(monitor, 0.05));
+    Out.ar(mout, sig * Lag.kr(monitor, 0.05));  // mout: the hall's 0, or the cue's (cue.py)
 }}).add;
 SynthDef(\\{MASTER}, {{ |amp = 1, pan = 0|
     var sig = In.ar(0, 2) * Lag.kr(amp, 0.05);
@@ -132,6 +132,7 @@ class Meters:
         self._master_meter = False
         self._master_due = 0.0  # after a new server: make the master again then
         self.input: dict[str, Any] | None = None  # the looper's input while on: its settings
+        self.monitor_out = 0  # where the input monitor plays: 0 the hall, else the cue
         self.input_bus: int | None = None  # its pair, taken from Renardo's range
         self._input_made = False
 
@@ -302,7 +303,8 @@ class Meters:
                 self._send(message("/n_free", INPUT_NODE))
             return None
         self.input = {"in": max(0, int(channel) - 1), "stereo": int(bool(stereo)),
-                      "gain": max(0.0, float(gain)), "monitor": int(bool(monitor))}  # fmt: skip
+                      "gain": max(0.0, float(gain)), "monitor": int(bool(monitor)),
+                      "mout": self.monitor_out}  # fmt: skip
         if self.input_bus is None:  # the top pair of Renardo's buses is ours
             server = self.server
             server.max_busses -= 2
@@ -317,6 +319,15 @@ class Meters:
             args += ["bus", self.input_bus, "id", INPUT_ID]
             self._send(message("/s_new", INPUT, INPUT_NODE, 0, 0, *args))  # head of the root
         return self.input_bus
+
+    def monitor_to(self, out: int) -> None:
+        """Where the input is heard (`monitor`): channel `out` and the next,
+        0 the hall's pair, the cue's when the input is cued (cue.py)."""
+        self.monitor_out = max(0, int(out))
+        if self.input is not None:
+            self.input["mout"] = self.monitor_out
+        if self._input_made:
+            self._send(message("/n_set", INPUT_NODE, "mout", self.monitor_out))
 
     def input_ready(self) -> bool:
         return self.input is not None and self._input_made

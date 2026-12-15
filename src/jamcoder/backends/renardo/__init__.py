@@ -1,6 +1,6 @@
 """Renardo backend.
 
-Starts `renardo --pipe [--boot]`, sends the bootstrap line that imports
+Starts SuperCollider, then `renardo --pipe`, sends the bootstrap line that imports
 `jamcoder_agent` inside Renardo, then talks JSON Lines over a localhost
 socket (docs/agent-protocol.md). A Renardo left running by an earlier IDE is
 found through the session file and reused.
@@ -12,7 +12,6 @@ client's reader. All of them reach the GUI only through `post`.
 from __future__ import annotations
 
 import os
-import re
 import secrets
 import socket
 import subprocess
@@ -25,6 +24,7 @@ from typing import Any
 
 from jamcoder_agent import protocol
 
+from ... import jack_ports, paths
 from ..base import Backend, Capabilities, ExecResult, Option, option_values
 from . import sclang
 from .client import AgentClient
@@ -45,7 +45,6 @@ from .launch import (
     lock_file,
     sample_path_code,
     sclang_running,
-    split_arguments,
 )
 
 __all__ = ["RenardoBackend", "bootstrap_line", "find_renardo", "free_port"]
@@ -53,7 +52,24 @@ __all__ = ["RenardoBackend", "bootstrap_line", "find_renardo", "free_port"]
 HOST = "127.0.0.1"
 CONNECT_TIMEOUT = 30.0
 CONNECT_TIMEOUT_BOOT = 90.0  # sclang has to start first
-BOOT_BY = ("JamCoder", "Renardo")
+CUE_CHANNELS = ("3/4", "5/6", "7/8", "9/10")  # never 1/2: the hall's
+CUE_VOLUMES = ("100%", "70%", "50%", "35%", "150%")
+CUE_CONNECT_TRIES = 15
+
+
+def cue_out(channels: str) -> int:
+    """ "3/4" -> 2: the cue pair's first channel, 0-based."""
+    try:
+        return max(0, int(str(channels).split("/")[0]) - 1)
+    except ValueError:
+        return 2
+
+
+def cue_volume(text: str) -> float:
+    try:
+        return max(0.0, float(str(text).rstrip("% ")) / 100)
+    except ValueError:
+        return 1.0
 
 
 def jack() -> bool:
@@ -95,15 +111,6 @@ def exec_result(reply: dict[str, Any]) -> ExecResult:
     )
 
 
-def short_port(name: str) -> str:
-    """mido's "Device:Port 20:0" as the port alone: "Port"."""
-    name = re.sub(r"\s+\d+:\d+\Z", "", name.strip())
-    return name.partition(":")[2] or name
-
-
-MIDI_OUT_OWN = "SuperCollider's own"  # Renardo's: connect it by hand (aconnect)
-
-
 class RenardoBackend(Backend):
     name = "renardo"
 
@@ -122,19 +129,18 @@ class RenardoBackend(Backend):
         self.executable = executable or find_renardo()
         self.boot = boot
         self.sc3_plugins = sc3_plugins
-        self.boot_by = BOOT_BY[0]  # who starts SuperCollider: JamCoder or Renardo's --boot
         self.sclang = ""  # the sclang to start; "": found (sclang.find_sclang)
         self.audio_device = ""  # scsynth's device; "": the system's
         self.audio_input = ""  # its input when another than the device; "": the same
         self.audio_devices: sclang.Devices | None = None  # what SuperCollider listed last
         self._devices_thread: threading.Thread | None = None
-        self.arguments = ["--pipe"]
         self.sample_folders: list[str] = []
+        self.cue_channels = CUE_CHANNELS[0]
+        self.cue_volume = CUE_VOLUMES[0]
+        self.cue_device = ""  # Linux: a pair of playback ports (jack_ports.Pair.label)
         self.startup = ""  # code run once a Renardo this IDE started is ready
         self.midi_roles: dict[str, str] = {}  # port key -> role (controllers/roles.py)
         self.midi_ports: list[str] = []  # what the agent saw last
-        self.midi_outputs: list[str] = []
-        self.midi_out = ""  # where MidiOut plays; "": SuperCollider's own
         self.forced = dict(forced or {})  # from the command line: stronger than settings
         self.command = command
         self.state_dir = Path(state_dir) if state_dir else default_state_dir()
@@ -176,6 +182,8 @@ class RenardoBackend(Backend):
             osc_stream=True,
             keyboard=True,
             record=True,
+            cue=True,
+            own_synths=True,
         )
 
     @property
@@ -189,20 +197,17 @@ class RenardoBackend(Backend):
         return [
             Option("executable", "Renardo", "path", "", f"empty: {found or 'not found'}",
                    at_start=True),
-            Option("arguments", "arguments", "text", "--pipe", "-m renardo --pipe for a python",
-                   page="advanced", at_start=True),
-            Option("boot", "SuperCollider", "bool", True, "boot it", at_start=True),
             Option("sclang", "sclang", "path", "", f"empty: {sclang.find_sclang() or 'not found'}",
                    at_start=True),
-            Option("audio_device", "audio device", "pick", "", self._device_hint(),
-                   tuple(self._audio_devices().outputs), at_start=True),
-            Option("audio_input", "audio input", "pick", "",
-                   "empty: the same as the device", tuple(self._audio_devices().inputs),
-                   page="advanced", at_start=True),
-            Option("boot_by", "booted by", "choice", BOOT_BY[0],
-                   "JamCoder: any sclang, its log, the audio device · Renardo: its --boot",
-                   BOOT_BY, page="advanced", at_start=True),
-            Option("sc3_plugins", "sc3-plugins", "bool", False, "use their synths",
+            *self._audio_device_options(),
+            Option("cue_channels", "cue output", "choice", CUE_CHANNELS[0],
+                   "the headphones' channels (Alt+Shift+Enter runs into them)", CUE_CHANNELS,
+                   page="audio"),
+            *self._cue_device_option(),
+            Option("cue_volume", "cue volume", "choice", CUE_VOLUMES[0], "", CUE_VOLUMES,
+                   page="audio"),
+            Option("sc3_plugins", "sc3-plugins", "bool", False,
+                   "installed: load the Renardo synths that need them",
                    at_start=True),
             Option("startup", "startup code", "code", "",
                    "runs once Renardo is ready, e.g. imports for a controller",
@@ -219,16 +224,84 @@ class RenardoBackend(Backend):
                 tuple(self._midi_ports()),
                 page="devices",
             ),
-            Option(
-                "midi_out",
-                "MIDI out",
-                "choice",
-                MIDI_OUT_OWN,
-                "where MidiOut plays",
-                (MIDI_OUT_OWN, *sorted({*self.midi_outputs, self.midi_out} - {""})),
-                page="devices",
-            ),
         ]  # fmt: skip
+
+    def synth_folders(self) -> list[tuple[str, str]]:
+        """Renardo's synths and effects (known once it answered), and one's own."""
+        from ... import paths
+
+        known = self.info.get("synth_folders") or {}
+        out = [(f"Renardo's {kind}", str(known[kind])) for kind in ("synths", "effects")
+               if known.get(kind)]  # fmt: skip
+        return [*out, ("your synths", str(paths.synth_dir()))]
+
+    def _audio_device_options(self) -> list[Option]:
+        """The sound card SuperCollider plays to; not with JACK (Linux):
+        there JACK connects it, SuperCollider has no list."""
+        if jack():
+            return []
+        devices = self._audio_devices()
+        return [
+            Option("audio_device", "audio device", "pick", "",
+                   "empty: the system's; list asks SuperCollider", tuple(devices.outputs),
+                   page="audio", at_start=True),
+            Option("audio_input", "audio input", "pick", "",
+                   "empty: the same as the device", tuple(devices.inputs),
+                   page="audio", at_start=True),
+        ]  # fmt: skip
+
+    def _cue_device_option(self) -> list[Option]:
+        """Linux: the cue on any sound card, connected by pw-link."""
+        if not jack():
+            return []
+        labels = [pair.label for pair in jack_ports.list_pairs()]
+        if self.cue_device and self.cue_device not in labels:
+            labels.append(self.cue_device)
+        return [
+            Option("cue_device", "cue device", "pick", "",
+                   "empty: where JACK connects them", tuple(labels), page="audio")
+        ]  # fmt: skip
+
+    def _cue_config(self) -> None:
+        self._client.request(
+            "cue_config", self._report, out=cue_out(self.cue_channels),
+            volume=cue_volume(self.cue_volume),
+        )  # fmt: skip
+        if self.cue_device and jack():
+            threading.Thread(target=self._connect_cue, name="cue-device", daemon=True).start()
+
+    def _connect_cue(self) -> None:
+        """SuperCollider's cue pair to the chosen card; its ports come with
+        the server, so a few tries."""
+        for _ in range(CUE_CONNECT_TRIES):
+            said = jack_ports.connect(cue_out(self.cue_channels), self.cue_device)
+            if "could not" not in said or self._stop.wait(2.0):
+                break
+        self._log(said)
+
+    def load_synth(self, name: str, code: str, on_done: Callable[[bool, str], None]) -> None:
+        def reply(message: dict[str, Any]) -> None:
+            ok = bool(message.get("ok"))
+            text = message.get("message") if ok else (message.get("error") or {}).get("message")
+            if ok:
+                self._client.request("list_synths", self._got_synths)
+            self.post("call", {"fn": lambda pair: on_done(*pair), "arg": (ok, str(text or ""))})
+
+        if not self._client.connected:
+            on_done(False, "no engine: Run > Restart engine")
+            return
+        self._client.request("load_synth", reply, name=name, code=code)
+
+    def _load_own_synths(self) -> None:
+        folder = paths.synth_dir()
+        if folder.is_dir():
+            self._client.request("load_synths", self._report, folder=str(folder))
+
+    def cue(self, players: list[str], on: bool | None = None) -> None:
+        self._client.request("cue", self._report, players=list(players), on=on)
+
+    def cue_stop(self) -> None:
+        self._client.request("cue_stop", self._report)
 
     def _audio_devices(self) -> sclang.Devices:
         """What SuperCollider listed last (`look_for_choices` asks)."""
@@ -254,11 +327,6 @@ class RenardoBackend(Backend):
         self._devices_thread = threading.Thread(target=ask, name="audio-devices", daemon=True)
         self._devices_thread.start()
 
-    def _device_hint(self) -> str:
-        if jack():
-            return "empty: JACK connects it (e.g. in qpwgraph)"
-        return "empty: the system's; list asks SuperCollider"
-
     def sample_pack(self) -> str:
         from jamcoder_agent.bounce import pack_root
 
@@ -273,28 +341,25 @@ class RenardoBackend(Backend):
     def _got_midi_ports(self, reply: dict[str, Any]) -> None:
         if reply.get("ok"):
             self.midi_ports = [str(name) for name in reply.get("ports") or []]
-            # shown and kept short ("Device:Port 20:0" -> "Port"): sclang looks
-            # for the name in its own list, by part
-            self.midi_outputs = [short_port(str(name)) for name in reply.get("outputs") or []]
 
     def configure(self, values: dict[str, Any]) -> None:
         values = {**option_values(self.options(), values), **self.forced}
         # "Copy as path" in Windows' Explorer adds quotes
         path = str(values["executable"]).strip().strip('"').strip()
         self.executable = os.path.expanduser(path) or find_renardo()
-        self.arguments = split_arguments(values["arguments"])
-        self.boot = bool(values["boot"])
-        self.boot_by = values["boot_by"] if values["boot_by"] in BOOT_BY else BOOT_BY[0]
+        self.boot = bool(values.get("boot", True))  # False: --no-boot (forced)
         self.sclang = str(values["sclang"]).strip().strip('"').strip()
-        self.audio_device = str(values["audio_device"]).strip()
-        self.audio_input = str(values["audio_input"]).strip()
+        # with JACK it connects the card: a name of before would only mislead
+        self.audio_device = str(values.get("audio_device") or "").strip()
+        self.audio_input = str(values.get("audio_input") or "").strip()
         self.sc3_plugins = bool(values["sc3_plugins"])
         self.startup = str(values["startup"])
-        port = str(values["midi_out"])
-        port = "" if port == MIDI_OUT_OWN else port
-        before_out, self.midi_out = self.midi_out, port
-        if port != before_out and self._client.connected:
-            self._client.request("midi_out", self._report, port=port)
+        cue = (self.cue_channels, self.cue_volume, self.cue_device)
+        self.cue_channels = str(values["cue_channels"])
+        self.cue_volume = str(values["cue_volume"])
+        self.cue_device = str(values.get("cue_device") or "")
+        if cue != (self.cue_channels, self.cue_volume, self.cue_device) and self._client.connected:
+            self._cue_config()
         roles = dict(values["midi_roles"])
         before, self.midi_roles = self.midi_roles, roles
         if self.midi_roles != before and self._client.connected:
@@ -457,9 +522,11 @@ class RenardoBackend(Backend):
         self._add_sample_folders()
         self._client.request("midi_roles", roles=self.midi_roles)
         self._client.request("midi_ports", self._got_midi_ports)
-        # ours each start, also for SuperCollider's own output ("" = MIDIOut(0),
-        # as Renardo's): it sends no note for a muted player
-        self._client.request("midi_out", self._report, port=self.midi_out)
+        # ours each start: the routing the set's midi_out() gave, else
+        # SuperCollider's own as Renardo's; it sends no note for a muted player
+        self._client.request("midi_out", self._report)
+        self._cue_config()
+        self._load_own_synths()
         return True
 
     def _subscribe(self) -> None:
@@ -597,13 +664,13 @@ class RenardoBackend(Backend):
                 return False
             boot = self.boot
             if boot and sclang_running():
-                boot = False  # Renardo would crash; the running SuperCollider is used
+                boot = False  # the running SuperCollider is used
                 self._log("renardo: sclang is already running, not booting another one")
-            if boot and self.boot_by == "JamCoder":
-                boot = False  # Renardo gets a SuperCollider that runs already
-                if not self._boot_sclang() and self._stop.is_set():
-                    return False
-            command = build_command(self.executable, boot, self.arguments)
+            if boot and not self._boot_sclang() and self._stop.is_set():
+                return False
+            # JamCoder boots SuperCollider, never Renardo's --boot: any sclang,
+            # its log, the audio device, the start told step by step
+            command = build_command(self.executable)
         log_path = self.state_dir / "renardo.log"
         keep_previous_log(log_path)
         try:
@@ -709,6 +776,7 @@ class RenardoBackend(Backend):
     def _tail_loop(
         self, path: Path, from_end: bool, stop: threading.Event, source: str = "renardo"
     ) -> None:
+        shown = sclang.LogFilter() if source == "sclang" else None
         try:
             with open(path, "rb") as f:
                 if from_end:
@@ -731,13 +799,18 @@ class RenardoBackend(Backend):
                     *lines, rest = (rest + chunk).split(b"\n")
                     if lines:  # one event per burst, not per line
                         text = b"\n".join(lines).decode("utf-8", errors="replace")
-                        self.post("log", {"level": "normal", "text": text, "source": source})
+                        if shown is not None:
+                            text = shown.lines(text)
+                        if text:
+                            self.post("log", {"level": "normal", "text": text, "source": source})
         except OSError as exc:
             self._log(f"{source}: log unreadable: {exc}")
 
     # --- agent callbacks (reader thread) ---------------------------------------
 
     def _on_event(self, name: str, payload: dict[str, Any]) -> None:
+        if name == "synth_loaded" and payload.get("ok"):
+            self._client.request("list_synths", self._got_synths)  # completion, browser
         self.post(name, payload)
 
     def _on_close(self) -> None:

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import sys
 import tkinter as tk
+from pathlib import Path
 from tkinter import ttk
 
 from . import library, reveal
@@ -600,7 +601,8 @@ class Browser:
         return failed
 
     def open_synth_file(self) -> None:
-        self._open(self.synth_file(), reveal.open_file)
+        """Its .scd in a tab of JamCoder: colours, F1 and completion help reading it."""
+        self._in_editor(self.synth_file())
 
     def open_synth_folder(self) -> None:
         self._open(self.synth_file(), reveal.show)
@@ -650,7 +652,7 @@ class Browser:
         self.effects.bind("<Double-Button-1>", lambda e: self.insert_effect())
         self._list_keys(self.effects, None, self.insert_effect)
         self._effect_menu = self._menu(
-            ("open file", lambda: self._open(self.effect_file(), reveal.open_file)),
+            ("open file", lambda: self._in_editor(self.effect_file())),
             ("open folder", lambda: self._open(self.effect_file(), reveal.show)),
             ("open definition", lambda: self._open(self.effect_source(), reveal.open_file)),
         )
@@ -697,6 +699,12 @@ class Browser:
 
     def effect_source(self) -> str:
         return str(getattr(self.language, "effects_source", "") or "")
+
+    def _in_editor(self, path: str) -> None:
+        if not path:
+            self.host.say("no file for this", error=True)
+            return
+        self.host.open_file(Path(path))  # it says when it cannot
 
     def _open(self, path: str, how) -> None:
         """Open a file (`reveal.open_file`) or its folder (`reveal.show`)."""

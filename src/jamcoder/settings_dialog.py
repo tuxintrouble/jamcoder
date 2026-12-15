@@ -12,7 +12,7 @@ from tkinter import ttk
 
 from jamcoder_agent.controllers import roles
 
-from . import camera, capture, dialogs, docking, panels, prompts, stage, track_colours
+from . import camera, capture, dialogs, docking, panels, prompts, reveal, stage, track_colours
 from . import player_params as pp
 from .backends.base import Option, option_values
 from .language import AUTO_CHARS, AUTO_CHOICES
@@ -180,6 +180,21 @@ def ruler(value) -> int:
     return number if 20 <= number <= 400 else 0
 
 
+def short_path(folder: str, most: int = 52) -> str:
+    """~ for the home folder; a long path keeps its start and its end:
+    ~/.local/share/…/sclang_code/scsynth."""
+    home = str(Path.home())
+    text = "~" + folder[len(home) :] if folder.startswith(home) else folder
+    if len(text) <= most:
+        return text
+    sep = "\\" if "\\" in text and "/" not in text else "/"  # Windows keeps its own
+    parts = text.split(sep)
+    head, tail = parts[:3], parts[-2:]
+    while len(sep.join([*head, "…", *tail])) > most and len(head) > 1:
+        head = head[:-1]
+    return sep.join([*head, "…", *tail])
+
+
 MIN_WINDOW = 420  # a smaller main window does not shrink the form further
 
 
@@ -255,6 +270,20 @@ class _Form:
         else:
             self._scroll.pack_forget()
             self._canvas.yview_moveto(0)
+        self.window.after_idle(self._on_screen)
+
+    def _on_screen(self) -> None:
+        """Up so far that the bottom (the buttons) is on the screen."""
+        try:
+            window = self.window
+            window.update_idletasks()
+            top, height = window.winfo_rooty(), window.winfo_height()
+            over = top + height + SCREEN_MARGIN // 2 - window.winfo_screenheight()
+            if over > 0 and height > 1:
+                y = max(0, window.winfo_y() - over)
+                window.geometry(f"+{window.winfo_x()}+{y}")
+        except tk.TclError:
+            pass
 
     def _to_top(self) -> None:
         """Back to the top, if what has the focus is in view from there (the
@@ -314,6 +343,21 @@ class _Form:
                 widget.grid()
             else:
                 widget.grid_remove()
+        self.fit_page()
+
+    def fit_page(self) -> None:
+        """A form with pages: as tall as its tallest page, so that switching
+        pages moves nothing (a window growing downwards may leave the screen);
+        _fit keeps it within the screen, a taller page scrolls."""
+        pages = getattr(self, "pages", None)
+        if pages is None:
+            return
+        try:
+            pages.update_idletasks()  # the pages' rows are placed: their heights are known
+            tallest = max(pages.nametowidget(t).winfo_reqheight() for t in pages.tabs())
+            pages.configure(height=tallest)
+        except (tk.TclError, KeyError, ValueError):
+            pass
 
     def _keep(self, *widgets) -> None:
         if self._into is not None:
@@ -327,14 +371,21 @@ class _Form:
         self._keep(label)
         self._row += 1
 
-    def row(self, label: str, widget: tk.Widget, hint: str = "") -> None:
+    hint_tips = False  # hints as tooltips on the row, not as a line below it
+
+    def row(self, label: str, widget: tk.Widget, hint: str = "", keep: bool = False) -> None:
+        """A labelled row; its `hint` a line below, or a tooltip (`hint_tips`)
+        unless `keep`: a hint one needs to read to fill the field in."""
         name = ttk.Label(self.body, text=label)
         name.grid(row=self._row, column=0, sticky="nw", pady=5)
         self._label_width = max(getattr(self, "_label_width", 0), name.winfo_reqwidth())
         widget.grid(row=self._row, column=1, sticky="w", padx=(16, 0), pady=3)
         self._keep(name, widget)
         self._row += 1
-        if hint:
+        if hint and self.hint_tips and not keep:
+            font = (FONT_FAMILY, UI_FONT_SIZE)
+            Tooltip(name if label else widget, lambda: hint, self.theme, font)
+        elif hint:
             self.note(hint, column=1)
 
     def note(self, text: str, column: int = 0) -> None:
@@ -383,14 +434,54 @@ class RoleList:
     """What each MIDI input is for: a line per input, its kind to choose
     (keyboard, a device with a device file, or MIDI: its controls only in
     code) and, for a device, its modes to tick. At the end of each line the
-    monitor: what the input sent last ("cc 74 = 64")."""
+    monitor: what the input sent last ("cc 74 = 64"). More than VISIBLE
+    lines scroll in a list of their own: the page stays short."""
+
+    VISIBLE = 6
 
     def __init__(self, form: _Form, parent, stored, ports) -> None:
         self.form = form
         self.frame = ttk.Frame(parent, style="Panel.TFrame")
+        self._view = tk.Canvas(self.frame, bg=form.theme["panel"], highlightthickness=0, bd=0)
+        self._scroll = ttk.Scrollbar(self.frame, orient=tk.VERTICAL, command=self._view.yview)
+        self._view.configure(yscrollcommand=self._scroll.set)
+        self._view.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        self.lines = ttk.Frame(self._view, style="Panel.TFrame")
+        self._view.create_window(0, 0, window=self.lines, anchor="nw")
+        self.lines.bind("<Configure>", lambda e: self._fit(), add=True)
+        self._tag = f"roles{id(self)}"  # the wheel over a line scrolls the list
+        for sequence, step in (("<Button-4>", -1), ("<Button-5>", 1)):
+            self.frame.bind_class(self._tag, sequence, lambda e, s=step: self._wheel(s))
+        self.frame.bind_class(
+            self._tag, "<MouseWheel>", lambda e: self._wheel(-1 if e.delta > 0 else 1)
+        )
         self.roles: dict[str, tuple[tk.StringVar, dict[str, tk.BooleanVar]]] = {}
         self.sent: dict[str, tk.StringVar] = {}  # port key -> what it sent last
         self.fill(stored, ports)
+
+    def _fit(self) -> None:
+        """As tall as the lines, at most VISIBLE of them; then a scrollbar."""
+        lines = self.lines
+        width, height = lines.winfo_reqwidth(), lines.winfo_reqheight()
+        count = max(1, len(self.roles))
+        most = height if count <= self.VISIBLE else height * self.VISIBLE // count
+        self._view.configure(width=width, height=most, scrollregion=(0, 0, width, height))
+        if height > most:
+            self._scroll.pack(side=tk.RIGHT, fill=tk.Y, before=self._view)
+        else:
+            self._scroll.pack_forget()
+            self._view.yview_moveto(0)
+
+    def _wheel(self, step: int) -> str | None:
+        if not self._scroll.winfo_ismapped():
+            return None  # the page scrolls
+        self._view.yview_scroll(step, "units")
+        return "break"
+
+    def _tagged(self, widget: tk.Misc) -> None:
+        widget.bindtags((self._tag, *widget.bindtags()))
+        for child in widget.winfo_children():
+            self._tagged(child)
 
     def heard(self, key: str, text: str) -> None:
         """The monitor: the input `key` sent this."""
@@ -401,12 +492,12 @@ class RoleList:
     def fill(self, stored, ports) -> None:
         """(Again) a line per input; what was chosen here stays chosen."""
         chosen = {**roles.clean(stored), **self.get()}
-        for child in self.frame.winfo_children():
+        for child in self.lines.winfo_children():
             child.destroy()
         self.roles = {}
         lines = roles.rows(chosen, list(ports or ()))
         if not lines:
-            ttk.Label(self.frame, text="no MIDI inputs seen yet", style="Muted.TLabel").grid(
+            ttk.Label(self.lines, text="no MIDI inputs seen yet", style="Muted.TLabel").grid(
                 row=0, column=0, sticky="w"
             )
         for row, (key, name, role, connected, suggested) in enumerate(lines):
@@ -414,24 +505,24 @@ class RoleList:
             chosen = {m.lower() for m in roles.modes(role)}
             ticks = {m: tk.BooleanVar(value=m.lower() in chosen) for m in roles.MODES}
             self.roles[key] = (kind, ticks)
-            ttk.Label(self.frame, text=name).grid(row=row, column=0, sticky="w", pady=2)
+            ttk.Label(self.lines, text=name).grid(row=row, column=0, sticky="w", pady=2)
             ttk.Combobox(
-                self.frame,
+                self.lines,
                 textvariable=kind,
                 values=[roles.label(k) for k in roles.KINDS],
                 state="readonly",
                 width=11,
             ).grid(row=row, column=1, sticky="w", padx=(12, 8), pady=2)
-            boxes = ttk.Frame(self.frame, style="Panel.TFrame")
+            boxes = ttk.Frame(self.lines, style="Panel.TFrame")
             boxes.grid(row=row, column=2, sticky="w")
             for mode, variable in ticks.items():
                 ttk.Checkbutton(boxes, text=mode.lower(), variable=variable).pack(
                     side="left", padx=(0, 6)
                 )
-            note = ttk.Label(self.frame, style="Muted.TLabel")
+            note = ttk.Label(self.lines, style="Muted.TLabel")
             note.grid(row=row, column=3, sticky="w")
             sent = self.sent.setdefault(key, tk.StringVar(value=""))
-            ttk.Label(self.frame, textvariable=sent, width=18).grid(
+            ttk.Label(self.lines, textvariable=sent, width=18).grid(
                 row=row, column=4, sticky="w", padx=(8, 0)
             )
 
@@ -460,6 +551,8 @@ class RoleList:
             note.bind("<Button-1>", take)
             kind.trace_add("write", show)
             show()
+        self._tagged(self.lines)
+        self._fit()
 
     def get(self) -> dict[str, str]:
         out = {}
@@ -539,7 +632,10 @@ class CodeField:
 class SettingsDialog(_Form):
     """Pages by question: the editor, the engine, samples and recording,
     devices, sessions. Console, OSC stream and auto-hide apply at once
-    (cancel puts them back); the rest when saved."""
+    (cancel puts them back); the rest with OK or apply, which leaves the
+    window open."""
+
+    hint_tips = True  # what a field does on hover; only colours say it below
 
     def __init__(
         self,
@@ -557,9 +653,11 @@ class SettingsDialog(_Form):
         refresh_options: Callable[[], list[Option]] | None = None,
         monitor: Callable[[bool], None] | None = None,
         look: Callable[[], None] | None = None,
+        folders: list[tuple[str, str]] | None = None,
     ) -> None:
         """`monitor(True)`: the MIDI inputs say what they send (`midi_heard`)
-        while it is open; False when it closes."""
+        while it is open; False when it closes. `folders`: (what, folder) of
+        synth code to read, shown on the page engine."""
         super().__init__(parent, "Settings – JamCoder", theme)
         self.on_save = on_save
         self.on_live = on_live or (lambda values: None)
@@ -569,6 +667,7 @@ class SettingsDialog(_Form):
         self._pick_boxes: dict[str, ttk.Combobox] = {}
         self._looked = False  # asked once on its own when the window opened
         self.backend_name, self.options = backend_name, list(options or [])
+        self.folders = list(folders or [])
         given = {**DEFAULTS, **settings}
         current = {**given, **cleaned(given)}  # a value edited by hand opens, too
         self._themes = list(themes)
@@ -632,21 +731,27 @@ class SettingsDialog(_Form):
         self._player_view_page(self._page("views"))
         engine = self._page("engine")
         self._engine_page(engine, stored)
+        if "audio" in pages:
+            self._audio_page(self._page("audio"), stored)
         self._sounds_page(self._page("samples & recording"), stored, pack_folder)
         if "devices" in pages:
             self._devices_page(self._page("devices"), stored)
         self._session_page(self._page("session"))
         for page in self.pages.winfo_children():  # the fields start at one place on every page
             page.columnconfigure(0, minsize=self._label_width)
+        # as tall as the page shown, not as the tallest: no scrolling on a short one
+        self.pages.bind("<<NotebookTabChanged>>", lambda e: self.fit_page(), add=True)
         self.body, self._row = outer, 1
         self._live_start = self.live_values()
         self._start_values = self._at_start_values()
         for variable in (self.console_side, self.osc_side, *self.auto_hide.values()):
             variable.trace_add("write", lambda *a: self.on_live(self.live_values()))
         self._show_restart()
+        self.fit_page()
         if self.options and self.options[0].kind == "path" and "not found" in self.options[0].hint:
             self.pages.select(engine)  # the runtime is not found: where to say where it is
-        self.buttons(("save", self.save), ("cancel", self.cancel))
+        # apply keeps the window open: a setting can be tried, and tried again
+        self.buttons(("OK", self.save), ("apply", self.apply), ("cancel", self.cancel))
         self.window.bind("<Return>", self._return)
         self.window.bind("<Escape>", lambda e: self.cancel())
         self.window.protocol("WM_DELETE_WINDOW", self.cancel)
@@ -778,12 +883,13 @@ class SettingsDialog(_Form):
     def _colours_page(self, page) -> None:
         """The tracks' colours: rules by name, the palette to choose from."""
         self.heading("tracks")
-        self.colour_rules = self._text(page, 44, 14)
+        self.colour_rules = self._text(page, 60, 9)
         self.colour_rules.insert("1.0", self._colour_text)
         self.row(
             "rules",
             self.colour_rules,
             'green = ["d*", "bd"]: a colour a line; the others get a free one',
+            keep=True,
         )
         self.colour_problem = tk.Label(
             page,
@@ -803,6 +909,7 @@ class SettingsDialog(_Form):
             "",
             ttk.Button(page, text="load presets", command=presets),
             "drums green, loops blue, pads orange, leads magenta, bass yellow, effects white",
+            keep=True,
         )
         self.colour_rules.bind("<KeyRelease>", lambda e: self._check_colours(), add=True)
         self._check_colours()
@@ -815,7 +922,7 @@ class SettingsDialog(_Form):
                 fg=colour,
                 font=(FONT_FAMILY, UI_FONT_SIZE),
             ).grid(row=number // 7, column=number % 7, sticky="w", padx=(0, 10))
-        self.row("colours", swatches, "on screen and on pad controllers")
+        self.row("colours", swatches, "on screen and on pad controllers", keep=True)
 
     def _check_colours(self) -> None:
         bad = track_colours.bad_lines(self.colour_rules.get("1.0", "end-1c"))
@@ -833,12 +940,56 @@ class SettingsDialog(_Form):
             ttk.Checkbutton(page, variable=self.keep_runtime, text="keep it running"),
             "the music goes on; the next start connects again",
         )
+        if self.folders:
+            self.heading("synths to read")
+            for what, folder in self.folders:
+                box = self.frame()
+                self.row(
+                    what,
+                    self.line(
+                        ttk.Button(box, text="open", style="Small.TButton",
+                                   command=lambda f=folder: self._open_folder(f)),
+                        self._path_label(box, folder),
+                    ),
+                )  # fmt: skip
         advanced = [o for o in self.options if o.page == "advanced"]
         if advanced:
             self.heading("advanced")
             for option in advanced:
                 self._option(option, stored[option.key])
-        if self.on_restart is not None and any(o.at_start for o in self.options):
+        self._restart_row(page)
+
+    def _path_label(self, parent, folder: str) -> ttk.Label:
+        """The folder, its middle left out when long; whole in the tooltip."""
+        label = ttk.Label(parent, text=short_path(folder), style="Muted.TLabel")
+        Tooltip(label, lambda: folder, self.theme, (FONT_FAMILY, UI_FONT_SIZE))
+        return label
+
+    def _open_folder(self, folder: str) -> None:
+        """In the file manager; one's own synth folder is made if not there yet."""
+        try:
+            Path(folder).expanduser().mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
+        reveal.show(folder)
+
+    def _audio_page(self, page, stored: dict) -> None:
+        """The sound card, and the headphones for cueing."""
+        card = [o for o in self.options if o.page == "audio" and not o.key.startswith("cue_")]
+        if card:  # not with JACK: it connects the card
+            self.heading("sound card")
+        for option in card:
+            self._option(option, stored[option.key])
+        self.heading("cue")
+        for option in self.options:
+            if option.page == "audio" and option.key.startswith("cue_"):
+                self._option(option, stored[option.key])
+        self._restart_row(page, [o for o in self.options if o.page == "audio"])
+
+    def _restart_row(self, page, options: list[Option] | None = None) -> None:
+        """The note on what needs a restart, and its button while one is due."""
+        options = self.options if options is None else options
+        if self.on_restart is not None and any(o.at_start for o in options):
             self.note("* applies when it starts again")
             with self.group("restart"):
                 self.row(
@@ -895,6 +1046,7 @@ class SettingsDialog(_Form):
             "colours",
             ttk.Entry(page, textvariable=self.device_colours, width=36),
             "orange = nano, sky = apc; else orange, sky, magenta … as they come",
+            keep=True,
         )
         self.heading("launcher")
         self.row(
@@ -1047,6 +1199,7 @@ class SettingsDialog(_Form):
                 for key, box in self._choice_boxes.items():
                     if key in fresh:
                         box.configure(values=fresh[key].choices)
+                self.fit_page()  # more MIDI inputs, more lines
             except tk.TclError:
                 pass  # closed meanwhile
 
@@ -1162,6 +1315,11 @@ class SettingsDialog(_Form):
         self.close()
         self.on_save(values)
 
+    def apply(self) -> None:
+        """Save and use, the window stays open; cancel then keeps what was applied."""
+        self.on_save(self.values())
+        self._live_start = self.live_values()
+
     def restart(self) -> None:
         """Save, then start the runtime again."""
         self.save()
@@ -1230,9 +1388,9 @@ CURRENT_TAB = "current tab"  # a code area that shows whatever tab is open
 
 
 class ProjectionDialog(_Form):
-    """How the projection looks, on four pages: layout, background, camera /
-    video and text. Every change shows at once in an open projection window and is
-    saved; there is nothing to confirm."""
+    """How the projection looks: a saved look to pick on top, then five pages:
+    layout, panels, background, camera / video and text. Every change shows at
+    once in an open projection window and is saved; nothing to confirm."""
 
     def __init__(
         self,
@@ -1294,33 +1452,33 @@ class ProjectionDialog(_Form):
         self.camera_loop = tk.BooleanVar(value=look.camera_loop)
 
         outer = self.body
-        self.pages = ttk.Notebook(outer, style="Plain.TNotebook")  # tabs without a close button
-        self.pages.grid(row=0, column=0, columnspan=2, sticky="nsew")
-        self._layout_page(self._page("layout"))
-        self._background_page(self._page("background"))
-        self._camera_page(self._page("camera / video"))
-        self._text_page(self._page("text"))
-        self._show_choices()
-        self.body, self._row = outer, 1
-        self.row(
-            "window",
-            self.percent_scale(self.opacity, 20, 100),
-            "opacity of the projection window; needs a compositor",
-        )
-        self.note("in the projection window: m code / picture · f or F11 fullscreen · + - size")
+        # first what is used most: a look saved before, all of it at once
         self.preset = tk.StringVar(value="")
         box = self.frame()
         self.preset_box = self._choice(box, self.preset, sorted(self.presets), width=20)
         self.preset_box.bind("<<ComboboxSelected>>", lambda e: self.load_preset(self.preset.get()))
         self.row(
-            "saved looks",
+            "saved look",
             self.line(
                 self.preset_box,
                 ttk.Button(box, text="save…", style="Small.TButton", command=self.ask_preset),
                 ttk.Button(box, text="delete", style="Small.TButton", command=self.delete_preset),
             ),
-            "pick one to load it; save keeps everything above under a name",
+            "pick one to load it · save keeps all pages under a name",
         )
+        self.pages = ttk.Notebook(outer, style="Plain.TNotebook")  # tabs without a close button
+        self.pages.grid(row=self._row, column=0, columnspan=2, sticky="nsew", pady=(10, 0))
+        after = self._row + 1
+        self._layout_page(self._page("layout"))
+        self._panels_page(self._page("panels"))
+        self._background_page(self._page("background"))
+        self._camera_page(self._page("camera / video"))
+        self._text_page(self._page("text"))
+        self._show_choices()
+        self.pages.bind("<<NotebookTabChanged>>", lambda e: self.fit_page(), add=True)
+        self.fit_page()
+        self.body, self._row = outer, after
+        self.note("in the projection window: m code / picture · f or F11 fullscreen · + - size")
         variables = [
             self.text, self.text_colour, self.cycle_seconds,
             self.panels, self.area_markdown, self.area_image, self.panel_opacity,
@@ -1346,27 +1504,35 @@ class ProjectionDialog(_Form):
 
     def _layout_page(self, page) -> None:
         theme = self.theme
-        gallery = self.frame()
+        top = self.frame()
+        gallery = ttk.Frame(top, style="Panel.TFrame")
+        gallery.pack(side="left", anchor="n")
         for i, (name, shape) in enumerate(stage.LAYOUT_PRESETS.items()):
-            canvas = self._picture(gallery, shape, 64, 40, numbers=False)
+            canvas = self._picture(gallery, shape, 48, 30, numbers=False)
             canvas.configure(cursor="hand2")
             canvas.bind("<Button-1>", lambda e, shape=shape: self._choose_shape(shape))
-            canvas.grid(row=i // 4, column=i % 4, padx=(0, 8), pady=(0, 8))
+            canvas.grid(row=i // 4, column=i % 4, padx=(0, 6), pady=(0, 6))
             Tooltip(canvas, lambda name=name: name, theme, (FONT_FAMILY, 9))
-        self.row("layout", gallery, "click one; an empty area shows no panel")
-        self._preview = tk.Frame(page, bg=theme["panel"])
-        self._preview.grid(row=self._row, column=1, sticky="w", padx=(16, 0), pady=(4, 4))
-        self._row += 1
+        # the layout as set, beside the gallery: one look from choice to result
+        self._preview = tk.Frame(top, bg=theme["panel"])
+        self._preview.pack(side="left", anchor="n", padx=(18, 0))
+        self.row("layout", top, "click one · an empty area shows no panel")
         self._slots = ttk.Frame(page, style="Panel.TFrame")
         self._slots.grid(row=self._row, column=1, sticky="w", padx=(16, 0))
         self._row += 1
         self._slot_vars: list[tk.StringVar] = []
-        self.note("what each area shows, and from where; in a session everyone gets a code area")
+        self.note(
+            "what each area shows, and from where · in a session everyone gets a code area",
+            column=1,
+        )
         with self.group("split_across"):
             self.row("first column", self._split_box(page, self.split_across), "% of the width")
         with self.group("split_down"):
             self.row("first row", self._split_box(page, self.split_down), "% of the height")
-        self.heading("panels")
+        self._show_shape()
+
+    def _panels_page(self, page) -> None:
+        """How the panels look over the wallpaper, and the window itself."""
         self.row(
             "style",
             self._choice(page, self.panel_style, stage.PANEL_STYLES),
@@ -1386,7 +1552,11 @@ class ProjectionDialog(_Form):
             "image areas · cover: fills the panel · contain: the whole picture"
             + ("" if pillow() is not None else " (cover needs Pillow)"),
         )
-        self._show_shape()
+        self.row(
+            "window",
+            self.percent_scale(self.opacity, 20, 100),
+            "opacity of the whole projection window; needs a compositor",
+        )
 
     def _split_box(self, parent, variable: tk.StringVar) -> ttk.Combobox:
         """A share in per cent: picked or typed; "even" splits evenly."""

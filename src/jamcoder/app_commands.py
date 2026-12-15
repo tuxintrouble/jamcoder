@@ -52,6 +52,15 @@ class CommandsPart:
                     lambda: self.player_key("R"),
                 ),
             ]
+        if caps.cue:
+            run += [
+                None,
+                ("Run block into cue", "Alt+Shift+Enter", ["<Alt-Shift-Return>"], self.run_cue),
+                ("Cue / main player", "Ctrl+Shift+H", ["<Control-H>"], self.cue_key),
+                ("Stop cued players", "Ctrl+Alt+.", ["<Control-Alt-period>"], self.stop_cued),
+                ("Cue keyboard", "", [], lambda: self.cue_source("@keyboard")),
+                ("Cue input", "", [], lambda: self.cue_source("@input")),
+            ]
         run += [
             None,
             ("Stop all", "Ctrl+.", ["<Control-period>"], self.stop_all),
@@ -64,6 +73,7 @@ class CommandsPart:
                 [
                     ("New", "Ctrl+N", ["<Control-n>"], self.new_file),
                     ("New text file", "Ctrl+Shift+N", ["<Control-N>"], self.new_text_file),
+                    ("New synth…", "", [], self.new_synth),
                     ("Open…", "Ctrl+O", ["<Control-o>"], self.open_dialog),
                     ("Save", "Ctrl+S", ["<Control-s>"], self.save),
                     ("Save as…", "Ctrl+Shift+S", ["<Control-S>"], self.save_as),
@@ -78,7 +88,6 @@ class CommandsPart:
                         ["<Shift-F12>"],
                         self.toggle_record_window,
                     ),
-                    ("Looper", "Shift+F11 · Ctrl+Alt+O", ["<Shift-F11>"], self.toggle_loop_record),
                     None,
                     ("Close tab", "Ctrl+W", ["<Control-w>"], self.close_tab),
                     ("Quit", "Ctrl+Q", ["<Control-q>"], self.close),
@@ -277,6 +286,7 @@ class CommandsPart:
                     None,
                     ("Browser", "F2 · Ctrl+Alt+B", ["<F2>"], self.show_browser),
                     ("Sample editor", "Shift+F8", [], self.open_sample_editor),
+                    ("Looper", "Shift+F11 · Ctrl+Alt+O", ["<Shift-F11>"], self.toggle_loop_record),
                     None,
                     (
                         "Keyboard",  # playing live, with the window open or not

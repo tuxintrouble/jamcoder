@@ -491,15 +491,31 @@ def test_menus_open_with_alt_and_a_letter(app):
     app.root.tk.eval("tk::MenuUnpost {}")
 
 
+def test_settings_keep_one_height_and_stay_on_the_screen(app):
+    """Switching pages moves nothing: a window that grew downwards would
+    leave the screen, its buttons with it."""
+    dialog = app.show_settings()
+    pump(app, 0.3)
+    heights = set()
+    for tab in dialog.pages.tabs():
+        dialog.pages.select(tab)
+        pump(app, 0.1)
+        heights.add(dialog.window.winfo_height())
+        bottom = dialog.window.winfo_rooty() + dialog.window.winfo_height()
+        assert bottom <= dialog.window.winfo_screenheight()
+    assert not dialog.scrolls and len(heights) == 1
+    dialog.close()
+
+
 def test_settings_are_no_taller_than_a_small_main_window(app):
     app.root.geometry("900x420")  # MIN_WINDOW: smaller does not shrink the form
     until(app, lambda: app.root.winfo_height() == 420)
     dialog = app.show_settings()
     pump(app, 0.3)
-    until(app, lambda: dialog.scrolls)
+    until(app, lambda: dialog.scrolls)  # as tall as its tallest page: too tall here
     assert dialog.window.winfo_height() <= 420
     assert dialog._canvas.yview()[0] == 0.0  # and start at the top
-    save = [b for b in dialog._bar.winfo_children() if b.cget("text") == "save"][0]
+    save = [b for b in dialog._bar.winfo_children() if b.cget("text") == "OK"][0]
     assert save.winfo_ismapped()  # the buttons do not scroll away
     assert save.winfo_rooty() + save.winfo_height() <= (
         dialog.window.winfo_rooty() + dialog.window.winfo_height()
@@ -663,11 +679,11 @@ def test_settings_pages_apply_panel_places_at_once_and_restart_on_demand(app, mo
     devices = dialog.fields["midi_roles"]
     assert list(devices.roles) == ["apc mini mk2", "keystation mini 32 mk3"]
     assert devices.get() == {}  # suggested only, nothing chosen
-    note = devices.frame.grid_slaves(row=1, column=3)[0]
+    note = devices.lines.grid_slaves(row=1, column=3)[0]
     assert note.cget("text") == "looks like: keyboard"
     note.event_generate("<Button-1>")  # takes the suggestion
     assert devices.get() == {"keystation mini 32 mk3": "keyboard"} and note.cget("text") == ""
-    devices.frame.grid_slaves(row=0, column=3)[0].event_generate("<Button-1>")
+    devices.lines.grid_slaves(row=0, column=3)[0].event_generate("<Button-1>")
     assert devices.get()["apc mini mk2"] == "Mixer + Launcher"  # its suggestion: modes ticked
     kind, ticks = devices.roles["keystation mini 32 mk3"]
     kind.set("not used")
@@ -675,14 +691,28 @@ def test_settings_pages_apply_panel_places_at_once_and_restart_on_demand(app, mo
     ticks["Mixer"].set(False)
     ticks["Controls"].set(True)
     pump(app)
-    assert devices.frame.grid_slaves(row=0, column=2)[0].winfo_ismapped()  # the modes, shown
-    assert not devices.frame.grid_slaves(row=1, column=2)  # not used: no modes
+    assert devices.lines.grid_slaves(row=0, column=2)[0].winfo_ismapped()  # the modes, shown
+    assert not devices.lines.grid_slaves(row=1, column=2)  # not used: no modes
     assert app.backend.monitoring  # open: the inputs say what they send
     heard = {"port": "keystation mini 32 mk3", "name": "Keystation", "text": "note 60"}
     app.backend.post("midi_heard", heard)
     pump(app)
-    assert devices.frame.grid_slaves(row=1, column=4)[0].cget("text") == "note 60"
+    assert devices.lines.grid_slaves(row=1, column=4)[0].cget("text") == "note 60"
     shot(app, "settings_devices", dialog.window)
+    many = [f"Synth {n}:Synth {n} MIDI 1 {20 + n}:0" for n in range(10)]
+    devices.fill({}, many)
+    pump(app)
+    assert devices._scroll.winfo_ismapped()  # ten lines: a list of their own
+    assert devices._view.winfo_height() < devices.lines.winfo_reqheight()
+    devices.fill(
+        {},
+        [
+            "APC mini mk2:APC mini mk2 Control 20:0",
+            "Keystation Mini 32 MK3:Keystation Mini 32 MK3 MIDI 1 24:0",
+        ],
+    )
+    pump(app)
+    assert not devices._scroll.winfo_ismapped()
     assert dialog.values()[app.backend.name]["midi_roles"] == {
         "apc mini mk2": "Controls + Launcher"
     }
@@ -886,15 +916,53 @@ def test_a_smaller_console_keeps_its_last_line_in_sight(app):
 def test_a_choice_option_is_a_list_and_is_saved(app, monkeypatch):
     from jamcoder.backends.base import Option
 
-    choices = ("SuperCollider's own", "Synth:Out 1 24:0")
-    options = [Option("midi_out", "MIDI out", "choice", choices[0], "where MidiOut plays",
-                      choices, page="devices")]  # fmt: skip
+    choices = ("Scarlett 2i4 Pro", "Scarlett 2i4 Pro AUX2/AUX3")
+    options = [Option("cue_device", "cue device", "choice", choices[0], "where cue plays",
+                      choices, page="audio")]  # fmt: skip
     monkeypatch.setattr(app.backend, "options", lambda: options)
     dialog = app.show_settings()
     pump(app)
-    assert dialog.fields["midi_out"].get() == choices[0]
-    assert list(dialog._choice_boxes["midi_out"].cget("values")) == list(choices)
-    dialog.fields["midi_out"].set(choices[1])
+    assert dialog.fields["cue_device"].get() == choices[0]
+    assert list(dialog._choice_boxes["cue_device"].cget("values")) == list(choices)
+    dialog.fields["cue_device"].set(choices[1])
     dialog.save()
     pump(app)
-    assert app.backend.configured["midi_out"] == choices[1]
+    assert app.backend.configured["cue_device"] == choices[1]
+
+
+def test_apply_uses_the_settings_and_keeps_the_window_open(app, monkeypatch):
+    from jamcoder.backends.base import Option
+
+    choices = ("Scarlett 2i4 Pro", "Scarlett 2i4 Pro AUX2/AUX3")
+    options = [Option("cue_device", "cue device", "choice", choices[0], "where cue plays",
+                      choices, page="audio")]  # fmt: skip
+    monkeypatch.setattr(app.backend, "options", lambda: options)
+    dialog = app.show_settings()
+    pump(app)
+    dialog.fields["cue_device"].set(choices[1])
+    apply = [b for b in dialog._bar.winfo_children() if b.cget("text") == "apply"][0]
+    apply.invoke()
+    pump(app)
+    assert app.backend.configured["cue_device"] == choices[1]
+    assert dialog.window.winfo_exists()  # to try another
+    dialog.cancel()
+    pump(app)
+    assert app.backend.configured["cue_device"] == choices[1]  # applied stays
+
+
+def test_settings_name_the_synth_folders_to_read(app, monkeypatch, tmp_path):
+    from jamcoder import reveal
+
+    own = tmp_path / "synths"
+    app.backend.synth_folders = lambda: [
+        ("Renardo's synths", "/r/scsynth"),
+        ("your synths", str(own)),
+    ]
+    shown = []
+    monkeypatch.setattr(reveal, "show", lambda path, failed=None: shown.append(path) or True)
+    dialog = app.show_settings()
+    pump(app, 0.2)
+    assert dialog.folders[1] == ("your synths", str(own))
+    dialog._open_folder(str(own))
+    assert own.is_dir() and shown == [str(own)]  # one's own folder is made on the way
+    dialog.close()

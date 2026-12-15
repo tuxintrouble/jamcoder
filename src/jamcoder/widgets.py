@@ -8,12 +8,28 @@ import tkinter as tk
 from collections.abc import Callable
 
 from .popups import place_popup
-from .theme import blend
+from .theme import FONT_FAMILY, UI_FONT_SIZE, blend
 
 KNOB_SIZE = 40
 FADER_W, FADER_H = 28, 104
 WHEEL_STEP = 0.02
 TOOLTIP_MS = 500
+
+
+def focused(widget: tk.Misc) -> tk.Misc | None:
+    """What has the keyboard focus, or None. Tk's `focus_get` fails with a
+    KeyError while the focus is in a widget Tk made itself, like the open
+    list of a combobox: then it is the combobox, the nearest one Python knows."""
+    try:
+        name = str(widget.tk.call("focus"))
+    except tk.TclError:
+        return None
+    while name and name != "none":
+        try:
+            return widget.nametowidget(name)
+        except KeyError:
+            name = name.rpartition(".")[0]
+    return None
 
 
 # --- pure helpers (unit-tested) -------------------------------------------------
@@ -208,3 +224,55 @@ class Tooltip:
         if self.tip is not None:
             self.tip.destroy()
             self.tip = None
+
+
+class CueSwitch:
+    """A switch between the hall and the headphones: a speaker and a pair of
+    headphones side by side, the one heard now lit (the headphones in the
+    theme's cue colour). A click asks to switch (`toggle()`); `show(cued)`
+    shows what the runtime says."""
+
+    WIDTH, HEIGHT = 50, 22
+
+    def __init__(self, parent: tk.Misc, theme: dict, toggle: Callable[[], None]) -> None:
+        self.theme, self.toggle, self.cued = theme, toggle, False
+        self.canvas = tk.Canvas(
+            parent,
+            width=self.WIDTH,
+            height=self.HEIGHT,
+            bg=theme["panel"],
+            highlightthickness=0,
+            cursor="hand2",
+        )
+        self.canvas.bind("<Button-1>", lambda e: self.toggle())
+        Tooltip(self.canvas, lambda: "cue / main (headphones)", theme, (FONT_FAMILY, UI_FONT_SIZE))
+        self._draw()
+
+    def pack(self, **options) -> None:
+        self.canvas.pack(**options)
+
+    def show(self, cued: bool) -> None:
+        if bool(cued) != self.cued:
+            self.cued = bool(cued)
+            self._draw()
+
+    def _draw(self) -> None:
+        c, theme = self.canvas, self.theme
+        c.delete("all")
+        half = self.WIDTH // 2
+        lit = theme.get("cue", theme["select"]) if self.cued else theme["select"]
+        left = 0 if not self.cued else half
+        c.create_rectangle(left, 0, left + half, self.HEIGHT, fill=lit, outline="")
+        c.create_rectangle(0, 0, self.WIDTH - 1, self.HEIGHT - 1, outline=theme["muted"])
+        main = theme["fg"] if not self.cued else theme["muted"]
+        cue = theme["fg"] if self.cued else theme["muted"]
+        x, y = half // 2, self.HEIGHT // 2  # the speaker
+        c.create_rectangle(x - 6, y - 3, x - 3, y + 3, fill=main, outline=main)
+        c.create_polygon(x - 3, y - 3, x + 1, y - 6, x + 1, y + 6, x - 3, y + 3, fill=main)
+        c.create_arc(x - 1, y - 4, x + 5, y + 4, start=-50, extent=100, style="arc", outline=main)
+        c.create_arc(x - 1, y - 7, x + 8, y + 7, start=-50, extent=100, style="arc", outline=main)
+        x = half + half // 2  # the headphones
+        c.create_arc(x - 6, y - 7, x + 6, y + 6, start=0, extent=180, style="arc", outline=cue,
+                     width=2)  # fmt: skip
+        c.create_rectangle(x - 7, y, x - 4, y + 6, fill=cue, outline=cue)
+        c.create_rectangle(x + 4, y, x + 7, y + 6, fill=cue, outline=cue)

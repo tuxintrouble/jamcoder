@@ -434,8 +434,8 @@ def main() -> None:
     shot(app, "scenes", app.palette.window)
     app.palette.close()
 
-    # the projection's picture is a real one (projection_video.png, with a
-    # video behind the code): only its settings are taken here
+    # the projection's picture is a real one (projection_video.png: code, Markdown,
+    # the camera): only its settings are taken here
     app.toggle_projection()
     pump(app, 1.0)
     root.geometry("1180x1000+0+0")  # a dialog is never taller than the main window
