@@ -16,6 +16,7 @@ import re
 import secrets
 import socket
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -53,6 +54,13 @@ HOST = "127.0.0.1"
 CONNECT_TIMEOUT = 30.0
 CONNECT_TIMEOUT_BOOT = 90.0  # sclang has to start first
 BOOT_BY = ("JamCoder", "Renardo")
+
+
+def jack() -> bool:
+    """SuperCollider on Linux plays through JACK, which picks the device."""
+    return sys.platform.startswith("linux")
+
+
 RETRY_SECONDS = 0.2
 ATTACH_SECONDS = 3.0  # how long a Renardo left running may take to answer
 TAIL_SECONDS = 0.05  # how often the log is looked at
@@ -117,6 +125,9 @@ class RenardoBackend(Backend):
         self.boot_by = BOOT_BY[0]  # who starts SuperCollider: JamCoder or Renardo's --boot
         self.sclang = ""  # the sclang to start; "": found (sclang.find_sclang)
         self.audio_device = ""  # scsynth's device; "": the system's
+        self.audio_input = ""  # its input when another than the device; "": the same
+        self.audio_devices: sclang.Devices | None = None  # what SuperCollider listed last
+        self._devices_thread: threading.Thread | None = None
         self.arguments = ["--pipe"]
         self.sample_folders: list[str] = []
         self.startup = ""  # code run once a Renardo this IDE started is ready
@@ -183,8 +194,11 @@ class RenardoBackend(Backend):
             Option("boot", "SuperCollider", "bool", True, "boot it", at_start=True),
             Option("sclang", "sclang", "path", "", f"empty: {sclang.find_sclang() or 'not found'}",
                    at_start=True),
-            Option("audio_device", "audio device", "text", "",
-                   "empty: the system's; the name as SuperCollider lists it", at_start=True),
+            Option("audio_device", "audio device", "pick", "", self._device_hint(),
+                   tuple(self._audio_devices().outputs), at_start=True),
+            Option("audio_input", "audio input", "pick", "",
+                   "empty: the same as the device", tuple(self._audio_devices().inputs),
+                   page="advanced", at_start=True),
             Option("boot_by", "booted by", "choice", BOOT_BY[0],
                    "JamCoder: any sclang, its log, the audio device · Renardo: its --boot",
                    BOOT_BY, page="advanced", at_start=True),
@@ -216,6 +230,35 @@ class RenardoBackend(Backend):
             ),
         ]  # fmt: skip
 
+    def _audio_devices(self) -> sclang.Devices:
+        """What SuperCollider listed last (`look_for_choices` asks)."""
+        return self.audio_devices or sclang.Devices([], [])
+
+    def look_for_choices(self) -> None:
+        """Ask SuperCollider for its audio devices, in the background (sclang
+        once, a few seconds); the next `options()` has them."""
+        if self._devices_thread is not None and self._devices_thread.is_alive():
+            return
+        if jack():  # SuperCollider has no list
+            self.audio_devices = sclang.Devices([], [], listed=False)
+            return
+        found = sclang.find_sclang(self.sclang)
+        if not found:
+            return
+
+        def ask() -> None:
+            devices = sclang.list_devices(found)
+            if devices is not None:
+                self.audio_devices = devices
+
+        self._devices_thread = threading.Thread(target=ask, name="audio-devices", daemon=True)
+        self._devices_thread.start()
+
+    def _device_hint(self) -> str:
+        if jack():
+            return "empty: JACK connects it (e.g. in qpwgraph)"
+        return "empty: the system's; list asks SuperCollider"
+
     def sample_pack(self) -> str:
         from jamcoder_agent.bounce import pack_root
 
@@ -244,6 +287,7 @@ class RenardoBackend(Backend):
         self.boot_by = values["boot_by"] if values["boot_by"] in BOOT_BY else BOOT_BY[0]
         self.sclang = str(values["sclang"]).strip().strip('"').strip()
         self.audio_device = str(values["audio_device"]).strip()
+        self.audio_input = str(values["audio_input"]).strip()
         self.sc3_plugins = bool(values["sc3_plugins"])
         self.startup = str(values["startup"])
         port = str(values["midi_out"])
@@ -602,13 +646,17 @@ class RenardoBackend(Backend):
             )
             return False
         try:
-            proc, log_path = sclang.launch(found, self.state_dir, self.audio_device)
+            proc, log_path = sclang.launch(
+                found, self.state_dir, self.audio_device, self.audio_input
+            )
         except OSError as exc:
             self._log(f"sclang: cannot start {found}: {exc}")
             return False
         sclang.Running(proc.pid, str(log_path)).save(self.state_dir)
         self._sclang_proc = proc
         device = f" on {self.audio_device}" if self.audio_device else ""
+        if self.audio_input and self.audio_input != self.audio_device:
+            device += f", input {self.audio_input}"
         self._log(f"sclang: starting SuperCollider{device} ({found})")
         self._status("starting")
         self._tail(log_path, from_end=False, source="sclang")

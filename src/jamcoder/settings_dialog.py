@@ -64,6 +64,8 @@ DEFAULTS = {
 }
 LOOP_BARS = (0, 1, 2, 4, 8, 16)  # 0: free, until stopped
 REFRESH_MS = 700  # the runtime's answer about its MIDI ports is in by then
+PICK_POLL_MS = 500  # how often a list being asked for is looked at
+PICK_WAIT_MS = 30_000  # and for how long (sclang compiles its classes first)
 
 
 SCREEN_MARGIN = 120  # pixels kept free above and below a tall form (panels, title bar)
@@ -554,6 +556,7 @@ class SettingsDialog(_Form):
         pack_folder: str = "",
         refresh_options: Callable[[], list[Option]] | None = None,
         monitor: Callable[[bool], None] | None = None,
+        look: Callable[[], None] | None = None,
     ) -> None:
         """`monitor(True)`: the MIDI inputs say what they send (`midi_heard`)
         while it is open; False when it closes."""
@@ -562,6 +565,9 @@ class SettingsDialog(_Form):
         self.on_live = on_live or (lambda values: None)
         self.on_restart = on_restart
         self.refresh_options = refresh_options
+        self.look = look  # asks the backend for slow choices (audio devices)
+        self._pick_boxes: dict[str, ttk.Combobox] = {}
+        self._looked = False  # asked once on its own when the window opened
         self.backend_name, self.options = backend_name, list(options or [])
         given = {**DEFAULTS, **settings}
         current = {**given, **cleaned(given)}  # a value edited by hand opens, too
@@ -960,6 +966,23 @@ class SettingsDialog(_Form):
             box = self._combo(page, variable, option.choices, 36)
             self._choice_boxes[option.key] = box
             self.row(label, box, option.hint)
+        elif option.kind == "pick":
+            variable = tk.StringVar(value=str(value))
+            self.fields[option.key] = variable
+            box = self.frame()
+            combo = ttk.Combobox(
+                box, textvariable=variable, values=list(option.choices), width=36,
+                font=(FONT_FAMILY, UI_FONT_SIZE),
+            )  # fmt: skip
+            self._pick_boxes[option.key] = combo
+            widget = self.line(
+                combo,
+                ttk.Button(box, text="list", style="Small.TButton", command=self.look_again),
+            )
+            self.row(label, widget, option.hint)
+            if not option.choices and not self._looked:
+                self._looked = True
+                self.window.after_idle(self.look_again)
         elif option.kind == "code":
             field = CodeField(self._text(page, 44, 5), str(value))
             self.fields[option.key] = field
@@ -987,6 +1010,27 @@ class SettingsDialog(_Form):
             variable = self.fields[option.key]
             if isinstance(variable, tk.Variable):
                 variable.trace_add("write", lambda *a: self._show_restart())
+
+    def look_again(self) -> None:
+        """Ask the backend for its audio devices; they come within seconds:
+        the lists are filled as they come in."""
+        if self.look is None or self.refresh_options is None:
+            return
+        self.look()
+        self._fill_picks(PICK_WAIT_MS)
+
+    def _fill_picks(self, left: int) -> None:
+        try:
+            fresh = {o.key: o for o in self.refresh_options()}
+            filled = False
+            for key, box in self._pick_boxes.items():
+                if key in fresh:
+                    box.configure(values=list(fresh[key].choices))
+                    filled |= bool(fresh[key].choices)
+            if not filled and left > 0:
+                self.window.after(PICK_POLL_MS, self._fill_picks, left - PICK_POLL_MS)
+        except tk.TclError:
+            pass  # closed meanwhile
 
     def refresh(self) -> None:
         """Ask the runtime for its MIDI ports again; the answer comes a moment later."""

@@ -32,6 +32,10 @@ jamcoder = "jamcoder.__main__:main"
 [tool.hatch.build.targets.wheel]
 packages = ["src/jamcoder", "src/jamcoder_agent"]
 
+[tool.hatch.build.targets.sdist]
+# the books and pictures are on GitHub; the source package stays small
+exclude = ["docs/pdf", "docs/images", ".github"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src", "tests"]

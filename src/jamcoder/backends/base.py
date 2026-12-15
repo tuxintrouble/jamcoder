@@ -43,7 +43,8 @@ class Capabilities:
 class Option:
     """One setting of a backend, shown in the settings window.
 
-    kind: "path" (a program), "text", "bool", "folders" (a list
+    kind: "path" (a program), "text", "pick" (text, or one of `choices`),
+    "bool", "folders" (a list
     of paths), "code" (lines of the language, run when the runtime is
     ready), "roles" (what each MIDI input is for; choices: the ports) or
     "choice" (one of `choices`, the first being the default).
@@ -119,6 +120,10 @@ class Backend(ABC):
     def options(self) -> list[Option]:
         """Settings of this backend (program path, start options, …)."""
         return []
+
+    def look_for_choices(self) -> None:  # noqa: B027 (optional)
+        """Ask, in the background, for choices that take a while to find (the
+        audio devices); a later `options()` has them."""
 
     def sample_pack(self) -> str:
         """Where the runtime keeps samples it makes (bounce); "" for none."""

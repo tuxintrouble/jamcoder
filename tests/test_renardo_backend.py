@@ -447,3 +447,42 @@ def test_midi_outputs_show_as_their_port():
 
     assert short_port("Scarlett 2i4 USB:Scarlett 2i4 USB MIDI 1 20:0") == "Scarlett 2i4 USB MIDI 1"
     assert short_port("loopMIDI Port 1") == "loopMIDI Port 1"
+
+
+def test_audio_devices_come_from_supercollider_when_asked(tmp_path, monkeypatch):
+    import jamcoder.backends.renardo as backend_module
+    from jamcoder.backends.renardo import sclang
+
+    backend = RenardoBackend(
+        lambda name, payload: None, executable="/x/renardo", state_dir=tmp_path
+    )
+    options = {o.key: o for o in backend.options()}
+    assert options["audio_device"].kind == "pick" and options["audio_device"].choices == ()
+    assert options["audio_input"].page == "advanced"
+    asked = []
+    found = sclang.Devices(["ASIO : Card", "MME : Speakers"], ["ASIO : Card", "MME : Mic"])
+    monkeypatch.setattr(backend_module, "jack", lambda: False)
+    monkeypatch.setattr(sclang, "find_sclang", lambda wanted="": "sclang.exe")
+    monkeypatch.setattr(sclang, "list_devices", lambda exe: asked.append(exe) or found)
+    backend.look_for_choices()
+    backend._devices_thread.join(5)
+    options = {o.key: o for o in backend.options()}
+    assert asked == ["sclang.exe"]
+    assert options["audio_device"].choices == ("ASIO : Card", "MME : Speakers")
+    assert options["audio_input"].choices == ("ASIO : Card", "MME : Mic")
+    backend.configure({"audio_device": " ASIO : Card ", "audio_input": "MME : Mic"})
+    assert (backend.audio_device, backend.audio_input) == ("ASIO : Card", "MME : Mic")
+
+
+def test_on_linux_jack_has_the_devices_and_nothing_is_asked(tmp_path, monkeypatch):
+    import jamcoder.backends.renardo as backend_module
+    from jamcoder.backends.renardo import sclang
+
+    monkeypatch.setattr(backend_module, "jack", lambda: True)
+    monkeypatch.setattr(sclang, "list_devices", lambda exe: pytest.fail("asked"))
+    backend = RenardoBackend(
+        lambda name, payload: None, executable="/x/renardo", state_dir=tmp_path
+    )
+    backend.look_for_choices()
+    assert backend.audio_devices == sclang.Devices([], [], listed=False)
+    assert "JACK" in {o.key: o for o in backend.options()}["audio_device"].hint

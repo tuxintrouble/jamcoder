@@ -13,6 +13,7 @@ on:
       - "packaging/get-jamcoder.*"
       - "src/jamcoder/setup_check.py"
       - "src/jamcoder/uninstall.py"
+      - "src/jamcoder/backends/renardo/sclang.py"
       - ".github/workflows/install.yml"
 
 jobs:
@@ -59,6 +60,10 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         run: grep -q "^ok  SuperCollider:" setup.txt
+
+      - name: SuperCollider answers with its audio devices (CI machines may have none)
+        shell: bash
+        run: jamcoder --audio-devices
 
       - name: JamCoder starts (offline, 3 s)
         shell: bash

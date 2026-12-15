@@ -1,0 +1,53 @@
+# Each GitHub release goes to PyPI (https://pypi.org/p/jamcoder) by Trusted
+# Publishing: no password, no token. PyPI knows this workflow by its name,
+# publish.yml, and the environment `pypi`.
+name: publish
+
+on:
+  release:
+    types: [published]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v6
+
+      - name: The version is the tag's
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml)
+          echo "pyproject: $version, tag: $GITHUB_REF_NAME"
+          test "v$version" = "$GITHUB_REF_NAME"
+
+      - name: README with links that work on PyPI
+        run: python3 scripts/pypi_readme.py "$GITHUB_REF_NAME"
+
+      - name: Build
+        run: uv build
+
+      - name: The wheel installs and imports
+        run: |
+          uv venv --python 3.12 /tmp/try
+          uv pip install --python /tmp/try dist/*.whl
+          /tmp/try/bin/python -c "import jamcoder, jamcoder_agent, jamcoder.setup_check; print(jamcoder.__version__)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  pypi:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/jamcoder
+    permissions:
+      id-token: write  # Trusted Publishing
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1

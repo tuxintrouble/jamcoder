@@ -19,6 +19,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -69,16 +70,106 @@ def sc_string(text: str) -> str:
     return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def start_code(device: str = "") -> str:
-    """The start file: device, Renardo's server, a line once it runs."""
+def start_code(device: str = "", input_device: str = "") -> str:
+    """The start file: device, Renardo's server, a line once it runs.
+    `device` is the output, and the input too unless `input_device` names
+    another."""
     lines = ["// written by JamCoder at each start of SuperCollider"]
-    if device.strip():
-        lines.append(f"Server.default.options.device = {sc_string(device.strip())};")
+    device, input_device = device.strip(), input_device.strip()
+    if input_device and input_device != device:
+        if device:
+            lines.append(f"Server.default.options.outDevice = {sc_string(device)};")
+        lines.append(f"Server.default.options.inDevice = {sc_string(input_device)};")
+    elif device:
+        # an output only (headphones on a Mac) set as both would be looked for
+        # as an input too: then only the output, the input stays the system's
+        name = sc_string(device)
+        lines.append(
+            f"{{ if(ServerOptions.inDevices.includesEqual({name}))"
+            f" {{ Server.default.options.device = {name} }}"
+            f" {{ Server.default.options.outDevice = {name} }} }}"
+            f".try {{ Server.default.options.device = {name} }};"
+        )
     lines += [
         "Renardo.start;",
         f"Server.default.doWhenBooted({{ {sc_string(READY)}.postln }});",
     ]
     return "\n".join(lines) + "\n"
+
+
+# Asks SuperCollider for its audio devices, then quits. On Linux (JACK) the
+# primitive fails: caught, so sclang still reaches its exit.
+DEVICES_CODE = """{
+    ServerOptions.outDevices.do { |d| ("jamcoder: out " ++ d).postln };
+    ServerOptions.inDevices.do { |d| ("jamcoder: in " ++ d).postln };
+}.try { |error| "jamcoder: no device list".postln };
+"jamcoder: devices end".postln;
+0.exit;
+"""
+
+
+@dataclass
+class Devices:
+    """What SuperCollider lists; `listed` False: it has no list (JACK)."""
+
+    outputs: list[str]
+    inputs: list[str]
+    listed: bool = True
+
+    def names(self) -> list[str]:
+        """Outputs first, then inputs that are only inputs."""
+        return self.outputs + [d for d in self.inputs if d not in self.outputs]
+
+
+def parse_devices(text: str) -> Devices | None:
+    """The answer to DEVICES_CODE; None if it did not come to its end."""
+    outputs, inputs, listed, ended = [], [], True, False
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("jamcoder: out "):
+            outputs.append(line[len("jamcoder: out ") :])
+        elif line.startswith("jamcoder: in "):
+            inputs.append(line[len("jamcoder: in ") :])
+        elif line == "jamcoder: no device list":
+            listed = False
+        elif line == "jamcoder: devices end":
+            ended = True
+    return Devices(outputs, inputs, listed) if ended else None
+
+
+def print_devices(say: Callable[[str], None] = print) -> int:
+    """`jamcoder --audio-devices`: what SuperCollider lists; 0 if it answered."""
+    found = find_sclang()
+    if not found:
+        say("sclang: not found")
+        return 1
+    devices = list_devices(found)
+    if devices is None:
+        say(f"{found}: no answer")
+        return 1
+    if not devices.listed:
+        say("no list: JACK connects the audio (e.g. in qpwgraph)")
+    for name in devices.outputs:
+        say(f"out  {name}")
+    for name in devices.inputs:
+        say(f"in   {name}")
+    return 0
+
+
+def list_devices(sclang: str, timeout: float = 60) -> Devices | None:
+    """Run sclang once to ask for the audio devices (a few seconds: it
+    compiles its classes first). None if it does not answer."""
+    with tempfile.TemporaryDirectory() as folder:
+        scd = Path(folder) / "devices.scd"
+        scd.write_text(DEVICES_CODE, encoding="utf-8")
+        try:
+            done = subprocess.run(
+                [sclang, str(scd)], capture_output=True, text=True, errors="replace",
+                timeout=timeout, env=build_env(), stdin=subprocess.DEVNULL,
+            )  # fmt: skip
+        except (OSError, subprocess.SubprocessError):
+            return None
+    return parse_devices(done.stdout)
 
 
 def build_env(base: dict[str, str] | None = None) -> dict[str, str]:
@@ -120,13 +211,15 @@ class Running:
             pass
 
 
-def launch(sclang: str, state_dir: Path, device: str = "") -> tuple[subprocess.Popen, Path]:
+def launch(
+    sclang: str, state_dir: Path, device: str = "", input_device: str = ""
+) -> tuple[subprocess.Popen, Path]:
     """Start sclang with our start file; its output goes to sclang.log
     (the last run's stays as sclang.log.1). Raises OSError."""
     state_dir = Path(state_dir)
     state_dir.mkdir(parents=True, exist_ok=True)
     scd = state_dir / "start_sclang.scd"
-    scd.write_text(start_code(device), encoding="utf-8")
+    scd.write_text(start_code(device, input_device), encoding="utf-8")
     log_path = state_dir / "sclang.log"
     try:
         os.replace(log_path, log_path.with_name("sclang.log.1"))

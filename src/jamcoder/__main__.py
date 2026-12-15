@@ -39,6 +39,9 @@ def main() -> None:
         "--all", action="store_true", help="with --uninstall: settings, samples, classes too"
     )
     parser.add_argument("--yes", action="store_true", help="with --uninstall: ask nothing")
+    parser.add_argument(
+        "--audio-devices", action="store_true", help="list SuperCollider's audio devices"
+    )
     parser.add_argument("--autosave-dir", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.install_starter or args.remove_starter:
@@ -46,6 +49,10 @@ def main() -> None:
 
         print(starter.install() if args.install_starter else starter.remove())
         return
+    if args.audio_devices:
+        from .backends.renardo import sclang
+
+        sys.exit(sclang.print_devices())
     if args.uninstall:
         from . import uninstall
 

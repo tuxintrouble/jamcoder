@@ -1465,6 +1465,7 @@ class App(
             pack_folder=self.backend.sample_pack(),
             refresh_options=self.backend.options,
             monitor=self.backend.midi_monitor,
+            look=self.backend.look_for_choices,
         )
         return self.settings_dialog
 
