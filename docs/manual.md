@@ -47,6 +47,8 @@ Later, Help › Check setup (or `jamcoder --setup` in a terminal) shows the same
 
 JamCoder starts SuperCollider itself and then Renardo; which `sclang` and which audio device are in the settings, page *Engine* (section 12).
 
+**From PyPI.** JamCoder is a Python package too: `uv tool install jamcoder` or `pipx install jamcoder` (with extras: `"jamcoder[collab,images,banners]"` for sessions, pictures and more banner fonts). Renardo and SuperCollider you install yourself then; `jamcoder --setup` checks the rest and `jamcoder --install-starter` adds the start menu entry. The one-command install takes JamCoder from PyPI as well.
+
 **Or step by step.** JamCoder makes no sound by itself: it needs Renardo and SuperCollider. [renardo.org](https://renardo.org/) explains their installation step by step for every system. With Renardo you also have the Python that JamCoder needs (3.11 or newer, with tkinter).
 
 **SuperCollider's extra UGens (sc3-plugins).** Some of Renardo's synths, such as `radio`, use UGens from the sc3-plugins. Without them those synths stay silent; the log names them after the start ("still missing: …"). The server part must be installed, not only the classes: on Debian and Ubuntu the package `sc3-plugins-server`, on other systems the sc3-plugins release for your SuperCollider version. Then quit JamCoder with Run > Keep engine running on quit switched off, so that Renardo ends too, and start it again: the server loads plugins only when it starts.

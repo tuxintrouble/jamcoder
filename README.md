@@ -120,6 +120,10 @@ Nothing needs administrator rights, except SuperCollider: on Windows `winget` as
 
 Later, Help › Check setup (or `jamcoder --setup` in a terminal) shows the same list and puts right what is missing.
 
+### From PyPI
+
+JamCoder is a Python package too: `uv tool install jamcoder` or `pipx install jamcoder` (with extras: `"jamcoder[collab,images,banners]"` for sessions, pictures and more banner fonts). Renardo and SuperCollider you install yourself then; `jamcoder --setup` checks the rest and `jamcoder --install-starter` adds the start menu entry. The one-command install takes JamCoder from PyPI as well.
+
 ### From the zip file
 
 If you would rather keep Renardo and SuperCollider as [renardo.org](https://renardo.org/) installs them (JamCoder needs Python 3.11 or newer, with tkinter): download `jamcoder-<version>.zip` from the [newest release](https://github.com/tuxintrouble/jamcoder/releases) (under "Assets", not "Source code", which lacks the install starters). Unzip it somewhere it can stay and run the install script:

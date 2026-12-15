@@ -5,8 +5,8 @@
 #
 # 1. uv (https://docs.astral.sh/uv/), if it is missing: it brings Python 3.12
 # 2. Renardo 0.9.13 with MIDI, unless a Renardo is there
-# 3. JamCoder from the latest release (JAMCODER_VERSION=v0.2.2 for another,
-#    JAMCODER_SOURCE=<folder or URL> for a checkout)
+# 3. JamCoder from PyPI, the newest (JAMCODER_VERSION=0.2.4 for another,
+#    JAMCODER_SOURCE=<folder or URL> for a checkout); GitHub if PyPI fails
 # 4. SuperCollider: on macOS with Homebrew; on Linux (apt, pacman) with
 #    sudo, after asking
 # 5. `jamcoder --setup`: Renardo's SuperCollider classes, the samples, MIDI,
@@ -31,21 +31,20 @@ fi
 BIN=$(uv tool dir --bin)
 PATH="$BIN:$PATH"
 
-SOURCE="${JAMCODER_SOURCE:-}"
-if [ -z "$SOURCE" ]; then
-    VERSION="${JAMCODER_VERSION:-}"
-    if [ -z "$VERSION" ]; then
-        VERSION=$(curl -fsSL "https://api.github.com/repos/$REPO/releases?per_page=1" \
-            | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1)
-    fi
-    if [ -z "$VERSION" ]; then
-        say "no release found: installing from main"
-        SOURCE="https://github.com/$REPO/archive/refs/heads/main.zip"
+# GitHub's newest release as a source zip: the way when PyPI cannot be reached
+github_source() {
+    TAG=$(curl -fsSL "https://api.github.com/repos/$REPO/releases?per_page=1" \
+        | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1)
+    if [ -n "$TAG" ]; then
+        printf '%s' "https://github.com/$REPO/archive/refs/tags/$TAG.zip"
     else
-        SOURCE="https://github.com/$REPO/archive/refs/tags/$VERSION.zip"
+        printf '%s' "https://github.com/$REPO/archive/refs/heads/main.zip"
     fi
-fi
+}
 
+SOURCE="${JAMCODER_SOURCE:-}"
+VERSION="${JAMCODER_VERSION:-}"
+VERSION="${VERSION#v}"
 if [ -d "$SOURCE" ]; then
     SOURCE="file://$(cd "$SOURCE" && pwd)"
 fi
@@ -57,8 +56,18 @@ else
     uv tool install --python "$PYTHON" "renardo==$RENARDO" --with "mido[ports-rtmidi]"
 fi
 
-say "installing JamCoder from $SOURCE"
-uv tool install --force --python "$PYTHON" "jamcoder[$EXTRAS] @ $SOURCE"
+if [ -n "$SOURCE" ]; then
+    say "installing JamCoder from $SOURCE"
+    uv tool install --force --python "$PYTHON" "jamcoder[$EXTRAS] @ $SOURCE"
+else
+    WANTED="jamcoder[$EXTRAS]${VERSION:+==$VERSION}"
+    say "installing JamCoder ${VERSION:-(newest)} from PyPI"
+    if ! uv tool install --force --upgrade-package jamcoder --python "$PYTHON" "$WANTED"; then
+        SOURCE=$(github_source)
+        say "PyPI did not answer: installing JamCoder from $SOURCE"
+        uv tool install --force --python "$PYTHON" "jamcoder[$EXTRAS] @ $SOURCE"
+    fi
+fi
 
 # Linux: SuperCollider comes from the system's packages, which need sudo:
 # asked first (the answer comes from the terminal, also under curl | sh)
