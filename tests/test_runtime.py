@@ -439,3 +439,5 @@ def test_midi_out_names_the_port_for_sclang():
     code = midi_out_code('Synth:Out "1" 24:0')
     assert 'var wanted = "Out 1";' in code and "OSCdef(\\jamcoderMidi" in code
     assert 'var wanted = "";' in midi_out_code("")  # SuperCollider's own, as Renardo
+    # a muted player (amplify 0) gets velocity -1 from Renardo: no note goes out
+    assert "clip(0, 127)" in code and "if (vel > 0)" in code

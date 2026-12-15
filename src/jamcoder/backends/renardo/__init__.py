@@ -396,8 +396,9 @@ class RenardoBackend(Backend):
         self._add_sample_folders()
         self._client.request("midi_roles", roles=self.midi_roles)
         self._client.request("midi_ports", self._got_midi_ports)
-        if self.midi_out:  # Renardo's own until chosen: then ours, each start
-            self._client.request("midi_out", self._report, port=self.midi_out)
+        # ours each start, also for SuperCollider's own output ("" = MIDIOut(0),
+        # as Renardo's): it sends no note for a muted player
+        self._client.request("midi_out", self._report, port=self.midi_out)
         return True
 
     def _subscribe(self) -> None:

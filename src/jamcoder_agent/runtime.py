@@ -220,9 +220,13 @@ if (out.isNil) {
         }
     };
     OSCdef(\\jamcoderMidi, { |msg, time|
-        var note = msg[2], vel = msg[3], sus = msg[4], channel = msg[5], nudge = msg[6];
-        SystemClock.schedAbs(time + nudge, { out.noteOn(channel, note, vel) });
-        SystemClock.schedAbs(time + nudge + sus, { out.noteOff(channel, note, vel) });
+        var note = msg[2], vel = msg[3].round.clip(0, 127).asInteger;
+        var sus = msg[4], channel = msg[5], nudge = msg[6];
+        // amp 0 (a muted player: amplify 0) gives Renardo's velocity -1: no note
+        if (vel > 0) {
+            SystemClock.schedAbs(time + nudge, { out.noteOn(channel, note, vel) });
+            SystemClock.schedAbs(time + nudge + sus, { out.noteOff(channel, note, vel) });
+        };
     }, '/foxdot_midi');
     ("JamCoder MIDI out: " ++ said).postln;
 };

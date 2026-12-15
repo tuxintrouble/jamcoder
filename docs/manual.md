@@ -496,7 +496,7 @@ Patterns are planned a quarter of a second ahead and do not suffer from a busy c
 - **Kernel:** no realtime kernel needed; `preempt=full threadirqs` on the kernel command line switches Ubuntu's kernel to low latency (Ubuntu Studio sets it in `/etc/default/grub.d/ubuntustudio.cfg`, active after `sudo update-grub` and a restart; check with `cat /proc/cmdline`).
 - **Power:** on mains, `powerprofilesctl set performance`; no Bluetooth headphones for playing (100–200 ms).
 
-`jckey.stats()` shows JamCoder's own part, from the key to SuperCollider: usually under 10 ms. The handbook explains all of this step by step (Appendix F).
+`jckey.stats()` shows JamCoder's own part, from the key to SuperCollider: usually under 10 ms. The handbook explains all of this step by step (Appendix G).
 
 ## 14. Keys at a glance
 
