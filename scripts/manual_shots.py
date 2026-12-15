@@ -315,6 +315,14 @@ def view_shots(app: App) -> None:
         tab.text.yview(f"{int(line) - 6}.0")  # the scene that plays, round the cursor
         pump(app, 1.0)
         shot(app, f"view_{name}")
+    # the scenes: the groove's heading and blocks above, the break's heading below
+    app.root.geometry("1180x1040+0+0")
+    head = tab.text.search("# [scene groove]", "1.0").split(".")[0]
+    tab.text.mark_set("insert", f"{head}.0")
+    pump(app, 0.3)
+    tab.text.yview(f"{int(head) - 1}.0")
+    pump(app, 1.0)
+    shot(app, "launcher_scenes")
     app._close_control_views()
     app.device_mode_heard({"device": "nanoKONTROL2", "mode": ""})
     app.backend.stop_all()
@@ -348,7 +356,6 @@ def grid_shots(app: App) -> None:
     app.show_control_view("launcher")
     app._views_win.geometry("760x330+0+0")
     pump(app, 1.0)
-    shot(app, "grid_window", app._views_win)
     # a group column: d1 and d2 share a column, its fader and its stop button
     app.backend.stop_all()
     pump(app, 0.3)

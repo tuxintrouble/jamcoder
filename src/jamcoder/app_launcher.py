@@ -54,8 +54,8 @@ class LauncherPart:
 
     def track_colours(self, tab: EditorTab | None = None, grid=None) -> dict[str, str]:
         """{player, group or a code block's label: colour name}: by the rules
-        of the settings, the rest free in text order; a player shows the
-        marked colour of the block it ran last (track_colours.py)."""
+        of the settings, the rest free in text order (track_colours.py). A
+        colour in a block's mark is that clip's alone, never its player's."""
         tab = tab or self.launch_tab
         if tab is None:
             return {}
@@ -66,11 +66,6 @@ class LauncherPart:
         rules = track_colours.parse_rules(str(self.settings.get("track_colours") or ""))
         marked = [clip.colour for clip in grid.clips if clip.colour]
         colours = track_colours.assign(names, rules, marked)
-        by_line = {clip.first_line: clip for clip in grid.clips}
-        for player, line in self._clips(tab).items():  # the marked block it ran last
-            clip = by_line.get(line)
-            if clip is not None and clip.colour:
-                colours[player] = clip.colour
         ran = self._clips(tab)
         for name, members in grid.members.items():  # a group without a rule: as its member ran
             first = next((m for m in members if m in ran), None)

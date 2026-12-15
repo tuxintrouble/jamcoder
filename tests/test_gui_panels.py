@@ -1526,7 +1526,7 @@ def test_the_views_can_have_a_window_of_their_own(app):
     assert app._views_win is None
 
 
-def test_tracks_have_colours_by_rule_or_free_and_the_block_that_ran_last(app):
+def test_tracks_have_colours_by_rule_or_free_a_marked_one_only_on_its_clip(app):
     from jamcoder.track_colours import PALETTE
 
     app.apply_settings({"track_colours": 'green = ["d*", "drums"]'})
@@ -1551,7 +1551,7 @@ def test_tracks_have_colours_by_rule_or_free_and_the_block_that_ran_last(app):
         ]
     )
     until(app, lambda: len(mixer.strips) == 2)
-    assert mixer.strips[0].title.cget("fg") == PALETTE["red"]  # as the block it ran last
+    assert mixer.strips[0].title.cget("fg") == PALETTE["green"]  # its own, not the block's red
     # b1 does not play: its name is dimmed, in its colour
     assert mixer.strips[1].title.cget("fg") == mix(PALETTE["cyan"], app.theme["panel"], 0.45)
     shot(app, "mixer_colours", mixer)

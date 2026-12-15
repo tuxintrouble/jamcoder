@@ -7,8 +7,8 @@ Settings give rules in Python, a colour and its names or patterns:
 The first rule a name matches gives its colour. Names no rule gives one get
 a colour not taken yet, in the order they come in the text, the most
 different hues first: the same set has the same colours each time. A block
-marked with a colour (`# [red]`) shows it; the track takes the colour of the
-block it ran last (the app knows which).
+marked with a colour (`# [red]`) shows it on its own pad; the track keeps
+its colour.
 
 Colours are names, so that pad controllers can light them too (their
 palettes know these names, see jamcoder_agent/controllers/launch_grid.py).
