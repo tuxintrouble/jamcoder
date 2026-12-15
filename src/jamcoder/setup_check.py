@@ -323,19 +323,34 @@ def run(
 
 
 SAMPLES_CODE = """
-from renardo_gatherer.collections import download_default_sample_pack
+import functools, sys
+import requests
+# Renardo asks without a time limit: a connection that stalls would wait for
+# ever and its own retries never come; 30 s each lets them do their work
+requests.get = functools.partial(requests.get, timeout=30)
+from renardo_gatherer import collections
 class Say:  # Renardo tells each file: here every hundredth
     count = 0
+    failed = 0
     def write_line(self, text):
         if text.startswith("Downloaded "):
             self.count += 1
             if self.count % 100:
                 return
             text = f"{self.count} files"
+        elif text.startswith("Failed to download"):
+            self.failed += 1
+        elif text.startswith(("Error downloading", "Retrying")):
+            return
         print(text.strip(), flush=True)
 said = Say()
-download_default_sample_pack(said)
+collections.download_default_sample_pack(said)
 print(f"{said.count} files", flush=True)
+if said.failed:  # Renardo marks the pack done anyway: next time it tries again
+    marker = collections.SAMPLES_DIR_PATH / collections.DEFAULT_SAMPLES_PACK_NAME
+    (marker / "downloaded_at.txt").unlink(missing_ok=True)
+    print(f"{said.failed} files missing: try again later", flush=True)
+    sys.exit(1)
 """
 
 

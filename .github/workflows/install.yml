@@ -77,6 +77,7 @@ jobs:
         shell: bash
         run: |
           sleep 15
+          if [ "$RUNNER_OS" = "Windows" ]; then cat "$TEMP/jamcoder-uninstall.log" || true; fi
           uv tool list | tee tools.txt
           if grep -E "^(jamcoder|renardo) " tools.txt; then exit 1; fi
           if command -v jamcoder; then exit 1; fi

@@ -115,3 +115,11 @@ def test_inside_does_not_follow_the_venv_link(tmp_path):
     assert not un.inside(real, tools)
     assert not un.inside(None, tools)
     assert Path(tools).exists()
+
+
+def test_windows_line_for_cmd_keeps_its_quotes():
+    line = un.later_command(r"C:\Users\a b\.local\bin\uv.exe", Path(r"C:\Temp\x.log"))
+    assert line == (
+        r'cmd /c "ping -n 4 127.0.0.1 >nul & "C:\Users\a b\.local\bin\uv.exe" tool uninstall'
+        r' jamcoder >"C:\Temp\x.log" 2>&1"'
+    )

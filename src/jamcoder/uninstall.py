@@ -13,6 +13,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -158,19 +159,30 @@ def remove_files(found: list[Path], say: Say) -> bool:
     return ok
 
 
-def uninstall_later(uv: str) -> None:
+LATER_LOG = "jamcoder-uninstall.log"
+
+
+def later_command(uv: str, log: Path) -> str:
+    """cmd's line: wait (ping, as timeout wants a console a detached process
+    lacks), then let uv take JamCoder out. Given as one string: Python would
+    write the quotes as \\", which cmd does not read."""
+    return f'cmd /c "ping -n 4 127.0.0.1 >nul & "{uv}" tool uninstall jamcoder >"{log}" 2>&1"'
+
+
+def uninstall_later(uv: str) -> Path:
     """Windows keeps the running jamcoder.exe locked: uv takes it out once
-    this process has ended."""
-    # ping waits: timeout wants a console, which a detached process lacks
-    command = f'ping -n 4 127.0.0.1 >nul & "{uv}" tool uninstall jamcoder'
+    this process has ended. Returns the log it writes."""
+    log = Path(tempfile.gettempdir()) / LATER_LOG
+    line = later_command(uv, log)
     flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(
         subprocess, "CREATE_NEW_PROCESS_GROUP", 0
     )
     breakaway = getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0)
     try:  # out of a job (a terminal's, CI's) that ends its processes with it
-        subprocess.Popen(["cmd", "/c", command], creationflags=flags | breakaway, close_fds=True)
+        subprocess.Popen(line, creationflags=flags | breakaway, close_fds=True)
     except OSError:  # the job does not let it go
-        subprocess.Popen(["cmd", "/c", command], creationflags=flags, close_fds=True)
+        subprocess.Popen(line, creationflags=flags, close_fds=True)
+    return log
 
 
 def ask_terminal(question: str) -> bool:
@@ -210,8 +222,8 @@ def main(
         if part.key == "starter":
             say("  " + starter.remove(places.kind, places.home, places.environ))
         elif part.tool and part.key == "jamcoder" and places.kind == "windows":
-            uninstall_later(uv or "uv")
-            say("  goes when this window closes")
+            log = uninstall_later(uv or "uv")
+            say(f"  goes when this window closes (log: {log})")
         elif part.tool:
             done = subprocess.run([uv or "uv", "tool", "uninstall", part.tool], check=False)
             failed |= done.returncode != 0
