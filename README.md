@@ -120,7 +120,7 @@ Later, Help › Check setup (or `jamcoder --setup` in a terminal) shows the same
 
 ### From the zip file
 
-If you would rather keep Renardo and SuperCollider as [renardo.org](https://renardo.org/) installs them (JamCoder needs Python 3.11 or newer, with tkinter): download `jamcoder-<version>.zip` from the [latest release](https://github.com/tuxintrouble/jamcoder/releases/latest) (under "Assets", not "Source code", which lacks the install starters). Unzip it somewhere it can stay and run the install script:
+If you would rather keep Renardo and SuperCollider as [renardo.org](https://renardo.org/) installs them (JamCoder needs Python 3.11 or newer, with tkinter): download `jamcoder-<version>.zip` from the [newest release](https://github.com/tuxintrouble/jamcoder/releases) (under "Assets", not "Source code", which lacks the install starters). Unzip it somewhere it can stay and run the install script:
 
 | System | Start |
 | --- | --- |

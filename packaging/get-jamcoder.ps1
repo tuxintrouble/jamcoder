@@ -31,7 +31,7 @@ $Source = $env:JAMCODER_SOURCE
 if (-not $Source) {
     $Version = $env:JAMCODER_VERSION
     if (-not $Version) {
-        try { $Version = (Invoke-RestMethod "https://api.github.com/repos/$Repo/releases/latest").tag_name }
+        try { $Version = @(Invoke-RestMethod "https://api.github.com/repos/$Repo/releases?per_page=1")[0].tag_name }
         catch { $Version = "" }
     }
     if ($Version) { $Source = "https://github.com/$Repo/archive/refs/tags/$Version.zip" }

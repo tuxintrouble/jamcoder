@@ -34,7 +34,7 @@ SOURCE="${JAMCODER_SOURCE:-}"
 if [ -z "$SOURCE" ]; then
     VERSION="${JAMCODER_VERSION:-}"
     if [ -z "$VERSION" ]; then
-        VERSION=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" \
+        VERSION=$(curl -fsSL "https://api.github.com/repos/$REPO/releases?per_page=1" \
             | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1)
     fi
     if [ -z "$VERSION" ]; then
