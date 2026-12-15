@@ -166,7 +166,11 @@ def uninstall_later(uv: str) -> None:
     flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(
         subprocess, "CREATE_NEW_PROCESS_GROUP", 0
     )
-    subprocess.Popen(["cmd", "/c", command], creationflags=flags, close_fds=True)
+    breakaway = getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0)
+    try:  # out of a job (a terminal's, CI's) that ends its processes with it
+        subprocess.Popen(["cmd", "/c", command], creationflags=flags | breakaway, close_fds=True)
+    except OSError:  # the job does not let it go
+        subprocess.Popen(["cmd", "/c", command], creationflags=flags, close_fds=True)
 
 
 def ask_terminal(question: str) -> bool:

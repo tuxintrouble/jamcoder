@@ -1,5 +1,6 @@
 """The setup check (setup_check.py): places, finding, the list, putting right."""
 
+import sys
 import zipfile
 from pathlib import Path
 
@@ -155,3 +156,12 @@ def test_main_puts_right_in_order_and_looks_again(monkeypatch):
     done.clear()
     state.update(renardo=False, classes=False)
     assert sc.main(put_right=False, say=said.append) == 1 and done == []
+
+
+def test_a_command_that_says_nothing_for_too_long_is_stopped():
+    said = []
+    code = "import time; print('start', flush=True); time.sleep(30)"
+    assert not sc.run([sys.executable, "-c", code], said.append, quiet_limit=0.5)
+    assert said[1] == "start"
+    assert "stopped" in said[-1]
+    assert sc.run([sys.executable, "-c", "print('ok')"], said.append)

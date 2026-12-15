@@ -10,11 +10,13 @@ imported here: what needs it runs in Renardo's own Python.
 from __future__ import annotations
 
 import os
+import queue
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import urllib.request
 import zipfile
 from collections.abc import Callable
@@ -281,18 +283,40 @@ def sc3_hint(kind: str) -> str:
 # --- putting things right -------------------------------------------------------------
 
 
-def run(command: list[str], say: Say, env: dict | None = None) -> bool:
-    """Run a command, its output line by line to `say`."""
+QUIET_LIMIT = 180.0  # seconds without a line: the command is taken as stuck
+
+
+def run(
+    command: list[str], say: Say, env: dict | None = None, quiet_limit: float = QUIET_LIMIT
+) -> bool:
+    """Run a command, its output line by line to `say`. One that says
+    nothing for `quiet_limit` seconds (a download that stalls) is ended."""
     say("$ " + " ".join(command))
     try:
         proc = subprocess.Popen(
             command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-            errors="replace", env=env,
+            errors="replace", env=env, stdin=subprocess.DEVNULL,
         )  # fmt: skip
     except OSError as exc:
         say(f"cannot run {command[0]}: {exc}")
         return False
-    for line in proc.stdout:
+    lines: queue.Queue[str | None] = queue.Queue()
+
+    def read() -> None:
+        for line in proc.stdout:
+            lines.put(line)
+        lines.put(None)
+
+    threading.Thread(target=read, daemon=True).start()
+    while True:
+        try:
+            line = lines.get(timeout=quiet_limit)
+        except queue.Empty:
+            proc.kill()
+            say(f"nothing for {quiet_limit:.0f} s: stopped; try again later")
+            return False
+        if line is None:
+            break
         if line.strip():
             say(line.rstrip())
     return proc.wait() == 0
@@ -416,10 +440,11 @@ def report(found: list[Check]) -> list[str]:
 ORDER = ("sclang", "renardo", "classes", "samples", "mido", "sc3_plugins")
 
 
-def main(put_right: bool = True, say: Say = print) -> int:
+def main(put_right: bool = True, say: Say | None = None) -> int:
     """`jamcoder --setup`: show the list, put right what can be, one after
     the other (Renardo first lets its classes be written); 0 if all that is
     needed is there."""
+    say = say or (lambda text: print(text, flush=True))
     found = checks()
     for line in report(found):
         say(line)
