@@ -257,20 +257,26 @@ def _wav_pcm(data: bytes, name: str) -> Pcm:
     return Pcm(rate, channels, width, tag, body[:whole])
 
 
-def render(sound: Pcm, parts: list[tuple[float | None, float]]) -> bytes:
-    """The frames of `parts` one after another: (from second, seconds); None
-    as the start: silence."""
+def render(sound: Pcm, parts: list[tuple]) -> bytes:
+    """The frames of `parts` one after another: (from second, seconds[,
+    backwards]); None as the start: silence."""
     out = bytearray()
     at = 0.0  # where the next part begins in the result: no rounding drift
-    for start, seconds in parts:
+    for start, seconds, *back in parts:
         first, last = round(at * sound.rate), round((at + seconds) * sound.rate)
         count = last - first
         if start is None:
             out += sound.silence(count)
         else:
-            out += sound.piece(round(start * sound.rate), count)
+            piece = sound.piece(round(start * sound.rate), count)
+            out += _reversed(piece, sound.width * sound.channels) if any(back) else piece
         at += seconds
     return bytes(out)
+
+
+def _reversed(data: bytes, size: int) -> bytes:
+    """Frames of `size` bytes, the last first."""
+    return b"".join(data[i : i + size] for i in range(len(data) - size, -1, -size))
 
 
 def write_wav(path: str | Path, sound: Pcm, data: bytes) -> None:

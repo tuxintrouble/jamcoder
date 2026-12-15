@@ -61,10 +61,11 @@ class PanelPart:
         if self._controller_name not in states:
             self._controller_name = next(reversed(states), None)
         self._controller_state = states.get(self._controller_name)
-        page = state.get("page") if state.get("kind") == "grid" else None
-        if page and page[0] != self._pad_page:  # a pad controller turned its columns
-            self._pad_page = page[0]
-            self.device_bank(int(page[0]))
+        self._grid_areas_changed()
+        offset = state.get("offset") if state.get("kind") == "grid" else None
+        if offset and offset[0] != self._pad_page:  # a pad controller moved its columns
+            self._pad_page = offset[0]
+            self.device_bank(int(offset[0]))
         self._show_midi()
 
     def _show_midi(self) -> None:

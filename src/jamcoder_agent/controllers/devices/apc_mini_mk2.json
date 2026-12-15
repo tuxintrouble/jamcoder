@@ -15,6 +15,14 @@
     "free_name": "apf",
     "pages": 4,
     "page_buttons": {"5": "up", "6": "down", "7": "left", "8": "right"},
-    "mode_buttons": {"1": "mixer", "2": "instrument", "3": "fixed", "4": "launcher"}
+    "mode_buttons": {"1": "mixer", "2": "pan", "3": "controls", "4": "player"},
+    "soft_keys": {"1": "stop", "2": "solo", "3": "mute", "4": "arm", "5": "select"},
+    "stop_all": 8,
+    "device_keys": [6, 7],
+    "button_lights": true,
+    "mode_sysex": [71, 127, 79, 98, 0, 1],
+    "own_modes": {"0": "clip", "1": "note", "2": "drum"},
+    "leave_modes": [2],
+    "channel": 1
   }
 }

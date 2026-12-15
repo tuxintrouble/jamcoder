@@ -12,11 +12,12 @@ import math
 import threading
 
 from . import audio_file, capture, recording
-from .looper_window import LooperWindow
+from .looper_window import LooperWindow, fx_problem
 
 PLAYER_PREFIX = "l"  # l1, l2, …
 LOOP_SETTINGS = {"loop_bars": 4, "loop_channel": 1, "loop_stereo": False, "loop_click": True,
-                 "loop_offset": 0, "loop_gain": 0.0, "loop_monitor": False}  # fmt: skip
+                 "loop_offset": 0, "loop_gain": 0.0, "loop_monitor": False,
+                 "loop_fx": ""}  # fmt: skip
 
 
 class LooperPart:
@@ -25,6 +26,7 @@ class LooperPart:
     _loop_state: str = ""  # "", armed, recording or last_bar
     looper_window: LooperWindow | None = None
     _loop_take: dict | None = None  # the last take: sample, beats, bar, code, tab, line
+    _loop_slot: tuple[int, int] | None = None  # the launcher's place for this take (rec arm)
 
     # --- the window ---
 
@@ -53,7 +55,13 @@ class LooperPart:
         self.backend.loop_input(
             True, channel=int(values["loop_channel"]), stereo=bool(values["loop_stereo"]),
             gain=10 ** (float(values["loop_gain"]) / 20), monitor=bool(values["loop_monitor"]),
+            fx=self._loop_fx(values),
         )  # fmt: skip
+
+    def _loop_fx(self, values: dict | None = None) -> str:
+        """The looper's effects as code; "" when none or not right."""
+        text = str((values or self._loop_values()).get("loop_fx") or "").strip()
+        return "" if fx_problem(text) else text
 
     def _keep_loop_values(self, values: dict) -> None:
         if any(self.settings.get(k) != v for k, v in values.items()):
@@ -79,10 +87,13 @@ class LooperPart:
         else:
             self.loop_rec()
 
-    def loop_rec(self) -> None:
+    def loop_rec(self, slot: tuple[int, int] | None = None) -> None:
+        """Record a take; `slot` (column, row): its player goes to that
+        place of the launcher (a free pad pressed in rec arm)."""
         if self._loop_state:
             self.say("loop: one take at a time")
             return
+        self._loop_slot = slot
         how = self.looper_window.values() if self.looper_window else self._loop_values()
         self._keep_loop_values(how)
         self.backend.loop_record(
@@ -123,21 +134,29 @@ class LooperPart:
             self._loop_show("", f"{sample} saved")
             self._loop_read()
         elif state == "failed":
+            self._loop_slot = None
             self._loop_show("", str(payload.get("message") or "failed"))
         elif state == "cancelled":
+            self._loop_slot = None
             self._loop_show("", f"{sample} cancelled")
 
     def _loop_play(self, sample: str, beats: float, end: float, bar: float, path: str,
                    late: bool = False) -> None:  # fmt: skip
-        """The take's player after the cursor's block, run now: it starts at the next bar."""
-        tab = self.tab
+        """The take's player after the cursor's block, run now: it starts at
+        the next bar. Recorded into a pad's place: at the launch tab's end, marked so."""
+        slot, self._loop_slot = self._loop_slot, None
+        tab = self.launch_tab if slot is not None else self.tab
         if tab is None or tab.plain:
             self.say(f"loop: {sample} · no tab for its code")
             return
         used = {p.name for p in tab.players} | set(self.player_states)
         name = recording.free_player(used, PLAYER_PREFIX)
         tempo = float((getattr(self, "_clock_state", None) or {}).get("bpm") or 0) or None
-        code = recording.loop_code(name, sample, beats, end, bar, tempo, steps_only=late)
+        code = recording.loop_code(name, sample, beats, end, bar, tempo, steps_only=late,
+                                   fx=self._loop_fx())  # fmt: skip
+        if slot is not None:
+            code = f"# [@{slot[0]},{slot[1]}]\n{code}"
+            tab.text.mark_set("insert", "end-1c")
         self._insert_statement(tab, code)
         self._loop_take = {"sample": sample, "beats": beats, "bar": bar, "code": code,
                            "tab": tab, "player": name, "path": path}  # fmt: skip

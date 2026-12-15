@@ -12,16 +12,31 @@ import tkinter as tk
 from collections.abc import Callable
 from tkinter import ttk
 
+from jamcoder_agent.controllers.arpeggio import PATTERNS, RATES, VELOCITIES
+
 from . import piano
 from .combo_jump import TypeJump
 from .library import BLACK_KEYS
+from .looper_window import fx_problem
 from .recording import GRIDS
-from .theme import FONT_FAMILY, blend
+from .theme import FONT_FAMILY, UI_FONT_SIZE, blend
+from .widgets import Tooltip
 
 KEY_W, KEY_H = 22, 112  # a white key, in pixels
 RELEASE_MS = 30  # a key up this soon followed by a key down is the key repeat
 OUT_OF_SCALE = 0.55  # how far a white key outside the scale fades into the background
 IN_SCALE_BLACK = 0.35  # how much lighter a black key in the scale is
+
+
+TEXT_FIELDS = frozenset({"Entry", "TEntry", "Text", "Spinbox", "TSpinbox"})
+
+
+def typing(event) -> bool:
+    """The key goes to a text field (such as *fx*): it writes, it plays no note."""
+    try:
+        return event.widget.winfo_class() in TEXT_FIELDS
+    except (AttributeError, tk.TclError):
+        return False
 
 
 class KeyboardWindow:
@@ -37,9 +52,22 @@ class KeyboardWindow:
         scales: dict[str, list] | None = None,
         set_hold: Callable[[bool], None] | None = None,
         dock: tk.Misc | None = None,
+        arp: Callable[[dict], None] | None = None,
+        arp_code: Callable[[], None] | None = None,
+        arp_learn: Callable[[str, bool], None] | None = None,
+        arp_prefs: dict | None = None,
+        set_fx: Callable[[str], None] | None = None,
+        fx: str = "",
+        regrid: Callable[[str], None] | None = None,
     ) -> None:
         """`dock`: a pane of the main window to sit in; without one it gets a
-        window of its own."""
+        window of its own. `arp(settings)`: the arpeggiator's settings changed
+        (all of them, with the window's own "to_code" and "record");
+        `arp_code()`: the arpeggio into the editor; `arp_learn("rate" or
+        "gate", True)`: a knob moves it, False: none does. `set_fx(code)`:
+        the live effects ("lpf=800, room=0.4"), heard at once and written
+        into what is recorded or put in the code."""
+        self.arp, self.arp_code, self.arp_learn = arp, arp_code, arp_learn
         self.theme, self.play, self.choose_synth = theme, play, choose_synth
         self.on_close, self.record, self.set_hold = on_close, record, set_hold
         self.length = tk.StringVar(value="key")  # key: as long as held; fixed: the synth's sus
@@ -59,7 +87,6 @@ class KeyboardWindow:
         self.synth = tk.StringVar(value="pluck")
         self.velocity = tk.IntVar(value=100)
         self.octave_text = tk.StringVar()
-        self.device = tk.StringVar(value="on-screen only")
         self.mine: set[int] = set()  # held here (mouse, computer keys)
         self.remote: set[int] = set()  # held on the MIDI keyboard
         self._keys_down: dict[str, int] = {}  # keysym -> the note it started
@@ -87,20 +114,37 @@ class KeyboardWindow:
         if set_hold is not None:
             ttk.Label(bar, text="length").pack(side=tk.LEFT, padx=(0, 6))
             self.length_box = ttk.Combobox(
-                bar, textvariable=self.length, values=("key", "fixed"), width=5, state="readonly"
+                bar, textvariable=self.length, values=("key", "controls"), width=5, state="readonly"
             )
             self.length_box.pack(side=tk.LEFT, padx=(0, 14))
             self.length_box.bind("<<ComboboxSelected>>", self._length_chosen)
         ttk.Label(bar, textvariable=self.octave_text).pack(side=tk.LEFT)
         ttk.Label(bar, text="velocity").pack(side=tk.LEFT, padx=(14, 6))
         ttk.Scale(bar, from_=1, to=127, variable=self.velocity, length=120).pack(side=tk.LEFT)
+        prefs = dict(arp_prefs or {})
+        self.arp_on = tk.BooleanVar(value=False)
+        self.arp_pattern = tk.StringVar(value=prefs.get("pattern", "up"))
+        self.arp_rate = tk.StringVar(value=prefs.get("rate", "1/16"))
+        self.arp_octaves = tk.StringVar(value=str(prefs.get("octaves", 1)))
+        self.arp_gate = tk.DoubleVar(value=float(prefs.get("gate", 0.5)))
+        self.arp_swing = tk.DoubleVar(value=float(prefs.get("swing", 0.0)))
+        self.arp_velocity = tk.StringVar(value=prefs.get("velocity", "played"))
+        self.arp_latch = tk.BooleanVar(value=bool(prefs.get("latch", False)))
+        # what "→ code" does: a player takes over, or the line only goes in
+        self.arp_to_code = tk.StringVar(value=prefs.get("to_code", "take over"))
+        # what a recording of the arpeggio becomes: its notes, or short
+        self.arp_record = tk.StringVar(value=prefs.get("record", "notes"))
+        self.arp_sources: dict[str, str] = {}
         if self.docked:  # no window to close: a × of its own (Escape and F9 too)
             close = tk.Label(
                 bar, text="×", bg=theme["panel"], fg=theme["muted"], cursor="hand2", padx=6
             )
             close.pack(side=tk.RIGHT)
             close.bind("<Button-1>", lambda e: self.close())
-        ttk.Label(bar, textvariable=self.device).pack(side=tk.RIGHT)
+        # docked, with no view open: the view tabs (the app fills it)
+        self.view_bar = tk.Frame(bar, bg=theme["panel"]) if self.docked else None
+        if self.view_bar is not None:
+            self.view_bar.pack(side=tk.RIGHT)
         rec = ttk.Frame(window, style="Panel.TFrame", padding=(8, 0, 8, 6))
         rec.pack(side=tk.TOP, fill=tk.X)
         self.root_box = ttk.Combobox(
@@ -118,6 +162,18 @@ class KeyboardWindow:
         TypeJump(self.scale_box, lambda value: self._scale_chosen(focus=False))
         TypeJump(self.root_box, lambda value: self._root_chosen(focus=False))
         ttk.Label(rec, text="scale").pack(side=tk.RIGHT, padx=(14, 6))
+        self.set_fx = set_fx
+        self.fx = tk.StringVar(value=fx)
+        if set_fx is not None:  # as the looper's: heard live, then in the code
+            self.fx_entry = ttk.Entry(rec, textvariable=self.fx, width=22)
+            self.fx_entry.pack(side=tk.RIGHT)
+            self.fx_entry.bind("<Return>", lambda e: self._fx_changed(back=True))
+            self.fx_entry.bind("<FocusOut>", lambda e: self._fx_changed())
+            self.fx_label = tk.Label(rec, text="fx", bg=theme["panel"], fg=theme["fg"],
+                                     font=(FONT_FAMILY, UI_FONT_SIZE))  # fmt: skip
+            self.fx_label.pack(side=tk.RIGHT, padx=(14, 6))
+            self._fx_sent = fx.strip()
+            Tooltip(self.fx_entry, self._fx_help, theme, (FONT_FAMILY, UI_FONT_SIZE))
         if record is not None:
             self.rec_button = ttk.Button(
                 rec, textvariable=self.rec_text, style="Small.TButton", command=self._record
@@ -128,7 +184,10 @@ class KeyboardWindow:
                 rec, textvariable=self.grid, values=list(GRIDS), width=5, state="readonly"
             )
             grids.pack(side=tk.LEFT)
-            grids.bind("<<ComboboxSelected>>", lambda e: self.canvas.focus_set())
+            grids.bind("<<ComboboxSelected>>", lambda e: self._grid_chosen())
+            self.regrid = regrid
+            Tooltip(grids, lambda: "quantize · after a take: rewrites it", theme,
+                    (FONT_FAMILY, UI_FONT_SIZE))  # fmt: skip
             ttk.Checkbutton(
                 rec,
                 text="click",
@@ -136,7 +195,19 @@ class KeyboardWindow:
                 command=lambda: self.canvas.focus_set(),
                 takefocus=False,
             ).pack(side=tk.LEFT, padx=(14, 0))
+            if arp is not None:
+                ttk.Checkbutton(
+                    rec,
+                    text="arp",
+                    variable=self.arp_on,
+                    command=self._arp_toggled,
+                    takefocus=False,
+                ).pack(side=tk.LEFT, padx=(14, 0))
             ttk.Label(rec, textvariable=self.rec_state).pack(side=tk.LEFT, padx=(14, 0))
+
+        self.arp_row: ttk.Frame | None = None
+        if arp is not None:
+            self._build_arp_row()
 
         whites = sum(1 for _, black, _ in piano.layout() if not black)
         self.canvas = canvas = tk.Canvas(
@@ -155,10 +226,10 @@ class KeyboardWindow:
         # docked, the keys go to the piano only while it has the focus (a
         # click on it): the editor's letters stay letters
         keys = canvas if self.docked else window
-        keys.bind("<KeyPress-space>", lambda e: self._record() or "break")
-        keys.bind("<KeyPress>", self._key_down)
-        keys.bind("<KeyRelease>", self._key_up)
-        keys.bind("<Escape>", lambda e: self.close())
+        keys.bind("<KeyPress-space>", lambda e: None if typing(e) else self._record() or "break")
+        keys.bind("<KeyPress>", lambda e: None if typing(e) else self._key_down(e))
+        keys.bind("<KeyRelease>", lambda e: None if typing(e) else self._key_up(e))
+        keys.bind("<Escape>", self._escape)
         self._show_octave()
         canvas.focus_set()
 
@@ -301,14 +372,14 @@ class KeyboardWindow:
         for note in before ^ self.remote:
             self._paint(note)
         if "hold" in state and self.window.focus_get() is not getattr(self, "length_box", None):
-            self.length.set("key" if state.get("hold") else "fixed")
+            self.length.set("key" if state.get("hold") else "controls")
         synth = str(state.get("synth") or "")
         if synth and self.window.focus_get() is not self.synth_box:
             self.synth.set(synth)
-        port = str(state.get("port") or "")
-        self.device.set(port.split(":")[0] if state.get("connected") and port else "on-screen only")
         if "recording" in state:
             self.show_recording(str(state.get("recording") or ""), int(state.get("recorded") or 0))
+        if isinstance(state.get("arp"), dict) and self.arp_row is not None:
+            self.show_arp(state["arp"])
 
     def show_recording(self, recording: str, notes: int = 0) -> None:
         """ "" (not recording), "armed" (the count-in) or "on"."""
@@ -326,6 +397,175 @@ class KeyboardWindow:
         if self.record is not None:
             self.record()
         self.canvas.focus_set()
+
+    # --- the arpeggiator ---------------------------------------------------------
+
+    def _escape(self, event) -> str:
+        """In a text field: back to the piano; else the keyboard closes."""
+        if typing(event):
+            self.canvas.focus_set()
+        else:
+            self.close()
+        return "break"
+
+    def _grid_chosen(self) -> None:
+        if self.regrid is not None:
+            self.regrid(self.grid.get())
+        self.canvas.focus_set()
+
+    def effects(self) -> str:
+        """The live effects as code, "" when there are none or they are wrong."""
+        text = self.fx.get().strip()
+        return "" if fx_problem(text) else text
+
+    def _fx_help(self) -> str:
+        return fx_problem(self.fx.get()) or "heard live, then in the recorded code"
+
+    def _fx_changed(self, back: bool = False) -> None:
+        text = self.fx.get().strip()
+        problem = fx_problem(text)
+        self.fx_label.configure(fg=self.theme["error" if problem else "fg"])
+        if not problem and text != self._fx_sent and self.set_fx is not None:
+            self._fx_sent = text
+            self.set_fx(text)
+        if back:
+            self.canvas.focus_set()
+
+    def _build_arp_row(self) -> None:
+        """One row between the buttons and the keys, there while it is on."""
+        theme = self.theme
+        row = self.arp_row = ttk.Frame(self.window, style="Panel.TFrame", padding=(8, 0, 8, 6))
+
+        def box(var: tk.StringVar, values, width: int) -> ttk.Combobox:
+            widget = ttk.Combobox(row, textvariable=var, values=list(values), width=width,
+                                  state="readonly")  # fmt: skip
+            widget.bind("<<ComboboxSelected>>", lambda e: self._arp_changed())
+            return widget
+
+        def label(text: str, left: int = 10) -> None:
+            ttk.Label(row, text=text).pack(side=tk.LEFT, padx=(left, 4))
+
+        self.arp_pattern_box = box(self.arp_pattern, PATTERNS, 8)
+        self.arp_pattern_box.pack(side=tk.LEFT)
+        label("step")
+        self.arp_rate_box = box(self.arp_rate, RATES, 5)
+        self.arp_rate_box.pack(side=tk.LEFT)
+        label("oct")
+        box(self.arp_octaves, ("1", "2", "3", "4"), 2).pack(side=tk.LEFT)
+        self.arp_scales: dict[str, ttk.Scale] = {}
+        for name, var, low in (("gate", self.arp_gate, 0.05), ("swing", self.arp_swing, 0.0)):
+            label(name)
+            scale = ttk.Scale(row, from_=low, to=1.0, variable=var, length=64,
+                              command=lambda value: self._arp_changed())  # fmt: skip
+            scale.pack(side=tk.LEFT)
+            self.arp_scales[name] = scale
+        label("vel")
+        box(self.arp_velocity, VELOCITIES, 6).pack(side=tk.LEFT)
+        ttk.Checkbutton(
+            row, text="latch", variable=self.arp_latch, command=self._arp_changed, takefocus=False
+        ).pack(side=tk.LEFT, padx=(10, 0))
+        if self.arp_code is not None:
+            ttk.Button(row, text="→ code", style="Small.TButton", command=self._arp_code).pack(
+                side=tk.RIGHT
+            )
+        more = ttk.Menubutton(row, text="⋯", style="Small.TButton", takefocus=False)
+        more.pack(side=tk.RIGHT, padx=(0, 6))
+        self.arp_menu = menu = tk.Menu(more, tearoff=False, bg=theme["panel"], fg=theme["fg"])
+        more.configure(menu=menu)
+        menu.add_command(label="→ code:", state="disabled")
+        for value in ("take over", "only insert"):
+            menu.add_radiobutton(label=f"  {value}", value=value, variable=self.arp_to_code,
+                                 command=self._arp_changed)  # fmt: skip
+        menu.add_command(label="a recording:", state="disabled")
+        for value, text in (("notes", "its notes"), ("short", "short, with repeats")):
+            menu.add_radiobutton(label=f"  {text}", value=value, variable=self.arp_record,
+                                 command=self._arp_changed)  # fmt: skip
+        if self.arp_learn is not None:
+            menu.add_separator()
+            for name in ("step", "gate"):
+                key = "rate" if name == "step" else name
+                menu.add_command(label=f"learn a knob for {name}",
+                                 command=lambda key=key: self._learn(key, True))  # fmt: skip
+                menu.add_command(label=f"forget the knob for {name}",
+                                 command=lambda key=key: self._learn(key, False))  # fmt: skip
+            for widget, key in ((self.arp_rate_box, "rate"), (self.arp_scales["gate"], "gate")):
+                widget.bind("<Button-3>", lambda e, key=key: self._learn_menu(e, key))
+
+    def _learn_menu(self, event, key: str) -> None:
+        menu = tk.Menu(self.window, tearoff=False, bg=self.theme["panel"], fg=self.theme["fg"])
+        source = self.arp_sources.get(key)
+        menu.add_command(label="learn a knob", command=lambda: self._learn(key, True))
+        menu.add_command(label=f"forget {source}" if source else "forget",
+                         command=lambda: self._learn(key, False),
+                         state="normal" if source else "disabled")  # fmt: skip
+        menu.tk_popup(event.x_root, event.y_root)
+
+    def _learn(self, key: str, on: bool) -> None:
+        if self.arp_learn is not None:
+            self.arp_learn(key, on)
+        self.canvas.focus_set()
+
+    def arp_settings(self) -> dict:
+        """What the window says, to send and to keep."""
+        return {
+            "on": bool(self.arp_on.get()),
+            "pattern": self.arp_pattern.get(),
+            "rate": self.arp_rate.get(),
+            "octaves": int(self.arp_octaves.get() or 1),
+            "gate": round(float(self.arp_gate.get()), 2),
+            "swing": round(float(self.arp_swing.get()), 2),
+            "velocity": self.arp_velocity.get(),
+            "latch": bool(self.arp_latch.get()),
+            "to_code": self.arp_to_code.get(),
+            "record": self.arp_record.get(),
+        }
+
+    def _arp_toggled(self) -> None:
+        self._show_arp_row()
+        self._arp_changed()
+
+    def toggle_arp(self) -> None:
+        """Alt+F9."""
+        self.arp_on.set(not self.arp_on.get())
+        self._arp_toggled()
+
+    def _show_arp_row(self) -> None:
+        row = self.arp_row
+        if row is None:
+            return
+        if self.arp_on.get() and not row.winfo_manager():
+            row.pack(side=tk.TOP, fill=tk.X, before=self.canvas)
+        elif not self.arp_on.get() and row.winfo_manager():
+            row.pack_forget()
+
+    def _arp_changed(self) -> None:
+        if self.arp is not None:
+            self.arp(self.arp_settings())
+        self.canvas.focus_set()
+
+    def _arp_code(self) -> None:
+        if self.arp_code is not None:
+            self.arp_code()
+        self.canvas.focus_set()
+
+    def show_arp(self, arp: dict) -> None:
+        """The runtime's arpeggiator: a knob may have moved the step or the gate."""
+        focus = self.window.focus_get()
+        for key, var in (("pattern", self.arp_pattern), ("rate", self.arp_rate),
+                         ("velocity", self.arp_velocity)):  # fmt: skip
+            if key in arp and focus is not getattr(self, f"arp_{key}_box", None):
+                var.set(str(arp[key]))
+        if "octaves" in arp:
+            self.arp_octaves.set(str(arp["octaves"]))
+        for key, var in (("gate", self.arp_gate), ("swing", self.arp_swing)):
+            if key in arp and focus is not self.arp_scales.get(key):
+                var.set(float(arp[key]))
+        if "latch" in arp:
+            self.arp_latch.set(bool(arp["latch"]))
+        if "on" in arp and bool(arp["on"]) != self.arp_on.get():
+            self.arp_on.set(bool(arp["on"]))
+            self._show_arp_row()
+        self.arp_sources = dict(arp.get("sources") or {})
 
     # --- playing -----------------------------------------------------------------
 

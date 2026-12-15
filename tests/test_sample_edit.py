@@ -184,7 +184,69 @@ def test_stretch_plays_the_whole_file_and_goes_back_to_loop():
 
 def test_the_steps_typed():
     assert se.order_text((0, 2, 2, None)) == "1 3 3 -"
-    assert se.parse_order("1 3 3 -", 4) == (0, 2, 2, None)
-    assert se.parse_order("1,2, 0,4", 4) == (0, 1, None, 3)
+    assert se.order_text((0, 2, 2, None), (False, True)) == "1 3r 3 -"
+    assert se.parse_order("1 3 3 -", 4) == ((0, 2, 2, None), ())
+    assert se.parse_order("1,2, 0,4", 4) == ((0, 1, None, 3), ())
+    assert se.parse_order("1 3R 3 -", 4) == ((0, 2, 2, None), (False, True, False, False))
     assert se.parse_order("1 5 1 1", 4) is None and se.parse_order(" ", 4) is None
     assert se.parse_order("1 2 3", 4) is None  # a step for each slice
+    assert se.parse_order("1 2 r 3", 4) is None  # "r" goes with a slice
+
+
+def test_backwards_the_whole_loop_and_single_steps():
+    text = 'l1 >> loop("rec/take1", dur=16, tempo=120, amp=0.5)'
+    call = se.find(text, 1)
+    cut = se.cut_of(call, 8.0)
+    back = cut.turned()  # in one piece: rate=-1
+    assert back.all_back and se.args_of(back)["rate"] == "-1"
+    _, _, new = se.write(text, call, back)
+    assert new == 'l1 >> loop("rec/take1", dur=16, tempo=120, amp=0.5, rate=-1)'
+    again = se.find(new, 1)
+    assert se.cut_of(again, 8.0) == back and back.turned() == cut
+    assert se.write(new, again, cut)[2] == text  # forwards again: rate goes
+    # sliced, the turned piece keeps its sound: the slices from the last, each backwards
+    sliced = back.sliced(4)
+    assert sliced.order == (3, 2, 1, 0) and sliced.all_back
+    assert se.write(new, again, sliced)[2] == (
+        'l1 >> loop("rec/take1", [12, 8, 4, 0], dur=4, tempo=120, amp=0.5, rate=-1)'
+    )
+    one = cut.sliced(4).flipped(1)  # a single step
+    assert one.backs == (False, True, False, False) and not one.all_back
+    line = se.write(text, call, one)[2]
+    assert line.endswith("rate=[1, -1, 1, 1])")
+    assert se.cut_of(se.find(line, 1), 8.0) == one
+    assert one.flipped(1).back == ()
+    assert not se.whole(back) and se.whole(cut)  # stretch plays forwards only
+
+
+def test_a_rate_that_is_not_ours_stays():
+    text = 'l1 >> loop("x", rate=0.5, dur=4, tempo=120)'
+    call = se.find(text, 1)
+    assert not se.rate_ours(call) and se.cut_of(call, 2.0).back == ()
+    assert se.write(text, call, se.cut_of(call, 2.0).turned())[2] == text
+    first = 'l1 >> loop("x", rate=-1, dur=4, tempo=120)'  # taken out with its comma
+    call = se.find(first, 1)
+    assert se.write(first, call, se.cut_of(call, 2.0).turned())[2] == (
+        'l1 >> loop("x", dur=4, tempo=120)'
+    )
+
+
+def test_trimming_keeps_the_loop_on_the_beat():
+    cut = se.Cut(16.3, 120.0, 0.0, 16.3)  # a file a little longer than 4 bars
+    trimmed = cut.dragged("start", 1.1, 1.0)
+    assert (trimmed.start, trimmed.length) == (1.0, 15.0)  # its end pulled onto the grid
+    assert cut.dragged("end", 9.4, 1.0).length == 9.0
+    assert cut.dragged("end", 9.4, 0.25).length == 9.5
+    late = se.Cut(16.3, 120.0, 0.3, 16.0)  # a start off the grid: the end counts from it
+    assert late.dragged("end", 8.0, 1.0).length == 8.0
+    assert cut.dragged("start", 0.3, 0.0).length == pytest.approx(16.0)  # Shift: anywhere
+    assert cut.dragged("end", 0.1, 1.0).length == 1.0  # at least a step
+    assert se.Cut(0.5, 120.0, 0.0, 0.5).fitted(1.0).length == 0.5  # no room for one
+
+
+def test_a_cut_saved_backwards(tmp_path):
+    sound = audio_file.Pcm(4, 1, 1, 1, bytes(range(1, 9)))  # 4 frames a second
+    data = audio_file.render(sound, [(0.0, 1.0, True), (1.0, 0.5), (None, 0.25)])
+    assert list(data) == [4, 3, 2, 1, 5, 6, 128]
+    cut = se.Cut(4.0, 120.0, 0.0, 4.0, 2, (1, 0), (True, False))
+    assert se.seconds_of(cut) == [(1.0, 1.0, True), (0.0, 1.0, False)]

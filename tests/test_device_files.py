@@ -15,7 +15,7 @@ SIXTEEN = {
         "transport": {"type": "button", "cc": [41, 42, 43]},
     },
     "mixer": {"fader": "fader", "pan": "knob"},
-    "instrument": {"rows": ["knob", "fader"]},
+    "player": {"rows": ["knob", "fader"]},
     "nav": {"mode": {"cc": 46}, "track_next": 59},
     "focus": {"start": {"cc": 32}},
 }
@@ -31,7 +31,7 @@ def test_a_device_with_16_columns_loads_with_its_rows_as_messages(tmp_path):
     assert spec["nav"] == {"mode": ("cc", 46, 0), "track_next": ("cc", 59, 0)}
     mapping = df.mapping(spec)
     assert mapping["columns"] == 16 and mapping["mixer"]["fader"] == list(range(16))
-    assert mapping["instrument"] == {"knob": list(range(16, 32)), "fader": list(range(16))}
+    assert mapping["player"] == {"knob": list(range(16, 32)), "fader": list(range(16))}
     assert mapping["focus"] == {"start": 32}
 
 
@@ -130,7 +130,7 @@ def test_the_nanokontrol2_file_maps_its_numbers():
     from jamcoder_agent.controllers.mapped import DEVICES
 
     new = df.mapping(df.load(DEVICES / "korg_nanokontrol2.json"))
-    assert new["instrument"] == {"knob": list(range(16, 24)), "fader": list(range(8))}
+    assert new["player"] == {"knob": list(range(16, 24)), "fader": list(range(8))}
     assert new["mixer"]["start"] == list(range(32, 40)) and new["mixer"]["mute"][0] == 48
     assert new["focus"] == {"start": 32, "mute": 48, "start_at_bar": 64}
     assert new["nav"]["mode"] == 46 and new["lights"] == "cc" and new["columns"] == 8

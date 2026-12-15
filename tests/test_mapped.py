@@ -5,6 +5,7 @@ import weakref
 import pytest
 from helpers import MixPlayer as Player
 from helpers import Var
+from test_controls import controls  # noqa: F401 - the fixture, with stand-ins for Renardo
 
 from jamcoder_agent.controllers import device_files, jcmix, mapped, roles
 
@@ -19,7 +20,7 @@ def heard(monkeypatch):
     return found
 
 
-def nano(role="Mixer + Instrument"):
+def nano(role="Mixer + Player"):
     mix = jcmix.Mix(var=Var)
     return mapped.MappedDevice("nanoKONTROL2", NANO, role, mix=mix, auto_start=False)
 
@@ -28,17 +29,17 @@ def test_the_mapping_is_found_by_port_and_says_what_each_number_is():
     assert mapped.mapping_for("nanoKONTROL2 nanoKONTROL2 _ CTR 20:0")["device"] == "nanoKONTROL2"
     assert mapped.mapping_for("Some Synth") is None
     meaning = mapped.meanings(NANO)
-    assert meaning["instrument"][0] == ("fader", 1) and meaning["instrument"][23] == ("knob", 8)
-    assert meaning["instrument"][32] == ("focus_start", 0)
+    assert meaning["player"][0] == ("fader", 1) and meaning["player"][23] == ("knob", 8)
+    assert meaning["player"][32] == ("focus_start", 0)
     assert meaning["mixer"][49] == ("mute", 2) and meaning["nav"][46] == ("mode", 0)
 
 
 def test_instrument_controls_go_to_the_ide_after_takeover(heard):
     device = nano()
-    assert device.mode == "instrument"
+    assert device.mode == "player"
     device.handle(0, 64)  # nothing to catch yet: at once
     assert heard[-1] == {
-        "event": "instrument", "device": "nanoKONTROL2", "mode": "instrument",
+        "event": "instrument", "device": "nanoKONTROL2", "mode": "player",
         "control": "fader", "slot": 1, "value": 64 / 127,
     }  # fmt: skip
     device.instrument_page("b1", {"fader": [0.9, None], "knob": [0.1]})
@@ -48,7 +49,7 @@ def test_instrument_controls_go_to_the_ide_after_takeover(heard):
     assert heard == []
     device.handle(0, 120)  # crossed 0.9 (114): caught, the screen lights it up
     assert heard[-2] == {
-        "event": "pickup", "device": "nanoKONTROL2", "mode": "instrument", "control": "fader",
+        "event": "pickup", "device": "nanoKONTROL2", "mode": "player", "control": "fader",
         "slot": 1,
     }  # fmt: skip
     assert heard[-1]["value"] == 120 / 127
@@ -58,7 +59,7 @@ def test_instrument_controls_go_to_the_ide_after_takeover(heard):
     assert heard[-1]["slot"] == 2
     device.handle(32, 127)  # S1: the focused player
     assert heard[-1] == {
-        "event": "nav", "device": "nanoKONTROL2", "action": "start", "mode": "instrument",
+        "event": "nav", "device": "nanoKONTROL2", "action": "start", "mode": "player",
         "column": "b1",
     }  # fmt: skip
 
@@ -95,8 +96,8 @@ def test_lights_show_the_mode_and_the_strips(heard):
 def test_a_role_with_a_mapping_makes_such_a_device(monkeypatch):
     monkeypatch.setattr(mapped.MappedDevice, "start", lambda self: None)
     monkeypatch.setattr(jcmix, "_shared", jcmix.Mix(var=Var))  # Renardo's TimeVar needs mido
-    device = roles._make("Instrument", "nanoKONTROL2 MIDI 1")
-    assert isinstance(device, mapped.MappedDevice) and device.modes == ["instrument"]
+    device = roles._make("Player", "nanoKONTROL2 MIDI 1")
+    assert isinstance(device, mapped.MappedDevice) and device.modes == ["player"]
     device.close()
     with pytest.raises(LookupError):
         roles._make("Mixer", "Unknown Box")
@@ -132,7 +133,8 @@ def test_learning_writes_jcmidi_cc_and_a_learned_control_overrides_the_mapping(h
         def _set(self, raw):
             self.raw = raw
 
-    control = learned._controls[(16, "", 0)] = Control()
+    control = learned._controls[("cc", 16, "", 0)] = Control()
+    control.acts = lambda: False
     control.live_mappings = lambda: ["jcmidi.cc(16).hz(200, 8000) in b1"]
     device.handle(16, 127)  # held by its parameter, whatever the mode
     assert heard == [] and control.raw == 1.0
@@ -142,30 +144,30 @@ def test_learning_writes_jcmidi_cc_and_a_learned_control_overrides_the_mapping(h
     assert heard[-1]["control"] == "knob" and control.raw == 0.0
 
 
-def test_the_ides_view_sets_the_mode_without_a_word_back(heard):
+def test_a_mode_set_without_a_word_back(heard):
     device = nano()
     d1, b1 = Player(), Player()
     device.mix.set_columns(["d1", "b1"], [d1, b1])
-    device.follow_view("mixer")  # the IDE shows the mixer
+    device.set_mode("mixer")
     navs = [h for h in heard if h["event"] == "nav"]
     assert device.mode == "mixer" and [h["action"] for h in navs] == ["bank"]  # its width only
     assert navs[0]["width"] == 8 and navs[0]["column"] == "0"
     device.handle(1, 127)  # fader 2: strip 2, not the focused player
     device.handle(1, 64)
     assert device.mix.strips[1].vol.value == 64 / 127
-    device.follow_view("instrument")
-    assert device.mode == "instrument"
-    only = nano("Instrument")
-    only.follow_view("mixer")  # no mixer mode: stays
-    assert only.mode == "instrument"
+    device.set_mode("player")
+    assert device.mode == "player"
+    only = nano("Player")
+    only.set_mode("mixer")  # no mixer mode: stays
+    assert only.mode == "player"
 
 
 def test_the_player_view_learns_the_width_of_the_instrument_device(heard):
     device = nano()
-    device.follow_view("mixer")
-    device.follow_view("instrument")
+    device.set_mode("mixer")
+    device.set_mode("player")
     widths = [h for h in heard if h.get("action") == "width"]
-    assert widths and widths[-1]["width"] == 8 and widths[-1]["mode"] == "instrument"
+    assert widths and widths[-1]["width"] == 8 and widths[-1]["mode"] == "player"
 
 
 def test_learning_names_the_device_and_the_channel_where_they_are_needed(heard, monkeypatch):
@@ -197,7 +199,7 @@ def test_mixer_lights_show_the_banks_strips_and_only_changes_are_sent(heard, mon
     monkeypatch.setattr(mapped, "_states", lambda: {"b1": {"muted": True}})
     device = nano()
     device.mix.set_columns(["d1", "b1", "", "p1"], [Playing(), Stopping(), None, Player()])
-    device.follow_view("mixer")
+    device.set_mode("mixer")
     lit = device.wanted_lights()
     assert lit[46] is False  # the mode button: off in the mixer
     assert [lit[n] for n in range(32, 40)] == [True, True] + [False] * 6  # S: what plays
@@ -233,7 +235,7 @@ def test_a_device_with_16_columns_turns_banks_of_16(heard):
     box.handle(59, 127)
     assert box.bank == 1 and heard[-1] == {
         "event": "nav", "device": "Fader Box", "action": "bank", "mode": "mixer",
-        "column": "1", "width": 16,
+        "column": "16", "width": 16,
     }  # fmt: skip
     box.handle(15, 127)  # fader 16 of bank 2: strip 32, at 1.0 already, caught at once
     box.handle(15, 64)
@@ -249,23 +251,25 @@ def test_a_device_with_16_columns_turns_banks_of_16(heard):
 
 def test_the_mode_button_goes_round_the_devices_modes(heard):
     device = mapped.MappedDevice(
-        "nano", NANO, "Mixer + Instrument + Fixed + Launcher", mix=None, auto_start=False
+        "nano", NANO, "Mixer + Player + Controls + Launcher", mix=None, auto_start=False
     )
-    assert device.modes == ["mixer", "instrument", "fixed", "launcher"]
-    assert device.mode == "instrument"  # where a device starts, when it has it
+    assert device.modes == ["mixer", "player", "controls", "launcher"]
+    assert device.mode == "player"  # where a device starts, when it has it
     order = []
     for _ in range(4):
         device.handle(46, 127)
         order.append(device.mode)
-    assert order == ["fixed", "launcher", "mixer", "instrument"]
+    assert order == ["controls", "launcher", "mixer", "player"]
     assert [h["mode"] for h in heard if h.get("action") == "mode"] == order
-    assert mapped.modes_of("Fixed + mixer") == ["mixer", "fixed"] and mapped.modes_of("") == []
+    assert (
+        mapped.modes_of("Controls + mixer") == ["mixer", "controls"] and mapped.modes_of("") == []
+    )
 
 
 def test_fixed_controls_go_to_the_ide_after_their_own_takeover(heard):
-    device = mapped.MappedDevice("nano", NANO, "Instrument + Fixed", mix=None, auto_start=False)
-    device.follow_view("fixed")
-    device.instrument_page("", {"knob": [0.5], "fader": [None, 0.2]}, mode="fixed")
+    device = mapped.MappedDevice("nano", NANO, "Player + Controls", mix=None, auto_start=False)
+    device.set_mode("controls")
+    device.instrument_page("", {"knob": [0.5], "fader": [None, 0.2]}, mode="controls")
     device.instrument_page("b1", {"knob": [0.9]})  # the player view's: not these
     heard.clear()
     device.handle(16, 0)  # knob 1 stands for 0.5: not yet
@@ -273,8 +277,8 @@ def test_fixed_controls_go_to_the_ide_after_their_own_takeover(heard):
     assert heard == []
     device.handle(16, 64)  # caught
     assert [(h["event"], h.get("mode"), h.get("control"), h.get("slot")) for h in heard] == [
-        ("pickup", "fixed", "knob", 1),
-        ("instrument", "fixed", "knob", 1),
+        ("pickup", "controls", "knob", 1),
+        ("instrument", "controls", "knob", 1),
     ]
     device.handle(32, 127)  # a focus button: nothing in this mode
     assert heard[-1]["event"] == "instrument"
@@ -283,14 +287,14 @@ def test_fixed_controls_go_to_the_ide_after_their_own_takeover(heard):
 
 
 def test_in_the_launcher_mode_the_controls_mix_only_with_the_mixer(heard):
-    alone = mapped.MappedDevice("nano", NANO, "Fixed + Launcher", mix=None, auto_start=False)
-    alone.follow_view("launcher")
+    alone = mapped.MappedDevice("nano", NANO, "Controls + Launcher", mix=None, auto_start=False)
+    alone.set_mode("launcher")
     assert alone.mode == "launcher" and alone.acts() is None
     heard.clear()
     alone.handle(0, 64)
     assert heard == []
     both = mapped.MappedDevice("nano", NANO, "Mixer + Launcher", mix=None, auto_start=False)
-    both.follow_view("launcher")
+    both.set_mode("launcher")
     assert both.acts() == "mixer"
 
 
@@ -298,18 +302,65 @@ def test_a_fast_knob_is_not_stopped_by_the_echo_of_its_own_moves(heard):
     """The IDE writes each move into the code and sends the page back: late,
     when the knob moves fast. The same page keeps a knob moved just now;
     another page is taken over as ever."""
-    device = mapped.MappedDevice("nano", NANO, "Instrument + Fixed", mix=None, auto_start=False)
-    device.follow_view("fixed")
-    device.instrument_page("", {"knob": [0.5]}, mode="fixed", page=1)
+    device = mapped.MappedDevice("nano", NANO, "Player + Controls", mix=None, auto_start=False)
+    device.set_mode("controls")
+    device.instrument_page("", {"knob": [0.5]}, mode="controls", page=1)
     device.handle(16, 64)  # caught at 0.5
     heard.clear()
     for value in (80, 100, 120):  # turned fast …
         device.handle(16, value)
-    device.instrument_page("", {"knob": [80 / 127]}, mode="fixed", page=1)  # … the echo of 80
+    device.instrument_page("", {"knob": [80 / 127]}, mode="controls", page=1)  # … the echo of 80
     device.handle(16, 127)
     values = [round(h["value"] * 127) for h in heard if h["event"] == "instrument"]
     assert values == [80, 100, 120, 127]  # not stuck at the echo
-    device.instrument_page("", {"knob": [0.1]}, mode="fixed", page=2)  # another page
+    device.instrument_page("", {"knob": [0.1]}, mode="controls", page=2)  # another page
     heard.clear()
     device.handle(16, 120)
     assert heard == []  # far from page 2's value: not yet
+
+
+def test_a_device_set_to_midi_feeds_jcmidi_only(heard, monkeypatch, controls):  # noqa: F811 - the fixture
+    from jamcoder_agent.controllers import jcmidi as jcmidi_module
+
+    learned = jcmidi_module.Learned()
+    monkeypatch.setattr(jcmidi_module, "jcmidi", learned)
+    monkeypatch.setattr(mapped, "devices", weakref.WeakSet())
+    device = mapped.MappedDevice("MPD218", {"device": "MPD218"}, "", auto_start=False)
+    assert device.acts() is None and device.modes == []
+    pad, knob = learned.note(36), learned.cc(3)
+    found = []
+    device.learn(lambda *what: found.append(what))
+    device.handle_note(36, True, 10)  # learning takes the first press
+    assert found == [("note", 36, "jcmidi.note(36, ch=10)")] and pad.raw is None
+    device.handle_note(36, True, 10)
+    device.handle(3, 127)
+    assert (pad.raw, knob.raw) == (1.0, 1.0)
+    assert [e for e in heard if e["event"] in ("player", "pickup")] == []
+
+
+def test_rec_on_the_nanokontrol2_records_the_keyboard_and_lights(heard, monkeypatch):
+    device = nano()
+    device.handle(45, 127)
+    assert heard[-1]["event"] == "nav" and heard[-1]["action"] == "record"
+    assert device.wanted_lights()[45] is False
+    monkeypatch.setattr(mapped, "_keyboard_records", lambda: True)
+    assert device.wanted_lights()[45] is True  # lit while it records
+
+
+def test_a_device_tells_the_ide_its_mode_and_nothing_while_unplugged(heard):
+    device = nano("Mixer + Player")
+    device.tell_mode()
+    device.connected = True
+    device.tell_mode()
+    told = [(e["action"], e["mode"], e["device"]) for e in heard if e["event"] == "nav"]
+    assert told == [("device", "", "nanoKONTROL2"), ("device", "player", "nanoKONTROL2")]
+
+
+def test_a_device_moves_a_strip_if_asked(heard):
+    mix = jcmix.Mix(var=Var)
+    mix.set_columns([f"p{n}" for n in range(1, 11)], [Player() for _ in range(10)])
+    box = mapped.MappedDevice("FaderBox", SIXTEEN, "Mixer", mix=mix, auto_start=False)
+    box.columns = 8
+    box.set_steps({"mixer": "column"})
+    box.handle(59, 127)
+    assert box.first == 1 and heard[-1]["column"] == "1"

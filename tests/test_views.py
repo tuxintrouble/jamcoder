@@ -63,11 +63,11 @@ def test_jckey_is_the_keyboard_code_made(monkeypatch):
     assert keys.own_volume is False
 
 
-def test_jcfix_takes_pages_of_player_parameters():
-    fix = views.JcFix()
+def test_jcctl_takes_pages_of_player_parameters():
+    fix = views.JcCtl()
     assert "page(n" in repr(fix)
     fix.page(1, knobs=["b1.lpf", None], faders=["p1.atk"])
-    assert repr(fix) == "jcfix(1: b1.lpf, p1.atk)"
+    assert repr(fix) == "jcctl(1: b1.lpf, p1.atk)"
     with pytest.raises(ValueError):
         fix.page(2, knobs=["lpf"])
     with pytest.raises(IndexError):

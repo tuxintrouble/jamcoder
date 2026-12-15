@@ -21,6 +21,7 @@ from .session import DEFAULT_PORT
 from .theme import DARK, FONT_FAMILY, UI_FONT_SIZE
 from .widgets import Tooltip
 
+IDLE_LEVELS = ("dark", "dim", "medium", "bright")  # a waiting clip's pad (launch_grid.IDLE)
 DEFAULTS = {
     "name": "",
     "session_token": True,
@@ -32,10 +33,18 @@ DEFAULTS = {
     "block_colours": True,
     "line_numbers": True,
     "params_on_new_lines": True,
-    "pv_outside": True,
     "pv_order": "split",
     "launcher_mode": "rerun",
     "launcher_follow": "cursor",
+    "device_colours": "",  # `orange = nano, sky = apc`; else in the order they come
+    "pad_idle": "dim",  # a pad whose clip does not play: dark, dim, medium, bright
+    "mixer_layout": "grow",  # the mixer: a bank at a time, or every strip (grow)
+    "mixer_step": "page",  # a device's bank buttons move a bank or a strip
+    "launcher_step": "column",  # a pad device's arrows move a page or a column / row
+    "player_layout": "grow",  # the player view: pages, or all side by side (grow)
+    "player_step": "page",  # a device's page buttons there move a page or a column
+    "controls_layout": "grow",  # the controls view: pages, or all side by side (grow)
+    "controls_step": "page",  # a device's page buttons there move a page or a column
     "pv_fill": "rows",
     "pv_exclude": "dur, sus",
     "views_window": False,
@@ -80,12 +89,20 @@ def cleaned(values: dict) -> dict:
         "block_colours": bool(values.get("block_colours", True)),
         "line_numbers": bool(values.get("line_numbers", True)),
         "params_on_new_lines": bool(values.get("params_on_new_lines", True)),
-        "pv_outside": bool(values.get("pv_outside", True)),
         "pv_order": values.get("pv_order") if values.get("pv_order") in pp.ORDERS else "split",
         "launcher_mode": values.get("launcher_mode")
         if values.get("launcher_mode") in PAD_TEXT
         else "rerun",
         "launcher_follow": "stage" if values.get("launcher_follow") == "stage" else "cursor",
+        "device_colours": str(values.get("device_colours") or ""),
+        "pad_idle": values.get("pad_idle") if values.get("pad_idle") in IDLE_LEVELS else "dim",
+        "mixer_layout": "pages" if values.get("mixer_layout") == "pages" else "grow",
+        "mixer_step": "column" if values.get("mixer_step") == "column" else "page",
+        "launcher_step": "page" if values.get("launcher_step") == "page" else "column",
+        "player_layout": "pages" if values.get("player_layout") == "pages" else "grow",
+        "player_step": "column" if values.get("player_step") == "column" else "page",
+        "controls_layout": "pages" if values.get("controls_layout") == "pages" else "grow",
+        "controls_step": "column" if values.get("controls_step") == "column" else "page",
         "pv_fill": values.get("pv_fill") if values.get("pv_fill") in pp.FILLS else "rows",
         "pv_exclude": ", ".join(sorted(pp.exclude_names(values.get("pv_exclude", "dur, sus")))),
         "views_window": bool(values.get("views_window", False)),
@@ -145,6 +162,8 @@ def complete_after(value) -> int:
 
 PAD_TEXT = {"rerun": "runs again", "toggle": "stops"}  # launcher.MODES
 FOLLOW_TEXT = {"cursor": "goes to its block", "stage": "stays where it is"}
+LAYOUT_TEXT = {"pages": "a page at a time", "grow": "all pages side by side"}
+STEP_TEXT = {"page": "a page", "column": "a column"}
 ORDER_TEXT = {"split": "synth below, effects above", "code": "mixed, as in the code"}
 FILL_TEXT = {"rows": "row by row", "columns": "column by column"}
 RULER_CHOICES = ("off", "72", "80", "88", "100", "120")
@@ -300,6 +319,7 @@ class _Form:
 
     def heading(self, text: str) -> None:
         top = 0 if self._row == 0 else 14
+        text = text[:1].upper() + text[1:]  # a title: capital first, the rest as it is
         label = ttk.Label(self.body, text=text, style="Heading.TLabel")
         label.grid(row=self._row, column=0, columnspan=2, sticky="w", pady=(top, 4))
         self._keep(label)
@@ -308,6 +328,7 @@ class _Form:
     def row(self, label: str, widget: tk.Widget, hint: str = "") -> None:
         name = ttk.Label(self.body, text=label)
         name.grid(row=self._row, column=0, sticky="nw", pady=5)
+        self._label_width = max(getattr(self, "_label_width", 0), name.winfo_reqwidth())
         widget.grid(row=self._row, column=1, sticky="w", padx=(16, 0), pady=3)
         self._keep(name, widget)
         self._row += 1
@@ -348,7 +369,7 @@ class _Form:
     def _page(self, name: str) -> ttk.Frame:
         """A page of the dialog; the rows that follow go onto it."""
         page = ttk.Frame(self.pages, style="Panel.TFrame", padding=(6, 12, 6, 6))
-        self.pages.add(page, text=name)
+        self.pages.add(page, text=name[:1].upper() + name[1:])  # a title: capital first
         self.body, self._row = page, 0
         return page
 
@@ -358,15 +379,22 @@ LIVE_KEYS = ("console_side", "osc_side", "auto_hide_right", "auto_hide_bottom")
 
 class RoleList:
     """What each MIDI input is for: a line per input, its kind to choose
-    (keyboard, a device with a device file, a controller with a profile) and,
-    for a device, its modes to tick. Where a panel goes is not here: panels
-    work without a device too (page editor, "panels")."""
+    (keyboard, a device with a device file, or MIDI: its controls only in
+    code) and, for a device, its modes to tick. At the end of each line the
+    monitor: what the input sent last ("cc 74 = 64")."""
 
     def __init__(self, form: _Form, parent, stored, ports) -> None:
         self.form = form
         self.frame = ttk.Frame(parent, style="Panel.TFrame")
         self.roles: dict[str, tuple[tk.StringVar, dict[str, tk.BooleanVar]]] = {}
+        self.sent: dict[str, tk.StringVar] = {}  # port key -> what it sent last
         self.fill(stored, ports)
+
+    def heard(self, key: str, text: str) -> None:
+        """The monitor: the input `key` sent this."""
+        variable = self.sent.get(key)
+        if variable is not None:
+            variable.set(text)
 
     def fill(self, stored, ports) -> None:
         """(Again) a line per input; what was chosen here stays chosen."""
@@ -400,13 +428,17 @@ class RoleList:
                 )
             note = ttk.Label(self.frame, style="Muted.TLabel")
             note.grid(row=row, column=3, sticky="w")
+            sent = self.sent.setdefault(key, tk.StringVar(value=""))
+            ttk.Label(self.frame, textvariable=sent, width=18).grid(
+                row=row, column=4, sticky="w", padx=(8, 0)
+            )
 
             def show(
                 *_, kind=kind, ticks=ticks, boxes=boxes, note=note, live=connected, hint=suggested
             ):
                 found = roles.from_label(kind.get())
                 if found == roles.DEVICE and not any(v.get() for v in ticks.values()):
-                    ticks["Instrument"].set(True)  # a device is there for something
+                    ticks["Player"].set(True)  # a device is there for something
                 if found == roles.DEVICE:
                     boxes.grid()
                 else:
@@ -521,7 +553,10 @@ class SettingsDialog(_Form):
         on_restart: Callable[[], None] | None = None,
         pack_folder: str = "",
         refresh_options: Callable[[], list[Option]] | None = None,
+        monitor: Callable[[bool], None] | None = None,
     ) -> None:
+        """`monitor(True)`: the MIDI inputs say what they send (`midi_heard`)
+        while it is open; False when it closes."""
         super().__init__(parent, "Settings – JamCoder", theme)
         self.on_save = on_save
         self.on_live = on_live or (lambda values: None)
@@ -550,10 +585,18 @@ class SettingsDialog(_Form):
         column = ruler(current.get("ruler", 80))
         self.ruler = tk.StringVar(value=str(column) if column else "off")
         self.params_lines = tk.BooleanVar(value=bool(current["params_on_new_lines"]))
-        self.pv_outside = tk.BooleanVar(value=bool(current["pv_outside"]))
         self.pv_order = tk.StringVar(value=ORDER_TEXT[current["pv_order"]])
         self.launcher_mode = tk.StringVar(value=PAD_TEXT[current["launcher_mode"]])
         self.launcher_follow = tk.StringVar(value=FOLLOW_TEXT[current["launcher_follow"]])
+        self.device_colours = tk.StringVar(value=current["device_colours"])
+        self.pad_idle = tk.StringVar(value=current["pad_idle"])
+        self.mixer_layout = tk.StringVar(value=LAYOUT_TEXT[current["mixer_layout"]])
+        self.mixer_step = tk.StringVar(value=STEP_TEXT[current["mixer_step"]])
+        self.launcher_step = tk.StringVar(value=STEP_TEXT[current["launcher_step"]])
+        self.player_layout = tk.StringVar(value=LAYOUT_TEXT[current["player_layout"]])
+        self.player_step = tk.StringVar(value=STEP_TEXT[current["player_step"]])
+        self.controls_layout = tk.StringVar(value=LAYOUT_TEXT[current["controls_layout"]])
+        self.controls_step = tk.StringVar(value=STEP_TEXT[current["controls_step"]])
         self.pv_fill = tk.StringVar(value=FILL_TEXT[current["pv_fill"]])
         self.pv_exclude = tk.StringVar(value=str(current["pv_exclude"]))
         self.views_window = tk.BooleanVar(value=bool(current["views_window"]))
@@ -564,6 +607,7 @@ class SettingsDialog(_Form):
         # the looper's (its window sets them): kept as they are
         self._loop_kept = {k: v for k, v in current.items() if k.startswith("loop_")}
         self.fields: dict[str, tk.Variable | FolderList | CodeField] = {}
+        self._choice_boxes: dict[str, ttk.Combobox] = {}  # "choice" options, to fill again
         stored = option_values(self.options, settings.get(backend_name))
         docked = current.get("docked")
         self._docked_before = dict(docked) if isinstance(docked, dict) else {}
@@ -579,13 +623,15 @@ class SettingsDialog(_Form):
         self._general_page(self._page("general"))
         self._editor_page(self._page("editor"))
         self._colours_page(self._page("colours"))
-        self._player_view_page(self._page("player view"))
+        self._player_view_page(self._page("views"))
         engine = self._page("engine")
         self._engine_page(engine, stored)
         self._sounds_page(self._page("samples & recording"), stored, pack_folder)
         if "devices" in pages:
             self._devices_page(self._page("devices"), stored)
         self._session_page(self._page("session"))
+        for page in self.pages.winfo_children():  # the fields start at one place on every page
+            page.columnconfigure(0, minsize=self._label_width)
         self.body, self._row = outer, 1
         self._live_start = self.live_values()
         self._start_values = self._at_start_values()
@@ -598,6 +644,17 @@ class SettingsDialog(_Form):
         self.window.bind("<Return>", self._return)
         self.window.bind("<Escape>", lambda e: self.cancel())
         self.window.protocol("WM_DELETE_WINDOW", self.cancel)
+        if monitor is not None:
+            monitor(True)
+            self.window.bind(
+                "<Destroy>", lambda e: monitor(False) if e.widget is self.window else None, add=True
+            )
+
+    def midi_heard(self, payload: dict) -> None:
+        """What a MIDI input sent last, beside its line on the page *devices*."""
+        for field in self.fields.values():
+            if isinstance(field, RoleList):
+                field.heard(str(payload.get("port") or ""), str(payload.get("text") or ""))
 
     # --- pages -------------------------------------------------------------------
 
@@ -669,22 +726,18 @@ class SettingsDialog(_Form):
         self.row("new file", self.header, "starts every new file; {date} {time} {name} {title}")
 
     def _player_view_page(self, page) -> None:
-        """Which parameters get controls, in which order (player_params.arrange)."""
-        self.heading("controls")
+        """Which parameters get controls, in which order (player_params.arrange);
+        how the controls view shows its pages."""
+        self.heading("player")
         self.row(
             "order",
             self._combo(page, self.pv_order, ORDER_TEXT.values(), 28),
-            "page 1 holds what the code names, in its order; new ones go to the end",
+            "what the code names, in its order; new ones go to the end",
         )
         self.row(
             "as in the code",
             self._combo(page, self.pv_fill, FILL_TEXT.values(), 28),
             "mixed: the row of knobs first, or knob and fader of each column",
-        )
-        self.row(
-            "not in the code",
-            ttk.Checkbutton(page, variable=self.pv_outside, text="get controls too, behind"),
-            "from page 2 on, their line grey",
         )
         self.row(
             "never",
@@ -694,8 +747,27 @@ class SettingsDialog(_Form):
         self.row(
             "new parameters",
             ttk.Checkbutton(page, variable=self.params_lines, text="on a line of their own"),
-            "what the player view adds to a line; off: at its end",
+            "what + parameter adds to a line; off: at its end",
         )
+        self.heading("pages · a device's ◀ ▶ move")
+        for name, layout, step in (
+            # in the order of their keys: F6, F7, Shift+F7, F8
+            ("mixer", self.mixer_layout, self.mixer_step),
+            ("player", self.player_layout, self.player_step),
+            ("controls", self.controls_layout, self.controls_step),
+            ("launcher", None, self.launcher_step),
+        ):
+            pair = ttk.Frame(page)
+            if layout is not None:
+                self._combo(pair, layout, LAYOUT_TEXT.values(), 20).pack(side="left")
+            else:  # it always grows: shown as the others, not to be chosen
+                self._launcher_grows = tk.StringVar(value=LAYOUT_TEXT["grow"])
+                box = self._combo(pair, self._launcher_grows, [LAYOUT_TEXT["grow"]], 20)
+                box.configure(state="disabled")
+                box.pack(side="left")
+            self._combo(pair, step, STEP_TEXT.values(), 9).pack(side="left", padx=(8, 0))
+            self.row(name, pair)
+        self.note("side by side: a frame shows what the device reaches", column=1)
 
     def _colours_page(self, page) -> None:
         """The tracks' colours: rules by name, the palette to choose from."""
@@ -813,6 +885,11 @@ class SettingsDialog(_Form):
                 ttk.Button(page, text="look again", style="Small.TButton", command=self.refresh),
                 "for a device plugged in now",
             )
+        self.row(
+            "colours",
+            ttk.Entry(page, textvariable=self.device_colours, width=36),
+            "orange = nano, sky = apc; else orange, sky, magenta … as they come",
+        )
         self.heading("launcher")
         self.row(
             "a playing pad",
@@ -823,6 +900,11 @@ class SettingsDialog(_Form):
             "the editor",
             self._combo(page, self.launcher_follow, FOLLOW_TEXT.values(), 24),
             "when a pad runs a block",
+        )
+        self.row(
+            "a waiting clip",
+            self._combo(page, self.pad_idle, IDLE_LEVELS, 24),
+            "how bright its pad is on the device (playing: full)",
         )
 
     def _session_page(self, page) -> None:
@@ -872,6 +954,12 @@ class SettingsDialog(_Form):
             field = RoleList(self, page, value, option.choices)
             self.fields[option.key] = field
             self.row(label, field.frame, option.hint)
+        elif option.kind == "choice":
+            variable = tk.StringVar(value=str(value or option.default))
+            self.fields[option.key] = variable
+            box = self._combo(page, variable, option.choices, 36)
+            self._choice_boxes[option.key] = box
+            self.row(label, box, option.hint)
         elif option.kind == "code":
             field = CodeField(self._text(page, 44, 5), str(value))
             self.fields[option.key] = field
@@ -912,6 +1000,9 @@ class SettingsDialog(_Form):
                 for key, field in self.fields.items():
                     if isinstance(field, RoleList) and key in fresh:
                         field.fill({}, fresh[key].choices)
+                for key, box in self._choice_boxes.items():
+                    if key in fresh:
+                        box.configure(values=fresh[key].choices)
             except tk.TclError:
                 pass  # closed meanwhile
 
@@ -964,10 +1055,28 @@ class SettingsDialog(_Form):
                 "line_numbers": self.line_numbers.get(),
                 "ruler": ruler(self.ruler.get()),
                 "params_on_new_lines": self.params_lines.get(),
-                "pv_outside": self.pv_outside.get(),
                 "pv_order": next(k for k, v in ORDER_TEXT.items() if v == self.pv_order.get()),
                 "launcher_mode": next(
                     k for k, v in PAD_TEXT.items() if v == self.launcher_mode.get()
+                ),
+                "device_colours": self.device_colours.get().strip(),
+                "pad_idle": self.pad_idle.get(),
+                "mixer_layout": next(
+                    k for k, v in LAYOUT_TEXT.items() if v == self.mixer_layout.get()
+                ),
+                "mixer_step": next(k for k, v in STEP_TEXT.items() if v == self.mixer_step.get()),
+                "launcher_step": next(
+                    k for k, v in STEP_TEXT.items() if v == self.launcher_step.get()
+                ),
+                "player_layout": next(
+                    k for k, v in LAYOUT_TEXT.items() if v == self.player_layout.get()
+                ),
+                "player_step": next(k for k, v in STEP_TEXT.items() if v == self.player_step.get()),
+                "controls_layout": next(
+                    k for k, v in LAYOUT_TEXT.items() if v == self.controls_layout.get()
+                ),
+                "controls_step": next(
+                    k for k, v in STEP_TEXT.items() if v == self.controls_step.get()
                 ),
                 "launcher_follow": next(
                     k for k, v in FOLLOW_TEXT.items() if v == self.launcher_follow.get()

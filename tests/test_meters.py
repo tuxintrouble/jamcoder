@@ -68,6 +68,23 @@ def test_the_master_is_made_once_it_is_not_1_and_set_after(tmp_path):
     assert "jamcoder_master" in meters.scd(1) and "ReplaceOut" in meters.scd(1)
 
 
+def test_the_masters_pan_is_made_when_not_in_the_middle(tmp_path):
+    from jamcoder_agent.oscmsg import parse
+
+    found, server, _clock, _sent = make(tmp_path)
+    out = []
+    server.loadSynthDef = lambda *a: None
+    found._send = lambda data: out.append(parse(data))
+    found._ready = True
+    found.set_master_pan(0.0)  # the middle: no synth for nothing
+    assert out == []
+    found.set_master_pan(-0.5)
+    assert out[1][0] == "/s_new" and out[1][1][-2:] == ["pan", -0.5]
+    found.set_master_pan(2)  # kept in range
+    assert out[-1] == ("/n_set", [meters.MASTER_NODE, "pan", 1.0])
+    assert "Balance2.ar" in meters.scd(1)
+
+
 def test_the_view_and_the_apc_move_the_master_through_the_mix():
     from test_jcmix import Var
 
@@ -105,7 +122,7 @@ def test_a_learned_control_moves_the_master():
     knob._set(0.25)
     found.master_tick()
     found.master_tick()
-    assert heard == [0.25] and found.mixer_master() == {"level": 0.25, "source": "knob"}
+    assert heard == [0.25] and found.mixer_master() == {"level": 0.25, "pan": 0.0, "source": "knob"}
     found.master_source("")
     knob._set(0.9)
     found.master_tick()

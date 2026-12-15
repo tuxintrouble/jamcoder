@@ -1,0 +1,127 @@
+"""The keyboard's arpeggiator in the app: its row in the keyboard, Alt+F9 to
+switch it on and off, "→ code" (Alt+Shift+F9) to put the arpeggio held
+into the editor as a player, and knobs that move its step and gate.
+
+The arpeggiator itself runs in the agent (controllers/arpeggio.py), so it
+plays from a MIDI keyboard as from the window. Its settings are kept for
+the next start; on goes off with each start."""
+
+from __future__ import annotations
+
+from . import arp_code, recording
+
+PLAYER_PREFIX = "a"  # a1, a2, …
+AGENT_KEYS = ("on", "pattern", "rate", "octaves", "gate", "swing", "velocity", "latch")
+
+
+class ArpPart:
+    """Mixed into `App`."""
+
+    _arp_was_on: bool = False
+
+    def arp_prefs(self) -> dict:
+        return dict(self.settings.get("arp") or {})
+
+    def arp_changed(self, settings: dict) -> None:
+        """The keyboard's arp row changed: to the runtime, and kept."""
+        self.settings["arp"] = {k: v for k, v in settings.items() if k != "on"}
+        self._save_settings_soon()
+        on = bool(settings.get("on"))
+        sources = None
+        if on and not self._arp_was_on:  # the knobs it had, again
+            sources = dict(self.settings.get("arp_sources") or {}) or None
+        self._arp_was_on = on
+        self.backend.keyboard_arp({k: settings[k] for k in AGENT_KEYS if k in settings}, sources)
+
+    def arp_restore(self) -> None:
+        """The keyboard opens: an arpeggiator that is off gets the settings
+        kept from last time (one that plays keeps its own)."""
+        if ((self._keyboard_state or {}).get("arp") or {}).get("on"):
+            return
+        prefs = {k: v for k, v in self.arp_prefs().items() if k in AGENT_KEYS and k != "on"}
+        if prefs:
+            self.backend.keyboard_arp(prefs)
+
+    def toggle_arp(self) -> None:
+        """Alt+F9: the arpeggiator on or off, with the keyboard window or
+        without (it plays from the MIDI keyboard all the same)."""
+        if not self.backend.capabilities.keyboard:
+            self.say(f"{self.backend.name}: no keyboard")
+            return
+        window = self.keyboard_window
+        if window is not None:
+            window.toggle_arp()
+            on = window.arp_on.get()
+        else:
+            on = not bool(((self._keyboard_state or {}).get("arp") or {}).get("on"))
+            self.arp_changed({**self.arp_prefs(), "on": on})
+        self.say("arpeggio on" if on else "arpeggio off")
+
+    def arp_learn(self, key: str, on: bool) -> None:
+        """A knob for the step ("rate") or the gate, or none."""
+        name = "step" if key == "rate" else key
+        sources = self.settings.setdefault("arp_sources", {})
+        if not on:
+            sources.pop(key, None)
+            self._save_settings_soon()
+            self.backend.keyboard_arp(None, {key: ""})
+            self.say(f"arpeggio {name}: no knob")
+            return
+        if not self.backend.capabilities.controller:
+            self.say("no controller")
+            return
+        self.say(f"move a knob for the arpeggio's {name} (Esc cancels)")
+        self._learning = "arp"
+
+        def learned(found: dict | None) -> None:
+            if self._learning == "arp":
+                self._learning = None
+            if found is None:
+                self.say("no control moved")
+                return
+            code = found.get("control") or f"jcmidi.cc({found.get('number')})"
+            sources[key] = code
+            self._save_settings_soon()
+            self.backend.keyboard_arp(None, {key: code})
+            self.say(f"arpeggio {name}: {code}")
+
+        self.backend.controller_learn(learned, self._controller_name or None)
+
+    def arp_to_code(self) -> None:
+        """The arpeggio held now as a player after the cursor's block. With
+        "take over" it runs at once and plays on from its first beat, where
+        the arpeggio stops; with "only insert" it waits for Ctrl+Enter."""
+        tab = self.tab
+        state = self._keyboard_state or {}
+        arp = state.get("arp") or {}
+        if tab is None or tab.plain:
+            self.say("arpeggio: no tab for its code")
+            return
+        used = {p.name for p in tab.players} | set(self.player_states)
+        name = recording.free_player(used, PLAYER_PREFIX)
+        window = self.keyboard_window
+        synth = state.get("synth") or (window.synth.get() if window is not None else "pluck")
+        code = recording.with_fx(arp_code.player_code(arp, name, synth), self.keyboard_effects())
+        if not code:
+            self.say("arpeggio: hold some keys first")
+            return
+        take_over = self.arp_prefs().get("to_code", "take over") == "take over"
+        self._insert_statement(tab, code, run=take_over)
+        if not take_over:
+            self.say(f"{name}: Ctrl+Enter plays it")
+            return
+
+        def handed(answer: dict) -> None:
+            if answer.get("beat") is None:
+                self.say(f"{name} plays; the arpeggio did not stop")
+            else:
+                self.say(f"{name} plays the arpeggio from beat {answer['beat']:g}")
+
+        self.backend.keyboard_arp(None, None, name, handed)
+
+    def arp_take_code(self, take: dict, name: str, synth: str, grid: float) -> str:
+        """A recording with the arpeggio: its notes, or short."""
+        arp = take.get("arp") or {}
+        if self.arp_prefs().get("record") == "short":
+            return arp_code.compact_code(take, name, synth)
+        return recording.to_code(take, name, synth, float(arp.get("rate") or grid))

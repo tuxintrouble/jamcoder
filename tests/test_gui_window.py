@@ -631,14 +631,14 @@ def test_settings_pages_apply_panel_places_at_once_and_restart_on_demand(app, mo
     pump(app)
     names = [dialog.pages.tab(i, "text") for i in range(dialog.pages.index("end"))]
     assert names == [
-        "general",
-        "editor",
-        "colours",
-        "player view",
-        "engine",
-        "samples & recording",
-        "devices",
-        "session",
+        "General",
+        "Editor",
+        "Colours",
+        "Views",
+        "Engine",
+        "Samples & recording",
+        "Devices",
+        "Session",
     ]
     assert dialog.pages.index("current") == 4  # Renardo not found: the engine page first
     restart = dialog.groups["restart"]
@@ -673,12 +673,19 @@ def test_settings_pages_apply_panel_places_at_once_and_restart_on_demand(app, mo
     kind.set("not used")
     kind, ticks = devices.roles["apc mini mk2"]
     ticks["Mixer"].set(False)
-    ticks["Fixed"].set(True)
+    ticks["Controls"].set(True)
     pump(app)
     assert devices.frame.grid_slaves(row=0, column=2)[0].winfo_ismapped()  # the modes, shown
     assert not devices.frame.grid_slaves(row=1, column=2)  # not used: no modes
+    assert app.backend.monitoring  # open: the inputs say what they send
+    heard = {"port": "keystation mini 32 mk3", "name": "Keystation", "text": "note 60"}
+    app.backend.post("midi_heard", heard)
+    pump(app)
+    assert devices.frame.grid_slaves(row=1, column=4)[0].cget("text") == "note 60"
     shot(app, "settings_devices", dialog.window)
-    assert dialog.values()[app.backend.name]["midi_roles"] == {"apc mini mk2": "Fixed + Launcher"}
+    assert dialog.values()[app.backend.name]["midi_roles"] == {
+        "apc mini mk2": "Controls + Launcher"
+    }
     # where panels go is on the page general, for each kind, with or without a device
     window = dialog.panel_windows["keyboard"]
     assert window.get() is True and list(dialog.panel_windows) == ["keyboard"]
@@ -761,10 +768,10 @@ def test_after_a_theme_switch_the_bottom_shows_again(app):
     pump(app)
     assert app.player_view is not None and app.player_view.winfo_exists()  # open again
     app.toggle_player_view()
-    assert app.player_view is None
+    assert app._views_folded  # folded to its head
     app.toggle_player_view()
     pump(app)
-    assert app.player_view.winfo_ismapped()
+    assert app.player_view.winfo_ismapped() and not app._views_folded
     was = app._console_shown()
     app.toggle_console()
     pump(app)
@@ -803,7 +810,7 @@ def test_every_menu_key_is_in_the_manuals_key_table(app):
             elif item[1]:
                 arrows = {"Down": "↓", "Up": "↑", "PgUp": "PgUp", "PgDn": "PgDn"}
                 keys = []
-                for part in item[1].split(" / "):  # Ctrl+/ is one key
+                for part in item[1].replace(" · ", " / ").split(" / "):  # Ctrl+/ is one key
                     plus = part.strip().split("+")
                     keys.append("+".join(arrows.get(p, p) for p in plus) if plus[-1] else part)
                 if not all(f"`{key}`" in table for key in keys):
@@ -838,3 +845,56 @@ def test_settings_open_with_values_edited_by_hand(app):
     pump(app)
     assert dialog.window.winfo_exists()
     dialog.close()
+
+
+def test_a_view_folds_to_its_head_and_comes_back(app):
+    app.show_control_view("mixer")
+    until(app, lambda: app.mixer_view is not None)
+    pump(app)
+    full = app.mixer_view.winfo_height()
+    arrow = app.mixer_view.fold_arrow
+    assert arrow.cget("text") == "▾"
+    arrow.event_generate("<Button-1>")  # down to its head: title and tabs stay
+    until(app, lambda: app.mixer_view.winfo_height() < full / 3)
+    assert (
+        app.mixer_view.fold_arrow.cget("text") == "▴"
+        and app.mixer_view.tabs["player"].winfo_ismapped()
+    )
+    assert app.settings["views"] == {"view": "mixer", "folded": True}
+    app.toggle_view("mixer")  # F6 on the folded mixer: up again
+    until(app, lambda: app.mixer_view.winfo_height() >= full - 2)
+    app.toggle_view("mixer")  # and folded
+    until(app, lambda: app._views_folded)
+    app.toggle_view("launcher")  # another view comes open
+    until(app, lambda: app.launcher_view is not None and not app._views_folded)
+    app._close_control_views()
+    app.settings["views"] = {"view": "player", "folded": True}
+    app.restore_views()  # the next start: as last time
+    until(app, lambda: app.player_view is not None and app._views_folded)
+
+
+def test_a_smaller_console_keeps_its_last_line_in_sight(app):
+    for number in range(80):
+        app.log(f"line {number}")
+    pump(app)
+    assert app.logbox.yview()[1] == 1.0
+    app.show_control_view("launcher")  # the console gets less room
+    pump(app, 0.3)
+    assert app.logbox.yview()[1] == 1.0
+
+
+def test_a_choice_option_is_a_list_and_is_saved(app, monkeypatch):
+    from jamcoder.backends.base import Option
+
+    choices = ("SuperCollider's own", "Synth:Out 1 24:0")
+    options = [Option("midi_out", "MIDI out", "choice", choices[0], "where MidiOut plays",
+                      choices, page="devices")]  # fmt: skip
+    monkeypatch.setattr(app.backend, "options", lambda: options)
+    dialog = app.show_settings()
+    pump(app)
+    assert dialog.fields["midi_out"].get() == choices[0]
+    assert list(dialog._choice_boxes["midi_out"].cget("values")) == list(choices)
+    dialog.fields["midi_out"].set(choices[1])
+    dialog.save()
+    pump(app)
+    assert app.backend.configured["midi_out"] == choices[1]

@@ -42,7 +42,6 @@ RENARDO_NAMES = frozenset(
         "expvar",
         "bounce",
         "once",
-        "Controller",
         "sinvar",
         "Pvar",
         "PRand",
@@ -102,7 +101,6 @@ RENARDO_CALLS = frozenset(
         "sinvar",
         "bounce",
         "once",
-        "Controller",
         "nextBar",
         "futureBar",
     }

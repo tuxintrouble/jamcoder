@@ -29,16 +29,32 @@ class FakeScsynth:
                 data, sender = self.sock.recvfrom(65536)
             except OSError:
                 continue
-            address, args = parse(data)
-            if address == "/s_new":
-                if args[0] in self.known:
-                    self.created.append(args)
-                else:
-                    self.sock.sendto(message("/fail", "/s_new", "SynthDef not found"), sender)
-            elif address == "/n_free":
-                pass
-            elif address == "/sync":
-                self.sock.sendto(message("/synced", args[0]), sender)
+            for packet in self._packets(data):
+                self._answer(packet, sender)
+
+    @staticmethod
+    def _packets(data):
+        """A message, or the messages of a bundle (`#bundle`, time tag, sized parts)."""
+        if not data.startswith(b"#bundle"):
+            return [data]
+        out, at = [], 16
+        while at + 4 <= len(data):
+            size = int.from_bytes(data[at : at + 4], "big")
+            out.append(data[at + 4 : at + 4 + size])
+            at += 4 + size
+        return out
+
+    def _answer(self, data, sender):
+        address, args = parse(data)
+        if address == "/s_new":
+            if args[0] in self.known:
+                self.created.append(args)
+            else:
+                self.sock.sendto(message("/fail", "/s_new", "SynthDef not found"), sender)
+        elif address == "/n_free":
+            pass
+        elif address == "/sync":
+            self.sock.sendto(message("/synced", args[0]), sender)
 
     def close(self):
         self.running = False

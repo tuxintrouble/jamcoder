@@ -17,7 +17,6 @@ from typing import Any
 
 ALIASES = {
     "live_play": __name__ + ".live_play",
-    "midi_controller": __name__ + ".midi_controller",
     "apc_mini": __name__ + ".apc_mini",
     "launchpad": __name__ + ".launchpad",
     "launch_grid": __name__ + ".launch_grid",
@@ -90,6 +89,19 @@ def set_keyboard_port(name: str) -> None:
         keyboard.connect()
 
 
+keyboard_more: list[str] = []
+"""Further inputs with the role *keyboard* (an APC mini's note port, next to
+the Keystation): the same LivePlay hears them too."""
+
+
+def set_keyboard_more(names: list[str]) -> None:
+    global keyboard_more
+    keyboard_more = [str(n).strip() for n in names if str(n).strip()]
+    keyboard = active_keyboard()
+    if keyboard is not None:
+        keyboard.listen_more()
+
+
 midi_roles: dict[str, str] = {}
 """{port key: role} from the IDE's settings (roles.py): the devices JamCoder
 starts by itself when they are plugged in."""
@@ -109,6 +121,8 @@ def set_roles(new: dict[str, str]) -> None:
         set_keyboard_port(keys[0])
     elif not keys and any(role == roles.KEYBOARD for role in old.values()):
         set_keyboard_port("")
+    if keys[1:] != keyboard_more:
+        set_keyboard_more(keys[1:])
 
 
 def plug_tick(names: list[str] | None = None) -> None:
@@ -129,6 +143,19 @@ def plug_tick(names: list[str] | None = None) -> None:
         keyboard.replug(names)
     elif find_port(names, keyboard_port) is not None:
         importlib.import_module(ALIASES["live_play"]).LivePlay("pluck")
+
+
+def midi_outputs() -> list[str]:
+    """Names of the MIDI outputs, or [] without mido. Opens nothing."""
+    try:
+        import mido
+
+        return [str(name) for name in mido.get_output_names()]
+    except ImportError:
+        return []
+    except Exception as exc:
+        print(f"[caw-agent] MIDI outputs not listed: {exc!r}", flush=True)
+        return []
 
 
 def midi_ports() -> list[str]:
@@ -235,9 +262,3 @@ def named(name: str | None) -> Any:
     if not name:
         return shown()
     return devices().get(str(name))
-
-
-def Controller(*args: Any, **kwargs: Any) -> Any:  # noqa: N802 - a class to live code
-    """Any MIDI controller (see midi_controller.py). Loads mido only when used."""
-    module = importlib.import_module(ALIASES["midi_controller"])
-    return module.MidiController(*args, **kwargs)

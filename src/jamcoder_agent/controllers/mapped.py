@@ -4,7 +4,7 @@ device_files.mapping() turns the file into a mapping: which MIDI number is
 which logical control, nothing more:
 
     {"device": "nanoKONTROL2", "port": "nanoKONTROL2",
-     "instrument": {"fader": [0, …], "knob": [16, …]},
+     "player": {"fader": [0, …], "knob": [16, …]},
      "mixer": {"fader": […], "pan": […], "start": […], "mute": […],
                "start_at_bar": […], "solo": […]},
      "focus": {"start": 32, "mute": 48, "start_at_bar": 64},
@@ -17,7 +17,7 @@ settings give it (`modes_of`), its mode button goes round them in this
 order: *mixer* (its controls are the shared mixer's strips, jcmix.py, in
 banks as wide as the file's `columns`), *instrument* (the player view's: an
 `instrument` event to the IDE, which writes into the code as the mouse
-does), *fixed* (the fixed controls, `jcfix`: the same event, mode "fixed")
+does), *fixed* (the fixed controls, `jcctl`: the same event, mode "controls")
 and *launcher* (the IDE shows the launcher; the controls mix, if *mixer* is
 one of its modes).
 `nav` buttons switch the mode, page the players or banks and the
@@ -46,7 +46,7 @@ KEEP = 0.15  # a value this near the control (rounded to whole steps) keeps it c
 # what comes is the IDE's echo of its own moves, late when it moves fast
 ECHO_SECONDS = 0.6
 LIGHTS_SECONDS = 0.1
-MODES = ("mixer", "instrument", "fixed", "launcher")  # the order a mode button goes round
+MODES = ("mixer", "player", "controls", "launcher")  # the order a mode button goes round
 
 _hook: Any = None  # the agent's way to the IDE: hook({"event": …, …})
 _states: Any = None  # () -> {player: {"muted": …, "solo": …}}
@@ -65,7 +65,7 @@ def pickup(mode: str, control: str, slot: int, device: str) -> None:
 
 
 def modes_of(role: str) -> list[str]:
-    """The modes of a role as the settings store it ("Mixer + Fixed"), in MODES order."""
+    """The modes of a role as the settings store it ("Mixer + Controls"), in MODES order."""
     parts = {part.strip() for part in str(role or "").lower().split("+")}
     return [mode for mode in MODES if mode in parts]
 
@@ -74,6 +74,16 @@ def emit(event: str, **fields: Any) -> None:
     """To the IDE (any device)."""
     if _hook is not None:
         _hook({"event": event, **fields})
+
+
+def _keyboard_records() -> bool:
+    try:
+        from . import active_keyboard
+
+        keyboard = active_keyboard()
+        return keyboard is not None and getattr(keyboard, "_rec", None) is not None
+    except Exception:  # no light is better than a broken device
+        return False
 
 
 def set_states(states: Any) -> None:
@@ -102,15 +112,15 @@ def mapping_for(port: str, folders: list[Path] | None = None) -> dict | None:
 
 
 def meanings(mapping: dict) -> dict[str, dict[int, tuple[str, int]]]:
-    """Per mode ("instrument", "mixer") and for both ("nav"): {cc: (what,
+    """Per mode ("player", "mixer") and for both ("nav"): {cc: (what,
     index)}; index is 1-based in a group, 0 for a single button."""
-    out: dict[str, dict[int, tuple[str, int]]] = {"instrument": {}, "mixer": {}, "nav": {}}
-    for mode in ("instrument", "mixer"):
+    out: dict[str, dict[int, tuple[str, int]]] = {"player": {}, "mixer": {}, "nav": {}}
+    for mode in ("player", "mixer"):
         for what, numbers in (mapping.get(mode) or {}).items():
             for index, number in enumerate(numbers or [], start=1):
                 out[mode][int(number)] = (str(what), index)
     for what, number in (mapping.get("focus") or {}).items():
-        out["instrument"].setdefault(int(number), ("focus_" + str(what), 0))
+        out["player"].setdefault(int(number), ("focus_" + str(what), 0))
     for what, number in (mapping.get("nav") or {}).items():
         out["nav"][int(number)] = (str(what), 0)
     return out
@@ -157,13 +167,13 @@ class Takeover:
 
 
 class MappedDevice:
-    """A device for its modes: the role "Mixer + Instrument + Fixed" or any part of it."""
+    """A device for its modes: the role "Mixer + Player + Controls" or any part of it."""
 
     def __init__(
         self,
         port_name: str,
         mapping: dict,
-        role: str = "Mixer + Instrument",
+        role: str = "Mixer + Player",
         mix: Any = None,
         auto_start: bool = True,
     ) -> None:
@@ -172,9 +182,11 @@ class MappedDevice:
         self.mapping = mapping
         self.columns = max(1, int(mapping.get("columns") or BANK))  # a bank, a page
         self.meaning = meanings(mapping)
-        self.modes = modes_of(role) or ["instrument"]
-        self.mode = "instrument" if "instrument" in self.modes else self.modes[0]
-        self.bank = 0
+        # no modes: a device set to *MIDI*, its controls only for jcmidi
+        self.modes = modes_of(role)
+        self.mode = "player" if "player" in self.modes else (self.modes or [""])[0]
+        self.first = 0  # the first strip its mixer controls reach (0-based)
+        self.mixer_step = "page"  # its bank buttons move a bank ("page") or a strip ("column")
         self.mix = mix  # jcmix.Mix (the runtime's), for the mixer mode
         self.focus = ""  # the player the IDE shows, from instrument_page
         self.takeover: dict[tuple[str, str, int], Takeover] = {}
@@ -204,13 +216,13 @@ class MappedDevice:
 
     # --- from the IDE --------------------------------------------------------------------
 
-    def instrument_page(self, player: str, values: dict, mode: str = "instrument",
+    def instrument_page(self, player: str, values: dict, mode: str = "player",
                         page: int = 0) -> None:  # fmt: skip
-        """What the controls of `mode` ("instrument", "fixed") stand for now:
+        """What the controls of `mode` ("player", "controls") stand for now:
         {"fader": [8 units or None], "knob": [...]}, slot 1 first; `player`
         the one the player view shows."""
         with self._lock:
-            if mode == "instrument":
+            if mode == "player":
                 self.focus = str(player or "")
             fresh = self._pages.get(mode) != (player, page)  # another player or page
             self._pages[mode] = (player, page)
@@ -220,17 +232,26 @@ class MappedDevice:
                         None if unit is None else float(unit), fresh
                     )
 
+    @property
+    def bank(self) -> int:
+        """The bank its first strip lies in (0-based)."""
+        return self.first // self.columns
+
+    def set_steps(self, steps: dict) -> None:
+        """What its bank buttons move in the mixer: a bank or a strip."""
+        self.mixer_step = "column" if steps.get("mixer") == "column" else "page"
+
     def acts(self) -> str | None:
-        """What the controls do in the mode now: "mixer", "instrument",
-        "fixed", or None (the launcher without the mixer)."""
+        """What the controls do in the mode now: "mixer", "player",
+        "controls", or None (the launcher without the mixer)."""
         if self.mode == "launcher":
             return "mixer" if "mixer" in self.modes else None
-        return self.mode
+        return self.mode or None
 
-    def follow_view(self, mode: str) -> None:
-        """The IDE shows the view of `mode`: a device that has that mode takes
-        it, as its mode button would, but tells the IDE nothing (it is the
-        IDE's change)."""
+    def set_mode(self, mode: str) -> None:
+        """Into `mode`, if it is one of the device's, as its mode button would
+        go, but without a word to the IDE. The IDE's views never call it: the
+        screen does not move the device (only the device the screen)."""
         if mode not in self.modes:
             return
         with self._lock:
@@ -269,13 +290,13 @@ class MappedDevice:
             acts = self.acts()
             if acts is None:
                 return
-            found = self.meaning["mixer" if acts == "mixer" else "instrument"].get(number)
+            found = self.meaning["mixer" if acts == "mixer" else "player"].get(number)
             if found is None:
                 return
             what, index = found
             if acts == "mixer":
                 self._mixer(what, index, unit, value > 0)
-            elif acts == "fixed":
+            elif acts == "controls":
                 self._fixed(what, index, unit)
             else:
                 self._instrument(what, index, unit, value > 0)
@@ -294,29 +315,37 @@ class MappedDevice:
 
     def _turn_bank(self, step: int) -> None:
         strips = len(getattr(self.mix, "strips", ())) or self.columns
-        self.bank = (self.bank + step) % max(1, strips // self.columns)
+        if self.mixer_step == "column":  # a strip, until the last is on the device
+            self.first = max(0, min(strips - self.columns, self.first + step))
+        else:
+            banks = max(1, strips // self.columns)
+            self.first = (self.first // self.columns + step) % banks * self.columns
         for key, control in self.takeover.items():
             if key[0] == "mixer":
                 control.aim(None)  # forget the last bank's values …
         self._aim_mixer()  # … and catch this bank's first
         self.emit_bank()
-        first = self.bank * self.columns
-        self._log(f"bank {self.bank + 1}: strips {first + 1}-{first + self.columns}")
+        self._log(f"strips {self.first + 1}-{self.first + self.columns}")
+
+    def tell_mode(self) -> None:
+        """The IDE learns the device's mode ("" when it is not connected)."""
+        mode = self.mode if self.connected else ""
+        self.emit("nav", action="device", mode=mode, column="")
 
     def emit_width(self) -> None:
         """The player view makes its pages `width` columns wide (place 1 the strip)."""
         self.emit("nav", action="width", mode=self.mode, column="", width=self.columns)
 
     def emit_bank(self) -> None:
-        """The IDE underlines the bank, `width` strips wide."""
-        self.emit("nav", action="bank", mode=self.mode, column=str(self.bank), width=self.columns)
+        """The IDE frames the strips the device reaches: from `column` (0-based), `width` wide."""
+        self.emit("nav", action="bank", mode=self.mode, column=str(self.first), width=self.columns)
 
     def _aim_mixer(self) -> None:
         """The mixer controls stand for the strips of the bank."""
         if self.mix is None:
             return
         for column in self.mix.snapshot():
-            index = column["strip"] - self.bank * self.columns
+            index = column["strip"] - self.first
             if 1 <= index <= self.columns:
                 self._control("mixer", "fader", index).aim(float(column["vol"]))
                 self._control("mixer", "pan", index).aim((float(column["pan"]) + 1) / 2)
@@ -326,25 +355,25 @@ class MappedDevice:
             if pressed and self.focus:
                 self.emit("nav", action=what[len("focus_") :], mode=self.mode, column=self.focus)
             return
-        control = self._control("instrument", what, index)
+        control = self._control("player", what, index)
         if what in ("fader", "knob") and control.move(unit):
             if control.just_caught:  # the screen lets the control light up
-                self.emit("pickup", mode="instrument", control=what, slot=index)
-            self.emit("instrument", mode="instrument", control=what, slot=index, value=unit)
+                self.emit("pickup", mode="player", control=what, slot=index)
+            self.emit("instrument", mode="player", control=what, slot=index, value=unit)
 
     def _fixed(self, what: str, index: int, unit: float) -> None:
         """A knob or fader of the fixed controls: the IDE writes it into its
         player's line; the focus buttons do nothing here."""
-        control = self._control("fixed", what, index)
+        control = self._control("controls", what, index)
         if what in ("fader", "knob") and control.move(unit):
             if control.just_caught:
-                self.emit("pickup", mode="fixed", control=what, slot=index)
-            self.emit("instrument", mode="fixed", control=what, slot=index, value=unit)
+                self.emit("pickup", mode="controls", control=what, slot=index)
+            self.emit("instrument", mode="controls", control=what, slot=index, value=unit)
 
     def _mixer(self, what: str, index: int, unit: float, pressed: bool) -> None:
         if self.mix is None:
             return
-        strip = self.bank * self.columns + index - 1
+        strip = self.first + index - 1
         if what in ("fader", "pan"):
             control = self._control("mixer", what, index)
             if not control.move(unit):
@@ -371,12 +400,14 @@ class MappedDevice:
         states = _states() if _states is not None else {}
         nav = self.mapping.get("nav") or {}
         if "mode" in nav:  # lit away from the mixer
-            on[int(nav["mode"])] = self.acts() in ("instrument", "fixed")
+            on[int(nav["mode"])] = self.acts() in ("player", "controls")
+        if "record" in nav:  # lit while the keyboard records (or counts in)
+            on[int(nav["record"])] = _keyboard_records()
         if self.acts() == "mixer" and self.mix is not None:
             group = self.mapping.get("mixer") or {}
             columns = {c["strip"]: c for c in self.mix.snapshot()}
             for index in range(1, self.columns + 1):
-                column = columns.get(self.bank * self.columns + index) or {}
+                column = columns.get(self.first + index) or {}
                 player = states.get((column.get("players") or [""])[0], {})
                 light = {
                     "start": bool(column.get("playing")),
@@ -388,7 +419,7 @@ class MappedDevice:
                     numbers = group.get(what) or []
                     if index <= len(numbers):
                         on[int(numbers[index - 1])] = lit
-        elif self.mode == "instrument":
+        elif self.mode == "player":
             focus = self.mapping.get("focus") or {}
             player = states.get(self.focus)
             light = {
@@ -463,6 +494,7 @@ class MappedDevice:
                     self._out = mido.open_output(out_name) if out_name else None
                     self.connected, self.lit, self.port = True, {}, port
                     self._log(f"connected: {port} ({' + '.join(self.modes)})")
+                    self.tell_mode()
                     while not stop.wait(LIGHTS_SECONDS):
                         self.tick()
                         if port not in mido.get_input_names():
@@ -472,7 +504,9 @@ class MappedDevice:
                 self._log(f"MIDI port error: {exc}")
                 stop.wait(2.0)
             finally:
-                self.connected = False
+                was, self.connected = self.connected, False
+                if was:
+                    self.tell_mode()
                 out, self._out = self._out, None
                 try:
                     if out is not None:
@@ -508,10 +542,30 @@ class MappedDevice:
 
     def _message(self, msg) -> None:
         try:
+            channel = int(getattr(msg, "channel", 0)) + 1
             if msg.type == "control_change":
-                self.handle(msg.control, msg.value, int(getattr(msg, "channel", 0)) + 1)
+                self.handle(msg.control, msg.value, channel)
+            elif msg.type in ("note_on", "note_off"):
+                down = msg.type == "note_on" and msg.velocity > 0
+                self.handle_note(msg.note, down, channel)
         except Exception as exc:
             self._log(f"{msg}: {exc!r}")
+
+    def handle_note(self, number: int, down: bool, channel: int = 1) -> None:
+        """A note from the device: for MIDI learn and `jcmidi.note(n)`
+        (the device file's rows read CCs)."""
+        from .jcmidi import code_for, jcmidi
+
+        if down and self._learn is not None:
+            func, self._learn = self._learn, None
+            others = [d for d in list(devices) if d is not self]
+            try:
+                func("note", number, code_for(number, self.name if others else "",
+                                              0 if channel == 1 else channel, "note"))  # fmt: skip
+            except Exception as exc:
+                self._log(f"learn: {exc!r}")
+            return
+        jcmidi.feed_note(number, down, (self.name, self.wanted, self.port), channel)
 
     def close(self) -> None:
         devices.discard(self)

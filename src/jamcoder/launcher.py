@@ -9,10 +9,12 @@ or at the end of a line:
 
 Every part is optional and the order free:
 - a number (`3`): the slot that Alt+3 runs (and pad 3 of a simple pad row);
-- `@row` or `@column,row`: a fixed place in the grid;
+- `@row` or `@column,row`: a fixed place in the grid (that column's stop
+  button stops its players too, `Grid.guests`);
 - a colour (`red`, `orange`, `yellow`, `lime`, `green`, `mint`, `cyan`,
-  `sky`, `blue`, `purple`, `magenta`, `pink`, `white`; track_colours.py);
-- the rest: the label.
+  `sky`, `blue`, `purple`, `magenta`, `pink`, `white`; track_colours.py):
+  the first colour word, or `colour=lime` (then colour words are label);
+- the rest: the label; words in quotes are always label (`"red"`).
 
 The grid (`grid`) works like a session view: a column per player, in the
 order the players first appear in the text, and in it the player's blocks
@@ -53,6 +55,9 @@ _BRACKETS = re.compile(r"\[([^\]\n]*)\]")
 _PLACE = re.compile(r"@(?:(\d+),)?(\d+)\Z")
 _NAME = re.compile(r"[A-Za-z_][\w.]*")
 _CALL = re.compile(r">>\s*(.*)")
+_TOKEN = re.compile(r"\"([^\"]*)\"|'([^']*)'|(\S+)")  # a word, or words in quotes
+_COLOUR_IS = re.compile(r"colou?r=(\S+)\Z")
+QUOTED = "\x00"  # marks a token that was in quotes: a label, never a colour
 
 COLOURS = track_colours.NAMES
 MODES = ("rerun", "toggle")
@@ -109,15 +114,19 @@ class Grid:
     scene_names: dict[int, str] = field(default_factory=dict)  # row -> `# [scene name]`
     scenes: bool = False  # the rows come from scene headings: a scene stops the rest
     keeps: dict[int, frozenset] = field(default_factory=dict)  # row -> players kept on
+    # column -> players of other columns whose block lies here (`@column,row`):
+    # its stop button stops them too
+    guests: dict[int, tuple[str, ...]] = field(default_factory=dict)
 
     def players_of(self, column: int) -> tuple[str, ...]:
-        """The players a column stands for: its player, a group's members."""
+        """The players a column stands for: its player, a group's members,
+        and the players of blocks placed in it with `@column,row`."""
         if not 0 < column <= len(self.columns):
             return ()
         name = self.columns[column - 1]
-        if name in (CODE, GAP):
-            return ()
-        return self.members.get(name, (name,))
+        own = () if name in (CODE, GAP) else self.members.get(name, (name,))
+        guests = tuple(p for p in self.guests.get(column, ()) if p not in own)
+        return own + guests
 
     @property
     def rows(self) -> int:
@@ -164,7 +173,12 @@ def parse_mark(line: str) -> Mark | None:
     found = _BRACKETS.match(line[at + 1 :].lstrip())
     if found is None:
         return None
-    tokens = found.group(1).split()
+    tokens = [
+        QUOTED + (m.group(1) if m.group(1) is not None else m.group(2))
+        if m.group(3) is None
+        else m.group(3)
+        for m in _TOKEN.finditer(found.group(1))
+    ]
     if tokens[:1] == ["-"]:
         rest = tokens[1:]
         region = rest[0] if rest[:1] in (["begin"], ["end"]) and len(rest) == 1 else ""
@@ -179,25 +193,44 @@ def parse_mark(line: str) -> Mark | None:
         if "keep" in head:
             at = head.index("keep")
             head, keep = head[:at], tuple(head[at + 1 :])
-        colour = next((c for t in head if (c := track_colours.colour_name(t))), "")
-        words = [t for t in head if not track_colours.colour_name(t)]
+        colour, words = _colour_and_words(head)
         return Mark(colour=colour, label=" ".join(words), scene=True, keep=keep)
     number = column = row = None
-    colour, words = "", []
-    for token in tokens:
+    colour, words = _colour_and_words(tokens, keep_places=True)
+    rest: list[str] = []
+    for token in words:
         place = _PLACE.match(token)
-        if token.isdigit() and number is None and not words:
+        if token.isdigit() and number is None and not rest:
             if int(token) < 1:
                 return None
             number = int(token)
         elif place is not None and int(place.group(2)) >= 1:
             column = int(place.group(1)) if place.group(1) else None
             row = int(place.group(2))
-        elif track_colours.colour_name(token) and not colour:
-            colour = track_colours.colour_name(token)
         else:
-            words.append(token)
-    return Mark(number, column or None, row, colour, " ".join(words))
+            rest.append(token.lstrip(QUOTED))
+    return Mark(number, column or None, row, colour, " ".join(rest))
+
+
+def _colour_and_words(tokens: list[str], keep_places: bool = False) -> tuple[str, list[str]]:
+    """A mark's colour and its other words: `colour=lime` (or `color=`)
+    decides; without it the first colour word not in quotes. Quoted words
+    stay words (a label "red herring")."""
+    explicit = [m.group(1) for t in tokens if (m := _COLOUR_IS.match(t))]
+    words = [t for t in tokens if not _COLOUR_IS.match(t)]
+    if explicit:
+        colour = track_colours.colour_name(explicit[-1]) or ""
+        out = words
+    else:
+        colour, out = "", []
+        for token in words:
+            if not colour and not token.startswith(QUOTED) and track_colours.colour_name(token):
+                colour = track_colours.colour_name(token)
+            else:
+                out.append(token)
+    if not keep_places:
+        out = [t.lstrip(QUOTED) for t in out]
+    return colour, out
 
 
 def _code_name(code: str) -> str:
@@ -492,7 +525,15 @@ def grid(text: str, players=(), fixed: dict | None = None) -> Grid:
     members = {name: found[name][1] for name in columns if name in found}
     headings = scenes(text)
     names = {row: name for row, (_line, name, _c) in enumerate(headings, start=1) if name}
-    return Grid(columns, clips, members, names, bool(headings), scene_keeps(text))
+    guests: dict[int, tuple[str, ...]] = {}
+    for item, _row, span in placed:
+        if item.mark and item.mark.column:  # a block put into another column
+            column = span[0]
+            own = members.get(columns[column - 1], (columns[column - 1],))
+            new = [p for p in item.players if p not in own and p not in guests.get(column, ())]
+            if new:
+                guests[column] = guests.get(column, ()) + tuple(new)
+    return Grid(columns, clips, members, names, bool(headings), scene_keeps(text), guests)
 
 
 def running(slot, states: dict) -> list[str]:

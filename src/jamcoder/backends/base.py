@@ -45,7 +45,8 @@ class Option:
 
     kind: "path" (a program), "text", "bool", "folders" (a list
     of paths), "code" (lines of the language, run when the runtime is
-    ready) or "roles" (what each MIDI input is for; choices: the ports).
+    ready), "roles" (what each MIDI input is for; choices: the ports) or
+    "choice" (one of `choices`, the first being the default).
     page: where the settings window shows it ("engine", "advanced",
     "samples", "devices"); at_start: it applies when the runtime starts again.
     """
@@ -55,7 +56,7 @@ class Option:
     kind: str = "text"
     default: Any = ""
     hint: str = ""
-    choices: tuple[str, ...] = ()  # for "roles": the MIDI ports
+    choices: tuple[str, ...] = ()  # "roles": the MIDI ports; "choice": what to pick from
     page: str = "engine"
     at_start: bool = False
 
@@ -214,10 +215,11 @@ class Backend(ABC):
         return
 
     def play_file(self, path: str, pos: float = 0.0, sus: float = 8.0, tempo: float = 0.0,
-                  stretch: bool = False, on_start=None) -> None:  # fmt: skip
+                  stretch: bool = False, on_start=None, back: bool = False) -> None:  # fmt: skip
         """A sample file as `loop()` plays it: from beat `pos`, `sus` beats long;
         `tempo` the file's (0: the clock's); `stretch`: the whole file over
-        `sus` beats, its pitch kept (Renardo's `stretch`). `on_start(at)`:
+        `sus` beats, its pitch kept (Renardo's `stretch`); `back`: backwards
+        (`rate=-1`), from `pos + sus` down to `pos`. `on_start(at)`:
         when it is heard (Unix time), once known."""
         return None  # noqa: RET501 - like play_sample: a backend may not have it
 
@@ -253,20 +255,25 @@ class Backend(ABC):
         `members` as for `launcher`. The `mixer` event shows them."""
         return
 
-    def instrument_page(self, player: str, values: dict, mode: str = "instrument",
+    def keyboard_fx(self, fx: str) -> None:
+        """Live effects for the keyboard, as code ("lpf=800, room=0.4"; "": none)."""
+        return
+
+    def device_steps(self, launcher: str, mixer: str) -> None:
+        """What the devices' arrows (launcher) and bank buttons (mixer) move:
+        "page" or "column"."""
+        return
+
+    def instrument_page(self, player: str, values: dict, mode: str = "player",
                         page: int = 0) -> None:  # fmt: skip
         """What the devices' controls stand for now (soft takeover): {"fader":
-        [8 units or None], "knob": [...]}, slot 1 first; `mode` "instrument"
-        (the player view, slot 1 the strip) or "fixed" (the fixed controls);
+        [8 units or None], "knob": [...]}, slot 1 first; `mode` "player"
+        (the player view, slot 1 the strip) or "controls" (the fixed controls);
         `page` the page shown (another one: taken over afresh)."""
         return
 
     def master_source(self, code: str) -> None:
         """The control that moves the master, as live code names it ("" none)."""
-        return
-
-    def device_mode(self, mode: str) -> None:
-        """The view shown, "mixer" or "instrument": the devices' controls follow."""
         return
 
     def mixer_input(self, strip: int, kind: str, value: float | None = None) -> None:
@@ -280,10 +287,14 @@ class Backend(ABC):
         lights: list[list],
         device: str | None = None,
         members: dict | None = None,
+        buttons: dict | None = None,
+        dim: str | None = None,
     ) -> None:
         """The launcher grid for a controller that shows it (an APC mini): the
         player of each column (its fader follows) and the pads' lights, each
-        [column, row, state, colour]; `members` the players of group columns.
+        [column, row, state, colour]; `members` the players of group columns;
+        `buttons` what its stop and scene buttons light ({"tracks", "scenes"});
+        `dim` how bright a waiting clip is ("dark", "dim", "medium", "bright").
         Presses come back as `launch` events."""
         return
 
@@ -308,6 +319,27 @@ class Backend(ABC):
         """True: a note lasts as long as its key; False: the synth's own length."""
         return
 
+    def midi_monitor(self, on: bool) -> None:
+        """While on, every MIDI input says what it sends: `midi_heard`
+        events ({port, name, text}), for the settings page *devices*."""
+        return
+
+    def keyboard_arp(
+        self,
+        settings: dict[str, Any] | None = None,
+        sources: dict[str, str] | None = None,
+        handover: str = "",
+        on_done: Callable[[dict], None] | None = None,
+    ) -> None:
+        """The keyboard's arpeggiator: `settings` (on, pattern, rate,
+        octaves, gate, swing, velocity, latch), `sources` ("rate" / "gate" ->
+        a control as code, "" lets go), `handover`: the player just started
+        that plays the arpeggio from its first beat on. `on_done` gets the
+        answer ({"beat"} for a handover; {} when it failed). Its state comes
+        with the `keyboard` events, as `arp`."""
+        if on_done is not None:
+            on_done({})
+
     def record(self, path: str, on_done: Callable[[dict], None] | None = None) -> None:
         """Record what is heard into `path` (a WAV); "" stops. `on_done` gets
         {"ok", "time" (wall clock when it started or stopped), "error"} in the
@@ -323,9 +355,10 @@ class Backend(ABC):
         return
 
     def loop_input(self, on: bool, channel: int = 1, stereo: bool = False, gain: float = 1.0,
-                   monitor: bool = False) -> None:  # fmt: skip
+                   monitor: bool = False, fx: str = "") -> None:  # fmt: skip
         """The looper's input on (its level comes as "@input" with the levels;
-        `monitor`: heard) or off."""
+        `monitor`: heard, through the effects `fx` ("lpf=800, room=0.4") if
+        given) or off."""
         return
 
     def keyboard_record(

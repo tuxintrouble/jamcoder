@@ -10,10 +10,11 @@ Renardo process).
 
 import math
 import weakref
+from typing import Any
 
 from renardo_lib.TimeVar import TimeVar
 
-from . import name_of
+from . import members, name_of
 
 LOG_LEVELS = {"quiet": 0, "normal": 1, "verbose": 2, "debug": 3}
 #   quiet    errors only
@@ -224,6 +225,11 @@ class Control:
         self.raw: float | None = None
         self._mappings: list = []  # weak references, for the overview
         self._watchers: list = []  # mappings with on_change
+        self.held = False  # a button or pad down (a CC from the middle up)
+        self._toggles = False  # every press switches raw between 0 and 1
+        self._on_press: Any = None
+        self._on_release: Any = None
+        self.help = ""  # what a press does, for the log
 
     def __repr__(self):
         raw = "untouched" if self.raw is None else f"{self.raw:.2f}"
@@ -239,9 +245,95 @@ class Control:
         return [m for m in (ref() for ref in self._mappings) if m is not None]
 
     def _set(self, raw: float):
-        self.raw = raw
+        pressed = raw >= 0.5
+        edge = pressed != self.held
+        self.held = pressed
+        if not self._toggles:
+            self.raw = raw
+        elif edge and pressed:
+            self.raw = 0.0 if self.raw else 1.0
+        elif self.raw is None:
+            self.raw = 0.0
         for mapping in list(self._watchers):
             mapping._notify()
+        func = (self._on_press if pressed else self._on_release) if edge else None
+        if func is not None:
+            try:
+                func()
+            except Exception as exc:  # the next press tries again
+                _log(0, f"[controls] {self.name}: {exc!r}")
+
+    # ---- Buttons and pads: something to do ----------------------------------
+
+    def acts(self) -> bool:
+        """It has something to do when pressed."""
+        return self._on_press is not None or self._on_release is not None or self._toggles
+
+    def press(self, func, label: str | None = None):
+        """`func()` on every press; None takes it away. Running the line
+        again replaces it."""
+        self._on_press = func
+        self.help = label if label is not None else getattr(func, "__name__", "") or ""
+        return self
+
+    def release(self, func):
+        """`func()` when the button or pad is let go."""
+        self._on_release = func
+        return self
+
+    def toggle(self, on: bool = True):
+        """Every press switches it on or off (raw 1 or 0), for `.on()` and
+        the like: `room=jcmidi.cc(42).toggle().f(0, 0.6)`."""
+        self._toggles = bool(on)
+        return self
+
+    def mute(self, player):
+        """Mutes the player (or group) and lets it sound again, press by press."""
+        state: dict[str, Any] = {"saved": None}  # amplify of each, while muted
+
+        def switch():
+            if state["saved"] is None:
+                state["saved"] = {
+                    id(one): one.__dict__.get("attr", {}).get("amplify", 1)
+                    for one in members(player)
+                }
+                for one in members(player):
+                    one.amplify = 0
+            else:
+                for one in members(player):
+                    one.amplify = state["saved"].get(id(one), 1)
+                state["saved"] = None
+
+        return self.press(switch, f"mute {_player_name(player)}")
+
+    def solo(self, player):
+        """Only this player sounds, press by press (Renardo's `solo`)."""
+
+        def switch():
+            solo = getattr(getattr(player, "metro", None), "solo", None)
+            player.solo(0 if solo is not None and player in solo else 1)
+
+        return self.press(switch, f"solo {_player_name(player)}")
+
+    def start(self, player, bar: bool = False):
+        """Stops a player that plays and starts one that does not, as it
+        last ran; at once, or with `bar=True` at the next bar (the mixer's
+        S and R)."""
+
+        def switch():
+            strip = _strip(player)
+            strip.toggle_at_bar() if bar else strip.toggle_now()
+
+        return self.press(switch, f"start {_player_name(player)}")
+
+    def stop(self, player, bar: bool = False):
+        """Stops the player, at once or at the next bar."""
+
+        def stop():
+            strip = _strip(player)
+            strip.stop_at_bar() if bar else strip.stop_now()
+
+        return self.press(stop, f"stop {_player_name(player)}")
 
     # ---- Output formats ---------------------------------------------------
 
@@ -338,6 +430,21 @@ class Control:
 # ============================================================================
 # Players: names and what a value contains
 # ============================================================================
+
+
+def _strip(player):
+    """A mixer strip for `player` alone, to start and stop it as the mixer
+    does, without taking over its volume or pan."""
+    from .mixer import MixerStrip
+
+    strip = MixerStrip(0)
+    strip.tag = "[jcmidi]"
+    strip.player, strip.group = player, []
+    for one in members(player) if members(player) != [player] else []:
+        sub = MixerStrip(0)
+        sub.tag, sub.player, sub.group = "[jcmidi]", one, []
+        strip.group.append(sub)
+    return strip
 
 
 def _player_name(player) -> str:

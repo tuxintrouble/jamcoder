@@ -211,9 +211,9 @@ class Browser:
             side=tk.LEFT, padx=8
         )
         self._button(top, "★", star).pack(side=tk.LEFT)
-        button = self._button(top, "play", play or (lambda: None))
+        button = self._button(top, "▶ play", play or (lambda: None))
         button.pack(side=tk.LEFT, padx=(8, 0))
-        stop = self._button(top, "stop", self.stop_preview)
+        stop = self._button(top, "■ stop", self.stop_preview)
         stop.pack(side=tk.LEFT, padx=(4, 0))
         if play is None:  # kept in their place: insert stays where it is
             button.state(["disabled"])
@@ -553,6 +553,8 @@ class Browser:
             name: ", ".join(f"{k}={v}" for k, v in self.language.synths[name].items())
             for name in sorted(self.language.synths)
         }
+        if args:  # Renardo is there (offline: the fake's synths)
+            args["MidiOut"] = "channel=0 · MIDI out to a device, no sound here"
         rows = []
         for name in self._names("synth", args):
             rows.append((name, (self._star("synth", name), name, args[name])))
@@ -615,7 +617,9 @@ class Browser:
 
     def preview_synth(self) -> None:
         found = self.selected_synth()
-        if found is not None:
+        if found is not None and found[0] == "MidiOut":
+            self.host.say("MidiOut: no preview, it plays a device")
+        elif found is not None:
             self.backend.play_synth(found[0])
 
     def insert_synth(self) -> None:

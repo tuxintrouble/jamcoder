@@ -375,3 +375,67 @@ def test_an_earlier_preview_ends_where_the_next_is_heard(runtime, monkeypatch):
     runtime._preview_notes = [(1, 2, 3, time.time() - 1.0)]
     runtime._silence_previews()  # ■: at once
     assert len(sent) == 1
+
+
+def test_the_arpeggiator_gets_settings_knobs_and_a_player(runtime, monkeypatch):
+    from jamcoder_agent import controllers
+    from jamcoder_agent.controllers.arpeggio import Arpeggiator
+
+    arp = Arpeggiator(lambda *step: None, lambda: (0.0, 120.0), run=False)
+    monkeypatch.setattr(controllers, "keyboard", lambda: types.SimpleNamespace(arp=arp))
+    knob = types.SimpleNamespace(raw=0.0)
+    runtime.namespace["knob"] = knob
+    runtime.keyboard_arp({"pattern": "down", "rate": "1/8"}, {"gate": "knob"})
+    assert arp.pattern == "down" and arp.rate == "1/8" and arp.controls["gate"] is knob
+    assert arp.snapshot()["sources"] == {"gate": "knob"} and arp.gate == 0.05
+    with pytest.raises(ValueError):
+        runtime.keyboard_arp({}, {"rate": "Clock"})  # not a control
+    runtime.keyboard_arp({}, {"gate": ""})
+    assert arp.controls == {}
+    runtime.namespace["a1"] = types.SimpleNamespace(event_index=16.0, isplaying=True)
+    assert runtime.keyboard_arp({}, {}, "a1") == {"beat": 16.0}
+    assert arp._until == 16.0
+    assert runtime.keyboard_arp({}, {}, "nobody") == {}  # nothing took over: it stops
+
+
+def test_the_looper_is_heard_through_its_effects_by_a_hidden_player():
+    import types
+
+    from jamcoder_agent.runtime import LIVE_PLAYER
+    from jamcoder_agent.runtime import RenardoRuntime as Runtime
+
+    played = []
+
+    class Player:
+        def __init__(self, name):
+            self.name = name
+
+        def __rshift__(self, sound):
+            played.append(sound)
+            clock.playing.append(self)
+
+        def stop(self):
+            clock.playing.remove(self)
+
+    clock = types.SimpleNamespace(playing=[])
+    audioin = lambda notes, **kw: ("audioin", notes, kw)  # noqa: E731
+    host = types.SimpleNamespace(namespace={"Player": Player, "audioin": audioin}, _clock=clock)
+    Runtime._live_monitor(host, True, 3, True, 0.5, "lpf=800, room=0.4")
+    assert played[-1] == ("audioin", [0], {"dur": 4, "amp": 0.5, "channel": (3, 4),
+                                          "pan": (-1, 1), "lpf": 800, "room": 0.4})  # fmt: skip
+    assert host.namespace[LIVE_PLAYER].name.startswith("_")  # hidden from the players
+    Runtime._live_monitor(host, False, 3, True, 0.5, "")
+    assert clock.playing == []
+    with pytest.raises(SyntaxError):
+        Runtime._live_monitor(host, True, 1, False, 1.0, "lpf=800 room")
+
+
+def test_midi_out_names_the_port_for_sclang():
+    from jamcoder_agent.runtime import midi_out_code, port_name
+
+    assert port_name("Scarlett 2i4 USB:Scarlett 2i4 USB MIDI 1 20:0") == "Scarlett 2i4 USB MIDI 1"
+    assert port_name("loopMIDI Port 1") == "loopMIDI Port 1"  # Windows: no device part
+    assert port_name("") == ""
+    code = midi_out_code('Synth:Out "1" 24:0')
+    assert 'var wanted = "Out 1";' in code and "OSCdef(\\jamcoderMidi" in code
+    assert 'var wanted = "";' in midi_out_code("")  # SuperCollider's own, as Renardo

@@ -3,10 +3,11 @@ column, without a device.
 
 Each strip: the column's name (a click focuses the player view on it),
 volume fader, pan knob, S (stop / start now), R (at the bar), M (mute) and
-solo. Eight strips a bank, as the devices have them; every bank side by
-side, as many as fit, the rest behind a scroll bar. The bank a device (or
-◀ ▶) has chosen is underlined, and scrolled into view. It draws the `mixer`
-event and hands every move back; the app sends it to the backend.
+solo. Eight strips a bank, as the devices have them; one bank at a time,
+turned in the head (page_bar.py). Turning here moves only the screen; a
+device's bank buttons move the device and the screen along, and the dot of
+its bank has its colour. It draws the `mixer` event and hands every move
+back; the app sends it to the backend.
 """
 
 from __future__ import annotations
@@ -15,18 +16,19 @@ import math
 import time
 import tkinter as tk
 from collections.abc import Callable
-from tkinter import ttk
 
 from .grid_view import BLINK_MS, mix
-from .player_panel import LINE_BELOW, LINE_GAP, LINE_HIGH, flash
+from .page_bar import PageBar
+from .player_panel import flash
 from .theme import blend
-from .view_style import GROUP, HALF, HEAD_FONT, PAD, TIGHT, VALUE_FONT
+from .view_style import HALF, HEAD_FONT, PAD, SIGN_FONT, TIGHT, VALUE_FONT
 from .view_tabs import view_tabs
 from .widgets import FADER_H, KNOB_SIZE, Fader, Knob, Tooltip, hover_ring
 
 BANK = 8
 BUTTONS = ("S", "R", "M", "solo")
 HELP = {"S": "stop / start", "R": "stop / start at bar", "M": "mute", "solo": "solo"}
+JUMPS = (("code", "↳", "to its code"), ("view", "▤", "in Player (F7)"))  # a strip's small buttons
 COLOURS = {"S": "ok", "R": "pending", "M": "led_on", "solo": "warn"}  # theme keys, lit
 
 
@@ -83,6 +85,10 @@ def level_text(volume: float) -> str:
     return f"{volume:.2f}\n{db_text(volume)}"
 
 
+AREA_LINE = 1  # the frame round what a device reaches
+FRAME_GAP = PAD  # between that frame and the strips, on every side
+
+
 def bank_count(columns: list, width: int = BANK) -> int:
     return max(1, (len(columns) + width - 1) // width)
 
@@ -117,9 +123,13 @@ class Strip:
         on_name: Callable[[], None] | None = None,
         named: bool = True,
         fader_height: int = FADER_H,
+        on_jump: Callable[[str], None] | None = None,
+        jumps: tuple[str, ...] = ("code", "view"),
     ) -> None:
         """`named` False: no name on top (the player view says it in its head);
-        `fader_height`: the mixer's faders are longer than the player view's."""
+        `fader_height`: the mixer's faders are longer than the player view's;
+        `on_jump`: small buttons above S R M, "code" (to the block the
+        player plays) and "view" (the player view, as the name)."""
         self.theme = theme
         font, bold = VALUE_FONT, HEAD_FONT
         back = theme["panel"]
@@ -153,10 +163,26 @@ class Strip:
         buttons = tk.Frame(body, bg=back)
         buttons.grid(row=0, column=2, rowspan=2, sticky="s", padx=(PAD, 0))
         self.buttons: dict[str, tk.Label] = {}
+        self.jumps: dict[str, tk.Label] = {}
+        if on_jump is not None:
+            row = tk.Frame(buttons, bg=back)
+            row.pack(pady=(0, 1), fill="x")
+            for key, sign, help_text in JUMPS:
+                if key not in jumps:
+                    continue
+                jump = tk.Label(row, text=sign, font=SIGN_FONT, bg=theme["bg"], fg=theme["fg"],
+                                cursor="hand2", padx=0, pady=1)  # fmt: skip
+                jump.pack(side="left", expand=True, fill="x", padx=(0, 1))
+                jump.bind("<Button-1>", lambda e, k=key: on_jump(k))
+                hover_ring(jump, theme, back)
+                Tooltip(jump, help_text, theme, font)
+                self.jumps[key] = jump
         for letter in BUTTONS:
             button = tk.Label(
                 buttons,
-                text=letter if letter != "solo" else "◎",
+                text={"solo": "◎", "R": "B"}.get(
+                    letter, letter
+                ),  # B: at the bar (R reads as record)
                 font=HEAD_FONT,
                 width=3,
                 bg=theme["bg"],
@@ -285,13 +311,14 @@ def master_column(
     theme: dict,
     on_volume: Callable[[float], None],
     on_learn: Callable[[bool], None] | None = None,
+    on_pan: Callable[[float], None] | None = None,
 ) -> MasterStrip:
     """The master at the right edge of a view (mixer, player view, launcher),
     behind a thin divider; the same in all three, so it never moves."""
     tk.Frame(holder, bg=mix(theme["panel"], theme["fg"], 0.15), width=1).pack(
         side="left", fill="y", padx=PAD, pady=(HALF, 0)
     )
-    strip = MasterStrip(holder, theme, on_volume, on_learn)
+    strip = MasterStrip(holder, theme, on_volume, on_learn, on_pan)
     strip.frame.pack(side="left", anchor="n", pady=(HALF, 0))
     return strip
 
@@ -307,6 +334,7 @@ class MasterStrip:
         theme: dict,
         on_volume: Callable[[float], None],
         on_learn: Callable[[bool], None] | None = None,
+        on_pan: Callable[[float], None] | None = None,
     ) -> None:
         self.theme, self.on_learn = theme, on_learn
         self.source = ""  # the control that moves it, as code names it
@@ -318,8 +346,27 @@ class MasterStrip:
         self.title.pack()
         body = tk.Frame(self.frame, bg=back)
         body.pack()
-        tk.Frame(body, bg=back, width=KNOB_SIZE, height=KNOB_SIZE).grid(row=0, column=1)
-        self.level = 1.0
+        self.level, self.pan = 1.0, 0.0
+        self.knob = None
+        if on_pan is None:
+            tk.Frame(body, bg=back, width=KNOB_SIZE, height=KNOB_SIZE).grid(row=0, column=1)
+        else:  # the output's balance, as a strip's pan; a double click: the middle
+
+            def panned(unit: float) -> None:
+                self.pan = unit * 2 - 1
+                on_pan(self.pan)
+
+            self.knob = Knob(body, panned, theme)
+            self.knob.canvas.grid(row=0, column=1)
+            self.knob.show(0.5)
+
+            def middle(_event) -> None:
+                self.knob.dragging = False
+                self.knob.show(0.5)
+                panned(0.5)
+
+            self.knob.canvas.bind("<Double-Button-1>", middle, add=True)
+            Tooltip(self.knob.canvas, lambda: f"pan {self.pan:+.2f}", theme, font)
 
         def moved(unit: float) -> None:
             self.level = unit
@@ -358,9 +405,12 @@ class MasterStrip:
             menu.add_command(label=f"forget {self.source}", command=lambda: self.on_learn(False))
         menu.tk_popup(event.x_root, event.y_root)
 
-    def show(self, level: float, source: str = "") -> None:
-        """The agent's master: its level and the control bound to it."""
+    def show(self, level: float, source: str = "", pan: float = 0.0) -> None:
+        """The agent's master: its level, pan and the control bound to it."""
         self.source = str(source or "")
+        if self.knob is not None and not self.knob.dragging:
+            self.pan = max(-1.0, min(1.0, float(pan)))
+            self.knob.show((self.pan + 1) / 2)
         if not self.fader.dragging:
             self.level = max(0.0, min(1.0, float(level)))
             self.fader.show(self.level)
@@ -386,9 +436,14 @@ class MixerPanel(tk.Frame):
         super().__init__(parent, bg=theme["panel"], padx=PAD, pady=HALF)
         self.theme = theme
         self.on_input, self.on_player, self.on_focus = on_input, on_player, on_focus
+        self.on_code: Callable[[str], None] | None = None  # a strip's ↳: its code
         self.on_resize = on_resize  # the strips came or went: another height
         self.font, self.bold = VALUE_FONT, HEAD_FONT
-        self.bank = 0
+        self.bank = 0  # the device's bank (where its first strip lies)
+        self.first = 0  # the first strip the device reaches (0-based)
+        self.shown_bank = 0  # the bank on screen
+        self.grow = False  # every strip side by side, a frame round the device's
+        self.device_colour = ""  # "": no device in the mode mixer
         self.width = BANK  # strips a bank: the device's (its file's columns)
         self.focus = ""  # the player at the cursor: its strip has a frame
         self.phase = True  # the blink's half
@@ -401,33 +456,41 @@ class MixerPanel(tk.Frame):
         self._shape: tuple = ()
         head = tk.Frame(self, bg=theme["panel"])
         head.pack(fill="x")
+        self.head = head  # stays when the view is folded away (app: fold_views)
         self._label(head, "Mixer", font=self.bold, fg=theme["fg"]).pack(side="left")
         if on_mode is not None:  # player view and launcher, in the same place
-            view_tabs(head, theme, self.font, "mixer", on_mode)
-        self._button(head, "▶", lambda: self.turn(1)).pack(side="right")
-        self.bank_label = self._label(head, "")
-        self.bank_label.pack(side="right", padx=HALF)
-        self._button(head, "◀", lambda: self.turn(-1)).pack(side="right")
+            self.tabs = view_tabs(head, theme, self.font, "mixer", on_mode)
+        self.pages = PageBar(head, theme, self.font, self.turn, self.go)
+        self.pages.pack(side="right", padx=(0, PAD))
         # the master at the right, always; the strips scroll left of it
         row = tk.Frame(self, bg=theme["panel"])
         row.pack(fill="both", expand=True)
         self.master_holder = tk.Frame(row, bg=theme["panel"])
         self.master_holder.pack(side="right", fill="y")
         self.master_strip = master_column(
-            self.master_holder, theme, lambda unit: on_input(0, "master", unit), on_learn_master
+            self.master_holder,
+            theme,
+            lambda unit: on_input(0, "master", unit),
+            on_learn_master,
+            lambda pan: on_input(0, "master_pan", pan),
         )
         area = tk.Frame(row, bg=theme["panel"])
-        area.pack(side="left", fill="both", expand=True, anchor="n")
-        # the scrollbar at the view's foot, as in the player view
-        self.scroll = ttk.Scrollbar(area, orient="horizontal", command=self.canvas_xview)
-        self.scroll.pack(side="bottom", fill="x")
-        self.canvas = tk.Canvas(area, bg=theme["panel"], highlightthickness=0, height=1)
-        self.canvas.pack(side="top", fill="x", anchor="n", pady=(HALF, 0))
-        self.canvas.configure(xscrollcommand=self.scroll.set)
-        self.body = tk.Frame(self.canvas, bg=theme["panel"])
+        area.pack(side="left", fill="both", expand=True, anchor="n", pady=(HALF, 0))
+        self.canvas = tk.Canvas(area, bg=theme["panel"], highlightthickness=0, height=1, width=1)
+        self.canvas.pack(side="left", anchor="n")
+        # room round the strips for the device's frame, FRAME_GAP off them
+        self.body = tk.Frame(
+            self.canvas,
+            bg=theme["panel"],
+            padx=FRAME_GAP + AREA_LINE,
+            pady=FRAME_GAP + AREA_LINE,
+        )
         self.canvas.create_window(0, 0, window=self.body, anchor="nw")
-        self.empty = self._label(self.body, "no players")
-        self.groups: list[dict] = []  # a bank each: its frame and the line below
+        self._lines: list[tk.Frame] = []
+        self.empty = self._label(self.body, "no players in the text yet")
+        self.bank_frame: tk.Frame | None = None
+        for widget in (self, row, self.body):
+            self.pages.wheel(widget)
 
     def _label(self, parent: tk.Misc, text: str = "", **options) -> tk.Label:
         options.setdefault("font", self.font)
@@ -452,22 +515,42 @@ class MixerPanel(tk.Frame):
     # --- showing ------------------------------------------------------------------------
 
     def turn(self, step: int) -> None:
-        self.set_bank(self.bank + step)
+        """◀ ▶ or the wheel: only the screen turns, the device keeps its bank."""
+        self.go(self.shown_bank + step)
 
-    def set_bank(self, bank: int, width: int | None = None) -> None:
-        """The bank a device has chosen: underlined, and in view; `width`:
-        its strips a bank, as its device file says (8 if not)."""
-        if width is not None and int(width) > 0 and int(width) != self.width:
-            self.width, self._shape = int(width), ()  # groups of another size
-        self.bank = int(bank) % bank_count(self.columns, self.width)
+    def go(self, bank: int) -> None:
+        """A dot or `→ n`: that bank on screen."""
+        count = bank_count(self.columns, self.width)
+        self.shown_bank = max(0, min(count - 1, int(bank)))
         self._draw()
-        self.after_idle(self._see_bank)
+
+    def set_bank(self, first: int, width: int | None = None, colour: str | None = None) -> None:
+        """The strips a device reaches, from `first` (0-based) on: its bank on
+        screen too; `width`: its strips a bank, as its device file says (8 if
+        not); `colour` the device's."""
+        if width is not None and int(width) > 0 and int(width) != self.width:
+            self.width, self._shape = int(width), ()  # banks of another size
+        if colour is not None:
+            self.device_colour = colour
+        self.first = max(0, int(first))
+        count = bank_count(self.columns, self.width)
+        self.bank = self.shown_bank = self.first // self.width % count
+        self._draw()
+
+    def set_grow(self, grow: bool) -> None:
+        """Every strip side by side (a frame round the device's), or a bank."""
+        if grow != self.grow:
+            self.grow, self._shape = grow, ()
+            self._draw()
 
     def set_focus(self, player: str) -> None:
-        """The strip of `player` gets a frame."""
+        """The strip of `player` gets a frame, its bank comes on screen."""
         if player == self.focus:
             return
         self.focus = player
+        at = next((n for n, c in enumerate(self.columns) if player in c["players"]), None)
+        if at is not None and not self.grow:
+            self.shown_bank = at // self.width
         self._draw()
 
     def pickup(self, control: str, number: int) -> None:
@@ -478,16 +561,26 @@ class MixerPanel(tk.Frame):
 
     def show(self, columns: list[dict], players: dict[str, dict]) -> None:
         self.columns, self.players = list(columns), dict(players)
-        self.bank %= bank_count(self.columns, self.width)
+        count = bank_count(self.columns, self.width)
+        self.bank %= count
+        self.shown_bank = min(self.shown_bank, count - 1)
         self._draw()
 
     def _shown(self) -> list[dict]:
-        return self.columns
+        """The strips of the bank on screen, or all of them (grow)."""
+        if self.grow:
+            return list(self.columns)
+        first = self.shown_bank * self.width
+        return self.columns[first : first + self.width]
 
     def _draw(self) -> None:
         shown = self._shown()
         count = bank_count(self.columns, self.width)
-        self.bank_label.configure(text=f"{self.bank + 1}/{count}" if count > 1 else "")
+        colour = self.device_colour
+        if self.grow:  # every strip is there
+            self.pages.show(0, 1)
+        else:
+            self.pages.show(self.shown_bank, count, self.bank if colour else None, colour)
         shape = tuple(c["strip"] for c in shown)
         if shape != self._shape:
             self._shape = shape
@@ -495,49 +588,73 @@ class MixerPanel(tk.Frame):
         self._waiting = False
         for strip, column in zip(self.strips, shown, strict=True):
             self._update(strip, column)
-        for number, group in enumerate(self.groups):
-            chosen = number == self.bank and len(self.groups) > 1
-            group["line"].configure(bg=self.theme["fg"] if chosen else self.theme["panel"])
         self._blink_on()
+        self._fit_canvas()
+        self.after_idle(self._frame_window)
 
-    def _see_bank(self) -> None:
-        """Scrolls as little as needed to show the chosen bank whole."""
-        if not self.groups or not self.winfo_exists():
+    def _fit_canvas(self) -> None:
+        self.body.update_idletasks()
+        wide, high = self.body.winfo_reqwidth(), self.body.winfo_reqheight()
+        self.canvas.configure(height=high, scrollregion=(0, 0, wide, high))
+        if self.grow:
+            self.canvas.pack_configure(fill="x", expand=True)
+        else:
+            self.canvas.configure(width=wide)
+            self.canvas.pack_configure(fill="none", expand=False)
+
+    def _frame_window(self) -> None:
+        """A frame round the strips the device reaches (side by side, or when
+        they are not a whole bank), and them in sight."""
+        for line in self._lines:
+            line.destroy()
+        self._lines = []
+        colour = self.device_colour
+        if not self.winfo_exists() or not colour:
             return
-        group = self.groups[min(self.bank, len(self.groups) - 1)]["frame"]
-        width = max(1, self.body.winfo_reqwidth())
-        left, right = (x * width for x in self.canvas.xview())
-        start, end = group.winfo_x(), group.winfo_x() + group.winfo_reqwidth()
-        if start < left:
-            self.canvas.xview_moveto(start / width)
-        elif end > right:
-            self.canvas.xview_moveto(max(0, end - (right - left)) / width)
+        if not self.grow and self.first % self.width == 0:  # a whole bank: its dot says it
+            return
+        reach = range(self.first + 1, self.first + self.width + 1)  # strip numbers
+        found = [
+            strip.frame
+            for strip, column in zip(self.strips, self._shown(), strict=False)
+            if column["strip"] in reach and strip.frame.winfo_ismapped()
+        ]
+        if not found:
+            return
+        self.body.update_idletasks()
+        left = self.body.winfo_rootx()
+        top = self.body.winfo_rooty()
+        gap = FRAME_GAP + AREA_LINE  # the same on every side, off the cursor's frame
+        x = max(0, min(f.winfo_rootx() for f in found) - left - gap)
+        y = max(0, min(f.winfo_rooty() for f in found) - top - gap)
+        w = max(f.winfo_rootx() + f.winfo_width() for f in found) - left + gap - x
+        h = max(f.winfo_rooty() + f.winfo_height() for f in found) - top + gap - y
+        for box in ((x, y, w, AREA_LINE), (x, y + h - AREA_LINE, w, AREA_LINE),
+                    (x, y, AREA_LINE, h), (x + w - AREA_LINE, y, AREA_LINE, h)):  # fmt: skip
+            line = tk.Frame(self.body, bg=colour)
+            line.place(x=box[0], y=box[1], width=box[2], height=box[3], bordermode="outside")
+            self._lines.append(line)
+        total, seen = self.body.winfo_reqwidth(), self.canvas.winfo_width()
+        if total > seen > 1:
+            start, end = self.canvas.xview()
+            if x < start * total or x + w > end * total:
+                self.canvas.xview_moveto(max(0.0, min(x, total - seen)) / total)
 
     def _build(self, shown: list[dict]) -> None:
-        for group in self.groups:
-            group["frame"].destroy()
-        self.strips, self.groups = [], []
+        had = bool(self.strips)
+        if self.bank_frame is not None:
+            self.bank_frame.destroy()
+        self.strips = []
         if not shown:
-            self.empty.pack(side="left")
+            self.empty.pack(side="left", anchor="n")
         else:
             self.empty.pack_forget()
-        for first in range(0, len(shown), self.width):
-            frame = tk.Frame(self.body, bg=self.theme["panel"])
-            frame.pack(side="left", anchor="n", padx=(0, GROUP))
-            row = tk.Frame(frame, bg=self.theme["panel"])
-            row.pack()
-            line = tk.Frame(frame, bg=self.theme["panel"], height=LINE_HIGH)
-            line.pack(fill="x", pady=(LINE_GAP, LINE_BELOW))
-            self.groups.append({"frame": frame, "line": line})
-            for column in shown[first : first + self.width]:
-                self.strips.append(self._strip(row, column))
-        self.body.update_idletasks()
-        self.canvas.configure(
-            height=self.body.winfo_reqheight(),
-            scrollregion=(0, 0, self.body.winfo_reqwidth(), self.body.winfo_reqheight()),
-        )
-        self.after_idle(self._see_bank)
-        if self.on_resize is not None:
+        self.bank_frame = tk.Frame(self.body, bg=self.theme["panel"])
+        self.bank_frame.pack(side="left", anchor="n")
+        self.pages.wheel(self.bank_frame)
+        for column in shown:
+            self.strips.append(self._strip(self.bank_frame, column))
+        if self.on_resize is not None and had != bool(shown):
             self.after_idle(self.on_resize)
 
     def _strip(self, parent: tk.Misc, column: dict) -> Strip:
@@ -551,7 +668,14 @@ class MixerPanel(tk.Frame):
             lambda letter: self._press(number, letter),
             lambda: self.on_focus(column["players"][0]),
             fader_height=MIXER_FADER_H,
+            on_jump=lambda key: self._jump(column["players"][0], key),
         )
+
+    def _jump(self, player: str, key: str) -> None:
+        if key == "view":
+            self.on_focus(player)
+        elif self.on_code is not None:
+            self.on_code(player)
 
     def _update(self, strip: Strip, column: dict) -> None:
         player = self.players.get(column["players"][0])
@@ -603,7 +727,3 @@ class MixerPanel(tk.Frame):
                 self.on_player(player, "mute")
         else:  # one player soloed: a group by its first
             self.on_player(column["players"][0], "solo")
-
-    def canvas_xview(self, *args):
-        """The scrollbar moves the canvas (made after it, to keep its place)."""
-        return self.canvas.xview(*args)

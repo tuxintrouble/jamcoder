@@ -133,8 +133,9 @@ class SampleEditorPart:
             self._run_block(tab, Block(first, end, new), flash=False)
         self.say(f"{call.player}: " + ", ".join(f"{k}={v}" for k, v in se.args_of(cut).items()))
 
-    def _insert_statement(self, tab, code: str) -> int:
-        """`code` below the cursor's block (or on its empty line), run; its line."""
+    def _insert_statement(self, tab, code: str, run: bool = True) -> int:
+        """`code` below the cursor's block (or on its empty line), run (unless
+        `run` is False); its line."""
         text = tab.text
         block = find_block(tab.get_text(), tab.cursor_line)
         if block is not None:
@@ -149,7 +150,7 @@ class SampleEditorPart:
         text.see("insert")
         tab.lint_now()
         line = int(text.index("insert").split(".")[0])
-        found = find_block(tab.get_text(), line)
+        found = find_block(tab.get_text(), line) if run else None
         if found is not None:
             self._run_block(tab, found)
         return line
@@ -160,7 +161,7 @@ class SampleEditorPart:
         """▶: the cut's steps one after another, round and round until ■ (a
         step a timer away, so a preview may wobble a few ms; the player won't)."""
         self._sample_stop()
-        steps = se.steps_of(cut)
+        steps = [(*step, back) for step, back in zip(se.steps_of(cut), cut.backs, strict=True)]
         if not steps or self._sample_target is None:
             return
         beat_seconds = 60.0 / self._sample_bpm()
@@ -176,19 +177,20 @@ class SampleEditorPart:
         if window is None or self._sample_target is None:
             return
         index = k % len(steps)
-        whole = [(start, sum(beats for _, beats in steps))]
-        passed = sum(beats for _, beats in steps[:index]) * beat_seconds  # into the round
+        whole = [(start, sum(beats for _, beats, _ in steps))]
+        passed = sum(beats for _, beats, _ in steps[:index]) * beat_seconds  # into the round
 
         def heard(at: float) -> None:
             if window is self.sample_window and self._sample_job is not None:
                 window.show_playhead(whole, beat_seconds, at - time.time() - passed)
 
-        beat, beats = steps[index]
+        beat, beats, back = steps[index]
         if beat is not None:
             path, stretch = self._sample_target[3], window.stretch.get()
-            first = index == 0 or all(b is None for b, _ in steps[:index])
+            first = index == 0 or all(b is None for b, _, _ in steps[:index])
             self.backend.play_file(path, pos=beat, sus=beats, tempo=window.cut.tempo,
-                                   stretch=stretch, on_start=heard if first else None)  # fmt: skip
+                                   stretch=stretch, on_start=heard if first else None,
+                                   back=back)  # fmt: skip
         t0 += beats * beat_seconds
         wait = max(1, round((t0 - time.monotonic()) * 1000))
         self._sample_job = self.root.after(wait, self._sample_step, steps, k + 1, t0,
@@ -200,9 +202,10 @@ class SampleEditorPart:
             self._sample_job = None
         self.backend.stop_preview()
 
-    def _sample_play(self, pos: float, beats: float, where: float | None = None) -> None:
-        """One slice (from beat `pos` of the file); the playhead shows it at
-        `where` (the step it plays at), once it is heard."""
+    def _sample_play(self, pos: float, beats: float, where: float | None = None,
+                     back: bool = False) -> None:  # fmt: skip
+        """One slice (from beat `pos` of the file, `back`: backwards); the
+        playhead shows it at `where` (the step it plays at), once it is heard."""
         if self._sample_target is None or self.sample_window is None:
             return
         self._sample_stop()
@@ -216,7 +219,7 @@ class SampleEditorPart:
         cut = self.sample_window.cut
         tempo = cut.tempo if cut is not None else 0.0
         self.backend.play_file(self._sample_target[3], pos=pos, sus=beats, tempo=tempo,
-                               on_start=heard)  # fmt: skip
+                               on_start=heard, back=back)  # fmt: skip
 
     def _sample_save(self, cut: se.Cut) -> None:
         """save…: the cut as it plays into a WAV file; the window then shows

@@ -36,6 +36,7 @@ from . import (
 )
 from . import theme as themes
 from .about import HOME, AboutDialog
+from .app_arp import ArpPart
 from .app_commands import CommandsPart
 from .app_files import FilesPart
 from .app_fixed import FixedViewPart
@@ -49,13 +50,14 @@ from .app_sample import SampleEditorPart
 from .app_session import SessionPart
 from .app_stage import StagePart
 from .backends.base import Backend, ExecResult
-from .blocks import Block
+from .blocks import Block, find_block
 from .browser import Browser
 from .documents import Document
 from .editor import EditorTab
 from .keyboard_window import KeyboardWindow
 from .keys import breaking
 from .language import PlayerLine
+from .looper_window import fx_problem
 from .meters import Meter
 from .monitor import Monitor, meters, monitor_text
 from .osc_window import OscView, OscWindow, format_payload
@@ -73,6 +75,7 @@ SASH = 7  # height of the handle between editor and panels
 HOVER_MS = 100  # how often the pointer is looked at for auto-hide
 DRAIN_MS = 15
 LIVE_PICK_SECONDS = 2.0  # Shift+F9 again within this counts on from our own pick
+TAKE_START, TAKE_END = "jc_take_start", "jc_take_end"  # marks round the take inserted last
 LOG_HINT = "Renardo's messages and errors · F4 hides"
 LOG_MAX_LINES = 5000
 
@@ -141,6 +144,7 @@ class App(
     MixerViewPart,
     FixedViewPart,
     LooperPart,
+    ArpPart,
     SampleEditorPart,
     CommandsPart,
     FilesPart,
@@ -247,6 +251,7 @@ class App(
         self._recover_untitled()
         if not self.tabs:
             self.new_file()
+        self.root.after_idle(self.restore_views)  # the view of last time, folded or not
         self.root.after(DRAIN_MS, self._drain)
         self.root.after(HOVER_MS, self._hover_tick)
         self.root.after(LAUNCH_TICK_MS, self._launcher_tick)
@@ -373,14 +378,25 @@ class App(
             self.show_mixer(payload.get("columns") or [], payload.get("master"))
             self._strips_of(payload.get("columns") or [])
         elif name == "instrument":
-            if payload.get("mode") == "fixed":
+            self.device_mode_heard(payload)
+            if payload.get("mode") == "controls":
                 self.device_fixed(payload)
             else:
                 self.device_instrument(payload)
+        elif name == "nav" and payload.get("action") == "record":
+            self.toggle_recording()  # a device's REC: the keyboard, as its space bar
+        elif name == "nav" and payload.get("action") == "loop":
+            self.toggle_loop_record()  # … the looper, as Shift+F11
         elif name == "nav":
+            self.device_mode_heard(payload)
             self.device_nav(payload)
+        elif name == "midi_heard":
+            dialog = self.settings_dialog
+            if dialog is not None and dialog.window.winfo_exists():
+                dialog.midi_heard(payload)
         elif name == "pickup":
-            view = {"mixer": self.mixer_view, "fixed": self.fixed_view}.get(
+            self.device_mode_heard(payload)
+            view = {"mixer": self.mixer_view, "controls": self.fixed_view}.get(
                 str(payload.get("mode")), self.player_view
             )
             if view is not None:
@@ -440,12 +456,13 @@ class App(
         hover = blend(theme["panel"], theme["fg"], 0.12)  # under the mouse: grab me
         style.map("Sash", background=[("active", hover)])
         style.map("TPanedwindow", background=[("active", hover)])
+        thumb = themes.blend(theme["scroll"], theme["gutter"], 0.5)  # seen at a glance
         scroll = {
-            "background": theme["scroll"],
+            "background": thumb,
             "troughcolor": theme["bg"],
             "bordercolor": theme["bg"],
-            "lightcolor": theme["scroll"],
-            "darkcolor": theme["scroll"],
+            "lightcolor": thumb,
+            "darkcolor": thumb,
             "arrowcolor": theme["muted"],
             "gripcount": 0,
             "borderwidth": 0,
@@ -592,7 +609,7 @@ class App(
         self.log_frame = log_frame = ttk.Frame(self._console_pane())
         bar = ttk.Frame(log_frame, style="Panel.TFrame", padding=(8, 4))  # says what this is
         bar.pack(side=tk.TOP, fill=tk.X)
-        ttk.Label(bar, text="console", style="Muted.TLabel").pack(side=tk.LEFT)
+        ttk.Label(bar, text="Console", style="Muted.TLabel").pack(side=tk.LEFT)
         ttk.Button(bar, text="clear", style="Small.TButton", command=self.clear_log).pack(
             side=tk.RIGHT
         )
@@ -628,7 +645,19 @@ class App(
             self.logbox.bind(sequence, breaking(command))
         self._copy_menu(self.logbox, lambda: self.logbox.get("1.0", "end-1c"))
         log_scroll = ttk.Scrollbar(log_frame, orient=tk.VERTICAL, command=self.logbox.yview)
-        self.logbox.configure(yscrollcommand=log_scroll.set)
+        self._log_at_end = True  # it showed its last line: a smaller console keeps it
+
+        def scrolled(first: str, last: str) -> None:
+            log_scroll.set(first, last)
+            if self.logbox.winfo_height() > 1:
+                self._log_at_end = float(last) >= 0.999
+
+        def resized(_event) -> None:
+            if self._log_at_end:
+                self.logbox.see("end")
+
+        self.logbox.configure(yscrollcommand=scrolled)
+        self.logbox.bind("<Configure>", resized, add=True)
         log_scroll.pack(side=tk.RIGHT, fill=tk.Y)
         self.logbox.pack(fill=tk.BOTH, expand=True)
 
@@ -762,7 +791,7 @@ class App(
         self.say(f"{what}: {exc.strerror or exc}", error=True)
 
     def _player_strip_toggled(self) -> None:
-        """View > Player buttons: the ○ S M R left of the line numbers, in every tab."""
+        """View > Player switches in the margin: ○ S M R left of the line numbers, every tab."""
         shown = self.show_player_strip.get()
         for tab in self.tabs:
             tab.set_gutter(strip=shown)
@@ -782,21 +811,44 @@ class App(
             ("<Shift-F4>", self.toggle_osc),
             ("<F6>", lambda: self.toggle_view("mixer")),
             ("<F7>", lambda: self.toggle_view("player")),
-            ("<Shift-F7>", lambda: self.toggle_view("fixed")),
+            ("<Shift-F7>", lambda: self.toggle_view("controls")),
             ("<F8>", lambda: self.toggle_view("launcher")),
             ("<Shift-F6>", self.switch_control_view),
             ("<F9>", self.toggle_keyboard),
             ("<Shift-F9>", lambda: self.step_live_synth(1)),
             ("<Control-Shift-F9>", lambda: self.step_live_synth(-1)),
+            ("<Alt-F9>", self.toggle_arp),
+            ("<Alt-Shift-F9>", self.arp_to_code),
             ("<F11>", self.toggle_fullscreen),
             ("<Shift-F11>", self.toggle_loop_record),  # else <F11> takes it, Shift or not
             ("<Shift-F8>", self.open_sample_editor),
             ("<Control-R>", self.restart_key),
+            ("<F5>", self.projection_key),  # closing wants a second press
+        ] + [
+            (f"<Control-Alt-{case(key)}>", command)
+            for key, command in self._letter_keys()
+            for case in (str.lower, str.upper)  # Caps Lock too
         ] + [
             (f"<Control-Key-{n}>", lambda n=n: self.select_tab(n)) for n in range(1, 10)
         ] + [
             (f"<Alt-Key-{n % 10}>", lambda n=n: self.launch(n)) for n in range(1, 11)
         ]  # fmt: skip
+
+    def _letter_keys(self) -> list[tuple[str, Callable]]:
+        """Ctrl+Alt and a telling letter, beside the F keys (as in Ableton);
+        not L, T, Del or Esc: the desktop has them."""
+        return [
+            ("m", lambda: self.toggle_view("mixer")),
+            ("p", lambda: self.toggle_view("player")),
+            ("c", lambda: self.toggle_view("controls")),
+            ("g", lambda: self.toggle_view("launcher")),  # the grid
+            ("v", self.toggle_views),
+            ("b", self.show_browser),
+            ("k", self.toggle_keyboard),
+            ("o", self.toggle_loop_record),
+            ("r", self.toggle_record_window),
+            ("j", self.toggle_console),
+        ]
 
     def _iso_left_tab(self) -> list[str]:
         """Shift+Tab is a key of its own on X11 (and XWayland)."""
@@ -953,7 +1005,7 @@ class App(
         tab.text.mark_set("learn_b", at(line, end))
         tab.text.mark_gravity("learn_a", "left")
         self._learning = tab
-        self.say("move a knob or fader (Esc cancels)")  # on any device that can learn
+        self.say("move a knob or fader, or press a pad (Esc cancels)")  # any device that learns
 
         def learned(found: dict | None) -> None:
             if self._learning is not tab or tab not in self.tabs:
@@ -976,7 +1028,7 @@ class App(
         self.backend.controller_learn(learned, self._controller_name or None)
 
     def tab_escape(self, tab: EditorTab) -> None:
-        if self._learning is tab or self._learning == "master":
+        if self._learning is tab or self._learning in ("master", "arp"):
             self._learning = None
             self.backend.controller_learn(None, self._controller_name or None)
             self.say("learn cancelled")
@@ -1131,23 +1183,48 @@ class App(
                 scales=getattr(self.backend.language, "scales", None),
                 set_hold=self.backend.keyboard_hold,
                 dock=self.pane if docked else None,
+                arp=self.arp_changed,
+                arp_code=self.arp_to_code,
+                arp_learn=self.arp_learn,
+                arp_prefs=self.arp_prefs(),
+                set_fx=self.keyboard_fx,
+                regrid=self.regrid_take,
+                fx=str(self.settings.get("keyboard_fx") or ""),
             )
+            if self.keyboard_window.effects():  # a Renardo started anew hears them too
+                self.backend.keyboard_fx(self.keyboard_window.effects())
             if docked:  # under the editor, above the bottom dock, as the controller
                 below = self._dock_shown("bottom")
                 where = self.docks["bottom"] if below else "end"
                 self.pane.insert(where, self.keyboard_window.window, weight=0)
+                self.keyboard_tabs()
             # F4, F6 to F9 and the rest, also docked, where the editor's bindings
             # do not reach (before its own <KeyPress>, which plays notes)
             keys = {self.keyboard_window.window, self.keyboard_window.canvas}
             for widget in keys:
                 for sequence, command in self._panel_keys():
                     widget.bind(sequence, breaking(command))
+            self.arp_restore()
             if not getattr(self.backend.language, "scales", None):
                 self.backend.fetch("scales", self._keyboard_scales)
             self.keyboard_window.show_scale(self._clock_state)
             if self._keyboard_state is not None:
                 self.keyboard_window.show_state(self._keyboard_state)
         return self.keyboard_window
+
+    def keyboard_fx(self, fx: str) -> None:
+        """The keyboard window's *fx*: heard at once, kept for the next start."""
+        self.settings["keyboard_fx"] = fx
+        self._save_settings()
+        self.backend.keyboard_fx(fx)
+
+    def keyboard_effects(self) -> str:
+        """The live effects as code ("" for none), for what goes into the text."""
+        window = self.keyboard_window
+        if window is not None:
+            return window.effects()
+        text = str(self.settings.get("keyboard_fx") or "").strip()
+        return "" if fx_problem(text) else text
 
     def step_live_synth(self, direction: int) -> None:
         """The next or the previous synth for playing live, with or without
@@ -1178,7 +1255,7 @@ class App(
             self.keyboard_window.set_scales(scales)
 
     def _keyboard_closed(self) -> None:
-        self.keyboard_window = None  # a recording goes on: REC on the controller ends it
+        self.keyboard_window = None  # a recording goes on: REC on a device ends it
 
     def _keyboard_docked(self) -> bool:
         """The keyboard's place: `LivePlay(dock=…)`, else the user's choice,
@@ -1221,20 +1298,70 @@ class App(
         )
         used = {p.name for p in tab.players} | set(self.player_states) if tab else set()
         name = recording.free_player(used)
-        code = recording.to_code(take, name, synth, grid) if take and tab else ""
+        take = recording.trim(take) if take else take
+        fx = self.keyboard_effects()
+        code = self._take_code(take, name, synth, grid, fx) if take and tab else ""
         if not code:
             self.say("nothing recorded")
             return
         text = tab.text
         if text.get("insert linestart", "insert lineend").strip():
             text.mark_set("insert", "insert lineend")
-            code = "\n" + code
+            text.insert("insert", "\n")
         else:
             text.mark_set("insert", "insert linestart")
+        text.mark_set(TAKE_START, "insert")
+        text.mark_gravity(TAKE_START, "left")
         text.insert("insert", code)
+        text.mark_set(TAKE_END, "insert")
         text.see("insert")
         tab.lint_now()
-        self.say(f"{name}: {take['bars']} bars recorded · Ctrl+Enter plays it")
+        # another grid in the keyboard window writes it anew (see regrid_take)
+        self._last_take = {"take": take, "name": name, "synth": synth, "fx": fx,
+                           "tab": tab, "code": code}  # fmt: skip
+        bars = f"{take['bars']} bar" + ("s" if take["bars"] != 1 else "")
+        self.say(f"{name}: {bars} recorded · Ctrl+Enter plays it · grid: again")
+
+    _last_take: dict | None = None  # the take inserted last, while its text is as written
+
+    def _take_code(self, take: dict, name: str, synth: str, grid: float, fx: str) -> str:
+        if take.get("arp"):  # the arpeggio played it
+            code = self.arp_take_code(take, name, synth, grid)
+        else:
+            code = recording.to_code(take, name, synth, grid)
+        return recording.with_fx(code, fx)
+
+    def regrid_take(self, label: str) -> None:
+        """The keyboard's grid changed: the take inserted last on the new
+        grid, in its place (unless its text was changed meanwhile); playing,
+        it plays so at once."""
+        last = self._last_take
+        if last is None:
+            return
+        tab = last["tab"]
+        text = tab.text
+        try:
+            written = text.get(TAKE_START, TAKE_END)
+        except tk.TclError:  # the tab is gone
+            written = None
+        if tab not in self.tabs or written != last["code"]:
+            self._last_take = None
+            return
+        grid = recording.GRIDS.get(label, 0.25)
+        code = self._take_code(last["take"], last["name"], last["synth"], grid, last["fx"])
+        if code == written:
+            return
+        text.delete(TAKE_START, TAKE_END)
+        text.insert(TAKE_START, code)
+        text.mark_set(TAKE_END, f"{TAKE_START} + {len(code)} chars")
+        last["code"] = code
+        tab.lint_now()
+        line = int(text.index(TAKE_START).split(".")[0])
+        if last["name"] in self.player_states:  # it plays: the new grid is heard
+            block = find_block(tab.get_text(), line)
+            if block is not None:
+                self._run_block(tab, block)
+        self.say(f"{last['name']}: grid {label}")
 
     def watch_osc(self, watcher: object, on: bool) -> None:
         """The OSC stream is subscribed while anything shows it: the OSC
@@ -1290,6 +1417,7 @@ class App(
             on_restart=self.restart_engine,
             pack_folder=self.backend.sample_pack(),
             refresh_options=self.backend.options,
+            monitor=self.backend.midi_monitor,
         )
         return self.settings_dialog
 
@@ -1346,6 +1474,10 @@ class App(
         self._launcher_shown = self._block_colours_key = None  # the colours may have changed
         self.mixer_players_changed()
         self.player_view_follow()  # the controls' order may have changed
+        self.fixed_refresh()  # its pages: one, or side by side
+        if self.mixer_view is not None:
+            self.mixer_view.set_grow(self.settings.get("mixer_layout", "grow") != "pages")
+        self.device_modes_changed()  # the devices' colours may have changed
         for tab in self.tabs:
             tab.auto_complete = self._complete_after()
             tab.auto_pair = bool(self.settings.get("auto_pair", True))
@@ -1423,6 +1555,11 @@ class App(
 
     def close(self, force: bool = False) -> None:
         if self._closed:
+            return
+        if not force and self.recorder.kind is not None:  # stopping it is a choice of its own
+            text = f"A {self.recorder.kind} recording is running. Stop it first."
+            prompts.choose(self.root, "Quit", text, ["ok"], self.theme)
+            self.open_record_window()
             return
         if not force and not self._confirm_discard(self.tabs):
             return

@@ -1,10 +1,10 @@
 from renardo_lib.runtime import SynthDefs
 
 # A small set to try JamCoder with: drums, bass, chords and a lead.
-# F6 shows the mixer, a strip per player; F7 the player view, a knob per
+# F6 shows the mixer, a strip per player; F7 the player, a knob per
 # parameter of the player at the cursor: turning one writes the number into
 # the line. A controller (a nanoKONTROL2, say, a "device" with the modes
-# mixer and instrument ticked in Tools > Settings > devices) moves the same
+# mixer and player ticked in Tools > Settings, page Devices) moves the same
 # faders and knobs.
 
 # ---- settings ---------------------------------------------------------------

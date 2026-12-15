@@ -1,8 +1,8 @@
-"""The fixed controls (`jcfix`, Shift+F7) as the set's code says them; no Tk.
+"""The fixed controls (`jcctl`, Shift+F7) as the set's code says them; no Tk.
 
 A page is one line of the set, written and read by the IDE:
 
-    jcfix.page(1, knobs=["b1.lpf", "b1.room"], faders=["b1.atk", None, "p1.rel"])
+    jcctl.page(1, knobs=["b1.lpf", "b1.room"], faders=["b1.atk", None, "p1.rel"])
 
 Each place names a player's parameter ("player.parameter"); None leaves it
 free. A page has two rows of ROW places: knobs above, faders below. The IDE
@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 
 ROW = 8  # places per row, whatever the device
 ROWS = ("knobs", "faders")
-_START = re.compile(r"^[ \t]*jcfix\s*\.\s*page\s*\(")
+_START = re.compile(r"^[ \t]*jcctl\s*\.\s*page\s*\(")
 _TARGET = re.compile(r"^\s*([A-Za-z_]\w*)\s*\.\s*([A-Za-z_]\w*)\s*$")
 
 
@@ -65,7 +65,7 @@ def _statement(lines: list[str], first: int) -> tuple[str, int]:
 
 
 def parse(text: str) -> dict[int, Page]:
-    """{page number: Page} of every `jcfix.page(…)` line; a line that does
+    """{page number: Page} of every `jcctl.page(…)` line; a line that does
     not parse (half typed) is left out, a later one of the same number wins."""
     pages: dict[int, Page] = {}
     lines = text.split("\n")
@@ -104,7 +104,7 @@ def render(page: Page) -> str:
 
     parts = [str(page.number)]
     parts += [f"{name}={row(page.row(name))}" for name in ROWS if any(page.row(name))]
-    return f"jcfix.page({', '.join(parts)})"
+    return f"jcctl.page({', '.join(parts)})"
 
 
 def place(pages: dict[int, Page], number: int, row: str, name: str) -> tuple[Page, int]:

@@ -13,9 +13,11 @@ import importlib
 import math
 import os
 import platform
+import re
 import sys
 import threading
 import time
+import types
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -25,6 +27,7 @@ from . import (
     bounce,
     controllers,
     executor,
+    loop_back,
     looper,
     meters,
     osc,
@@ -98,6 +101,8 @@ def _plain(item: Any, depth: int = 0) -> Any:
 
 
 PREVIEW_PLAYER = "_ide_preview"  # hidden from players and notes events
+LIVE_PLAYER = "_jc_live"  # the looper's live monitor with effects, hidden as well
+LIVE_DUR = 4  # beats a note of it lasts (audioin fades its notes into each other)
 SYNC_WAIT_STEPS = 40
 SYNC_WAIT_SECONDS = 0.25  # per step
 PREVIEW_BEATS = 1  # a preview is stopped after this
@@ -188,6 +193,75 @@ def _effects_source() -> str:
     return name if name and os.path.isfile(name) else ""
 
 
+_TWO_LETTERS = re.compile(r"[a-z][a-z0-9]\Z")
+
+
+MIDI_OUT_SCD = """// JamCoder: Renardo's MidiOut to the MIDI output chosen by name
+(
+var wanted = "%s";
+var out, dest, said;
+if (MIDIClient.initialized.not) { MIDIClient.init };
+if (wanted.isEmpty) {
+    out = MIDIOut(0);  // as Renardo.midi: SuperCollider's own, connected by hand
+    said = "SuperCollider's own";
+} {
+    dest = MIDIClient.destinations.detect { |d| (d.device ++ " " ++ d.name).containsi(wanted) };
+    dest !? {
+        out = MIDIOut.newByName(dest.device, dest.name);
+        said = dest.device ++ " / " ++ dest.name;
+    };
+};
+if (out.isNil) {
+    ("JamCoder MIDI out: no port " ++ wanted).postln;
+} {
+    AbstractResponderFunc.allFuncProxies.do { |list|
+        list.copy.do { |f|
+            if (f.isKindOf(OSCFunc) and: { f.path.asString == "/foxdot_midi" }) { f.free }
+        }
+    };
+    OSCdef(\\jamcoderMidi, { |msg, time|
+        var note = msg[2], vel = msg[3], sus = msg[4], channel = msg[5], nudge = msg[6];
+        SystemClock.schedAbs(time + nudge, { out.noteOn(channel, note, vel) });
+        SystemClock.schedAbs(time + nudge + sus, { out.noteOff(channel, note, vel) });
+    }, '/foxdot_midi');
+    ("JamCoder MIDI out: " ++ said).postln;
+};
+)
+"""
+
+
+def port_name(port: str) -> str:
+    """The port's own name from mido's "Device:Port 20:0": "Port"."""
+    name = str(port or "").strip()
+    name = re.sub(r"\s+\d+:\d+\Z", "", name)
+    return name.partition(":")[2] or name
+
+
+def midi_out_code(port: str) -> str:
+    """sclang code that sends Renardo's MIDI to `port` ("": the first output)."""
+    wanted = port_name(port).replace("\\", "").replace('"', "")
+    return MIDI_OUT_SCD % wanted
+
+
+def renardo_names() -> list[str]:
+    """What Renardo's own namespace holds before any code runs: functions,
+    classes, synths; without modules, without the players of two characters (a set
+    may well name its own things so) and without names with `_`."""
+    try:
+        import renardo_lib.runtime as module
+
+        return sorted(
+            n
+            for n, value in vars(module).items()
+            if not n.startswith("_")
+            and not _TWO_LETTERS.match(n)
+            and not isinstance(value, types.ModuleType)  # its own imports: no loss
+        )
+    except Exception as exc:
+        _report(exc)
+        return []
+
+
 class _StandIn:
     """Players that share a column as a group, before the group exists:
     to the mixer (controllers.members) it is a group like Renardo's."""
@@ -221,6 +295,7 @@ class RenardoRuntime:
         # muting is read and written from the poll, MIDI, reader and clock threads
         self._mute_lock = threading.RLock()
         self._hook_mutes()
+        loop_back.install()  # loop(…, tempo=…, rate=-1) from the right place
         self._sliders: dict[str, Any] = {}
         self._previews = 0
         # the notes of the preview player still sounding: (group, node, bus, start time)
@@ -245,8 +320,7 @@ class RenardoRuntime:
         self._once_notes: dict[int, list[tuple[int, int | None, int | None, float]]] = {}
         self._once_hooked = False
         self._release_def_sent = False  # the release synth's def, once per run
-        self.namespace.setdefault("Controller", controllers.Controller)
-        self.name_devices()  # jcmidi, jcmix, jcpar, jcfix, jclaunch, jckey: from the start
+        self.name_devices()  # jcmidi, jcmix, jcpar, jcctl, jclaunch, jckey: from the start
 
     # --- helpers --------------------------------------------------------------
 
@@ -319,6 +393,8 @@ class RenardoRuntime:
     def players(self) -> list[dict[str, Any]]:
         out = []
         for player in list(self._clock.playing):
+            if str(player.__dict__.get("id")).startswith("_"):
+                continue  # the agent's own (previews, the looper's live monitor)
             try:
                 attrs = {
                     str(key): repr(value)[:ATTR_REPR_LIMIT]
@@ -384,6 +460,7 @@ class RenardoRuntime:
         if not effects:  # at least the names
             effects = {str(name): {str(name): 0} for name in player.get_fxs()}
         out = {"attributes": [str(a) for a in player.get_attributes()], "effects": effects}
+        out["names"] = renardo_names()
         if files:
             out["effect_files"] = files
         source = _effects_source()
@@ -767,11 +844,12 @@ class RenardoRuntime:
         return str(found) if found and os.path.isfile(found) else ""
 
     def play_file(self, path: str, pos: float = 0.0, sus: float = 8.0, tempo: float = 0.0,
-                  stretch: bool = False) -> float:  # fmt: skip
+                  stretch: bool = False, back: bool = False) -> float:  # fmt: skip
         """A sample file as loop() plays it: from beat `pos` for `sus` beats;
         `tempo`: the file's (0: the clock's), as `loop(…, tempo=…)`. With
         `stretch`: the whole file over `sus` beats, its pitch kept, as
-        `stretch(…)` plays it. Returns when it is heard (Unix time)."""
+        `stretch(…)` plays it; `back`: backwards (`rate=-1`), ending at
+        `pos`. Returns when it is heard (Unix time)."""
         samples = self.namespace.get("Samples")
         if not os.path.isfile(path):
             raise LookupError(f"no file {path!r}")
@@ -781,11 +859,18 @@ class RenardoRuntime:
         code = (
             "_player >> stretch(_path, dur=_now, sus=_sus, quantise=False)"
             if stretch
-            else "_player >> loop(_path, _pos, dur=_now, sus=_sus, tempo=_tempo, quantise=False)"
+            else "_player >> loop(_path, _pos, dur=_now, sus=_sus, tempo=_tempo, rate=_rate,"
+            " quantise=False)"
         )
         return self._preview(
             code,
-            {"_path": path, "_pos": float(pos), "_sus": float(sus) or 8.0, "_tempo": float(tempo)},
+            {
+                "_path": path,
+                "_pos": float(pos),
+                "_sus": float(sus) or 8.0,
+                "_tempo": float(tempo),
+                "_rate": -1 if back else 1,
+            },
             SAMPLE_LOAD_SECONDS if fresh else 0.0,
         )
 
@@ -1110,6 +1195,7 @@ class RenardoRuntime:
         found.install(load=not os.environ.get("JAMCODER_NO_SYNTHCHECK"))
         self._meters = found
         self._the_mix().on_master = found.set_master  # the master fader: the output
+        self._the_mix().on_master_pan = found.set_master_pan
 
     def watch_levels(self, on: bool) -> None:
         found = getattr(self, "_meters", None)
@@ -1139,18 +1225,39 @@ class RenardoRuntime:
             )
 
     def loop_input(self, on: bool, channel: int = 1, stereo: bool = False, gain: float = 1.0,
-                   monitor: bool = False) -> bool:  # fmt: skip
-        """The looper's input (meters.py): on with these, or off; True once it runs."""
+                   monitor: bool = False, fx: str = "") -> bool:  # fmt: skip
+        """The looper's input (meters.py): on with these, or off; True once it
+        runs. `monitor` with `fx` ("lpf=800, room=0.4"): heard through those
+        effects, by a hidden player of `audioin`; without, as it comes."""
         found = getattr(self, "_meters", None)
         if found is None:
             return False
-        found.set_input(on, channel, stereo, gain, monitor)
+        live = on and monitor and bool(str(fx or "").strip())
+        found.set_input(on, channel, stereo, gain, monitor and not live)
+        self._live_monitor(live, channel, stereo, gain, str(fx or ""))
         if self._looper is not None:  # the ring of the input's last seconds
             if on:
                 self._looper.ring_on(channel, stereo)
             else:
                 self._looper.ring_off()
         return found.input_ready()
+
+    def _live_monitor(self, on: bool, channel: int, stereo: bool, gain: float, fx: str) -> None:
+        """The input heard through the effects `fx`, or not (the hidden player stops)."""
+        player = self.namespace.get(LIVE_PLAYER)
+        if not on:
+            if player is not None and player in list(self._clock.playing):
+                player.stop()
+            return
+        effects = eval(f"dict({fx})", self.namespace)  # noqa: S307 - the user's own code
+        if player is None:
+            player = self.namespace[LIVE_PLAYER] = self.namespace["Player"](LIVE_PLAYER)
+        if stereo:
+            args = {"channel": (channel, channel + 1), "pan": (-1, 1)}
+        else:
+            args = {"channel": channel}
+        args = {"dur": LIVE_DUR, "amp": gain, **args, **effects}
+        player >> self.namespace["audioin"]([0], **args)
 
     def _looper_input(self, channel: int, stereo: bool) -> int | None:
         """A take's input: as it is if it fits, else switched (its gain and
@@ -1202,7 +1309,17 @@ class RenardoRuntime:
         return out
 
     def midi_ports(self) -> dict[str, Any]:
-        return {"ports": controllers.midi_ports()}
+        return {"ports": controllers.midi_ports(), "outputs": controllers.midi_outputs()}
+
+    def midi_out(self, port: str) -> None:
+        """Where `MidiOut` plays: the output whose name holds `port`'s (as
+        mido names it, "Device:Port 20:0"); "" is SuperCollider's first, as
+        Renardo has it. sclang does it (a file through /foxdot): Renardo's
+        OSCFunc for /foxdot_midi gives way to one of ours, so no note goes twice."""
+        path = _cache() / "jamcoder_midi_out.scd"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(midi_out_code(port), encoding="utf-8")
+        self.namespace["Server"].loadSynthDef(str(path))
 
     def keyboard(self) -> dict[str, Any] | None:
         """State of the LivePlay keyboard live code created, or None."""
@@ -1213,8 +1330,14 @@ class RenardoRuntime:
         controllers.set_keyboard_port(name)
 
     def midi_roles(self, roles: dict[str, str]) -> None:
-        """What each MIDI input is for (the IDE's settings, page devices)."""
+        """What each MIDI input is for (the IDE's settings, page devices);
+        each device tells the IDE its mode (the IDE may be new)."""
         controllers.set_roles(roles)
+        for device in controllers.devices().values():
+            try:
+                getattr(device, "tell_mode", lambda: None)()
+            except Exception as exc:  # the sound comes first
+                print(f"caw: device mode: {exc!r}", flush=True)
 
     def midi_plug(self) -> None:
         """Every few seconds: follow MIDI devices that were plugged in or out."""
@@ -1223,7 +1346,7 @@ class RenardoRuntime:
 
     def name_devices(self) -> None:
         """The names live code reaches the views and devices by: jcmidi,
-        jcmix, jcpar, jcfix, jclaunch, jckey, and a pad controller's free faders
+        jcmix, jcpar, jcctl, jclaunch, jckey, and a pad controller's free faders
         (apf) when it does not mix. Only where the name is free or still
         holds what was put there before; never over the set's. All are
         longer than two characters, so they hide none of Renardo's players."""
@@ -1231,7 +1354,7 @@ class RenardoRuntime:
         from .controllers.jcmidi import jcmidi
 
         wanted: dict[str, Any] = {"jcmidi": jcmidi}  # controls learned on devices
-        for name in ("jcmix", "jcpar", "jcfix", "jclaunch", "jckey"):  # the views (views.py)
+        for name in ("jcmix", "jcpar", "jcctl", "jclaunch", "jckey"):  # the views (views.py)
             wanted[name] = getattr(views, name)
         for device in controllers.devices().values():
             if getattr(device, "mixer", True) is False and getattr(device, "faders", 0):
@@ -1255,6 +1378,12 @@ class RenardoRuntime:
     def keyboard_synth(self, synth: str) -> None:
         self._keyboard().synth(synth)
 
+    def keyboard_fx(self, fx: str) -> None:
+        """Live effects for the keyboard, as code ("lpf=800, room=0.4"; "": none)."""
+        text = str(fx or "").strip()
+        params = eval(f"dict({text})", self.namespace) if text else {}  # noqa: S307 - the user's own code
+        self._keyboard().set_fx(**params)
+
     def record(self, path: str) -> dict[str, Any]:
         """Record what is heard: SuperCollider writes it to `path` (a 32-bit
         float WAV, whatever the name says); "" stops. `time`: when it was
@@ -1272,6 +1401,45 @@ class RenardoRuntime:
     def keyboard_hold(self, hold: bool) -> None:
         """True: a note lasts as long as its key; False: the synth's own length."""
         self._keyboard().hold = bool(hold)
+
+    def keyboard_arp(
+        self, settings: dict[str, Any], sources: dict[str, str], handover: str = ""
+    ) -> dict[str, Any]:
+        """The keyboard's arpeggiator: `settings` (on, pattern, rate,
+        octaves, gate, swing, velocity, latch); `sources` binds "rate" or
+        "gate" to a control named as in code ("jckey.cc(21)"; "" lets go);
+        `handover`: a Player plays the arpeggio now, the arpeggiator stops
+        where it starts. Returns {"beat": its first beat} for a handover."""
+        arp = self._keyboard().arp
+        if settings:
+            arp.set(**settings)
+        for name, code in sources.items():
+            if name not in ("rate", "gate"):
+                raise ValueError(f"no arpeggio setting {name!r} for a control")
+            if not code:
+                arp.controls.pop(name, None)
+                arp.sources.pop(name, None)
+                continue
+            control = eval(compile(code, "<arp>", "eval"), self.namespace)  # noqa: S307
+            if not hasattr(control, "raw"):
+                raise ValueError(f"{code} is not a control")
+            arp.controls[name], arp.sources[name] = control, code
+        if not handover:
+            return {}
+        player = self.namespace.get(handover)
+        beat = getattr(player, "event_index", None)
+        if beat is None or not getattr(player, "isplaying", False):
+            arp.clear()  # nothing to hand over to: it stops now
+            return {}
+        arp.hand_over(float(beat))
+        return {"beat": float(beat)}
+
+    def midi_monitor(self, on: bool) -> None:
+        """The settings page *devices* opened: every MIDI input says what it
+        sends (`midi_heard` events), until it closes."""
+        from .controllers import mapped, monitor
+
+        monitor.switch(on, mapped.emit)
 
     def keyboard_record(self, action: str, click: bool = True) -> dict[str, Any]:
         return self._keyboard().record(action, click=click)
@@ -1294,6 +1462,8 @@ class RenardoRuntime:
         lights: list,
         device: str | None = None,
         members: dict | None = None,
+        buttons: dict | None = None,
+        dim: str = "",
     ) -> None:
         """The IDE's launcher grid for a controller that shows it: the players
         of the columns (for its faders) and the pads' lights, each light
@@ -1304,9 +1474,13 @@ class RenardoRuntime:
         if shown is None or not hasattr(shown, "set_columns"):
             return
         names = [str(name or "") for name in columns]
+        if dim and hasattr(shown, "set_dim"):
+            shown.set_dim(dim)
         found = [self._column(name, (members or {}).get(name)) for name in names]
         shown.set_columns(names, found)
         shown.set_lights({(c, r): (str(s), str(k or "")) for c, r, s, k in lights})
+        if buttons and hasattr(shown, "set_buttons"):
+            shown.set_buttons(buttons)
 
     def _column(self, name: str, players: Any) -> Any:
         """A column's player or group; for a group not made yet (its line
@@ -1341,6 +1515,18 @@ class RenardoRuntime:
         found = [self._column(name, (members or {}).get(name)) for name in names]
         self._the_mix().set_columns(names, found)
 
+    def device_steps(self, steps: dict) -> None:
+        """What the devices' arrows and bank buttons move: {"launcher": "page"
+        or "column", "mixer": the same}."""
+        for device in list(controllers.devices().values()):
+            try:
+                if hasattr(device, "set_step"):  # a pad grid: its arrows
+                    device.set_step(steps.get("launcher", ""))
+                if hasattr(device, "set_steps"):  # a mapped device: its bank buttons
+                    device.set_steps(steps)
+            except Exception as exc:  # the others still hear it
+                print(f"[caw-agent] steps: {exc!r}", flush=True)
+
     def mixer(self) -> list[dict[str, Any]] | None:
         """The mixer view's columns, None before the IDE sent any."""
         mix = getattr(self, "_mix", None)
@@ -1350,7 +1536,9 @@ class RenardoRuntime:
         """The master fader: its level and the control that moves it ("" none)."""
         mix = getattr(self, "_mix", None)
         level = 1.0 if mix is None else float(mix.master_level)
-        return {"level": round(level, 4), "source": getattr(self, "_master_code", "")}
+        pan = 0.0 if mix is None else float(mix.master_pan)
+        return {"level": round(level, 4), "pan": round(pan, 4),
+                "source": getattr(self, "_master_code", "")}  # fmt: skip
 
     def master_source(self, code: str) -> None:
         """A device's control that moves the master, as live code names it
@@ -1416,6 +1604,8 @@ class RenardoRuntime:
         mix = self._the_mix()
         if kind == "master" and value is not None:  # `strip` does not count
             mix.master(value)
+        elif kind == "master_pan" and value is not None:
+            mix.pan_master(value)
         elif kind in ("vol", "pan") and value is not None:
             mix.set(strip - 1, kind, value)
         elif kind in ("S", "R"):
@@ -1432,24 +1622,14 @@ class RenardoRuntime:
         views.set_hook(hook)  # jcpar.focus(), jcpar.page()
         mapped.set_states(lambda: {p["name"]: p for p in self.player_states()})
 
-    def instrument_page(self, player: str, values: dict, mode: str = "instrument",
+    def instrument_page(self, player: str, values: dict, mode: str = "player",
                         page: int = 0) -> None:  # fmt: skip
-        """What the controls of the player view (`mode` "instrument") or the
-        fixed controls ("fixed") stand for now, for soft takeover."""
+        """What the controls of the player view (`mode` "player") or the
+        fixed controls ("controls") stand for now, for soft takeover."""
         from .controllers import mapped
 
         for device in list(mapped.devices):
             device.instrument_page(player, values, mode, page)
-
-    def device_mode(self, mode: str) -> None:
-        """The IDE shows the mixer or the player view: the devices follow."""
-        from .controllers import mapped
-
-        for device in list(mapped.devices):
-            try:
-                device.follow_view(mode)
-            except Exception as exc:  # a device must not stop the others
-                print(f"[jamcoder] device_mode: {exc!r}", flush=True)
 
     def controller_control(self, kind: str, strip: int, value: float, device=None) -> None:
         self._controller(device).set_control(kind, strip, value)

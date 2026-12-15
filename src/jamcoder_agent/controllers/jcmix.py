@@ -48,6 +48,8 @@ class Mix:
         self.gain = 1.0  # every strip's volume times this (stays 1: the master is the output's)
         self.master_level = 1.0  # the master fader, 0..1
         self.on_master = None  # the runtime's: scales the server's output (meters.py)
+        self.master_pan = 0.0  # the output's balance, -1 .. 1
+        self.on_master_pan = None  # the runtime's: pans the server's output
         self._lock = threading.RLock()
         _mixers.register(self)
 
@@ -122,6 +124,16 @@ class Mix:
                 hook(self.master_level)
             except Exception as exc:  # the sound goes on as it was
                 print(f"[jcmix] master: {exc!r}", flush=True)
+
+    def pan_master(self, value: float) -> None:
+        """The master's pan knob: the output's balance, -1 (left) .. 1."""
+        self.master_pan = max(-1.0, min(1.0, float(value)))
+        hook = self.on_master_pan
+        if hook is not None:
+            try:
+                hook(self.master_pan)
+            except Exception as exc:  # the sound goes on as it was
+                print(f"[jcmix] master pan: {exc!r}", flush=True)
 
     def press(self, index: int, button: str) -> None:
         """ "S" stop / start now, "R" at the bar."""

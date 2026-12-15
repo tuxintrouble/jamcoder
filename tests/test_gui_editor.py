@@ -170,7 +170,7 @@ def test_command_and_snippet_palette(tmp_path):
         assert any(label.startswith("Run: Stop all") for label, _ in app.palette.shown)
         app.palette.query.set("panic")
         pump(app)
-        assert [label for label, _ in app.palette.shown] == ["Run: Panic   Ctrl+Shift+."]
+        assert app.palette.shown[0][0] == "Run: Panic   Ctrl+Shift+."  # the word first
         shot(app, "palette")
         app.palette.accept()
         assert app.status_msg.get() == "panic" and app.palette.window is None
@@ -1118,3 +1118,15 @@ def test_the_line_marks_the_longest_line_and_players_can_be_found(app):
     find.word.set(True)
     find.update()
     assert find.found == [(0, 2)]
+
+
+def test_a_sideways_scroll_bar_only_while_a_line_is_too_long(app):
+    tab = app.tab
+    type_text(app, "d1 >> play('x-o-')")
+    pump(app, 0.1)
+    assert not tab.xscroll.winfo_ismapped()
+    tab.text.insert("end", "  # " + "long " * 80)
+    until(app, lambda: tab.xscroll.winfo_ismapped())
+    shot(app, "editor_xscroll")
+    tab.text.delete("1.18", "end")
+    until(app, lambda: not tab.xscroll.winfo_ismapped())

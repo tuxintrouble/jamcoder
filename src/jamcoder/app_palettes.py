@@ -13,6 +13,7 @@ from . import (
 from .browser import Browser
 from .editor import EditorTab
 from .popups import Palette
+from .recording import synth_code
 from .tkindex import at, position
 
 # Help > Keys: a key that needs Shift on a German keyboard, and the one that does not
@@ -85,7 +86,7 @@ class PalettesPart:
         if tab.text.get("insert linestart", "insert lineend").strip():
             tab.text.mark_set("insert", "insert lineend")
             tab.text.insert("insert", "\n\n")
-        tab.insert_snippet(f"{name} >> {synth}{template}")
+        tab.insert_snippet(f"{name} >> {synth_code(synth)}{template}")
 
     def save_preset(self, name: str) -> bool:
         """Keep the player statement at the cursor as a preset of its synth."""
@@ -241,7 +242,7 @@ class PalettesPart:
         panel = [
             ("View: Console", "F4", self.toggle_console),
             ("View: OSC stream", "Shift+F4", self.toggle_osc),
-            ("View: Clear log", "", self.clear_log),
+            ("View: Clear console", "", self.clear_log),
         ]
         for label, key, command in panel:
             if keys_only and key:

@@ -1,10 +1,13 @@
-"""The fixed controls (Shift+F7, `jcfix` in code): pages of knobs, each one
+"""The fixed controls (Shift+F7, `jcctl` in code): pages of knobs, each one
 a parameter of some player, whatever line the cursor is on.
 
 Two rows of eight, knobs above, faders below, as the code's page has them
 (fixed.py). Each place shows its player (in the track's colour), the
-parameter and the value. It draws what it is told and hands every move
-back; the app writes the value into that player's line.
+parameter and the value; an empty one a "+". One page at a time, turned in
+the head (page_bar.py), whose "+" makes a new page. On the page a device
+works each place has a mark in the device's colour: K3 its knob 3, F3 its
+fader 3, whatever player lies there. It draws what it is told and hands
+every move back; the app writes the value into that player's line.
 """
 
 from __future__ import annotations
@@ -14,35 +17,56 @@ from collections.abc import Callable
 
 from . import fixed
 from . import player_params as pp
-from .player_panel import NAME_CHARS, VALUE_CHARS, flash
+from .page_bar import PageBar
+from .player_panel import MARK_FONT_SIZE, NAME_CHARS, VALUE_CHARS, flash
 from .view_style import HALF, HEAD_FONT, PAD, VALUE_FONT
 from .view_tabs import view_tabs
-from .widgets import Knob, Tooltip
+from .widgets import KNOB_SIZE, Knob, Tooltip
 
 # a place's entry: (player, Param, value, movable, kind, colour, there) or None;
 # `there` False: no line of that player in the text
 
 
+AREA_LINE = 1  # the frame round what a device reaches (grow)
+FRAME_GAP = HALF  # between that frame and the controls in it
+
+
+DEVICE_ROWS = ("knobs", "faders")  # as the nanoKONTROL2 and most controllers have them
+NO_DEVICE_ROWS = ("row 1", "row 2")
+
+
 class FixedPanel(tk.Frame):
+    """Pages as blocks of two rows: one block (pages), or every page side by
+    side (grow), a frame round the columns a device reaches."""
+
     def __init__(
         self,
         parent: tk.Misc,
         theme: dict,
-        on_move: Callable[[int, float], None],
+        on_move: Callable[..., None],
         on_page: Callable[[int], None],
         on_mode: Callable[[str], None] | None = None,
     ) -> None:
-        """`on_move(place, value)`: place 0-15, knobs 0-7, faders 8-15."""
+        """`on_move(place, value, page)`: place 0-15 (knobs 0-7, faders 8-15)
+        of page `page` (0-based); `on_page(step)` turns the screen's page.
+        The other callbacks get (place, page) too."""
         super().__init__(parent, bg=theme["panel"], padx=PAD, pady=HALF)
         self.theme = theme
         self.on_move, self.on_page, self.on_mode = on_move, on_page, on_mode
-        self.on_learn: Callable[[int], None] | None = None  # right click, *learn*
-        self.on_remove: Callable[[int], None] | None = None  # right click, *remove*
+        self.on_learn: Callable[[int, int], None] | None = None  # right click, *learn*
+        self.on_remove: Callable[[int, int], None] | None = None  # right click, *remove*
+        self.on_fill: Callable[[int, int], None] | None = None  # the "+" of an empty place
+        self.on_go: Callable[[int], None] = lambda page: None  # a dot, or → n
+        self.on_new: Callable[[], None] = lambda: None  # the page bar's "+"
         self.font, self.bold = VALUE_FONT, HEAD_FONT
-        self.entries: list = [None] * (2 * fixed.ROW)
+        self.blocks: list[dict] = []  # {"number": page, "entries": [16], "cells": [16]}
+        self.entries: list = [None] * (2 * fixed.ROW)  # the first block's
         self.cells: list[dict] = []
         self.page = 0
+        self.device_page: int | None = None
+        self.window: tuple[int, int, str] | None = None  # (first column, width, colour)
         self.master_strip = None
+        self._lines: list[tk.Frame] = []
         self._build()
 
     def _label(self, parent: tk.Misc, text: str = "", **options) -> tk.Label:
@@ -50,51 +74,79 @@ class FixedPanel(tk.Frame):
         options.setdefault("fg", self.theme["muted"])
         return tk.Label(parent, text=text, bg=self.theme["panel"], **options)
 
-    def _button(self, parent: tk.Misc, text: str, command: Callable[[], None]) -> tk.Label:
-        button = tk.Label(
-            parent,
-            text=text,
-            font=self.font,
-            width=3,
-            bg=self.theme["bg"],
-            fg=self.theme["fg"],
-            cursor="hand2",
-            padx=2,
-        )
-        button.bind("<Button-1>", lambda e: command())
-        return button
-
     def _build(self) -> None:
         theme = self.theme
         head = tk.Frame(self, bg=theme["panel"])
         head.pack(fill="x")
-        self.title = self._label(head, "fixed controls", font=self.bold, fg=theme["fg"])
+        self.head = head  # stays when the view is folded away (app: fold_views)
+        self.title = self._label(head, "Controls", font=self.bold, fg=theme["fg"])
         self.title.pack(side="left")
+        self.devices = tk.Frame(head, bg=theme["panel"])  # which device works it
+        self.devices.pack(side="left", padx=(16, 0))
         if self.on_mode is not None:
-            view_tabs(head, theme, self.font, "fixed", self.on_mode)
-        self.page_label = self._label(head, "")
-        self._button(head, "▶", lambda: self.on_page(1)).pack(side="right")
-        self.page_label.pack(side="right", padx=HALF)
-        self._button(head, "◀", lambda: self.on_page(-1)).pack(side="right")
+            self.tabs = view_tabs(head, theme, self.font, "controls", self.on_mode)
+        self.pages = PageBar(
+            head, theme, self.font, self.on_page, lambda n: self.on_go(n), lambda: self.on_new()
+        )
+        self.pages.pack(side="right", padx=(0, PAD))
 
         body = tk.Frame(self, bg=theme["panel"])
         body.pack(fill="both", expand=True, pady=(HALF, 0))
         self.master_holder = tk.Frame(body, bg=theme["panel"])  # the app puts the master there
         self.master_holder.pack(side="right", fill="y")
-        grid = tk.Frame(body, bg=theme["panel"])
-        grid.pack(side="left", anchor="n")
-        for row, heading in enumerate(fixed.ROWS):
-            self._label(grid, heading).grid(row=row, column=0, sticky="e", padx=(0, HALF))
-            for column in range(fixed.ROW):
-                self.cells.append(self._cell(grid, row, column + 1))
+        names = tk.Frame(body, bg=theme["panel"])
+        names.pack(side="left", anchor="n")
         self.hint = self._label(body, "", justify="left", anchor="nw")
-        self.hint.pack(side="left", anchor="n", padx=PAD)
+        self.canvas = tk.Canvas(body, bg=theme["panel"], highlightthickness=0, height=1, width=1)
+        self.canvas.pack(side="left", anchor="n", fill="x", expand=True)
+        # room above and below the cells for the device's frame (FRAME_GAP off them)
+        self.inner = tk.Frame(self.canvas, bg=theme["panel"], pady=FRAME_GAP + AREA_LINE)
+        self.canvas.create_window(0, 0, window=self.inner, anchor="nw")
+        self._add_block()
+        self.inner.update_idletasks()
+        cell = self.cells[0]["frame"]
+        self.row_labels = []
+        for row, heading in enumerate(NO_DEVICE_ROWS):  # as high as a row of cells
+            names.grid_rowconfigure(row, minsize=cell.winfo_reqheight())
+            label = self._label(names, heading)
+            label.grid(row=row, column=0, sticky="e", padx=(0, HALF))
+            self.row_labels.append(label)
+        self._fit_canvas()
+        for widget in (self, body, names, self.canvas, self.inner):
+            self.pages.wheel(widget)
 
-    def _cell(self, parent: tk.Misc, row: int, column: int) -> dict:
+    def _fit_canvas(self) -> None:
+        self.inner.update_idletasks()
+        self.canvas.configure(
+            height=self.inner.winfo_reqheight(),
+            scrollregion=(0, 0, self.inner.winfo_reqwidth(), self.inner.winfo_reqheight()),
+        )
+        if len(self.blocks) == 1:  # one page: as wide as it, the hint beside it
+            self.canvas.configure(width=self.inner.winfo_reqwidth())
+            self.canvas.pack_configure(fill="none", expand=False)
+            self.hint.pack(side="left", anchor="n", padx=PAD)
+        else:
+            self.hint.pack_forget()
+            self.canvas.pack_configure(fill="x", expand=True)
+
+    def _add_block(self) -> None:
+        block = len(self.blocks)
+        frame = tk.Frame(self.inner, bg=self.theme["panel"])
+        frame.grid(row=0, column=block, padx=(0 if block == 0 else 2 * PAD, 0), sticky="n")
+        self.pages.wheel(frame)
+        cells = []
+        for row in range(len(fixed.ROWS)):
+            for column in range(fixed.ROW):
+                cells.append(self._cell(frame, row, column + 1, block, len(cells)))
+        self.blocks.append({"number": 0, "entries": [None] * len(cells), "cells": cells,
+                            "frame": frame})  # fmt: skip
+        if block == 0:
+            self.cells = cells
+
+    def _cell(self, parent: tk.Misc, row: int, column: int, block: int, index: int) -> dict:
         frame = tk.Frame(parent, bg=self.theme["panel"])
         frame.grid(row=row, column=column, padx=HALF)
-        index = len(self.cells)
-        knob = Knob(frame, lambda unit: self._moved(index, unit), self.theme)
+        knob = Knob(frame, lambda unit: self._moved(block, index, unit), self.theme)
         knob.canvas.pack()
         player = self._label(frame, "", width=NAME_CHARS)
         player.pack()
@@ -103,44 +155,123 @@ class FixedPanel(tk.Frame):
         value = self._label(frame, "", width=VALUE_CHARS)
         value.pack()
         for widget in (knob.canvas, frame, player, name, value):
-            widget.bind("<Button-3>", lambda event: self._menu(event, index))
-        Tooltip(frame, lambda: self._help(index), self.theme, self.font)
-        return {"knob": knob, "player": player, "name": name, "value": value}
+            widget.bind("<Button-3>", lambda event: self._menu(event, block, index))
+            self.pages.wheel(widget)
+        plus = tk.Label(frame, text="+", font=self.bold, bg=self.theme["panel"],
+                        fg=self.theme["muted"], cursor="hand2")  # fmt: skip
+        plus.bind("<Button-1>", lambda e: self.on_fill and self.on_fill(index, self._number(block)))
+        self.pages.wheel(plus)
+        mark = tk.Label(frame, text="", bg=self.theme["panel"],
+                        font=(self.font[0], MARK_FONT_SIZE, "bold"))  # fmt: skip
+        Tooltip(frame, lambda: self._help(block, index), self.theme, self.font)
+        return {"knob": knob, "player": player, "name": name, "value": value, "plus": plus,
+                "mark": mark, "frame": frame, "letter": "K" if row == 0 else "F"}  # fmt: skip
 
-    def _menu(self, event, index: int) -> None:
-        entry = self.entries[index]
+    def _number(self, block: int) -> int:
+        return self.blocks[block]["number"] if block < len(self.blocks) else 0
+
+    def _menu(self, event, block: int, index: int) -> None:
+        entry = self.blocks[block]["entries"][index]
         if entry is None:
             return
-        label = f"{entry[0]}.{entry[1].name}"
+        label, number = f"{entry[0]}.{entry[1].name}", self._number(block)
         menu = tk.Menu(self, tearoff=0, bg=self.theme["panel"], fg=self.theme["fg"])
         if entry[6] and self.on_learn is not None:
-            menu.add_command(label=f"learn {label}", command=lambda: self.on_learn(index))
+            menu.add_command(label=f"learn {label}", command=lambda: self.on_learn(index, number))
         if self.on_remove is not None:
-            menu.add_command(label=f"remove {label}", command=lambda: self.on_remove(index))
+            menu.add_command(label=f"remove {label}", command=lambda: self.on_remove(index, number))
         menu.tk_popup(event.x_root, event.y_root)
 
-    def _help(self, index: int) -> str:
-        entry = self.entries[index]
+    def _help(self, block: int, index: int) -> str:
+        entry = self.blocks[block]["entries"][index]
         if entry is None:
-            return "free: right click a control in the player view, *to fixed*"
+            return "free: + chooses a player's parameter"
         player, param, *_rest, there = entry
         if not there:
             return f"{player}: no line of this player"
         return f"{player}.{param.name}: {pp.text(param.lo)} … {pp.text(param.hi)}"
 
-    def show(self, page: tuple[int, int], entries: list) -> None:
-        """`entries`: 16 places (knobs, then faders); `page` (chosen, count)."""
+    def show(
+        self,
+        page: tuple[int, int],
+        entries: list,
+        device: tuple[int | None, str] = (None, ""),
+        more: list[tuple[int, list]] | None = None,
+        window: tuple[int, int, str] | None = None,
+    ) -> None:
+        """`entries`: 16 places (knobs, then faders) of page `page` (shown,
+        count); `device` (the page a device works or None, its colour).
+        Grow: `more` the other pages [(number, entries)] beside it and
+        `window` (first column, width, colour) what the device reaches."""
         number, count = page
         self.page = number
-        self.page_label.configure(text=f"page {number + 1}/{count}")
-        self.entries = list(entries) + [None] * (2 * fixed.ROW - len(entries))
-        for index, cell in enumerate(self.cells):
-            self._show_cell(index, cell, self.entries[index])
-        self.hint.configure(
-            text=""
-            if any(self.entries)
-            else "right click a control\nin the player view (F7):\nto fixed"
-        )
+        # on screen both rows are knobs: named as the device has them, if one works the page
+        rows = DEVICE_ROWS if device[1] else NO_DEVICE_ROWS
+        for label, text in zip(self.row_labels, rows, strict=False):
+            label.configure(text=text)
+        self.device_page, colour = device
+        shown = [(number, entries), *(more or [])]
+        while len(self.blocks) < len(shown):
+            self._add_block()
+        while len(self.blocks) > len(shown):
+            self.blocks.pop()["frame"].destroy()
+        if more is None:
+            self.pages.show(number, count, self.device_page, colour)
+        else:  # every page is there: the bar only makes new ones
+            self.pages.show(0, 1)
+        self.window = window
+        if window is None and colour and self.device_page is not None:
+            window = (self.device_page * fixed.ROW, fixed.ROW, colour)
+        for block, (page_number, page_entries) in zip(self.blocks, shown, strict=True):
+            block["number"] = page_number
+            block["entries"] = list(page_entries) + [None] * (2 * fixed.ROW - len(page_entries))
+            for index, cell in enumerate(block["cells"]):
+                self._show_cell(index, cell, block["entries"][index])
+                column = page_number * fixed.ROW + index % fixed.ROW
+                if window is not None and window[0] <= column < window[0] + window[1]:
+                    slot = column - window[0] + 1
+                    cell["mark"].configure(text=f"{cell['letter']}{slot}", fg=window[2])
+                    cell["mark"].place(relx=1.0, x=0, y=0, anchor="ne")
+                else:
+                    cell["mark"].place_forget()
+        self.entries, self.cells = self.blocks[0]["entries"], self.blocks[0]["cells"]
+        anything = any(e for _n, page_entries in shown for e in page_entries)
+        self.hint.configure(text="" if anything else "no parameters yet · + adds one")
+        self._fit_canvas()
+        self.after_idle(self._frame_window)
+
+    def _frame_window(self) -> None:
+        """Grow: the frame round the device's columns, and them in sight."""
+        for line in self._lines:
+            line.destroy()
+        self._lines = []
+        if not self.winfo_exists() or self.window is None:
+            return
+        first, width, colour = self.window
+        found = [
+            block["cells"][index]["frame"]
+            for block in self.blocks
+            for index in range(2 * fixed.ROW)
+            if first <= block["number"] * fixed.ROW + index % fixed.ROW < first + width
+        ]
+        if not found:
+            return
+        self.inner.update_idletasks()
+        left, top = self.inner.winfo_rootx(), self.inner.winfo_rooty()
+        x = min(f.winfo_rootx() for f in found) - left - HALF
+        y = min(f.winfo_rooty() for f in found) - top - FRAME_GAP - AREA_LINE
+        w = max(f.winfo_rootx() + f.winfo_width() for f in found) - left + HALF - x
+        h = max(f.winfo_rooty() + f.winfo_height() for f in found) - top + FRAME_GAP + AREA_LINE - y
+        for box in ((x, y, w, AREA_LINE), (x, y + h - AREA_LINE, w, AREA_LINE),
+                    (x, y, AREA_LINE, h), (x + w - AREA_LINE, y, AREA_LINE, h)):  # fmt: skip
+            line = tk.Frame(self.inner, bg=colour)
+            line.place(x=box[0], y=box[1], width=box[2], height=box[3], bordermode="outside")
+            self._lines.append(line)
+        total, seen = self.inner.winfo_reqwidth(), self.canvas.winfo_width()
+        if total > seen > 1:  # the window in sight
+            start, end = self.canvas.xview()
+            if x < start * total or x + w > end * total:
+                self.canvas.xview_moveto(max(0.0, min(x, total - seen)) / total)
 
     def _show_cell(self, index: int, cell: dict, entry) -> None:
         theme = self.theme
@@ -149,7 +280,9 @@ class FixedPanel(tk.Frame):
             cell["name"].configure(text="")
             cell["value"].configure(text="")
             cell["knob"].show(None)
+            cell["plus"].place(relx=0.5, y=0, anchor="n", width=KNOB_SIZE, height=KNOB_SIZE)
             return
+        cell["plus"].place_forget()
         player, param, value, movable, kind, colour, there = entry
         cell["player"].configure(text=player[:NAME_CHARS], fg=colour or theme["fg"])
         cell["name"].configure(
@@ -163,15 +296,22 @@ class FixedPanel(tk.Frame):
         cell["knob"].show(None if value is None else param.unit(value), untouched=not movable)
 
     def pickup(self, control: str, slot: int) -> None:
-        """A device's control (row `control`, place `slot` 1-8) took its value over."""
-        index = slot - 1 + (fixed.ROW if control == "fader" else 0)
-        if 0 <= index < len(self.cells):
-            flash(self.cells[index]["knob"], self.theme)
+        """A device's control (row `control`, place `slot` 1-…) took its value over."""
+        if self.window is not None:
+            column = self.window[0] + slot - 1
+        elif self.device_page in (None, self.page):
+            column = self.page * fixed.ROW + slot - 1
+        else:
+            return
+        for block in self.blocks:
+            if block["number"] == column // fixed.ROW:
+                index = column % fixed.ROW + (fixed.ROW if control == "fader" else 0)
+                flash(block["cells"][index]["knob"], self.theme)
 
-    def _moved(self, index: int, unit: float) -> None:
-        entry = self.entries[index]
+    def _moved(self, block: int, index: int, unit: float) -> None:
+        entry = self.blocks[block]["entries"][index]
         if entry is None or not entry[3] or not entry[6]:
             return
         value = entry[1].value(unit)
-        self.cells[index]["value"].configure(text=pp.text(value))
-        self.on_move(index, value)
+        self.blocks[block]["cells"][index]["value"].configure(text=pp.text(value))
+        self.on_move(index, value, self._number(block))

@@ -11,8 +11,17 @@ d1 >> play("x-o[--]")
 # Round brackets alternate: first time the first, next time the second.
 d1 >> play("x-o(-[--])")
 
-# sample picks another file from the same folder.
+# Curly brackets pick one at random, each time round.
+d1 >> play("x-o{-*[--]}")
+
+# Angle brackets lay strings over each other, each with its own rhythm.
+d1 >> play("<x-o-><  * >")
+
+# sample picks another file from the same folder ...
 d1 >> play("x-o-", sample=2)
+
+# ... or, between bars, for one character: |o2| is the snare's file 2.
+d1 >> play("x-|o2|-")
 
 # Two drum players next to each other.
 d1 >> play("x x x x ")

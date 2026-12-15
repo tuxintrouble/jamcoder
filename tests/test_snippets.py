@@ -70,11 +70,11 @@ def test_the_launcher_snippets_say_what_the_launcher_reads():
     from jamcoder import launcher
 
     found = {s.name: s for s in snippets.load([snippets.BUILTIN_DIR])}
-    assert {"scene", "scene keep", "keep", "colour", "strip", "off controller"} <= set(found)
+    assert {"scene", "keep", "colour", "strip", "off controller"} <= set(found)
     scene, _stops = snippets.expand(found["scene"].body)
     assert launcher.scenes(scene) == [(1, "chorus", "")]
-    keep, _stops = snippets.expand(found["scene keep"].body)
-    assert launcher.scene_keeps(keep) == {1: {"h1"}}
+    keep, _stops = snippets.expand(found["keep"].body)
+    assert launcher.scene_keeps("# [scene chorus]\n" + keep) == {1: {"h1"}}  # under a heading
     colour, _stops = snippets.expand(found["colour"].body)
     assert launcher.parse_mark(colour).colour == "red"
     strip, _stops = snippets.expand(found["strip"].body)

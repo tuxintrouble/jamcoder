@@ -105,42 +105,56 @@ def test_a_new_parameter_can_go_on_a_line_of_its_own():
     assert pp.edit(call, "atk", 1.0, "    ") == (1, 11, 11, "atk=1")  # the first: in place
 
 
-def test_page_one_holds_what_the_code_names_in_its_order_the_rest_behind():
+def test_only_what_the_code_names_gets_a_control_the_rest_is_offered():
     catalogue = pp.layout(BASS, ["lpf", "room", "crush"], INFO)
     done = pp.arrange(catalogue, ["room", "dur", "rel", "lpf", "vib", "nothing"])
     faders, knobs = done.page(0)
     assert names(faders) == ["rel", "vib"] and names(knobs) == ["room", "lpf"]  # dur: excluded
-    assert done.outside_from == 1 and not done.outside(0) and done.outside(1)
-    faders, knobs = done.page(1)
-    assert names(faders)[:3] == ["atk", "decay", "fmod"] and names(knobs)[:2] == ["amp", "lpr"]
-    assert done.page_of("room") == 0 and done.page_of("atk") == 1
+    assert done.pages == 1 and done.page_of("room") == 0 and done.page_of("atk") is None
+    offered = names(done.rest)
+    assert "atk" in offered and "crush" in offered and "room" not in offered
+    assert "dur" not in offered  # excluded: not offered either
 
 
-def test_without_code_page_one_stays_empty_and_without_outside_there_is_nothing_behind():
+def test_without_code_there_is_one_empty_page():
     catalogue = pp.layout(BASS, ["lpf"], INFO)
     done = pp.arrange(catalogue, [])
-    assert done.page(0) == ((), ()) and done.outside_from == 1
-    only = pp.arrange(catalogue, ["lpf"], pp.Options(outside=False))
-    assert only.pages == 1 and only.outside_from is None
+    assert done.pages == 1 and done.page(0) == ((), ())
 
 
 def test_mixed_in_code_order_by_rows_or_by_columns():
     catalogue = pp.layout(BASS, ["lpf", "room"], INFO)
     code = ["room", "rel", "lpf", "vib"]
-    rows = pp.arrange(catalogue, code, pp.Options(order="code", outside=False))
+    rows = pp.arrange(catalogue, code, pp.Options(order="code"))
     assert names(rows.page(0)[1]) == ["room", "rel", "lpf", "vib"] and rows.page(0)[0] == ()
-    columns = pp.arrange(catalogue, code, pp.Options(order="code", fill="columns", outside=False))
+    columns = pp.arrange(catalogue, code, pp.Options(order="code", fill="columns"))
     assert names(columns.page(0)[1]) == ["room", "lpf"]  # knobs: 1st and 3rd
     assert names(columns.page(0)[0]) == ["rel", "vib"]  # faders below them
 
 
 def test_a_placed_control_keeps_its_place_and_new_code_goes_to_the_end():
     catalogue = pp.layout(BASS, ["lpf", "room"], INFO)
-    first = pp.arrange(catalogue, ["lpf"])
-    assert first.page_of("room") == 1
-    later = pp.arrange(catalogue, ["room", "lpf", "rel"], kept=first.kept, written={"room"})
-    assert later.page_of("room") == 1  # its control wrote it into the code: stays behind
-    assert names(later.page(0)[0]) == ["rel"]  # typed into the code: at the end of the code's
+    first = pp.arrange(catalogue, ["lpf", "rel"])
+    later = pp.arrange(catalogue, ["room", "lpf", "rel"], kept=first.kept)
+    assert names(later.page(0)[1]) == ["lpf", "room"]  # room came later: behind lpf
+    gone = pp.arrange(catalogue, ["room"], kept=later.kept)  # lpf left the code
+    assert names(gone.page(0)[1]) == ["room"]
     again = pp.arrange(catalogue, ["room", "lpf"], kept=pp.Kept())  # sorted anew
     assert names(again.page(0)[1]) == ["room", "lpf"]
     assert pp.exclude_names("dur, sus amp") == {"dur", "sus", "amp"}
+
+
+def test_remove_takes_a_parameter_with_one_of_its_commas():
+    def removed(line: str, name: str) -> str:
+        language = RenardoLanguage()
+        call = language.player_call(line, 1)
+        _l, start, end = call.values[name][1]
+        first, last = pp.span_of(line, start, end)
+        return line[:first] + line[last:]
+
+    assert removed("b1 >> bass([0], lpf=800, room=0.5)", "lpf") == "b1 >> bass([0], room=0.5)"
+    assert removed("b1 >> bass([0], lpf=800, room=0.5)", "room") == "b1 >> bass([0], lpf=800)"
+    assert removed("b1 >> bass(lpf=800)", "lpf") == "b1 >> bass()"
+    line = "    room=0.5,"  # a line of its own: what is left is blank
+    first, last = pp.span_of(line, 9, 12)
+    assert line[:first] + line[last:] == "    "

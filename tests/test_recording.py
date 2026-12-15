@@ -122,3 +122,49 @@ def test_a_third_grid_stays_exact():
     }
     code = recording.to_code(played, grid=1 / 3)
     assert "dur=[1/3, 1/3, 1/3, 3]" in code and sum(_durations(code)) == 4
+
+
+def test_effects_of_the_looper_are_checked_and_go_into_the_loop():
+    from jamcoder.looper_window import fx_problem
+
+    assert fx_problem("") == fx_problem("lpf=800, room=0.4, echo=[0, 0.5]") == ""
+    assert "not code" in fx_problem("lpf=800 room")
+    assert "name=value" in fx_problem("800") and "name=value" in fx_problem("**x")
+    code = recording.loop_code("l1", "rec/take1", 4, 8, 4, fx=" hpf=200 ")
+    assert code == 'l1 >> loop("rec/take1", dur=4, hpf=200)'
+
+
+def test_a_two_letter_synth_is_written_so_renardo_finds_it():
+    assert recording.synth_code("fm") == 'SynthDefs["fm"]'
+    assert recording.synth_code("pluck") == "pluck"
+    assert recording.synth_code("b1") == 'SynthDefs["b1"]' and not recording.is_player_name("B1")
+
+
+def test_live_effects_go_into_the_call():
+    from jamcoder.recording import with_fx
+
+    assert with_fx("k1 >> pluck([0, 2], dur=1)", "lpf=800, room=0.4") == (
+        "k1 >> pluck([0, 2], dur=1, lpf=800, room=0.4)"
+    )
+    assert with_fx("k1 >> pluck(\n    [0, 2],\n    dur=1,\n)", "lpf=800") == (
+        "k1 >> pluck(\n    [0, 2],\n    dur=1,\n    lpf=800,\n)"
+    )
+    assert with_fx("k1 >> pluck([0])", "") == "k1 >> pluck([0])"
+
+
+def test_empty_bars_at_the_start_and_the_end_go():
+    from jamcoder.recording import trim
+
+    late = {"bars": 3, "beats_per_bar": 4.0, "notes": [
+        {"beat": 3.9, "note": 60, "velocity": 100, "length": 1},  # eager: bar 2
+        {"beat": 6.0, "note": 62, "velocity": 100, "length": 1},
+    ]}  # fmt: skip
+    out = trim(late)
+    assert out["bars"] == 1
+    assert [round(n["beat"], 2) for n in out["notes"]] == [0.0, 2.0]
+    held = {"bars": 2, "beats_per_bar": 4.0,
+            "notes": [{"beat": 2.0, "note": 60, "velocity": 100, "length": 5}]}  # fmt: skip
+    assert trim(held)["bars"] == 2  # the held note sounds in bar 2
+    first = {"bars": 2, "beats_per_bar": 4.0,
+             "notes": [{"beat": 1.0, "note": 60, "velocity": 100, "length": 1}]}  # fmt: skip
+    assert trim(first)["notes"][0]["beat"] == 1.0 and trim(first)["bars"] == 1

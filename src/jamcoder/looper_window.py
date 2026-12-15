@@ -1,7 +1,9 @@
 """File > Looper (Shift+F11): live looping with the audio input.
 
 Before a take the input's level shows, with its gain and whether it is
-heard (monitor). A take: a length in bars, or *free* (from the next bar
+heard (live monitor); with effects in *fx* ("lpf=800, room=0.4") it is
+heard through them, and they go into the take's code. The take itself is
+recorded as it comes. A take: a length in bars, or *free* (from the next bar
 until ■ stop); ● rec arms it (the count-in clicks if wanted), ■ stop ends it
 at the next bar, ✕ throws it away. In its last bar its player goes into the
 editor and runs (app_looper.py); afterwards its waveform shows here, over
@@ -9,6 +11,7 @@ the bars, so a take that came early or late is seen at once."""
 
 from __future__ import annotations
 
+import ast
 import math
 import tkinter as tk
 from collections.abc import Callable
@@ -22,6 +25,21 @@ GAIN_DB = (-24.0, 24.0)
 METER_W, METER_H = 180, 12
 WAVE_H = 96
 WIDTH = 640
+
+
+def fx_problem(text: str) -> str:
+    """What is wrong with the effects as code ("" if nothing):
+    keywords only, as after a synth's notes: `lpf=800, room=0.4`."""
+    text = text.strip()
+    if not text:
+        return ""
+    try:
+        call = ast.parse(f"f({text})", mode="eval").body
+    except SyntaxError:
+        return "fx: not code, e.g. lpf=800, room=0.4"
+    if not isinstance(call, ast.Call) or call.args or any(k.arg is None for k in call.keywords):
+        return "fx: name=value only, e.g. lpf=800"
+    return ""
 
 
 def db_text(db: float) -> str:
@@ -66,6 +84,7 @@ class LooperWindow:
         self.offset = tk.StringVar(value=str(values.get("loop_offset", 0)))
         self.gain = tk.DoubleVar(value=float(values.get("loop_gain", 0.0)))
         self.monitor = tk.BooleanVar(value=bool(values.get("loop_monitor", False)))
+        self.fx = tk.StringVar(value=str(values.get("loop_fx", "")))
         self.gain_text = tk.StringVar(value=db_text(self.gain.get()))
         self.state_text = tk.StringVar(value="ready")
         self.code_text = tk.StringVar(value="")
@@ -88,8 +107,19 @@ class LooperWindow:
         self.meter = tk.Canvas(top, width=METER_W, height=METER_H, bg=theme["bg"],
                                highlightthickness=0)  # fmt: skip
         self.meter.pack(side=tk.LEFT, padx=(4, 12))
-        ttk.Checkbutton(top, text="hear it", variable=self.monitor,
+        ttk.Checkbutton(top, text="live monitor", variable=self.monitor,
                         command=self._input_changed).pack(side=tk.LEFT)  # fmt: skip
+
+        effects = ttk.Frame(window, style="Panel.TFrame", padding=(8, 2))
+        effects.pack(side=tk.TOP, fill=tk.X)
+        ttk.Label(effects, text="fx").pack(side=tk.LEFT)
+        self.fx_entry = ttk.Entry(effects, textvariable=self.fx, width=40)
+        self.fx_entry.pack(side=tk.LEFT, padx=(4, 8))
+        self.fx_entry.bind("<Return>", lambda e: self._input_changed())
+        self.fx_entry.bind("<FocusOut>", lambda e: self._input_changed())
+        self.fx_note = ttk.Label(effects, style="Muted.TLabel",
+                                 text="heard live, then in the loop's code")  # fmt: skip
+        self.fx_note.pack(side=tk.LEFT)
 
         row = ttk.Frame(window, style="Panel.TFrame", padding=(8, 2))
         row.pack(side=tk.TOP, fill=tk.X)
@@ -103,7 +133,9 @@ class LooperWindow:
         ttk.Label(row, text="ms").pack(side=tk.LEFT, padx=(0, 12))
         self.rec_button = ttk.Button(row, text="● rec", style="Small.TButton", command=on_rec)
         self.stop_button = ttk.Button(row, text="■ stop", style="Small.TButton", command=on_stop)
-        self.cancel_button = ttk.Button(row, text="✕", style="Small.TButton", command=on_cancel)
+        self.cancel_button = ttk.Button(
+            row, text="✕ cancel", style="Small.TButton", command=on_cancel
+        )
         for button in (self.rec_button, self.stop_button, self.cancel_button):
             button.pack(side=tk.LEFT, padx=(0, 4))
         ttk.Label(row, textvariable=self.state_text).pack(side=tk.LEFT, padx=(8, 0))
@@ -137,9 +169,17 @@ class LooperWindow:
             "loop_offset": offset,
             "loop_gain": round(float(self.gain.get()), 1),
             "loop_monitor": bool(self.monitor.get()),
+            "loop_fx": self.fx.get().strip(),
         }
 
+    def effects(self) -> str:
+        """The effects as code, "" when there are none or they are wrong."""
+        text = self.fx.get().strip()
+        return "" if fx_problem(text) else text
+
     def _input_changed(self) -> None:
+        problem = fx_problem(self.fx.get())
+        self.fx_note.configure(text=problem or "heard live, then in the loop's code")
         self.on_input(self.values())
 
     def _gain_moved(self) -> None:

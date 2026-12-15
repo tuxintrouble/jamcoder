@@ -7,39 +7,38 @@ stored by `port_key` (its name without ALSA's changing numbers).
 
 from __future__ import annotations
 
-import importlib
 import os
 import threading
 from typing import Any
 
-from . import ALIASES, _devices, find_port, port_key
+from . import _devices, find_port, port_key
 
 KEYBOARD = "keyboard"
-CONTROLLER = "controller"  # any device with a profile (midi_controller.py)
+MIDI = "midi"  # any device, its controls only in code: jcmidi.cc(n), jcmidi.note(n)
 # what a device with a device file (device_files.py) is there for, any of
 # them: its mode button goes round them in this order (mapped.py). A pad
 # controller's pads launch always; its faders follow the mode (launch_grid.py).
-MODES = ("Mixer", "Instrument", "Fixed", "Launcher")
+MODES = ("Mixer", "Player", "Controls", "Launcher")
 LAUNCHER = "Launcher"
 DEVICE = "device"  # the settings' kind for a device file: modes to tick
-KINDS = ("", KEYBOARD, DEVICE, CONTROLLER)  # "" = not used
+KINDS = ("", KEYBOARD, DEVICE, MIDI)  # "" = not used
 
 
 def modes(role: str) -> list[str]:
-    """["Mixer", "Fixed"] for "Mixer + Fixed": the modes of a role, in MODES order."""
+    """["Mixer", "Controls"] for "Mixer + Controls": the modes of a role, in MODES order."""
     parts = {part.strip().lower() for part in str(role or "").split("+")}
     return [mode for mode in MODES if mode.lower() in parts]
 
 
 def join(chosen) -> str:
-    """The role of these modes, as stored: "Mixer + Instrument"."""
+    """The role of these modes, as stored: "Mixer + Player"."""
     chosen = {str(mode).lower() for mode in chosen}
     return " + ".join(mode for mode in MODES if mode.lower() in chosen)
 
 
 def kind(role: str) -> str:
-    """keyboard, controller, device (modes) or "" (not used)."""
-    if role in (KEYBOARD, CONTROLLER):
+    """keyboard, midi, device (modes) or "" (not used)."""
+    if role in (KEYBOARD, MIDI):
         return role
     return DEVICE if modes(role) else ""
 
@@ -55,7 +54,8 @@ NOT_USED = "not used"
 # part of a port's name (lower case) -> the role it suggests; first match wins
 HINTS = (
     ("through", ""),
-    ("nanokontrol", "Mixer + Instrument + Fixed"),
+    ("nanokontrol", "Mixer + Player + Controls"),
+    ("mk2 notes", KEYBOARD),  # the APC mini's note mode: its pads as keys
     ("apc mini", "Mixer + Launcher"),
     ("lpx", LAUNCHER),
     ("launchpad", LAUNCHER),
@@ -81,12 +81,12 @@ def suggest(port: str) -> str:
 
 
 def label(kind: str) -> str:
-    return kind or NOT_USED
+    return "MIDI" if kind == MIDI else kind or NOT_USED
 
 
 def from_label(text: str) -> str:
     text = str(text or "").strip()
-    return "" if text == NOT_USED else text
+    return "" if text == NOT_USED else MIDI if text == "MIDI" else text
 
 
 def clean(roles: Any) -> dict[str, str]:
@@ -189,10 +189,10 @@ def _make(role: str, port: str) -> Any:
         if found is None:
             raise LookupError(f"{port}: its device file has no controls")
         return mapped.MappedDevice(port, found, role, mix=jcmix.shared())
-    if role == CONTROLLER:
-        module = importlib.import_module(ALIASES["midi_controller"])
-        data = module.profile_for_ports([port])
-        return module.MidiController(port, profile=data)
+    if role == MIDI:  # no file, no modes: what it sends goes to jcmidi
+        from . import mapped
+
+        return mapped.MappedDevice(port, {"device": port.split(":")[0].strip()}, "")
     raise LookupError(f"no role {role!r}")
 
 

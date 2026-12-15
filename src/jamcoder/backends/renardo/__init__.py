@@ -12,6 +12,7 @@ client's reader. All of them reach the GUI only through `post`.
 from __future__ import annotations
 
 import os
+import re
 import secrets
 import socket
 import subprocess
@@ -84,6 +85,15 @@ def exec_result(reply: dict[str, Any]) -> ExecResult:
     )
 
 
+def short_port(name: str) -> str:
+    """mido's "Device:Port 20:0" as the port alone: "Port"."""
+    name = re.sub(r"\s+\d+:\d+\Z", "", name.strip())
+    return name.partition(":")[2] or name
+
+
+MIDI_OUT_OWN = "SuperCollider's own"  # Renardo's: connect it by hand (aconnect)
+
+
 class RenardoBackend(Backend):
     name = "renardo"
 
@@ -107,6 +117,8 @@ class RenardoBackend(Backend):
         self.startup = ""  # code run once a Renardo this IDE started is ready
         self.midi_roles: dict[str, str] = {}  # port key -> role (controllers/roles.py)
         self.midi_ports: list[str] = []  # what the agent saw last
+        self.midi_outputs: list[str] = []
+        self.midi_out = ""  # where MidiOut plays; "": SuperCollider's own
         self.forced = dict(forced or {})  # from the command line: stronger than settings
         self.command = command
         self.state_dir = Path(state_dir) if state_dir else default_state_dir()
@@ -180,6 +192,15 @@ class RenardoBackend(Backend):
                 tuple(self._midi_ports()),
                 page="devices",
             ),
+            Option(
+                "midi_out",
+                "MIDI out",
+                "choice",
+                MIDI_OUT_OWN,
+                "where MidiOut plays",
+                (MIDI_OUT_OWN, *sorted({*self.midi_outputs, self.midi_out} - {""})),
+                page="devices",
+            ),
         ]  # fmt: skip
 
     def sample_pack(self) -> str:
@@ -196,6 +217,9 @@ class RenardoBackend(Backend):
     def _got_midi_ports(self, reply: dict[str, Any]) -> None:
         if reply.get("ok"):
             self.midi_ports = [str(name) for name in reply.get("ports") or []]
+            # shown and kept short ("Device:Port 20:0" -> "Port"): sclang looks
+            # for the name in its own list, by part
+            self.midi_outputs = [short_port(str(name)) for name in reply.get("outputs") or []]
 
     def configure(self, values: dict[str, Any]) -> None:
         values = {**option_values(self.options(), values), **self.forced}
@@ -206,6 +230,11 @@ class RenardoBackend(Backend):
         self.boot = bool(values["boot"])
         self.sc3_plugins = bool(values["sc3_plugins"])
         self.startup = str(values["startup"])
+        port = str(values["midi_out"])
+        port = "" if port == MIDI_OUT_OWN else port
+        before_out, self.midi_out = self.midi_out, port
+        if port != before_out and self._client.connected:
+            self._client.request("midi_out", self._report, port=port)
         roles = dict(values["midi_roles"])
         before, self.midi_roles = self.midi_roles, roles
         if self.midi_roles != before and self._client.connected:
@@ -367,6 +396,8 @@ class RenardoBackend(Backend):
         self._add_sample_folders()
         self._client.request("midi_roles", roles=self.midi_roles)
         self._client.request("midi_ports", self._got_midi_ports)
+        if self.midi_out:  # Renardo's own until chosen: then ours, each start
+            self._client.request("midi_out", self._report, port=self.midi_out)
         return True
 
     def _subscribe(self) -> None:
@@ -377,6 +408,9 @@ class RenardoBackend(Backend):
 
     def keyboard_note(self, note: int, velocity: int = 100, on: bool = True) -> None:
         self._client.request("keyboard_note", self._report, note=note, velocity=velocity, on=on)
+
+    def keyboard_fx(self, fx: str) -> None:
+        self._client.request("keyboard_fx", self._report, fx=fx)
 
     def keyboard_synth(self, synth: str) -> None:
         self._client.request("keyboard_synth", self._report, synth=synth)
@@ -393,13 +427,27 @@ class RenardoBackend(Backend):
     def keyboard_hold(self, hold: bool) -> None:
         self._client.request("keyboard_hold", self._report, hold=bool(hold))
 
+    def midi_monitor(self, on: bool) -> None:
+        self._client.request("midi_monitor", self._report, on=bool(on))
+
+    def keyboard_arp(self, settings=None, sources=None, handover: str = "", on_done=None) -> None:
+        def reply(message: dict[str, Any]) -> None:
+            self._report(message)
+            if on_done is not None:
+                data = {"beat": message["beat"]} if "beat" in message else {}
+                self.post("call", {"fn": on_done, "arg": data if message.get("ok") else {}})
+
+        self._client.request(
+            "keyboard_arp", reply, settings=settings or {}, sources=sources or {}, handover=handover
+        )
+
     def loop_record(self, action: str = "start", **how: Any) -> None:
         self._client.request("loop_record", self._report, action=action, **how)
 
     def loop_input(self, on: bool, channel: int = 1, stereo: bool = False, gain: float = 1.0,
-                   monitor: bool = False) -> None:  # fmt: skip
+                   monitor: bool = False, fx: str = "") -> None:  # fmt: skip
         self._client.request("loop_input", self._report, on=on, channel=channel, stereo=stereo,
-                             gain=gain, monitor=monitor)  # fmt: skip
+                             gain=gain, monitor=monitor, fx=fx)  # fmt: skip
 
     def keyboard_record(
         self, action: str, on_done: Callable[[dict], None] | None = None, click: bool = True
@@ -407,7 +455,8 @@ class RenardoBackend(Backend):
         def reply(message: dict[str, Any]) -> None:
             self._report(message)
             if on_done is not None:
-                data = {k: v for k, v in message.items() if k in ("notes", "bars", "beats_per_bar")}
+                keys = ("notes", "bars", "beats_per_bar", "arp")
+                data = {k: v for k, v in message.items() if k in keys}
                 self.post("call", {"fn": on_done, "arg": data if message.get("ok") else {}})
 
         self._client.request("keyboard_record", reply, action=action, click=click)
@@ -425,7 +474,9 @@ class RenardoBackend(Backend):
 
     def _got_attributes(self, reply: dict[str, Any]) -> None:
         if reply.get("ok"):
-            self.language.set_attributes(reply.get("attributes") or [], reply.get("effects") or {})
+            self.language.set_attributes(
+                reply.get("attributes") or [], reply.get("effects") or {}, reply.get("names")
+            )
             self.language.effect_files = dict(reply.get("effect_files") or {})
             self.language.effects_source = str(reply.get("effects_source") or "")
 
@@ -622,14 +673,14 @@ class RenardoBackend(Backend):
         self._client.request("play_sample", self._report, char=char, index=index, pack=pack)
 
     def play_file(self, path: str, pos: float = 0.0, sus: float = 8.0, tempo: float = 0.0,
-                  stretch: bool = False, on_start=None) -> None:  # fmt: skip
+                  stretch: bool = False, on_start=None, back: bool = False) -> None:  # fmt: skip
         def reply(message: dict[str, Any]) -> None:
             self._report(message)
             if on_start is not None and message.get("ok") and message.get("at"):
                 self.post("call", {"fn": on_start, "arg": float(message["at"])})
 
         self._client.request("play_file", reply, path=path, pos=pos, sus=sus, tempo=tempo,
-                             stretch=stretch)  # fmt: skip
+                             stretch=stretch, back=back)  # fmt: skip
 
     def find_sample(self, name: str, on_done) -> None:
         def reply(message: dict[str, Any]) -> None:
@@ -711,13 +762,13 @@ class RenardoBackend(Backend):
         named = {"members": {k: list(v) for k, v in members.items()}} if members else {}
         self._client.request("mixer_columns", self._report, columns=columns, **named)
 
+    def device_steps(self, launcher: str, mixer: str) -> None:
+        self._client.request("device_steps", self._report, launcher=launcher, mixer=mixer)
+
     def master_source(self, code: str) -> None:
         self._client.request("master_source", self._report, code=code)
 
-    def device_mode(self, mode: str) -> None:
-        self._client.request("device_mode", self._report, mode=mode)
-
-    def instrument_page(self, player: str, values: dict, mode: str = "instrument",
+    def instrument_page(self, player: str, values: dict, mode: str = "player",
                         page: int = 0) -> None:  # fmt: skip
         self._client.request(
             "instrument_page", self._report, player=player, values=values, mode=mode, page=page
@@ -726,8 +777,13 @@ class RenardoBackend(Backend):
     def mixer_input(self, strip: int, kind: str, value: float | None = None) -> None:
         self._client.request("mixer_input", self._report, strip=strip, kind=kind, value=value)
 
-    def launcher(self, columns: list[str], lights: list[list], device=None, members=None) -> None:
+    def launcher(self, columns: list[str], lights: list[list], device=None, members=None,
+                 buttons=None, dim=None) -> None:  # fmt: skip
         named = {"device": device} if device else {}
+        if buttons:
+            named["buttons"] = buttons
+        if dim:
+            named["dim"] = dim
         if members:
             named["members"] = {k: list(v) for k, v in members.items()}
         self._client.request("launcher", self._report, columns=columns, lights=lights, **named)

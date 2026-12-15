@@ -1,30 +1,31 @@
-"""The player view (F6, `jcpar` later in code): the parameters of the player
+"""The player view (F7, `jcpar` in code): the parameters of the player
 the cursor is in, as controls for the mouse.
 
 Left the player's mixer strip, as in the mixer view (it always stays); right
-its pages side by side, as many as fit, the rest behind a scroll bar: two
-rows of seven knobs each, the effects above, the synth's parameters below
-(where a device has its faders; player_params.py says which). A white line
-runs under the strip and under the page a device (or ◀ ▶) has chosen; on
-the first page it is one line. It draws what it is told and hands every
-move back through callbacks; the app writes the value into the code and to
-the player, the strip's moves go to the mixer.
+one page of controls: two rows, the effects above, the synth's parameters
+below (where a device has its faders; player_params.py says which), only
+those the code names, packed without gaps. The head turns the pages
+(page_bar.py) and has a "+" for a parameter the code does not name yet. On
+the page a device works each control has a small mark in the device's
+colour: K3 is its knob 3, F3 its fader 3. It draws what it is told and
+hands every move back through callbacks; the app writes the value into the
+code and to the player, the strip's moves go to the mixer.
 """
 
 from __future__ import annotations
 
 import tkinter as tk
 from collections.abc import Callable
-from tkinter import ttk
 
 from . import player_params as pp
 from .grid_view import BLINK_MS
-from .theme import blend
-from .view_style import GROUP, HALF, HEAD_FONT, PAD, VALUE_FONT
+from .page_bar import PageBar
+from .view_style import HALF, HEAD_FONT, PAD, VALUE_FONT
 from .view_tabs import view_tabs
 from .widgets import Knob, Tooltip
 
-LINE_HIGH, LINE_GAP, LINE_BELOW = 3, 6, 4  # a bank's line: thick, apart, above the scroll
+AREA_LINE = 1  # the frame round what a device reaches
+MARK_FONT_SIZE = 7  # K3 / F3 on the device's page
 
 FLASH_MS = 180  # a control lights up this long when a device has taken its value over
 NAME_CHARS = 9  # a parameter's name under its knob, at most
@@ -55,7 +56,8 @@ class PlayerPanel(tk.Frame):
         on_mode: Callable[[str], None] | None = None,
         on_pan: Callable[[float], None] | None = None,
     ) -> None:
-        """`on_switch(letter)`: S R M solo of the strip; `on_pan` -1 … 1."""
+        """`on_switch(letter)`: S R M solo of the strip; `on_pan` -1 … 1;
+        `on_page(step)` turns the screen's page."""
         super().__init__(parent, bg=theme["panel"], padx=PAD, pady=HALF)
         self.theme = theme
         self.on_param, self.on_volume = on_param, on_volume
@@ -63,13 +65,16 @@ class PlayerPanel(tk.Frame):
         self.on_pan = on_pan or (lambda pan: None)
         self.on_learn: Callable[[str], None] | None = None  # right click, *learn*
         self.on_sort: Callable[[], None] | None = None  # the head's *sort*
-        self.on_fix: Callable[[str, str], None] | None = None  # *to fixed*: (name, row)
+        self.on_fix: Callable[[str, str], None] | None = None  # *to controls*: (name, row)
+        self.on_remove: Callable[[str], None] | None = None  # *remove*: out of the line
+        self.on_add: Callable[[], None] | None = None  # the head's "+"
+        self.on_go: Callable[[int], None] = lambda page: None  # a dot, or → n
         self.font, self.bold = VALUE_FONT, HEAD_FONT
         self.params: dict[int, pp.Param | None] = {}  # cell -> what it controls now
         self.locked: dict[str, tuple] = {}  # a var's or pattern's name -> (cell, Param, kind)
-        self.cells: list[dict] = []  # every page's, 14 a page: effects, then synth
-        self.groups: list[dict] = []  # a page each: its frame and the line below
+        self.cells: list[dict] = []  # the page's: effects row, then synth row
         self.page = 0
+        self.device_page: int | None = None  # the page a device works, None: none
         self.phase = True
         self._blink_job: str | None = None
         self._column: dict | None = None
@@ -88,11 +93,10 @@ class PlayerPanel(tk.Frame):
             parent,
             text=text,
             font=self.font,
-            width=3,
             bg=self.theme["bg"],
             fg=self.theme["fg"],
             cursor="hand2",
-            padx=2,
+            padx=4,  # as the page bar's "+ page"
         )
         button.bind("<Button-1>", lambda e: command())
         return button
@@ -103,25 +107,32 @@ class PlayerPanel(tk.Frame):
         theme = self.theme
         head = tk.Frame(self, bg=theme["panel"])
         head.pack(fill="x")
+        self.head = head  # stays when the view is folded away (app: fold_views)
+        name = self._label(head, "Player", font=self.bold, fg=theme["fg"])
+        name.pack(side="left", padx=(0, 12))  # as the other views: its name first
         self.title = self._label(head, "no player", font=self.bold, fg=theme["fg"])
         self.title.pack(side="left")
+        self.devices = tk.Frame(head, bg=theme["panel"])  # which device works it
+        self.devices.pack(side="left", padx=(16, 0))
         if self.on_mode is not None:  # mixer and launcher, in the same place
-            view_tabs(head, theme, self.font, "player", self.on_mode)
-        self.page_label = self._label(head, "")
-        self._button(head, "▶", lambda: self.on_page(1)).pack(side="right")
-        self.page_label.pack(side="right", padx=HALF)
-        self._button(head, "◀", lambda: self.on_page(-1)).pack(side="right")
-        sort = self._button(head, "sort", lambda: self.on_sort and self.on_sort())
-        sort.configure(width=5)
+            self.tabs = view_tabs(head, theme, self.font, "player", self.on_mode)
+        self.pages = PageBar(head, theme, self.font, self.on_page, lambda n: self.on_go(n))
+        self.pages.pack(side="right", padx=(0, PAD))
+        add = self._button(head, "+ parameter", lambda: self.on_add and self.on_add())
+        add.pack(side="right", padx=(0, PAD))
+        Tooltip(add, lambda: "a parameter the code does not name yet", theme, self.font)
+        self.add_button = add
+        sort = self._button(head, "as in code", lambda: self.on_sort and self.on_sort())
         sort.pack(side="right", padx=(0, PAD))
-        Tooltip(sort, lambda: "sort the controls as in the code", theme, self.font)
+        Tooltip(sort, lambda: "the controls in the code's order again", theme, self.font)
 
         body = tk.Frame(self, bg=theme["panel"])
         body.pack(fill="both", expand=True, pady=(HALF, 0))
         left = tk.Frame(body, bg=theme["panel"])
         left.pack(side="left", anchor="n")
         holder = tk.Frame(left, bg=theme["panel"])
-        holder.grid(row=0, column=0, sticky="n")
+        holder.grid(row=0, column=0, sticky="n", pady=(HALF, 0))  # level with the master
+        self.on_code: Callable[[], None] | None = None  # the strip's ↳: the player's code
         self.strip = Strip(
             holder,
             theme,
@@ -129,74 +140,49 @@ class PlayerPanel(tk.Frame):
             self.on_pan,
             self.on_volume,
             self.on_switch,
-            named=False,
-            fader_height=MIXER_FADER_H,  # the mixer's strip, as high as there
+            fader_height=MIXER_FADER_H,  # the mixer's strip, as high as there, its name
+            # on top as there too: its fader level with the master's
+            on_jump=lambda _key: self.on_code() if self.on_code is not None else None,
+            jumps=("code",),
         )
         heads = tk.Frame(left, bg=theme["panel"])
         heads.grid(row=0, column=1, sticky="n")
-        self._label(heads, "").pack(side="top")  # level with the pages' headings
         self.row_labels = [self._label(heads, heading) for heading in ("effects", "synth")]
         for label in self.row_labels:  # synth below, on the faders
             label.pack(side="top", anchor="e", padx=(PAD, HALF), pady=(18, 30))
-        # the strip's line, always; with the first page chosen it runs on to it
-        self.strip_line = tk.Frame(left, bg=theme["fg"], height=LINE_HIGH)
-        self.strip_line.grid(row=1, column=0, sticky="ew", pady=(LINE_GAP, LINE_BELOW))
-        self.gap_line = tk.Frame(left, bg=theme["panel"], height=LINE_HIGH)
-        self.gap_line.grid(row=1, column=1, sticky="ew", pady=(LINE_GAP, LINE_BELOW))
-        self._left_high = holder
 
         self.master_holder = tk.Frame(body, bg=theme["panel"])  # the app puts the master there
         self.master_holder.pack(side="right", fill="y")
         self.master_strip = None
-        right = tk.Frame(body, bg=theme["panel"])
-        right.pack(side="left", fill="both", expand=True, anchor="n")
-        # the scrollbar at the view's foot, where the mixer has it (switching keeps it still)
-        self.scroll = ttk.Scrollbar(right, orient="horizontal", command=self.canvas_xview)
-        self.scroll.pack(side="bottom", fill="x")
-        self.canvas = tk.Canvas(right, bg=theme["panel"], highlightthickness=0, height=1)
-        self.canvas.pack(side="top", fill="x", anchor="n")
-        self.canvas.configure(xscrollcommand=self._scrolled)
-        self.inner = tk.Frame(self.canvas, bg=theme["panel"])
-        self.canvas.create_window(0, 0, window=self.inner, anchor="nw")
-        self._build_pages(1)
+        self.canvas = tk.Canvas(body, bg=theme["panel"], highlightthickness=0, height=1, width=1)
+        self.canvas.pack(side="left", anchor="n")
+        # room above and below the cells for the device's frame, HALF off them
+        self.grid_frame = tk.Frame(self.canvas, bg=theme["panel"], pady=HALF + AREA_LINE)
+        self.canvas.create_window(0, 0, window=self.grid_frame, anchor="nw")
+        self.empty = self._label(body, "", justify="left", anchor="nw")
+        self.empty.pack(side="left", anchor="n", padx=PAD)
+        self.width = pp.SLOTS  # columns of cells: a page's, or every page's (grow)
+        self.first_page = 0  # the page of the first column
+        self.window: tuple[int, int, str] | None = None  # (first column, width, colour)
+        self._lines: list[tk.Frame] = []
+        for widget in (self, body, self.grid_frame, self.canvas):
+            self.pages.wheel(widget)
+        self._build_cells()
 
-    def _scrolled(self, first, last) -> None:
-        self.scroll.set(first, last)
-        self._lines()
-
-    def _build_pages(self, count: int) -> None:
+    def _build_cells(self, width: int | None = None) -> None:
         self._slots = pp.SLOTS  # the width they were built for
-        for group in self.groups:
-            group["frame"].destroy()
-        self.cells, self.groups, self.params = [], [], {}
-        for _page in range(max(1, count)):
-            frame = tk.Frame(self.inner, bg=self.theme["panel"])
-            frame.pack(side="left", anchor="n", padx=(0, GROUP))
-            grid = tk.Frame(frame, bg=self.theme["panel"])
-            grid.pack()
-            heading = self._label(grid, "", anchor="w")
-            heading.grid(row=0, column=0, columnspan=pp.SLOTS, sticky="w", padx=HALF)
-            for row in range(1, 3):
-                for column in range(pp.SLOTS):
-                    self.cells.append(self._cell(grid, row, column))
-            line = tk.Frame(frame, bg=self.theme["panel"], height=LINE_HIGH)
-            line.pack(fill="x", pady=(LINE_GAP, LINE_BELOW))
-            self.groups.append({"frame": frame, "line": line, "heading": heading})
-        self.inner.update_idletasks()
-        high = self._left_high.winfo_reqheight()  # the lines level with the strip's
-        for group in self.groups:
-            grid = group["frame"].winfo_children()[0]
-            gap = max(LINE_GAP, high - grid.winfo_reqheight() + LINE_GAP)
-            group["line"].pack_configure(pady=(gap, LINE_BELOW))
-        self.inner.update_idletasks()
-        self.canvas.configure(
-            height=self.inner.winfo_reqheight(),
-            scrollregion=(0, 0, self.inner.winfo_reqwidth(), self.inner.winfo_reqheight()),
-        )
+        self.width = width or pp.SLOTS
+        for cell in self.cells:
+            cell["frame"].destroy()
+        self.cells, self.params = [], {}
+        for row in range(2):
+            for column in range(self.width):
+                self.cells.append(self._cell(self.grid_frame, row, column))
 
     def _cell(self, parent: tk.Misc, row: int, column: int) -> dict:
         frame = tk.Frame(parent, bg=self.theme["panel"], highlightthickness=1)
-        frame.grid(row=row, column=column, padx=HALF)  # 8 between cells
+        gap = HALF + (2 * PAD if column and column % pp.SLOTS == 0 else 0)  # pages apart
+        frame.grid(row=row, column=column, padx=(gap, HALF))  # 8 between cells
         index = len(self.cells)
         knob = Knob(frame, lambda unit: self._moved(index, unit), self.theme)
         knob.canvas.pack()
@@ -205,20 +191,29 @@ class PlayerPanel(tk.Frame):
         name.pack()
         value = self._label(frame, "", width=VALUE_CHARS)
         value.pack()
-        cell = {"knob": knob, "name": name, "value": value, "frame": frame, "param": ""}
+        mark = tk.Label(frame, text="", bg=self.theme["panel"],
+                        font=(self.font[0], MARK_FONT_SIZE, "bold"))  # fmt: skip
+        letter = "K" if row == 0 else "F"
+        cell = {"knob": knob, "name": name, "value": value, "frame": frame, "param": "",
+                "mark": mark, "letter": letter, "column": column,
+                "mark_text": f"{letter}{column % pp.SLOTS + 2}"}  # fmt: skip
         Tooltip(frame, lambda: self._help(index), self.theme, self.font)
+        self.pages.wheel(knob.canvas)
         return cell
 
     def _menu(self, event, index: int) -> None:
-        """Right click on a control: *learn* a device's knob or fader for it."""
+        """Right click on a control: *learn* a device's knob or fader for it,
+        put it on the controls, or take it out of the line."""
         name = self.cells[index]["param"]
         if not name or self.on_learn is None:
             return
         menu = tk.Menu(self, tearoff=0, bg=self.theme["panel"], fg=self.theme["fg"])
         menu.add_command(label=f"learn {name}", command=lambda: self.learn(name))
         if self.on_fix is not None:
-            row = "knobs" if index % (2 * pp.SLOTS) < pp.SLOTS else "faders"  # effects above
-            menu.add_command(label=f"{name} to fixed", command=lambda: self.on_fix(name, row))
+            row = "knobs" if index < self.width else "faders"  # effects above
+            menu.add_command(label=f"{name} to controls", command=lambda: self.on_fix(name, row))
+        if self.on_remove is not None:
+            menu.add_command(label=f"remove {name}", command=lambda: self.on_remove(name))
         menu.tk_popup(event.x_root, event.y_root)
 
     def learn(self, name: str) -> None:
@@ -246,35 +241,110 @@ class PlayerPanel(tk.Frame):
         self,
         title: str,
         page: tuple[int, int],
-        pages: list[list],
+        entries: list,
         column: dict | None = None,
         player: dict | None = None,
         colour: str = "",
-        outside_from: int | None = None,
+        device: tuple[int | None, str] = (None, ""),
+        first_page: int = 0,
+        window: tuple[int, int, str] | None = None,
+        grow: bool = False,
     ) -> None:
-        """`pages`: per page 14 entries (effects row, then synth row) of
+        """`entries`: the shown page's places (effects row, then synth row) of
         (Param, value, movable, kind) or None for an empty place; `page`
-        (chosen, count). `column`: the player's strip in the mixer (the
+        (shown, count). `column`: the player's strip in the mixer (the
         `mixer` event's) or None; `player` its state. `kind`: what a value
         that is no number is; `colour` the track's (#rrggbb), for the name;
-        `outside_from` the first page of parameters the code does not name
-        (their line is grey)."""
+        `device`: (the page a device works or None, its colour). Grow:
+        `entries` has every page's columns side by side, from `first_page`;
+        `window` (first column, width, colour): what the device reaches."""
         self.locked = {}
-        self.outside_from = outside_from
         self.colour = colour
         self.title.configure(text=title, fg=colour or self.theme["fg"])
         number, count = page
         self.page = number
-        self.page_label.configure(text=f"{number + 1}/{count}" if count > 1 else "")
-        if len(self.groups) != max(1, len(pages)) or self._slots != pp.SLOTS:
-            self._build_pages(len(pages))
-        flat = [entry for entries in pages for entry in entries]
+        self.device_page, device_colour = device
+        if grow:  # every page is there
+            self.pages.show(0, 1)
+        else:
+            self.pages.show(number, count, self.device_page, device_colour)
+        width = max(pp.SLOTS, len(entries) // 2)
+        if self._slots != pp.SLOTS or width != self.width:
+            self._build_cells(width)
+        self.first_page, self.window = first_page, window
         for index, cell in enumerate(self.cells):
-            self._show_cell(index, cell, flat[index] if index < len(flat) else None)
+            self._show_cell(index, cell, entries[index] if index < len(entries) else None)
+        self._marks(device_colour if self.device_page == number else "")
+        self._fit_canvas(grow)
+        self.after_idle(self._frame_window)
+        self.empty.configure(text="" if any(entries) else "no parameters yet · + adds one")
         self.show_strip(column, player)
         self.set_focus(self.focus)
-        self._lines()
-        self.after_idle(self._see_page)
+
+    def _fit_canvas(self, grow: bool) -> None:
+        self.grid_frame.update_idletasks()
+        wide, high = self.grid_frame.winfo_reqwidth(), self.grid_frame.winfo_reqheight()
+        self.canvas.configure(height=high, scrollregion=(0, 0, wide, high))
+        if grow:
+            self.empty.pack_forget()
+            self.canvas.pack_configure(fill="x", expand=True)
+        else:
+            self.canvas.configure(width=wide)
+            self.canvas.pack_configure(fill="none", expand=False)
+            if not self.empty.winfo_ismapped():
+                self.empty.pack(side="left", anchor="n", padx=PAD)
+
+    def _in_window(self, cell: dict) -> int | None:
+        """The device's slot (2 …) of a cell in the window, else None."""
+        if self.window is None:
+            return None
+        column = self.first_page * pp.SLOTS + cell["column"] - self.window[0]
+        return column + 2 if 0 <= column < self.window[1] else None
+
+    def _frame_window(self) -> None:
+        """The frame round the device's columns, and them in sight."""
+        for line in self._lines:
+            line.destroy()
+        self._lines = []
+        if not self.winfo_exists() or self.window is None:
+            return
+        self.grid_frame.update_idletasks()
+        left = self.grid_frame.winfo_rootx()
+        shown = [
+            c["frame"]
+            for c in self.cells
+            if self._in_window(c) is not None and c["frame"].winfo_ismapped()
+        ]
+        if not shown:  # empty places take no room: no frame to draw
+            return
+        x = min(f.winfo_rootx() for f in shown) - left - HALF
+        w = max(f.winfo_rootx() + f.winfo_width() for f in shown) - left + HALF - x
+        y, h = 0, self.grid_frame.winfo_height()
+        colour = self.window[2]
+        for box in ((x, y, w, AREA_LINE), (x, y + h - AREA_LINE, w, AREA_LINE),
+                    (x, y, AREA_LINE, h), (x + w - AREA_LINE, y, AREA_LINE, h)):  # fmt: skip
+            line = tk.Frame(self.grid_frame, bg=colour)
+            line.place(x=box[0], y=box[1], width=box[2], height=box[3], bordermode="outside")
+            self._lines.append(line)
+        total, seen = self.grid_frame.winfo_reqwidth(), self.canvas.winfo_width()
+        if total > seen > 1:
+            start, end = self.canvas.xview()
+            if x < start * total or x + w > end * total:
+                self.canvas.xview_moveto(max(0.0, min(x, total - seen)) / total)
+
+    def _marks(self, colour: str) -> None:
+        """K3 / F3 on each control a device works (`colour` "": none)."""
+        for cell in self.cells:
+            slot = self._in_window(cell)
+            if slot is not None and cell["param"]:
+                text = f"{cell['letter']}{slot}"
+                cell["mark"].configure(text=text, fg=self.window[2])
+                cell["mark"].place(relx=1.0, x=0, y=0, anchor="ne")
+            elif self.window is None and colour and cell["param"]:
+                cell["mark"].configure(text=cell["mark_text"], fg=colour)
+                cell["mark"].place(relx=1.0, x=0, y=0, anchor="ne")
+            else:
+                cell["mark"].place_forget()
 
     def set_mixed(self, mixed: bool) -> None:
         """Mixed in the code's order: the rows are knobs and faders, nothing more."""
@@ -295,7 +365,7 @@ class PlayerPanel(tk.Frame):
     def show_strip(self, column: dict | None, player: dict | None) -> None:
         self._column, self._player = column, player
         if column is None:
-            self.strip.update({"name": "no strip", "players": [""]}, None, False, True)
+            self.strip.update({"name": "", "players": [""]}, None, False, True)
             self.strip.fader.show(None, untouched=True)
             self.strip.value.configure(text="")
             return
@@ -312,56 +382,13 @@ class PlayerPanel(tk.Frame):
         if self._blink_job is None:
             self.phase = True
 
-    def _lines(self) -> None:
-        """The chosen page underlined; on the first, at the left, one line
-        with the strip's."""
-        theme = self.theme
-        start = getattr(self, "outside_from", None)
-        dim = blend(theme["panel"], theme["fg"], 0.2)  # a page in the code, not chosen
-        for number, group in enumerate(self.groups):
-            if number == self.page:  # the chosen one: white, wherever it is
-                colour = theme["fg"]
-            elif start is not None and number >= start:  # not in the code: fainter
-                colour = blend(theme["panel"], theme["gutter"], 0.35)
-            else:
-                colour = dim
-            group["line"].configure(bg=colour)
-        for number, group in enumerate(self.groups):  # where each kind begins
-            text = ""
-            if number == 0 and start != 0:
-                text = "in code"
-            elif number == start:
-                text = "more" if start else "not in code"
-            group["heading"].configure(text=text)
-        joined = self.page == 0 and self.canvas.xview()[0] <= 0.0
-        self.strip_line.configure(bg=theme["fg"] if self.page == 0 else dim)
-        self.gap_line.configure(bg=theme["fg"] if joined else theme["panel"])
-        if len(self.groups) <= 1:  # one page: the line goes under it all the same
-            self.groups[0]["line"].configure(bg=theme["fg"])
-            self.gap_line.configure(bg=theme["fg"])
-
-    def _see_page(self) -> None:
-        """Scrolls as little as needed to show the chosen page whole."""
-        if not self.groups or not self.winfo_exists():
-            return
-        group = self.groups[min(self.page, len(self.groups) - 1)]["frame"]
-        width = max(1, self.inner.winfo_reqwidth())
-        left, right = (x * width for x in self.canvas.xview())
-        start, end = group.winfo_x(), group.winfo_x() + group.winfo_reqwidth()
-        if start < left:
-            self.canvas.xview_moveto(start / width)
-        elif end > right:
-            self.canvas.xview_moveto(max(0, end - (right - left)) / width)
-        self._lines()
-
     def _show_cell(self, index: int, cell: dict, entry) -> None:
         cell["param"] = entry[0].name if entry is not None else ""
-        if entry is None:
+        if entry is None:  # an empty place takes no room: the controls sit together
             self.params[index] = None
-            cell["name"].configure(text="")
-            cell["value"].configure(text="")
-            cell["knob"].show(None)
+            cell["frame"].grid_remove()
             return
+        cell["frame"].grid()
         param, value, movable, kind = entry
         self.params[index] = param if movable else None
         if not movable:
@@ -375,7 +402,15 @@ class PlayerPanel(tk.Frame):
         if slot == 1:
             flash(self.strip.fader if control == "fader" else self.strip.knob, self.theme)
             return
-        index = self.page * 2 * pp.SLOTS + slot - 2 + (pp.SLOTS if control == "fader" else 0)
+        if self.window is not None:
+            column = self.window[0] + slot - 2 - self.first_page * pp.SLOTS
+        elif self.device_page in (None, self.page):
+            column = slot - 2
+        else:  # the device works a page not shown
+            return
+        if not 0 <= column < self.width:
+            return
+        index = column + (self.width if control == "fader" else 0)
         if 0 <= index < len(self.cells):
             flash(self.cells[index]["knob"], self.theme)
 
@@ -398,7 +433,3 @@ class PlayerPanel(tk.Frame):
         value = param.value(unit)
         self.cells[index]["value"].configure(text=pp.text(value))
         self.on_param(param.name, value)
-
-    def canvas_xview(self, *args):
-        """The scrollbar moves the canvas (made after it, to keep its place)."""
-        return self.canvas.xview(*args)

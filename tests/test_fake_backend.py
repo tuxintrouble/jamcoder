@@ -75,15 +75,15 @@ def test_the_fake_speaks_the_agents_protocol():
     events = [(name, payload) for name, payload in posted if name in protocol.EVENT_NAMES]
     seen = {name for name, _ in events}
     # no scsynth, no device: no pad controller, nothing with a mapping
-    gone = {"server", "launch", "instrument", "nav", "pickup", "controller"}
+    gone = {"server", "launch", "instrument", "nav", "pickup", "controller", "midi_heard"}
     assert seen == protocol.EVENT_NAMES - gone
     assert {name for name, _ in posted} - seen <= {"call", "status"}  # the IDE's own
     full = {"clock", "notes", "osc", "players", "recorded", "keyboard"}
     for name, payload in events:
         fields = set(protocol.EVENTS[name])
         assert set(payload) <= fields, name
-        if name in full:
-            assert set(payload) == fields, name
+        if name in full:  # only an arpeggio's recording says `arp`
+            assert set(payload) == fields - ({"arp"} if name == "recorded" else set()), name
         for item in payload.get("items") or payload.get("players") or []:
             assert set(item) <= set(protocol.ITEMS[name]), name
 

@@ -67,7 +67,10 @@ SLOW_REQUESTS = frozenset(
         "keyboard_port",
         "midi_roles",
         "keyboard_synth",
+        "keyboard_fx",
         "keyboard_hold",
+        "keyboard_arp",
+        "midi_monitor",
         "controller_button",
     }
 )
@@ -358,6 +361,8 @@ class AgentServer:
             list(message.get("lights") or []),
             message.get("device") or None,
             dict(message.get("members") or {}),
+            dict(message.get("buttons") or {}),
+            str(message.get("dim") or ""),
         )
         return protocol.result_ok(msg_id)
 
@@ -372,6 +377,7 @@ class AgentServer:
             sus=float(message.get("sus") or 8.0),
             tempo=float(message.get("tempo") or 0.0),
             stretch=bool(message.get("stretch", False)),
+            back=bool(message.get("back", False)),
         )
         return protocol.result_ok(msg_id, at=heard)
 
@@ -450,6 +456,14 @@ class AgentServer:
             self.emit("recorded", **result)
         return result
 
+    def on_midi_out(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
+        self.runtime.midi_out(str(message.get("port") or ""))
+        return protocol.result_ok(msg_id)
+
+    def on_keyboard_fx(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
+        self.runtime.keyboard_fx(str(message.get("fx") or ""))
+        return protocol.result_ok(msg_id)
+
     def on_keyboard_synth(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
         self.runtime.keyboard_synth(str(message.get("synth") or "pluck"))
         return protocol.result_ok(msg_id)
@@ -481,6 +495,7 @@ class AgentServer:
             stereo=bool(message.get("stereo", False)),
             gain=float(message.get("gain", 1.0)),
             monitor=bool(message.get("monitor", False)),
+            fx=str(message.get("fx") or ""),
         )
         return protocol.result_ok(msg_id, ready=ready)
 
@@ -491,6 +506,18 @@ class AgentServer:
         self.runtime.keyboard_hold(bool(message.get("hold")))
         return protocol.result_ok(msg_id)
 
+    def on_keyboard_arp(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
+        result = self.runtime.keyboard_arp(
+            dict(message.get("settings") or {}),
+            {str(k): str(v or "") for k, v in (message.get("sources") or {}).items()},
+            str(message.get("handover") or ""),
+        )
+        return protocol.result_ok(msg_id, **result)
+
+    def on_midi_monitor(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
+        self.runtime.midi_monitor(bool(message.get("on")))
+        return protocol.result_ok(msg_id)
+
     def on_mixer_columns(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
         self.runtime.mixer_columns(
             [str(name or "") for name in message.get("columns") or []],
@@ -498,11 +525,20 @@ class AgentServer:
         )
         return protocol.result_ok(msg_id)
 
+    def on_device_steps(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
+        self.runtime.device_steps(
+            {
+                "launcher": str(message.get("launcher") or ""),
+                "mixer": str(message.get("mixer") or ""),
+            }
+        )
+        return protocol.result_ok(msg_id)
+
     def on_instrument_page(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
         values = message.get("values")
         if not isinstance(values, dict):
             return protocol.result_error(msg_id, "ProtocolError", "instrument_page needs values")
-        mode = "fixed" if message.get("mode") == "fixed" else "instrument"
+        mode = "controls" if message.get("mode") == "controls" else "player"
         page = int(message.get("page") or 0)  # another page: soft takeover afresh
         self.runtime.instrument_page(str(message.get("player") or ""), values, mode, page)
         return protocol.result_ok(msg_id)
@@ -512,15 +548,6 @@ class AgentServer:
             self.runtime.master_source(str(message.get("code") or ""))
         except Exception as exc:  # a name that is not there, a typo
             return protocol.result_error(msg_id, type(exc).__name__, str(exc))
-        return protocol.result_ok(msg_id)
-
-    def on_device_mode(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
-        mode = str(message.get("mode") or "")
-        if mode not in ("mixer", "instrument"):
-            return protocol.result_error(
-                msg_id, "ProtocolError", "device_mode: mixer or instrument"
-            )
-        self.runtime.device_mode(mode)
         return protocol.result_ok(msg_id)
 
     def on_mixer_input(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:

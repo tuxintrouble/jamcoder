@@ -5,8 +5,8 @@ from jamcoder import fixed
 SET = """# my set
 from foo import bar
 
-jcfix.page(1, knobs=["b1.lpf", None, "p1.room"], faders=["b1.atk"])
-jcfix.page(3,
+jcctl.page(1, knobs=["b1.lpf", None, "p1.room"], faders=["b1.atk"])
+jcctl.page(3,
     knobs=["d1.amp"],
 )
 
@@ -24,7 +24,7 @@ def test_pages_are_read_from_the_text():
 
 
 def test_what_is_no_page_is_left_out():
-    text = 'jcfix.page(1, knobs=["b1.lpf", 3, "nonsense", "x.y.z"])\njcfix.page(\njcfix.page("a")\n'
+    text = 'jcctl.page(1, knobs=["b1.lpf", 3, "nonsense", "x.y.z"])\njcctl.page(\njcctl.page("a")\n'
     pages = fixed.parse(text)
     assert list(pages) == [1] and pages[1].knobs[:4] == ["b1.lpf", None, None, None]
     assert fixed.target(" b1 . lpf ") == ("b1", "lpf") and fixed.target("b1") is None
@@ -33,10 +33,10 @@ def test_what_is_no_page_is_left_out():
 def test_a_page_is_written_back_short():
     page = fixed.parse(SET)[1]
     assert (
-        fixed.render(page) == 'jcfix.page(1, knobs=["b1.lpf", None, "p1.room"], faders=["b1.atk"])'
+        fixed.render(page) == 'jcctl.page(1, knobs=["b1.lpf", None, "p1.room"], faders=["b1.atk"])'
     )
     assert fixed.render(fixed.Page(2, faders=["p1.rel"] + [None] * 7)) == (
-        'jcfix.page(2, faders=["p1.rel"])'
+        'jcctl.page(2, faders=["p1.rel"])'
     )
 
 
@@ -56,7 +56,7 @@ def test_where_a_page_goes_in_the_text():
     one = pages[1]
     assert fixed.change(SET, pages, one)[:2] == (4, 4)  # in its place
     assert fixed.change(SET, pages, fixed.Page(2, knobs=["x.y"] + [None] * 7)) == (
-        5, 4, 'jcfix.page(2, knobs=["x.y"])',
+        5, 4, 'jcctl.page(2, knobs=["x.y"])',
     )  # fmt: skip
     assert fixed.change(SET, pages, fixed.Page(9, knobs=["x.y"]))[:2] == (8, 7)  # after page 3
     plain = "# a set\n\nd1 >> play('x')\n"

@@ -76,8 +76,9 @@ SynthDef(\\{INPUT}, {{ |in = 0, stereo = 0, gain = 1, monitor = 0, bus = 0, id =
     Out.ar(bus, sig);
     Out.ar(0, sig * Lag.kr(monitor, 0.05));
 }}).add;
-SynthDef(\\{MASTER}, {{ |amp = 1|
-    ReplaceOut.ar(0, In.ar(0, 2) * Lag.kr(amp, 0.05));
+SynthDef(\\{MASTER}, {{ |amp = 1, pan = 0|
+    var sig = In.ar(0, 2) * Lag.kr(amp, 0.05);
+    ReplaceOut.ar(0, Balance2.ar(sig[0], sig[1], Lag.kr(pan, 0.05)));
 }}).add;
 OSCdef(\\jamcoder_levels, {{ |msg| NetAddr("127.0.0.1", {int(port)}).sendMsg(*msg) }}, '{REPLY}');
 fork {{ Server.default.sync; NetAddr("127.0.0.1", {int(port)}).sendMsg('{READY}') }};
@@ -126,6 +127,7 @@ class Meters:
         self._ready = False  # sclang said the defs are there
         self._load_at = 0.0
         self.master = 1.0  # the master fader, 0..1 (amplitude)
+        self.master_pan = 0.0  # its balance, -1 (left) .. 1
         self._master_made = False
         self._master_meter = False
         self._master_due = 0.0  # after a new server: make the master again then
@@ -250,6 +252,15 @@ class Meters:
         except OSError as exc:
             self.report(exc)
 
+    def set_master_pan(self, value: float) -> None:
+        """The output's balance, -1 (left) .. 1. Made only once it is not 0."""
+        self.master_pan = max(-1.0, min(1.0, float(value)))
+        try:
+            if (self._master_made or self.master_pan != 0.0) and self._make_master():
+                self._send(message("/n_set", MASTER_NODE, "pan", self.master_pan))
+        except OSError as exc:
+            self.report(exc)
+
     def _make_master(self) -> bool:
         """True when it is there (made now or before); not before the defs."""
         if not self._defs_ready():
@@ -259,7 +270,8 @@ class Meters:
                 return True
             self._master_made = True
         self._send(message("/g_new", MASTER_GROUP, 1, 0))  # tail of the root
-        self._send(message("/s_new", MASTER, MASTER_NODE, 0, MASTER_GROUP, "amp", self.master))
+        args = ("amp", self.master, "pan", self.master_pan)
+        self._send(message("/s_new", MASTER, MASTER_NODE, 0, MASTER_GROUP, *args))
         return True
 
     def _meter_master(self, on: bool) -> None:

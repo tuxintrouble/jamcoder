@@ -228,7 +228,7 @@ d2 >> play("  o   o ", amp=0.8)
 d3 >> play("-", dur=1/4, amp=0.5)
 ```
 
-Your own samples: add their folders in the settings (`Ctrl+,`, page *samples & recording*).
+Your own samples: add their folders in the settings (`Ctrl+,`, page *Samples & recording*).
 
 ## 10. Synths
 
@@ -424,7 +424,7 @@ What makes this shape work:
 - **Prepared variations** sit next to their player, commented out or as a second block, ready to run.
 - **The end is in the file too:** a block that brings the set down and a `Clock.clear()`.
 
-JamCoder can start every new file with a header of your own (settings, page *editor*, *new file*), for example the setup block.
+JamCoder can start every new file with a header of your own (settings, page *Editor*, *new file*), for example the setup block.
 
 Lines with a comment that begins with `#!` are private: they do not appear in the projection. Use that for notes to yourself.
 
@@ -440,7 +440,7 @@ A few habits that make a performance calmer:
 - **Save a scene** (`Ctrl+Alt+S`) before a risky rebuild. It is a snapshot of the whole text that you can bring back.
 - **A typo does no harm.** The line with the error is marked, and the music goes on as it was.
 
-For hands-on control, the mixer (`F6`), the player view (`F7`) and the fixed controls (`Shift+F7`) put volume, mute and every parameter on faders and knobs, with the mouse or a MIDI controller such as the nanoKONTROL2 (lesson 6 of the built-in tutorials). Any other controller with knobs, faders, buttons or pads gets the same with a small device file (lesson 8). A keyboard can be played and recorded into the set (lesson 7), the launcher (`F8`, or the pads of an APC mini) starts your blocks as clips (lesson 9), and several devices work together (lesson 11). The looper (`Shift+F11`) records your audio input as a loop in time, and the sample editor (`Shift+F8`) cuts and slices it.
+For hands-on control, the mixer (`F6`), Player (`F7`) and the controls (`Shift+F7`) put volume, mute and every parameter on faders and knobs, with the mouse or a MIDI controller such as the nanoKONTROL2 (lessons 7 and 10 of the built-in tutorials). Any other controller with knobs, faders, buttons or pads gets the same with a small device file (lesson 10). A keyboard can be played and recorded into the set (lesson 9), the launcher (`F8`, or the pads of an APC mini) starts your blocks as clips and whole scenes (lesson 8), a `MidiOut` player plays a hardware synth (lesson 11), and several devices work together (lesson 10). The looper (`Shift+F11`) records your audio input as a loop in time, and the sample editor (`Shift+F8`) cuts and slices it.
 
 ## 17. Jamming together
 
@@ -454,7 +454,7 @@ To set it up:
 2. Each guest chooses Session > Join session and enters that line.
 3. Session > Leave session ends it for the one who leaves.
 
-All machines must reach each other over the network, so the same Wi-Fi or cable network is the simple case. Keep the token switched on (Settings): without it, anyone in the network can join and run code on the host.
+All machines must reach each other over the network, so the same Wi-Fi or cable network is the simple case. Keep the token switched on (settings, page *Session*): without it, anyone in the network can join and run code on the host.
 
 Some agreements make a jam work musically:
 

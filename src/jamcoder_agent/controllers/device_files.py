@@ -6,7 +6,7 @@ on (docs/konzept-geraete.md). Stdlib only; runs in the Renardo process.
                   "fader": {"type": "fader", "cc": {"first": 0, "count": 16}},
                   "s":     {"type": "button", "cc": {"first": 32, "count": 16}}},
      "mixer": {"fader": "fader", "pan": "knob", "start": "s"},
-     "instrument": {"rows": ["knob", "fader"]},
+     "player": {"rows": ["knob", "fader"]},
      "nav": {"mode": {"cc": 46}, "track_prev": {"cc": 58}, …}}
 
 A Python file makes a dict `DEVICE` of the same kind and may put functions
@@ -28,7 +28,7 @@ from typing import Any
 COLUMNS = 8  # without a word in the file: as the devices JamCoder began with
 KINDS = ("knob", "fader", "button")
 MIXER = ("fader", "pan", "start", "start_at_bar", "mute", "solo")
-NAV = ("mode", "track_prev", "track_next", "page_prev", "page_next")
+NAV = ("mode", "track_prev", "track_next", "page_prev", "page_next", "record", "loop")
 FOCUS = ("start", "mute", "start_at_bar")  # buttons of the player shown, in instrument mode
 SUFFIXES = (".json", ".py")
 FUNCTIONS = ("light", "start", "pad")
@@ -116,7 +116,9 @@ def _shifted(data: dict, key: str, meanings: tuple, what: str) -> dict[int, str]
 
 
 DIRECTIONS = ("up", "down", "left", "right")
-MODES = ("mixer", "instrument", "fixed", "launcher")  # as mapped.MODES
+MODES = ("mixer", "player", "controls", "launcher")  # as mapped.MODES
+FADER_MODES = (*MODES, "pan")  # mode_buttons: "pan" is the mixer, its faders on the pan
+SOFT_KEYS = ("stop", "solo", "mute", "arm", "select")
 
 
 def launcher(data: Any, name: str, columns: int) -> dict:
@@ -129,9 +131,18 @@ def launcher(data: Any, name: str, columns: int) -> dict:
          "shift": {"note": 122},
          "faders": {"cc": {"first": 48, "count": 9}}, "master": true, "free_name": "apf",
          "pages": 4, "page_buttons": {"5": "up", "6": "down", "7": "left", "8": "right"},
-         "mode_buttons": {"1": "mixer", "2": "instrument", "3": "fixed", "4": "launcher"},
-         "lights": {"playing": [21, 6], …}, "colours": {"red": 5, …}}
+         "mode_buttons": {"1": "mixer", "2": "player", "3": "controls", "4": "launcher"},
+         "lights": {"playing": [21, 6], …}, "colours": {"red": 5, …},
+         "channel": 1,
+         "soft_keys": {"1": "stop", "2": "solo", "3": "mute", "4": "arm", "5": "select"},
+         "stop_all": 8, "device_keys": [6, 7], "button_lights": true}
 
+    `channel` (1-16): only what comes on it counts (the APC sends its own
+    drum mode on 10); without it, every channel. `soft_keys`: scene buttons
+    that, with shift, say what the stop buttons do; `stop_all` the scene
+    button that, with shift, stops every column; `device_keys` scene buttons
+    the device uses itself with shift; `button_lights`: the stop and scene
+    buttons light up (note-on, velocity 0 off, 1 on).
     Pads may also be a list of rows, top first: {"note": [[56, 57, …], …]}."""
     what = f"{name}: launcher"
     if not isinstance(data, dict):
@@ -156,16 +167,45 @@ def launcher(data: Any, name: str, columns: int) -> dict:
     if not out["free_name"].isidentifier():
         raise DeviceFileError(f"{what}: free_name is a Python name, like apf")
     out["pages"] = _number(data.get("pages", 4), f"{what}: pages")
-    out["page_buttons"] = _shifted(data, "page_buttons", DIRECTIONS, what)
-    out["mode_buttons"] = _shifted(data, "mode_buttons", MODES, what)
-    both = set(out["page_buttons"]) & set(out["mode_buttons"])
-    if both:
-        raise DeviceFileError(f"{what}: mode_buttons: stop {min(both)} turns the page already")
+    if "channel" in data:
+        channel = _number(data["channel"], f"{what}: channel")
+        if not 1 <= channel <= 16:
+            raise DeviceFileError(f"{what}: channel is 1 to 16")
+        out["channel"] = channel - 1
+    out.update(_with_shift(data, what))
     for key in ("lights", "colours"):
         if key in data:
             if not isinstance(data[key], dict):
                 raise DeviceFileError(f"{what}: {key} is a dict")
             out[key] = data[key]
+    return out
+
+
+def _with_shift(data: dict, what: str) -> dict:
+    """What the stop and scene buttons do with shift, and whether they light."""
+    out: dict[str, Any] = {
+        "page_buttons": _shifted(data, "page_buttons", DIRECTIONS, what),
+        "mode_buttons": _shifted(data, "mode_buttons", FADER_MODES, what),
+        "soft_keys": _shifted(data, "soft_keys", SOFT_KEYS, what),
+        "stop_all": _number(data.get("stop_all", 0), f"{what}: stop_all"),
+        "button_lights": bool(data.get("button_lights", False)),
+        "mode_sysex": tuple(
+            _number(b, f"{what}: mode_sysex") for b in data.get("mode_sysex") or ()
+        ),
+        "own_modes": {
+            int(k): str(v) for k, v in (data.get("own_modes") or {}).items() if str(k).isdigit()
+        },
+        "leave_modes": tuple(
+            _number(m, f"{what}: leave_modes") for m in data.get("leave_modes") or ()
+        ),
+    }
+    keys = data.get("device_keys") or []
+    if not isinstance(keys, list):
+        raise DeviceFileError(f"{what}: device_keys is a list of scene buttons")
+    out["device_keys"] = tuple(_number(k, f"{what}: device_keys") for k in keys)
+    both = set(out["page_buttons"]) & set(out["mode_buttons"])
+    if both:
+        raise DeviceFileError(f"{what}: mode_buttons: stop {min(both)} turns the page already")
     return out
 
 
@@ -218,14 +258,12 @@ def _roles(data: dict, controls: dict, name: str, columns: int) -> dict:
         mixer[what] = _row(controls, row, f"{name}: mixer {what}", columns)
     if mixer:
         out["mixer"] = mixer
-    instrument = data.get("instrument")
+    instrument = data.get("player")
     if instrument:
         rows = instrument.get("rows") if isinstance(instrument, dict) else None
         if not isinstance(rows, list) or not rows:
             raise DeviceFileError(f'{name}: instrument: rows, e.g. ["knob", "fader"]')
-        out["instrument"] = {
-            "rows": [_row(controls, r, f"{name}: instrument", columns) for r in rows]
-        }
+        out["player"] = {"rows": [_row(controls, r, f"{name}: instrument", columns) for r in rows]}
     for section, allowed in (("nav", NAV), ("focus", FOCUS)):
         found = {}
         for what, spec in (data.get(section) or {}).items():
@@ -328,13 +366,13 @@ def mapping(spec: dict) -> dict:
     }
     if "mixer" in spec:
         out["mixer"] = {what: numbers(row) for what, row in spec["mixer"].items()}
-    if "instrument" in spec:
-        rows = spec["instrument"]["rows"]
+    if "player" in spec:
+        rows = spec["player"]["rows"]
         named = {}
         for row in rows:  # the roles MappedDevice knows: knobs on top, faders below
             kind = controls[row]["type"]
             named.setdefault("fader" if kind == "fader" else "knob", numbers(row))
-        out["instrument"] = named
+        out["player"] = named
         out["instrument_rows"] = [numbers(row) for row in rows]
     for section in ("nav", "focus"):
         if section in spec:

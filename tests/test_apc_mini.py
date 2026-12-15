@@ -45,15 +45,49 @@ def test_decode_numbers(apc):
 def test_presses_go_to_the_ide(apc):
     apc.press("pad 3 2")
     apc.press("pad 3 2", False)  # a release does nothing
-    apc.press("shift")
-    apc.press("scene 4")
-    apc.press("shift", False)
     apc.press("scene 1")
+    apc.press("track 2")
     assert apc.heard == [
         {"pad": [3, 2], "other": False, "device": "APC mini mk2"},
-        {"scene": 4, "other": True, "device": "APC mini mk2"},
         {"scene": 1, "other": False, "device": "APC mini mk2"},
+        {"track": 2, "other": False, "device": "APC mini mk2", "action": "stop"},
     ]
+
+
+def test_soft_keys_say_what_the_stop_buttons_do(apc):
+    apc.press("shift")
+    apc.press("scene 3")  # soft key: mute
+    apc.press("scene 6")  # the APC's drum mode: its own
+    apc.press("shift", False)
+    apc.press("track 2")
+    apc.press("shift")
+    apc.press("scene 4")  # rec arm: a stop button arms its column
+    apc.press("shift", False)
+    apc.press("track 1")
+    apc.press("pad 1 1")  # the IDE: a free pad of an armed column records
+    apc.press("shift")
+    apc.press("scene 8")  # stop all clips
+    apc.press("shift", False)
+    assert [{k: v for k, v in h.items() if k != "device"} for h in apc.heard] == [
+        {"track": 2, "other": False, "action": "mute"},
+        {"track": 1, "other": False, "action": "arm"},
+        {"pad": [1, 1], "other": False},
+        {"stop_all": True},
+    ]
+
+
+def test_the_buttons_light_what_they_do(apc):
+    apc.set_buttons({"tracks": {"1": ["playing"], "2": ["muted"]}, "scenes": [2]})
+    on = {m[2] for m in apc.sent if m[3] == 1}
+    assert on == {100, 113}  # stop 1 (playing), scene 2 plays
+    apc.press("shift")
+    apc.press("scene 3")  # mute: the stop buttons show the muted columns
+    lit = {n for (kind, n), v in apc.lit_buttons.items() if v and kind == "scene"}
+    assert lit == {3}  # with shift held: the soft key chosen
+    assert apc.lit_buttons[("track", 1)] == 1  # and the faders' mode (volume)
+    apc.press("shift", False)
+    assert {k for k, v in apc.lit_buttons.items() if v} == {("track", 2), ("scene", 2)}
+    assert ("note_on", 0, 101, 1) in apc.sent
 
 
 def test_faders_set_the_columns_volume(apc):
@@ -89,7 +123,7 @@ def test_a_fader_catches_a_strip_the_view_moved(apc, monkeypatch):
 def test_lights_send_only_changes(apc):
     apc.set_lights({(1, 1): ("playing", ""), (2, 3): ("clip", "")})
     assert sorted(apc.sent) == [
-        ("note_on", 2, apc.pad(2, 3)[1], 21),  # there, not playing: half bright
+        ("note_on", 1, apc.pad(2, 3)[1], 22),  # there, not playing: darker green, 25 %
         ("note_on", 6, apc.pad(1, 1)[1], 21),
     ]
     apc.sent.clear()
@@ -98,6 +132,10 @@ def test_lights_send_only_changes(apc):
         ("note_on", 0, apc.pad(2, 3)[1], 0),
         ("note_on", 6, apc.pad(1, 1)[1], 45),
     ]
+    apc.sent.clear()
+    apc._handle(("shift", True))
+    apc._handle(("shift", False))  # e.g. back from the APC's note mode: all lights again
+    assert [m for m in apc.sent if m[2] < 64] == [("note_on", 6, apc.pad(1, 1)[1], 45)]
 
 
 def test_snapshot_fits_the_protocol(apc):
@@ -242,13 +280,13 @@ def test_pages_of_eight_columns_and_rows(apc):
     apc.press("shift")
     apc.press("track 8")  # ▶ (shift with the fourth button from the right)
     apc.press("shift", False)
-    assert apc.page == [1, 0] and set(apc.lit) == {(2, 1)}  # column 10 is the second here
+    assert apc.offset == [8, 0] and set(apc.lit) == {(2, 1)}  # column 10 is the second here
     assert apc.heard == []  # turning a page is no launch
     apc.press("shift")
     apc.press("track 8")  # no columns past 16 in this set: stays
     apc.press("track 6")  # ▼ rows 9-16
     apc.press("shift", False)
-    assert apc.page == [1, 1] and apc.lit == {}  # column 10, row 12: nothing
+    assert apc.offset == [8, 8] and apc.lit == {}  # column 10, row 12: nothing
     apc.press("shift")
     apc.press("track 7")  # ◀
     apc.press("shift", False)
@@ -258,7 +296,7 @@ def test_pages_of_eight_columns_and_rows(apc):
     apc.press("scene 4")
     assert [{k: v for k, v in h.items() if k != "device"} for h in apc.heard] == [
         {"pad": [2, 12], "other": False},
-        {"track": 3, "other": False},
+        {"track": 3, "other": False, "action": "stop"},
         {"scene": 12, "other": False},
     ]
     apc.press("shift")
@@ -266,10 +304,10 @@ def test_pages_of_eight_columns_and_rows(apc):
     apc.press("track 8")  # ▶
     apc.press("pad 2 1")  # with shift: an event with other, on the page shown
     apc.press("shift", False)
-    assert apc.page == [1, 0] and apc.heard[-1]["pad"] == [10, 1] and apc.heard[-1]["other"]
+    assert apc.offset == [8, 0] and apc.heard[-1]["pad"] == [10, 1] and apc.heard[-1]["other"]
     apc.set_control("fader", 2, 0.5)  # fader 2 is column 10 now
     assert apc.amps[9].value == 0.5 and apc.amps[1].value != 0.5
-    assert apc.snapshot()["faders"][1] == 0.5 and apc.snapshot()["page"] == [1, 0]
+    assert apc.snapshot()["faders"][1] == 0.5 and apc.snapshot()["offset"] == [8, 0]
     apc.set_control("fader", 9, 0.75)  # the master: every page, the output's
     assert apc.amps[9].value == 0.5 and apc.shared.master_level == 0.75
 
@@ -307,19 +345,21 @@ def test_shift_and_a_stop_button_choose_the_faders_mode(apc, monkeypatch):
 
     told = []
     monkeypatch.setattr(mapped, "_hook", told.append)
-    apc.modes = ["mixer", "instrument", "fixed", "launcher"]
-    assert apc.mode_buttons == {1: "mixer", 2: "instrument", 3: "fixed", 4: "launcher"}
+    apc.modes = ["mixer", "player", "controls", "launcher"]
+    assert apc.mode_buttons == {1: "mixer", 2: "pan", 3: "controls", 4: "player"}
     apc.press("shift")
     apc.press("track 3")  # fixed
     apc.press("shift", False)
-    assert apc.mode == "fixed" and told[-1]["action"] == "mode" and told[-1]["mode"] == "fixed"
-    apc.instrument_page("", {"fader": [0.5]}, mode="fixed")
+    assert (
+        apc.mode == "controls" and told[-1]["action"] == "mode" and told[-1]["mode"] == "controls"
+    )
+    apc.instrument_page("", {"fader": [0.5]}, mode="controls")
     told.clear()
     apc.set_control("fader", 1, 0.0)  # stands for 0.5: not yet
     apc.set_control("fader", 1, 0.6)  # crossed it: caught
     assert [(t["event"], t["mode"], t["slot"]) for t in told] == [
-        ("pickup", "fixed", 1),
-        ("instrument", "fixed", 1),
+        ("pickup", "controls", 1),
+        ("instrument", "controls", 1),
     ]
     apc.set_control("fader", 9, 0.4)  # the master stays the master
     assert apc.shared.master_level == 0.4
@@ -327,6 +367,93 @@ def test_shift_and_a_stop_button_choose_the_faders_mode(apc, monkeypatch):
     apc.press("shift")
     apc.press("track 1")  # mixer: not one of its modes now
     apc.press("shift", False)
-    assert apc.mode == "fixed" and apc.heard == []
-    apc.follow_view("launcher")
+    assert apc.mode == "controls" and apc.heard == []
+    apc.set_mode("launcher")
     assert apc.mode == "launcher"
+
+
+def test_the_apcs_drum_mode_launches_no_clips(apc):
+    from types import SimpleNamespace as Msg
+
+    apc._message(Msg(type="note_on", note=0, velocity=100, channel=9))  # drum mode: channel 10
+    assert apc.heard == []
+    apc._message(Msg(type="note_on", note=0, velocity=100, channel=0))  # session view
+    assert apc.heard and apc.heard[-1]["pad"] == [1, 8]
+
+
+def test_pan_mode_moves_the_strips_pan(apc):
+    d1 = Player()
+    apc.set_columns(["d1"], [d1])
+    apc.shared.set(0, "vol", 0.4)
+    apc.press("shift")
+    apc.press("track 2")  # pan
+    apc.press("shift", False)
+    assert apc.mode == "mixer" and apc.pan
+    apc.set_control("fader", 1, 0.5)  # the middle: caught at once
+    apc.set_control("fader", 1, 1.0)
+    assert apc.shared.strips[0].pan.value == 1.0
+    assert apc.shared.strips[0].vol.value == 0.4  # the volume stays
+    level = apc.shared.master_level
+    apc.set_control("fader", 9, 0.5)  # the master's fader: its pan, caught in the middle
+    apc.set_control("fader", 9, 0.0)
+    assert apc.shared.master_pan == -1.0 and apc.shared.master_level == level
+    apc.press("shift")
+    apc.press("track 1")  # volume again
+    apc.press("shift", False)
+    assert not apc.pan
+
+
+def test_after_shift_the_lights_go_out_once_more(apc, monkeypatch):
+    import time
+
+    monkeypatch.setattr(apc, "RESEND_AFTER", 0.05)
+    apc.set_lights({(1, 1): ("playing", "")})
+    apc.press("shift")
+    apc.press("scene 6")  # the APC's drum mode, and back: it clears its pads after
+    apc.press("shift", False)
+    apc.sent.clear()
+    deadline = time.time() + 2
+    while not apc.sent and time.time() < deadline:
+        time.sleep(0.01)
+    assert ("note_on", 6, apc.pad(1, 1)[1], 21) in apc.sent
+
+
+def test_the_apcs_own_modes_are_told_and_left(apc):
+    from types import SimpleNamespace as Msg
+
+    logged, out = [], []
+    apc._log = logged.append
+    apc._send_sysex = out.append
+    apc.set_lights({(1, 1): ("playing", "")})
+    apc._message(Msg(type="sysex", data=(0x47, 0x7F, 0x4F, 0x62, 0, 1, 2)))  # drum mode
+    assert "drum" in logged[-1] and out == [(0x47, 0x7F, 0x4F, 0x62, 0, 1, 0)]  # back, tried
+    apc._message(Msg(type="sysex", data=(0x47, 0x7F, 0x4F, 0x62, 0, 1, 1)))  # note mode: kept,
+    assert "note" in logged[-1] and len(out) == 1  # its pads play the keyboard (note port)
+    apc.sent.clear()
+    apc._message(Msg(type="sysex", data=(0x47, 0x7F, 0x4F, 0x62, 0, 1, 0)))  # clip mode again
+    assert ("note_on", 6, apc.pad(1, 1)[1], 21) in apc.sent
+    apc._message(Msg(type="sysex", data=(1, 2, 3)))  # anything else: only logged
+    assert logged[-1] == "sysex 01 02 03"
+
+
+def test_a_waiting_clip_is_as_bright_as_set(apc):
+    apc.set_lights({(1, 1): ("clip", "")})
+    note = apc.pad(1, 1)[1]
+    assert apc.sent[-1] == ("note_on", 1, note, 22)  # dim: darker green, 25 %
+    for level, light in [("dark", (0, 22)), ("medium", (0, 21)), ("bright", (1, 21))]:
+        apc.set_dim(level)
+        assert apc.sent[-1] == ("note_on", light[0], note, light[1])
+    apc.set_dim("nonsense")  # stays
+    assert apc.dim == "bright"
+
+
+def test_the_arrows_move_a_column_if_asked(apc):
+    apc.set_columns([f"p{n}" for n in range(1, 11)], [Player() for _ in range(10)])
+    apc.set_step("column")
+    apc.turn("right")
+    assert apc.offset == [1, 0]
+    apc.turn("right")
+    apc.turn("right")  # ten columns: the last on the device from column 3 on
+    assert apc.offset == [2, 0]
+    apc.turn("left")
+    assert apc.offset == [1, 0]

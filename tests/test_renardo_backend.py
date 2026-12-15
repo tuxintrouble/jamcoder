@@ -432,6 +432,13 @@ def test_midi_roles_are_kept_by_port_name():
     from jamcoder.backends.renardo import RenardoBackend
 
     backend = RenardoBackend(lambda *a: None)
-    roles = {"nanoKONTROL2 28:0": "Mixer + Instrument", "APC mini mk2 24:0": "Launcher", "x": ""}
+    roles = {"nanoKONTROL2 28:0": "Mixer + Player", "APC mini mk2 24:0": "Launcher", "x": ""}
     backend.configure({"midi_roles": roles})
-    assert backend.midi_roles == {"nanokontrol2": "Mixer + Instrument", "apc mini mk2": "Launcher"}
+    assert backend.midi_roles == {"nanokontrol2": "Mixer + Player", "apc mini mk2": "Launcher"}
+
+
+def test_midi_outputs_show_as_their_port():
+    from jamcoder.backends.renardo import short_port
+
+    assert short_port("Scarlett 2i4 USB:Scarlett 2i4 USB MIDI 1 20:0") == "Scarlett 2i4 USB MIDI 1"
+    assert short_port("loopMIDI Port 1") == "loopMIDI Port 1"

@@ -12,12 +12,16 @@ from __future__ import annotations
 import re
 import tkinter as tk
 
-from . import launcher
+from . import device_colours, launcher
 from . import player_params as pp
 from .editor import EditorTab
+from .param_picker import Picker
 from .player_panel import PlayerPanel
-from .view_tabs import VIEWS
+from .view_style import FONT_FAMILY, VALUE_FONT
+from .view_tabs import VIEWS, device_badges, mark_tabs, view_tabs
+from .widgets import Tooltip
 
+FOLD_FONT = (FONT_FAMILY, 14, "bold")  # the head's ▾ / ▴: to be hit at a glance
 REFRESH_MS = 60  # the view follows the cursor at most this often
 FOLLOW_MS = 100  # how often knobs on a var or a pattern ask for the value
 VIEW_SHARE = 0.6  # the most of the window a view takes by itself (the launcher, many rows)
@@ -32,11 +36,13 @@ class PlayerViewPart:
     _view_mode: str = "player"  # what F6 opens: "player" or "mixer"
     _pv_name: str = ""  # the focused player
     _pv_cursor: tuple | None = None  # (tab, line) of the cursor when last looked at
-    _pv_pages: dict | None = None  # player -> page shown
+    _pv_pages: dict | None = None  # player -> the first column a device works (pp.SLOTS a page)
+    _pv_screen: dict | None = None  # player -> the page on screen (turned there, or by the device)
+    _device_modes: dict | None = None  # device -> its mode, as its events tell
+    _device_order: list | None = None  # the devices in the order they came (their colours)
     _pv_at: tuple = ()  # (player, parameter) the cursor was in last
     _pv_layouts: dict | None = None  # synth -> pp.Layout
     _pv_kept: dict | None = None  # (player, synth) -> pp.Kept: controls keep their places
-    _pv_written: set | None = None  # (player, parameter) a control wrote into the code
     _pv_job: str | None = None
     _pv_follow: tuple | None = None  # (player, [attrs]) whose knobs follow their values
     _pv_asking = False  # a player_values request is out
@@ -48,17 +54,21 @@ class PlayerViewPart:
         last, the player view, the mixer or the launcher (one place, Shift+F6
         goes on to the next)."""
         if self._control_view_shown():
-            self._close_control_views()
+            self._fold_or_close()
         else:
             self.show_control_view(self._view_mode)
 
     def toggle_view(self, name: str) -> None:
-        """F6 the mixer, F7 the player view, F8 the launcher: shown, or away
-        if it is shown already (one place under the editor)."""
+        """F6 the mixer, F7 the player view, F8 the launcher: shown, or
+        folded to its head (its tabs stay) if it is shown already."""
         if self._control_view_shown() and self._view_mode == name:
-            self._close_control_views()
+            self._fold_or_close()
         else:
             self.show_control_view(name)
+
+    def toggle_views(self) -> None:
+        """Ctrl+Alt+V: the view under the editor folds or unfolds; none: the last one."""
+        self.toggle_view(self._view_mode or "mixer")
 
     def _control_view_shown(self) -> bool:
         views = (self.player_view, self.mixer_view, self.fixed_view, self.launcher_view)
@@ -72,6 +82,75 @@ class PlayerViewPart:
         if not keep_window:
             self._drop_views_window()
 
+    _views_folded = False  # the view shows only its head: title and tabs
+    _folded_parts: list = []  # (widget, pack options) taken away while folded
+
+    def _fold_or_close(self) -> None:
+        """Under the editor the view folds and unfolds; in its own window it goes."""
+        panel = self._shown_view()
+        if panel is not None and panel.master is self.pane:
+            self.fold_views(not self._views_folded)
+        else:
+            self._close_control_views()
+
+    def _shown_view(self):
+        views = (self.player_view, self.mixer_view, self.fixed_view, self.launcher_view)
+        return next((v for v in views if v is not None), None)
+
+    def fold_views(self, fold: bool) -> None:
+        """The head's arrow: the view down to its head at the window's lower
+        edge (its tabs stay), or up again."""
+        panel = self._shown_view()
+        if panel is None or panel.master is not self.pane or fold == self._views_folded:
+            return
+        head = getattr(panel, "head", None)
+        if fold:
+            parts = [w for w in panel.pack_slaves() if w is not head]
+            self._folded_parts = [(w, w.pack_info()) for w in parts]
+            for widget in parts:
+                widget.pack_forget()
+        else:
+            for widget, options in self._folded_parts:
+                options = {k: v for k, v in options.items() if k != "in"}
+                if widget.winfo_exists():
+                    widget.pack(**options)
+            self._folded_parts = []
+        self._views_folded = fold
+        self._remember_views()
+        self._show_fold(panel)
+        self.root.after_idle(lambda: self.fit_control_view(panel))
+
+    def _show_fold(self, panel) -> None:
+        """The arrow in the middle of the view's head."""
+        head = getattr(panel, "head", None)
+        if head is None or panel.master is not self.pane:
+            return
+        arrow = getattr(panel, "fold_arrow", None)
+        if arrow is None or not arrow.winfo_exists():
+            arrow = panel.fold_arrow = tk.Label(
+                head, bg=self.theme["panel"], fg=self.theme["fg"], font=FOLD_FONT,
+                cursor="hand2", padx=8,
+            )  # fmt: skip
+            arrow.place(relx=0.5, rely=0.5, anchor="center")
+            arrow.bind("<Button-1>", lambda e: self.fold_views(not self._views_folded))
+            Tooltip(arrow, lambda: "show" if self._views_folded else "fold", self.theme,
+                    VALUE_FONT)  # fmt: skip
+        arrow.configure(text="▴" if self._views_folded else "▾")
+
+    def _remember_views(self) -> None:
+        """For the next start: the view shown and whether it is folded."""
+        self.settings["views"] = {"view": self._view_mode, "folded": self._views_folded}
+
+    def restore_views(self) -> None:
+        """At the start: the view of last time, folded or not (only once one
+        was used; under the editor, a window of views is opened by hand)."""
+        last = self.settings.get("views")
+        if not isinstance(last, dict) or self._views_window_wanted():
+            return
+        self.show_control_view(str(last.get("view") or "mixer"))
+        if last.get("folded"):
+            self.root.after_idle(lambda: self.fold_views(True))
+
     def show_control_view(self, name: str, again: bool = False) -> None:
         """One of the three views in its place: under the editor, or in a
         window of their own (settings, in a window: views). `again`: the
@@ -79,7 +158,7 @@ class PlayerViewPart:
         self._close_control_views(keep_window=not again)
         opened = {
             "mixer": self._open_mixer_view,
-            "fixed": self._open_fixed_view,
+            "controls": self._open_fixed_view,
             "launcher": self._open_launcher_view,
         }.get(name, self._open_player_view)
         opened()
@@ -110,17 +189,38 @@ class PlayerViewPart:
 
     def _place_view(self, panel) -> None:
         """Put a view made on `_view_parent()` where it belongs."""
+        self._mark_tabs(panel)
         if panel.master is self.pane:
-            below = self._dock_shown("bottom")
-            self.pane.insert(self.docks["bottom"] if below else "end", panel, weight=0)
+            keyboard = self.keyboard_window
+            if keyboard is not None and str(keyboard.window) in self.pane.panes():
+                where = keyboard.window  # above the docked keyboard
+            else:
+                where = self.docks["bottom"] if self._dock_shown("bottom") else "end"
+            self.pane.insert(where, panel, weight=0)
             self.root.after_idle(lambda: self.fit_control_view(panel))
         else:
             panel.pack(fill="both", expand=True)
+        self.keyboard_tabs()
+        self._views_folded, self._folded_parts = False, []  # a view comes open
+        self._show_fold(panel)
+        self._remember_views()
 
     def _unplace_view(self, panel) -> None:
         if panel.master is self.pane:
             self.pane.forget(panel)
         panel.destroy()
+        self.root.after_idle(self.keyboard_tabs)
+
+    def keyboard_tabs(self) -> None:
+        """The docked keyboard carries the view tabs while no view is there to."""
+        keyboard = getattr(self, "keyboard_window", None)
+        bar = getattr(keyboard, "view_bar", None)
+        if self._closed or bar is None or not bar.winfo_exists():
+            return
+        for child in bar.winfo_children():
+            child.destroy()
+        if not self._control_view_shown():
+            view_tabs(bar, self.theme, VALUE_FONT, "", self.show_control_view)
 
     def _drop_views_window(self) -> None:
         window, self._views_win = self._views_win, None
@@ -140,30 +240,42 @@ class PlayerViewPart:
         index = panes.index(str(panel))
         if index > 0:
             high = self._control_height()
+            if self._views_folded:  # its head only, at the window's lower edge
+                high = panel.winfo_reqheight()
             wanted = getattr(panel, "wanted_height", None)
             if wanted is not None:  # the launcher grows with its rows, to a limit
                 limit = int(self.pane.winfo_height() * VIEW_SHARE)
-                high = max(high, min(wanted(), limit))
+                high = high if self._views_folded else max(high, min(wanted(), limit))
             sash = self.pane.sashpos(index - 1)
             self.pane.sashpos(index - 1, max(0, sash - (high - panel.winfo_height())))
 
     def _control_height(self) -> int:
-        """The higher of the two views, measured once on dummies off screen."""
+        """The highest of the views (the launcher grows past it), measured
+        once on dummies off screen: every view at least this high."""
         if self._pv_height is None:
+            from .fixed_panel import FixedPanel
             from .mixer_panel import MixerPanel
 
             none = lambda *args: None  # noqa: E731
             player = PlayerPanel(self.root, self.theme, none, none, none, none, none)
             mixer = MixerPanel(self.root, self.theme, none, none, none, None, none)
             mixer.show([{"strip": 1, "name": "x", "players": ["x"], "vol": 1, "pan": 0}], {})
+            dummies = [player, mixer]
+            try:
+                dummies.append(FixedPanel(self.root, self.theme, none, none, none))
+            except TypeError:  # its arguments changed: the other two still count
+                pass
+            for dummy in dummies:  # with the master, as on screen
+                if getattr(dummy, "master_strip", None) is None and hasattr(dummy, "master_holder"):
+                    self.attach_master(dummy)
             self.root.update_idletasks()
-            self._pv_height = max(player.winfo_reqheight(), mixer.winfo_reqheight())
-            player.destroy()
-            mixer.destroy()
+            self._pv_height = max(d.winfo_reqheight() for d in dummies)
+            for dummy in dummies:
+                dummy.destroy()
         return self._pv_height
 
     def switch_control_view(self) -> None:
-        """Shift+F6: the next view, mixer → player view → fixed → launcher → mixer."""
+        """Shift+F6: the next view, mixer → player → controls → launcher → mixer."""
         shown = self._view_mode if self._control_view_shown() else None
         if shown is None:
             self.show_control_view("mixer" if self._view_mode == "player" else "player")
@@ -177,7 +289,6 @@ class PlayerViewPart:
 
     def _open_player_view(self) -> None:
         self._view_mode = "player"
-        self.backend.device_mode("instrument")  # the device's controls: this player
         self.player_view = PlayerPanel(
             self._view_parent(),
             self.theme,
@@ -191,6 +302,10 @@ class PlayerViewPart:
         self.player_view.on_learn = self._pv_learn
         self.player_view.on_sort = self.sort_controls
         self.player_view.on_fix = self._pv_to_fixed
+        self.player_view.on_remove = self._pv_remove
+        self.player_view.on_add = self._pv_add
+        self.player_view.on_go = self._pv_go
+        self.player_view.on_code = lambda: self._pv_name and self.jump_to_player(self._pv_name)
         self.attach_master(self.player_view)
         self._place_view(self.player_view)
         self._pv_refresh_now()
@@ -235,7 +350,6 @@ class PlayerViewPart:
     def _pv_options(self) -> pp.Options:
         settings = self.settings
         return pp.Options(
-            outside=bool(settings.get("pv_outside", True)),
             order=settings.get("pv_order") if settings.get("pv_order") in pp.ORDERS else "split",
             fill=settings.get("pv_fill") if settings.get("pv_fill") in pp.FILLS else "rows",
             exclude=pp.exclude_names(settings.get("pv_exclude", " ".join(pp.DEFAULT_EXCLUDE))),
@@ -247,20 +361,15 @@ class PlayerViewPart:
         kept = self._pv_kept = self._pv_kept if self._pv_kept is not None else {}
         key = (call.name, call.synth)
         catalogue = self._pv_layout(tab, call.synth)
-        written = {n for p, n in self._pv_written or () if p == call.name}
         done = pp.arrange(
-            catalogue,
-            self._pv_code_names(tab, call.name),
-            self._pv_options(),
-            kept.get(key),
-            frozenset(written),
+            catalogue, self._pv_code_names(tab, call.name), self._pv_options(), kept.get(key)
         )
         kept[key] = done.kept
         return done
 
     def sort_controls(self) -> None:
         """Sort the player view's controls anew, as the code is now."""
-        self._pv_kept, self._pv_written = {}, set()
+        self._pv_kept = {}
         self.say("controls sorted as in the code")
         self.player_view_follow()
 
@@ -287,21 +396,102 @@ class PlayerViewPart:
         return pp._reference(name, getattr(tab.language, "params", {}), None)
 
     def _pv_page_now(self, tab: EditorTab | None):
-        """(call, number, pages, synth, effects) of the focused player's page, or None."""
+        """(call, number, pages, synth, effects) of the page a device works
+        for the focused player, or None."""
         call = self._pv_call(tab)
         if call is None:
             return None
         layout = self._pv_arranged(tab, call)
-        pages = self._pv_pages = self._pv_pages or {}
+        screen = self._pv_screen = self._pv_screen or {}
         at = (call.name, self._pv_param_at(tab, call))
-        if at != self._pv_at:  # the cursor went into a parameter: its page
+        if at != self._pv_at:  # the cursor went into a parameter: its page, on screen
             self._pv_at = at
             page = layout.page_of(at[1]) if at[1] else None
             if page is not None:
-                pages[call.name] = page
-        number = pages.get(call.name, 0) % layout.pages
-        synth, effects = layout.page(number)
-        return call, number, layout.pages, synth, effects
+                screen[call.name] = page
+        first = (self._pv_pages or {}).get(call.name, 0) % (layout.pages * pp.SLOTS)
+        synth, effects = self._pv_window(layout, first)
+        return call, first // pp.SLOTS, layout.pages, synth, effects
+
+    @staticmethod
+    def _pv_window(layout: pp.Arranged, first: int) -> tuple[list, list]:
+        """(synth, effects) of the pp.SLOTS columns from `first` on, across
+        a page's end; None where a column has nothing."""
+        synth, effects = [], []
+        for column in range(first, first + pp.SLOTS):
+            page, place = divmod(column, pp.SLOTS)
+            faders, knobs = layout.page(page) if page < layout.pages else ((), ())
+            synth.append(faders[place] if place < len(faders) else None)
+            effects.append(knobs[place] if place < len(knobs) else None)
+        return synth, effects
+
+    def _pv_first(self, name: str) -> int:
+        return (self._pv_pages or {}).get(name, 0)
+
+    def _pv_grow(self) -> bool:
+        return self.settings.get("player_layout", "grow") != "pages"
+
+    def _pv_screen_page(self, name: str, count: int) -> int:
+        default = self._pv_first(name) // pp.SLOTS
+        return (self._pv_screen or {}).get(name, default) % count
+
+    def device_colour(self, device: str) -> str:
+        """A device's colour (#rrggbb): the settings' (*devices*, *colours*), or
+        the next of device_colours.DEFAULT in the order the devices came."""
+        rules = device_colours.parse(self.settings.get("device_colours", ""))
+        return device_colours.colour_of(device, self._device_order or [], rules)
+
+    def _device_in(self, mode: str) -> str:
+        """The colour of the first device in `mode`, "" if none is."""
+        found = next((d for d, m in (self._device_modes or {}).items() if m == mode), None)
+        return self.device_colour(found) if found is not None else ""
+
+    def _device_marks(self) -> dict[str, list[str]]:
+        """{view: [the colours of the devices in its mode]}."""
+        marks: dict[str, list[str]] = {}
+        for device, mode in (self._device_modes or {}).items():
+            marks.setdefault(mode, []).append(self.device_colour(device))
+        return marks
+
+    def _mark_tabs(self, panel) -> None:
+        tabs = getattr(panel, "tabs", None)
+        if tabs:
+            mark_tabs(tabs, self._device_marks())
+        frame = getattr(panel, "devices", None)
+        if isinstance(frame, tk.Frame):  # Player and Controls: which device is where
+            view = "player" if isinstance(panel, PlayerPanel) else "controls"
+            shown = [
+                (device, self.device_colour(device), mode)
+                for device, mode in (self._device_modes or {}).items()
+                if mode in ("player", "controls")  # the two that share the knobs
+            ]
+            device_badges(frame, self.theme, panel.font, view, shown)
+
+    def device_modes_changed(self) -> None:
+        """A device came, went or changed its mode: the dots on the tabs."""
+        for panel in (self.mixer_view, self.player_view, self.fixed_view, self.launcher_view):
+            if panel is not None:
+                self._mark_tabs(panel)
+        if self.mixer_view is not None:  # its bank's dot
+            self.mixer_view.device_colour = self._device_in("mixer")
+            self.mixer_view._draw()
+
+    def device_mode_heard(self, payload: dict) -> None:
+        """What a device's events tell of its mode."""
+        device, mode = payload.get("device"), payload.get("mode")
+        if not device or mode is None:
+            return
+        modes = self._device_modes = self._device_modes or {}
+        order = self._device_order = self._device_order or []
+        if mode and device not in order:  # its colour stays while JamCoder runs
+            order.append(str(device))
+        if modes.get(device) != mode:
+            if mode:
+                modes[device] = str(mode)
+            else:  # gone
+                modes.pop(device, None)
+            self.player_view_follow()
+            self.device_modes_changed()
 
     def _pv_param_at(self, tab: EditorTab, call) -> str:
         """The parameter whose `name=value` the cursor is in, or ""."""
@@ -319,6 +509,8 @@ class PlayerViewPart:
             call, page, _pages, synth, effects = found
 
             def unit(param):
+                if param is None:
+                    return None
                 value, movable = pp.current(call, param)
                 return param.unit(value) if movable and value is not None else None
 
@@ -348,8 +540,9 @@ class PlayerViewPart:
         if found is None:
             view.show("no player", (0, 1), [])
             return
-        call, number, page_count, _synth, _effects = found
+        call, device_page, page_count, _synth, _effects = found
         layout = self._pv_arranged(tab, call)
+        number = self._pv_screen_page(call.name, page_count)
         view.set_mixed(self._pv_options().order == "code")
         view.focus = self._pv_at[1] if self._pv_at and self._pv_at[0] == call.name else ""
 
@@ -373,15 +566,31 @@ class PlayerViewPart:
         else:
             strip_state = state
         mark = "" if state is None else " · muted" if state.get("muted") else " · playing"
-        pages = [row(e) + row(s) for s, e in (layout.page(n) for n in range(page_count))]
+        colour = self._device_in("player")
+        first = self._pv_first(call.name) % (page_count * pp.SLOTS)
+        window = (first, pp.SLOTS, colour) if colour else None
+        if self._pv_grow():  # every page side by side, the frame round the device's
+            numbers, number = range(page_count), 0
+        else:
+            numbers = [number]
+            if first % pp.SLOTS == 0:  # whole pages: the marks on its page say enough
+                window = None
+        knobs, faders = [], []
+        for page in numbers:
+            synth, effects = layout.page(page)
+            knobs += row(effects)
+            faders += row(synth)
         view.show(
             f"{call.name} · {call.synth}{mark}",
             (number, page_count),
-            pages,
+            knobs + faders,
             column,
             strip_state,
             self.track_hex(tab).get(call.name, ""),
-            layout.outside_from,
+            (device_page if colour else None, colour),
+            first_page=numbers[0],
+            window=window,
+            grow=self._pv_grow(),
         )
         following = list(view.locked)
         playing = state is not None and following
@@ -417,10 +626,60 @@ class PlayerViewPart:
         call = self._pv_call(tab)
         if call is None:
             return
-        if name not in call.values:  # the control's own value: its control stays put
-            self._pv_written = self._pv_written or set()
-            self._pv_written.add((call.name, name))
         self._write_param(tab, call, name, value)
+
+    def _pv_add(self) -> None:
+        """The head's "+": a list of the parameters the line does not name,
+        with a search field; the one chosen goes in with its default."""
+        tab, view = self.tab, self.player_view
+        call = self._pv_call(tab)
+        if call is None or view is None:
+            self.say("no player")
+            return
+        rest = {p.name: p for p in self._pv_arranged(tab, call).rest}
+        button = view.add_button
+
+        def pick(name: str) -> None:
+            param = rest[name]
+            default = param.default if param.default is not None else param.lo
+            self._write_param(tab, call, name, default)
+            self._pv_at = ()  # its page comes on screen
+            tab.text.focus_set()
+            self.player_view_follow()
+
+        self._pv_picker = Picker(
+            view,
+            self.theme,
+            view.font,
+            list(rest),
+            pick,
+            (button.winfo_rootx(), button.winfo_rooty() + button.winfo_height()),
+            f"{call.name}: add",
+        )
+
+    def _pv_remove(self, name: str) -> None:
+        """*remove* on a control: `name=…` out of the player's line."""
+        tab = self.tab
+        call = self._pv_call(tab)
+        if call is None or name not in call.values:
+            return
+        line, start, end = call.values[name][1]
+        text = tab.text.get(f"{line}.0", f"{line}.end")
+        start, end = pp.span_of(text, start, end)
+        if start is None:
+            self.say(f"{name}: not on one line")
+            return
+        left = text[:start] + text[end:]
+        above = tab.text.get(f"{line - 1}.0", f"{line - 1}.end").rstrip() if line > 1 else ""
+        if not left.strip():  # a line of its own: it goes
+            tab.text.delete(f"{line}.0", f"{line + 1}.0")
+        elif not text[:start].strip() and above.endswith(","):  # `    atk=1)`: on to the line above
+            tab.text.delete(f"{line - 1}.{len(above) - 1}", f"{line}.{end}")
+        else:
+            tab.text.delete(f"{line}.{start}", f"{line}.{end}")
+        tab.text.edit_separator()
+        self.say(f"{call.name}.{name} removed")
+        self.player_view_follow()
 
     def _write_param(self, tab: EditorTab, call, name: str, value: float) -> None:
         """`name=value` into the player statement `call` (the number replaced
@@ -443,9 +702,6 @@ class PlayerViewPart:
         there, then MIDI learn (Ctrl+L) on its number: the next knob or fader
         moved holds it (`jcmidi.cc(21).hz(…)`), whatever the device's mode."""
         call = self._pv_call(self.tab)
-        if call is not None and name not in call.values:  # written: its control stays put
-            self._pv_written = self._pv_written or set()
-            self._pv_written.add((call.name, name))
         self._learn_param(self.tab, call, name)
 
     def _pv_to_fixed(self, name: str, row: str) -> None:
@@ -571,7 +827,7 @@ class PlayerViewPart:
             self.player_view_follow()
 
     def device_width(self, columns: int) -> None:
-        """The instrument device's pages have so many columns (its device file)."""
+        """The device's player pages have so many columns (its device file)."""
         if pp.set_columns(columns):
             self._pv_sent = None  # the device gets its values again
             self._pv_refresh_now()
@@ -586,15 +842,15 @@ class PlayerViewPart:
             self.device_width(int(payload.get("width") or pp.COLUMNS))
             return
         if action == "mode":  # the device's mode: its view
-            view = {"instrument": "player"}.get(str(payload.get("mode")), str(payload.get("mode")))
+            view = {"player": "player"}.get(str(payload.get("mode")), str(payload.get("mode")))
             if view in VIEWS and not (self._control_view_shown() and self._view_mode == view):
                 self.show_control_view(view)
-        elif payload.get("mode") == "fixed" and action in PAGING:  # the fixed pages
-            self._fx_turn(-1 if action in ("page_prev", "track_prev") else 1)
+        elif payload.get("mode") == "controls" and action in PAGING:  # the fixed pages
+            self._fx_device_turn(-1 if action in ("page_prev", "track_prev") else 1)
         elif action in ("track_prev", "track_next") and tab is not None:
             self._pv_step_player(tab, -1 if action == "track_prev" else 1)
         elif action in ("page_prev", "page_next"):
-            self._pv_page(-1 if action == "page_prev" else 1)
+            self._pv_device_page(-1 if action == "page_prev" else 1)
         elif action == "focus" and tab is not None:  # jcpar.focus(b1)
             self._pv_name = str(payload.get("column") or "")
             self._pv_cursor = (tab, tab.cursor_line)  # holds till the cursor moves
@@ -603,7 +859,8 @@ class PlayerViewPart:
             self._pv_refresh_now()
         elif action == "page_to" and self._pv_name:  # jcpar.page(2)
             pages = self._pv_pages = self._pv_pages or {}
-            pages[self._pv_name] = max(0, int(payload.get("column") or 1) - 1)
+            pages[self._pv_name] = max(0, int(payload.get("column") or 1) - 1) * pp.SLOTS
+            (self._pv_screen or {}).pop(self._pv_name, None)  # the screen goes along
             self._pv_refresh_now()
         elif action in ("start", "start_at_bar") and tab is not None:
             player = next((p for p in tab.players if p.name == payload.get("column")), None)
@@ -636,10 +893,40 @@ class PlayerViewPart:
         self.say(self._pv_name)
         self._pv_refresh_now()
 
+    def _pv_count(self) -> int:
+        tab = self.tab
+        call = self._pv_call(tab) if tab is not None else None
+        return self._pv_arranged(tab, call).pages if call is not None else 1
+
     def _pv_page(self, step: int) -> None:
+        """◀ ▶ or the wheel on screen: only the screen turns, the device keeps its page."""
+        if self._pv_name:
+            count = self._pv_count()
+            self._pv_go(self._pv_screen_page(self._pv_name, count) + step)
+
+    def _pv_go(self, page: int) -> None:
+        """A dot or `→ n`: that page on screen."""
+        if not self._pv_name:
+            return
+        count = self._pv_count()
+        screen = self._pv_screen = self._pv_screen or {}
+        screen[self._pv_name] = max(0, min(count - 1, page))
+        try:
+            self._pv_refresh_now()
+        except tk.TclError:
+            pass
+
+    def _pv_device_page(self, step: int) -> None:
+        """A device's page buttons: its page, and the screen goes along."""
         pages = self._pv_pages = self._pv_pages or {}
         if self._pv_name:
-            pages[self._pv_name] = pages.get(self._pv_name, 0) + step
+            count, first = self._pv_count(), pages.get(self._pv_name, 0)
+            if self.settings.get("player_step") == "column":  # up to the last page's start
+                last = (count - 1) * pp.SLOTS
+                pages[self._pv_name] = max(0, min(last, first + step))
+            else:
+                pages[self._pv_name] = (first // pp.SLOTS + step) % count * pp.SLOTS
+            (self._pv_screen or {}).pop(self._pv_name, None)
         try:
             self._pv_refresh_now()
         except tk.TclError:

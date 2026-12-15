@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from ..oscmsg import bundle, message, typed
+from .arpeggio import Arpeggiator, rate_beats
 
 LOG_LEVELS = {"quiet": 0, "normal": 1, "verbose": 2, "debug": 3}
 SKIP_PORTS = ("midi through", "nanokontrol")
@@ -111,12 +112,16 @@ def gate_bundle(decoded: list, synth: str, variant: str) -> bytes:
 
 
 def live_bundle(
-    decoded: list, synth: str, variant: str | None = None, start: list[Any] | None = None
+    decoded: list,
+    synth: str,
+    variant: str | None = None,
+    start: list[Any] | None = None,
+    at: float = 0.0,
 ) -> bytes:
-    """A note's bundle (as decodeOSC gives it), to be played at once.
-    `variant`: the synth's gate variant in its place, makeSound waits for the
-    key. `start`: LIVE_START in place of startSound, with these arguments
-    (pairs of name and float) added."""
+    """A note's bundle (as decodeOSC gives it), to be played at once (or at
+    the wall time `at`). `variant`: the synth's gate variant in its place,
+    makeSound waits for the key. `start`: LIVE_START in place of startSound,
+    with these arguments (pairs of name and float) added."""
     messages = []
     for item in decoded[2:]:
         address, tags, *args = item
@@ -130,7 +135,7 @@ def live_bundle(
             args = [LIVE_START, *args[1:], *start]
             tags = tags + "sf" * (len(start) // 2)
         messages.append(typed(address, tags, args))
-    return bundle(*messages)
+    return bundle(*messages, at=at)
 
 
 def bend_ratio(amount: float, semitones: float = BEND_RANGE) -> float:
@@ -158,6 +163,15 @@ def _setting() -> str:
     except ImportError:  # loaded on its own, outside the agent's package
         return ""
     return keyboard_port
+
+
+def _more_setting() -> list[str]:
+    """Further keyboard ports from the IDE's settings."""
+    try:
+        from . import keyboard_more
+    except ImportError:
+        return []
+    return list(keyboard_more)
 
 
 def _log_level(value: Any) -> int:
@@ -196,6 +210,11 @@ def choose_port(names: list[str], wanted: str | None = None) -> str | None:
         if not any(skip in low for skip in SKIP_PORTS):
             return name
     return None
+
+
+def _plain(value: Any) -> bool:
+    """A value JSON can carry as it is."""
+    return isinstance(value, (int, float, str, bool)) or value is None
 
 
 def _synth_name_and_params(synth: Any) -> tuple[str, dict[str, Any]]:
@@ -256,7 +275,10 @@ def take(rec: dict[str, Any], end: float) -> dict[str, Any]:
         notes.append({"beat": at, "note": note, "velocity": velocity, "length": held})
     played = max(end - start, max((n["beat"] + 1e-6 for n in notes), default=0.0))
     bars = max(1, math.ceil(played / bar - 1e-6))
-    return {"notes": notes, "bars": bars, "beats_per_bar": bar}
+    out = {"notes": notes, "bars": bars, "beats_per_bar": bar}
+    if rec.get("arp"):  # played by the arpeggiator: its step and settings
+        out["arp"] = dict(rec["arp"])
+    return out
 
 
 def click_voice(name: str, say: Any = lambda level, text: None) -> RenardoVoice | None:
@@ -427,10 +449,16 @@ class RenardoVoice:
             self.synth_name = synth
 
     def play(
-        self, note: float, gain: float, sus_beats: float | None = None, gate: bool = False
+        self,
+        note: float,
+        gain: float,
+        sus_beats: float | None = None,
+        gate: bool = False,
+        at: float = 0.0,
     ) -> Any:
-        """Send one note now; returns what release() needs to end it, or None.
-        `gate`: its gate variant, held until release()."""
+        """Send one note now (or to be heard at the wall time `at`); returns
+        what release() needs to end it, or None. `gate`: its gate variant,
+        held until release()."""
         with self._lock:
             p = self.player
             p.event_n = 0  # parameters are constants or TimeVars: take element 0
@@ -449,7 +477,7 @@ class RenardoVoice:
             message["freq"] = midi_to_freq(note)
             message["midinote"] = note
             synth = p.get_synth_name()
-            notes = self.server.get_bundle(synth, message, timestamp=0)
+            notes = self.server.get_bundle(synth, message, timestamp=at)
         gated = gate and synth in self.gates
         if gated or self.live_start:
             try:
@@ -458,7 +486,7 @@ class RenardoVoice:
                 if self.live_start:
                     start = ["jamcoder_bend", self.bend_ratio, "jamcoder_mod", self.mod_amount]
                 variant = GATE_PREFIX + synth if gated else None
-                data = live_bundle(decoded, synth, variant, start)
+                data = live_bundle(decoded, synth, variant, start, at)
                 group, node, bus = note_nodes(decoded, synth)
                 self._send(data)
                 return (group, node, bus, True) if gated else (group, node, bus)
@@ -537,6 +565,7 @@ class LivePlay:
         self.pedal = False  # the sustain pedal is down: let go keys sound on
         self._sustained: list[Any] = []  # notes the pedal holds
         self._port = None
+        self._more: dict[str, Any] = {}  # further keyboard inputs: name -> port
         self.port_name: str | None = None
         self.wanted_port: str | None = port_name  # from live code; None = the IDE's setting
         self._recent: list[int] = []  # the last notes played, for the IDE
@@ -548,6 +577,8 @@ class LivePlay:
         self._times: list[float] = []
         self._lock = threading.Lock()
         self._midi_wanted = connect  # False: played from code only, no port is opened
+        # jckey.arp.on = True: held keys play as an arpeggio (arpeggio.py)
+        self.arp = Arpeggiator(self._arp_play, self._arp_clock, self._print)
         self.synth(synth, **params)
         if connect:
             self.connect(port_name)
@@ -572,8 +603,19 @@ class LivePlay:
         """Choose the sound, like `>>`: unnamed parameters fall back to defaults."""
         name, proxy_params = _synth_name_and_params(synth)
         proxy_params.update(params)
-        self._voice.configure(name, proxy_params, replace=True)
+        self._base = dict(proxy_params)  # what the live effects come on top of
+        fx = dict(getattr(self, "fx", {}))
+        self._voice.configure(name, {**proxy_params, **fx}, replace=True)
         self._print(1, f"synth {name}")
+        return self
+
+    def set_fx(self, **params: Any) -> LivePlay:
+        """Live effects on top of the synth (`lpf=800, room=0.4`); the ones
+        no longer named go back to the synth's own values."""
+        self.fx = dict(params)
+        name = getattr(self._voice, "synth_name", "") or "pluck"
+        base = dict(getattr(self, "_base", {}))
+        self._voice.configure(name, {**base, **self.fx}, replace=True)
         return self
 
     def set(self, **params: Any) -> LivePlay:
@@ -625,6 +667,7 @@ class LivePlay:
     def sustain(self, down: bool) -> None:
         """The sustain pedal: while it is down, keys let go sound on."""
         self.pedal = bool(down)
+        self.arp.sustain(self.pedal)
         if not self.pedal:
             with self._lock:
                 notes, self._sustained = self._sustained, []
@@ -647,6 +690,7 @@ class LivePlay:
 
     def panic(self) -> None:
         """End every held note."""
+        self.arp.clear()
         with self._lock:
             groups = [g for gs in self._held.values() for g in gs] + self._sustained
             self._held.clear()
@@ -681,6 +725,11 @@ class LivePlay:
 
     def key_down(self, note: int, velocity: int = 100) -> None:
         """A key goes down, on the MIDI keyboard or the IDE's: play and show it."""
+        if self.arp.on:  # the arpeggio plays it, and a recording takes its notes
+            self.arp.press(note, velocity)
+            with self._lock:
+                self._pressed.add(int(note))
+            return
         self.note(note, velocity)  # the sound first
         with self._lock:
             self._pressed.add(int(note))
@@ -692,6 +741,7 @@ class LivePlay:
                     rec["notes"].append([beat, int(note) + self.transpose, int(velocity), None])
 
     def key_up(self, note: int) -> None:
+        self.arp.release(note)
         self.note_off(note)
         with self._lock:
             self._pressed.discard(int(note))
@@ -701,6 +751,35 @@ class LivePlay:
                 beat = self._beat()
                 if beat is not None:
                     entry[3] = max(0.0, beat - entry[0])
+
+    # --- arpeggio ---------------------------------------------------------------
+
+    def _arp_clock(self) -> tuple[float, float]:
+        return self._voice.beat(), self._voice.bpm()
+
+    def _arp_play(
+        self, notes: tuple, velocities: tuple, sus: float, at: float, beat: float
+    ) -> None:
+        """One step of the arpeggio (in its thread): its notes, `sus` beats
+        long, heard at `at`; a recording takes them at `beat`."""
+        for note, velocity in zip(notes, velocities, strict=False):
+            gain = velocity_gain(velocity, self.velocity)
+            if self.own_volume:
+                gain *= self.level
+            try:
+                self._voice.play(note + self.transpose, gain, sus, at=at)
+            except Exception as exc:  # never break Renardo
+                self._print(1, f"arpeggio note failed: {exc!r}")
+                return
+        with self._lock:
+            self._recent = [*self._recent, *(int(n) + self.transpose for n in notes)]
+            del self._recent[:-RECENT_NOTES]
+            self._played += len(notes)
+            rec = self._rec
+            if rec is not None:
+                for note, velocity in zip(notes, velocities, strict=False):
+                    rec["notes"].append([beat, int(note) + self.transpose, int(velocity), sus])
+                rec["arp"] = {"rate": rate_beats(self.arp.rate), "swing": self.arp.swing}
 
     # --- recording --------------------------------------------------------------
 
@@ -860,6 +939,8 @@ class LivePlay:
             "pressed": pressed,
             "recording": recording,
             "recorded": counted(rec),
+            "arp": self.arp.snapshot(),
+            "fx": {k: v for k, v in dict(getattr(self, "fx", {})).items() if _plain(v)},
         }
 
     def connect(self, port_name: str | None = None) -> bool:
@@ -884,6 +965,7 @@ class LivePlay:
             self._port = mido.open_input(name, callback=self._on_midi)
             self.port_name = name
             self._print(1, f"listening on {name}")
+            self.listen_more()
             return True
         except Exception as exc:
             self._print(1, f"MIDI failed: {exc!r}")
@@ -899,15 +981,50 @@ class LivePlay:
         device that was unplugged and opens it again when it is back."""
         if not self._midi_wanted:
             return
+        for name in [n for n in self._more if n not in names]:
+            self._print(1, f"{name} is gone")
+            self._close_more(name)
         if self.port_name is not None:
             if self.port_name not in names:
                 self._print(1, f"{self.port_name} is gone")
                 self._close_port()
+            elif len(self._more) < len(_more_setting()):
+                self.listen_more(names)
             return
         if choose_port(list(names), self.wanted_port or _setting() or None) is not None:
             self.connect()
 
+    def listen_more(self, names: list[str] | None = None) -> None:
+        """Open the further keyboard inputs not open yet (the settings may
+        have changed: those no longer named close)."""
+        wanted = _more_setting()
+        try:
+            import mido
+
+            names = list(mido.get_input_names()) if names is None else list(names)
+        except ImportError:
+            return
+        found = {choose_port(names, w) for w in wanted} - {None, self.port_name}
+        for name in [n for n in self._more if n not in found]:
+            self._close_more(name)
+        for name in sorted(found - set(self._more)):
+            try:
+                self._more[name] = mido.open_input(name, callback=self._on_midi)
+                self._print(1, f"listening on {name} too")
+            except Exception as exc:
+                self._print(1, f"MIDI failed: {name}: {exc!r}")
+
+    def _close_more(self, name: str) -> None:
+        port = self._more.pop(name, None)
+        if port is not None:
+            try:
+                port.close()
+            except Exception as exc:
+                self._print(3, f"port close failed: {exc!r}")
+
     def _close_port(self) -> None:
+        for name in list(self._more):
+            self._close_more(name)
         port, self._port = self._port, None
         if port is not None:
             try:
@@ -918,6 +1035,7 @@ class LivePlay:
 
     def close(self) -> None:
         self.panic()
+        self.arp.close()
         self.disconnect()
         if LivePlay._active is self:
             LivePlay._active = None

@@ -1,14 +1,14 @@
-# 10 · Playing MIDI instruments
+# 11 · Playing MIDI instruments
 #
 # Renardo can play a hardware synth, a drum machine or a DAW instead of its
 # own synths: a player with MidiOut sends MIDI notes. The notes go through
 # SuperCollider, which sends them on time.
 #
-# Once, outside JamCoder: connect SuperCollider's MIDI output to the device.
-# Renardo opens SuperCollider's first MIDI output when it boots. On Linux:
-#   aconnect -o                       lists the outputs (find "SuperCollider")
-#   aconnect SuperCollider:0 "MySynth"     or with numbers, e.g. 130:0 24:0
-# The log (F4) says "Sending Renardo MIDI messages to …" at the start.
+# Where they go: Tools > Settings, page Devices, MIDI out lists the outputs
+# (look again after plugging one in). Choose the device, done.
+# The default, "SuperCollider's own", needs a cable in software instead;
+# on Linux: aconnect -o lists the outputs,
+#   aconnect SuperCollider:0 "MySynth"     connects them.
 
 # A melody on MIDI channel 1 (Renardo counts channels from 0).
 m1 >> MidiOut([0, 2, 4, 7], dur=1/2, channel=0)

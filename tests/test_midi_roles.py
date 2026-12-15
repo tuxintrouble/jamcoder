@@ -14,7 +14,7 @@ KEYS = "Keystation Mini 32 MK3:Keystation Mini 32 MK3 MIDI 1 16:0"
 
 def test_a_port_suggests_its_role():
     assert roles.suggest(APC) == "Mixer + Launcher"
-    assert roles.suggest(NANO) == "Mixer + Instrument + Fixed"
+    assert roles.suggest(NANO) == "Mixer + Player + Controls"
     assert roles.suggest(KEYS) == "keyboard"
     assert roles.suggest("LPMiniMK3 MIDI 20:1") == "Launcher"
     assert roles.suggest("Midi Through:Midi Through Port-0 14:0") == ""
@@ -99,12 +99,12 @@ def test_the_keyboard_role_sets_the_keyboard_port(monkeypatch):
 
 def test_a_role_is_the_modes_a_device_is_there_for():
     assert roles.modes("launcher + MIXER") == ["Mixer", "Launcher"]
-    assert roles.join(["fixed", "Mixer"]) == "Mixer + Fixed"
-    assert roles.kind("Fixed") == "device" and roles.kind("keyboard") == "keyboard"
+    assert roles.join(["controls", "Mixer"]) == "Mixer + Controls"
+    assert roles.kind("Controls") == "device" and roles.kind("keyboard") == "keyboard"
     assert roles.kind("x") == "" and roles.kind("") == ""
-    assert roles.clean({APC: "launcher+mixer", NANO: "APC mini", KEYS: "controller"}) == {
+    assert roles.clean({APC: "launcher+mixer", NANO: "APC mini", KEYS: "midi"}) == {
         roles.port_key(APC): "Mixer + Launcher",
-        roles.port_key(KEYS): "controller",
+        roles.port_key(KEYS): "midi",
     }  # stored in one way; no such role: gone
 
 
@@ -114,10 +114,10 @@ def test_a_device_file_with_a_launcher_part_starts_as_launcher(monkeypatch):
     monkeypatch.setattr(launch_grid.GridController, "start", lambda self: None)
     made = lambda self, **how: launch_grid.GridController.__init__(self, var=Var, **how)  # noqa: E731
     monkeypatch.setattr(file_grid.FileGrid, "__init__", made)
-    grid = roles._make("Launcher + Fixed", APC)  # no mixer: free faders
+    grid = roles._make("Launcher + Controls", APC)  # no mixer: free faders
     try:
         assert grid.device == "APC mini mk2" and grid.mixer is False
-        assert grid.modes == ["fixed", "launcher"] and grid.mode == "launcher"
+        assert grid.modes == ["controls", "launcher"] and grid.mode == "launcher"
         assert grid.pad(1, 8) == ("note", 0) and grid.free_name == "apf"
     finally:
         grid.close()
@@ -125,13 +125,21 @@ def test_a_device_file_with_a_launcher_part_starts_as_launcher(monkeypatch):
 
     monkeypatch.setattr(jcmix, "shared", lambda *args: None)  # no Renardo here
     monkeypatch.setattr(mapped.MappedDevice, "start", lambda self: None)
-    nano = roles._make("Mixer + Fixed", NANO)  # its device file has no pads: controls
+    nano = roles._make("Mixer + Controls", NANO)  # its device file has no pads: controls
     try:
-        assert nano.modes == ["mixer", "fixed"]
+        assert nano.modes == ["mixer", "controls"]
     finally:
         nano.close()
     with pytest.raises(LookupError, match="no device file"):
         roles._make("Launcher", KEYS)
+    any_device = roles._make("midi", KEYS)  # MIDI: no file, its controls go to jcmidi
+    try:
+        assert any_device.modes == [] and any_device.acts() is None
+        assert roles.kind("midi") == roles.MIDI and roles.label("midi") == "MIDI" == roles.label(
+            roles.from_label("MIDI")
+        )
+    finally:
+        any_device.close()
 
 
 def test_a_saved_device_file_starts_its_device_anew(started, monkeypatch, tmp_path):
@@ -151,7 +159,7 @@ def test_a_saved_device_file_starts_its_device_anew(started, monkeypatch, tmp_pa
     os.utime(mine, (1, 1))
     controllers.plug_tick([APC])
     assert len(started) == 3  # saved again
-    roles._watch("other", "controller")  # a role that comes from no file
+    roles._watch("other", "midi")  # a role that comes from no file
     assert "other" not in roles._watched
     controllers.set_roles({})  # the role went: nothing to watch
     assert roles._watched == {}
@@ -166,16 +174,28 @@ def test_a_device_with_controls_closes_when_its_role_changes(monkeypatch):
     monkeypatch.setattr(mapped.MappedDevice, "start", lambda self: None)
     key = controllers.port_key(NANO)
     try:
-        controllers.set_roles({key: "Mixer + Instrument"})
+        controllers.set_roles({key: "Mixer + Player"})
         controllers.plug_tick([NANO])
         first = roles._started[key]
-        assert first in mapped.devices and first.modes == ["mixer", "instrument"]
-        controllers.set_roles({key: "Mixer + Instrument + Fixed"})
+        assert first in mapped.devices and first.modes == ["mixer", "player"]
+        controllers.set_roles({key: "Mixer + Player + Controls"})
         assert first not in mapped.devices and first._stop.is_set()
         controllers.plug_tick([NANO])
         second = roles._started[key]
-        assert second is not first and second.modes == ["mixer", "instrument", "fixed"]
+        assert second is not first and second.modes == ["mixer", "player", "controls"]
         assert [d for d in mapped.devices if d.wanted == NANO] == [second]
     finally:
         controllers.set_roles({})
         roles.reset()
+
+
+def test_a_second_keyboard_role_is_heard_too(monkeypatch):
+    monkeypatch.setattr(controllers, "keyboard_port", "")
+    monkeypatch.setattr(controllers, "keyboard_more", [])
+    notes = "APC mini mk2:APC mini mk2 Notes 32:1"
+    assert roles.suggest(notes) == "keyboard"
+    controllers.set_roles({KEYS: "keyboard", notes: "keyboard"})
+    assert controllers.keyboard_port == roles.port_key(KEYS)
+    assert controllers.keyboard_more == [roles.port_key(notes)]
+    controllers.set_roles({KEYS: "keyboard"})
+    assert controllers.keyboard_more == []

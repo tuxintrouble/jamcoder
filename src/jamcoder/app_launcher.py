@@ -163,6 +163,9 @@ class LauncherPart:
             return
         tab.lint_now()
         clip = (self._grid(tab, device) if device else self._view_grid(tab)).at(column, row)
+        if clip is None and column in self.armed_columns and not other:
+            self.loop_rec(slot=(column, row))  # an armed column: the looper records there
+            return
         if clip is None:
             self.say(f"pad {column} {row}: empty")
             return
@@ -228,6 +231,56 @@ class LauncherPart:
         elif playing:
             bar = self.backend.capabilities.quantized_execute
             self.say(f"{title} stop" + (" at the bar" if bar else ""))
+
+    def launch_soft(self, column: int, action: str, device: str | None = None) -> None:
+        """A track button in the device's soft-key mode: "solo", "mute",
+        "select" (the player view on it) or "arm" (a free pad records)."""
+        tab = self.launch_tab
+        if tab is None:
+            return
+        tab.lint_now()
+        grid = self._grid(tab, device) if device else self._view_grid(tab)
+        names = grid.players_of(column)
+        if action == "arm":  # as in Ableton: a free pad of an armed column records
+            self.armed_columns = self.armed_columns ^ {column}
+            on = column in self.armed_columns
+            self.say(f"column {column} " + ("armed: a free pad records" if on else "not armed"))
+            return
+        if not names:
+            return
+        title = grid.columns[column - 1]
+        if action == "mute":
+            self.launch_track(column, True, device)
+        elif action == "solo":  # Renardo solos one player: the column's first
+            self._sound(tab, "player_action", player=names[0], action="solo")
+            self.say(f"{title} solo")
+        elif action == "select":
+            self.device_nav({"action": "focus", "column": names[0]})
+
+    def launch_buttons(self, tab: EditorTab, grid) -> dict:
+        """What a device's stop and scene buttons light: {"tracks": {column:
+        ["playing", "muted", "solo", "focus", "armed"]}, "scenes": [rows playing]}."""
+        states = self._states(tab)
+        tracks: dict[str, list[str]] = {str(c): ["armed"] for c in self.armed_columns}
+        for number in range(1, len(grid.columns) + 1):
+            names = grid.players_of(number)
+            flags = []
+            if any(n in states for n in names):
+                flags.append("playing")
+            if names and all(
+                n in self.muted_names or (states.get(n) or {}).get("muted") for n in names
+            ):
+                flags.append("muted")
+            if any((states.get(n) or {}).get("solo") for n in names):
+                flags.append("solo")
+            if self._pv_name and self._pv_name in names:
+                flags.append("focus")
+            if flags:
+                tracks[str(number)] = tracks.get(str(number), []) + flags
+        current = self._clips(tab)
+        rows = sorted({c.row for c in grid.clips
+                       if launcher.clip_state(c, states, current) == "playing"})  # fmt: skip
+        return {"tracks": tracks, "scenes": rows}
 
     def _stop_player(self, tab: EditorTab, name: str) -> None:
         bar = self.backend.capabilities.quantized_execute
@@ -310,12 +363,12 @@ class LauncherPart:
     # --- the controller --------------------------------------------------------------
 
     launcher_view: LauncherPanel | None = None
+    armed_columns: frozenset[int] = frozenset()  # rec arm: a free pad there records
     _launcher_shown: tuple | None = None  # what the launcher view shows
 
     def _open_launcher_view(self) -> None:
         """The launch tab's grid under the editor, without a device."""
         self._view_mode = "launcher"
-        self.backend.device_mode("launcher")  # the devices' faders: as there
         self.launcher_view = LauncherPanel(
             self._view_parent(), self.theme, self._launch_event, self.show_control_view
         )
@@ -330,9 +383,26 @@ class LauncherPart:
             self._unplace_view(self.launcher_view)
             self.launcher_view = None
 
+    def _grid_areas(self) -> list[tuple[int, int, int, int, str]]:
+        """What each connected pad device shows of the grid, in its colour."""
+        areas = []
+        for name, state in (self._controller_states or {}).items():
+            layout, offset = state.get("layout") or {}, state.get("offset")
+            if state.get("kind") != "grid" or not state.get("connected") or not offset:
+                continue
+            columns, rows = int(layout.get("columns") or 8), int(layout.get("rows") or 8)
+            left, top = int(offset[0]) + 1, int(offset[1]) + 1
+            areas.append((left, top, columns, rows, self.device_colour(name)))
+        return areas
+
+    def _grid_areas_changed(self) -> None:
+        if self.launcher_view is not None:
+            self.launcher_view.set_areas(self._grid_areas())
+
     def _show_launcher_view(self) -> None:
         if self.launcher_view is None:
             return
+        self.launcher_view.set_areas(self._grid_areas())
         columns, lights = self.launch_view(None)
         colours = self.track_hex()
         shown = (tuple(columns), tuple(map(tuple, lights)), tuple(sorted(colours.items())))
@@ -347,11 +417,14 @@ class LauncherPart:
         """A press on a launcher controller (from the agent or the panel)."""
         other = bool(payload.get("other"))
         device = payload.get("device") or None
+        action = str(payload.get("action") or "stop")
         if payload.get("pad"):
             column, row = payload["pad"]
             self.launch_clip(int(column), int(row), other, device)
         elif payload.get("scene"):
             self.launch_scene(int(payload["scene"]), other, device)
+        elif payload.get("track") and action != "stop" and not other:
+            self.launch_soft(int(payload["track"]), action, device)
         elif payload.get("track"):
             self.launch_track(int(payload["track"]), other, device)
         elif payload.get("stop_all"):  # the launcher view: every column at the bar
@@ -397,7 +470,11 @@ class LauncherPart:
                     continue
                 columns, lights = self.launch_view(name)
                 members = getattr(self, "_view_members", {})
-                sent = (tuple(columns), tuple(map(tuple, lights)))
+                tab = self.launch_tab
+                buttons = (self.launch_buttons(tab, self._grid(tab, name or None))
+                           if tab is not None else {})  # fmt: skip
+                dim = str(self.settings.get("pad_idle") or "dim")
+                sent = (tuple(columns), tuple(map(tuple, lights)), repr(buttons), dim)
                 if (sent, members) != self._lights_sent.get(name):
                     self._lights_sent[name] = (sent, members)
                     self.backend.launcher(
@@ -405,6 +482,8 @@ class LauncherPart:
                         [light[:4] for light in lights],
                         name or None,
                         {k: list(v) for k, v in members.items()},
+                        buttons,
+                        dim,
                     )
         except Exception as exc:  # the lights must not stop the window
             self.log(f"caw: launcher: {exc!r}")

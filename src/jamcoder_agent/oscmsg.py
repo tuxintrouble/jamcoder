@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import struct
 from typing import Any
 
@@ -37,9 +38,21 @@ def typed(address: str, tags: str, args: list[Any]) -> bytes:
     return message(address, *values)
 
 
-def bundle(*messages: bytes) -> bytes:
-    """An OSC bundle to be played at once (time tag 1)."""
-    out = _pad(b"#bundle") + struct.pack(">Q", 1)
+NTP_OFFSET = 2208988800  # seconds from 1900 (OSC time) to 1970 (time.time())
+
+
+def time_tag(at: float) -> bytes:
+    """The OSC time tag of the wall time `at`; 0: at once."""
+    if at <= 0:
+        return struct.pack(">Q", 1)
+    fraction, seconds = math.modf(at)
+    return struct.pack(">LL", int(seconds) + NTP_OFFSET, int(fraction * 2**32))
+
+
+def bundle(*messages: bytes, at: float = 0.0) -> bytes:
+    """An OSC bundle to be played at the wall time `at` (`time.time()`),
+    or at once."""
+    out = _pad(b"#bundle") + time_tag(at)
     for item in messages:
         out += struct.pack(">i", len(item)) + item
     return out

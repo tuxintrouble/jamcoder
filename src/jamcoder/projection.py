@@ -126,7 +126,7 @@ class Projection:
         self.canvas.pack(fill=tk.BOTH, expand=True)
         for sequence, command in (
             ("<Escape>", self.leave),
-            ("<F5>", self.close),
+            ("<F5>", lambda: self.host.projection_key()),  # twice: closes
             ("<Key-m>", self.next_mode),
             ("<Key-f>", self.toggle_fullscreen),
             ("<F11>", self.toggle_fullscreen),
@@ -134,8 +134,7 @@ class Projection:
             ("<Double-Button-1>", self.toggle_fullscreen),
             ("<Key-plus>", lambda: self.set_rows(self.rows - 2)),
             ("<Key-minus>", lambda: self.set_rows(self.rows + 2)),
-            ("<F12>", lambda: self._record("toggle_sound")),
-            ("<Shift-F12>", lambda: self._record("toggle_video")),
+            ("<Shift-F12>", lambda: self.host.toggle_record_window()),
         ):
             window.bind(sequence, lambda e, command=command: command())
         self.look = stage.Look()
@@ -350,12 +349,6 @@ class Projection:
         return self._fonts[key]
 
     # --- input from the app -------------------------------------------------------
-
-    def _record(self, what: str) -> None:
-        """F12 / Shift+F12 here too: one records the projection from it."""
-        recorder = getattr(self.host, "recorder", None)
-        if recorder is not None:
-            getattr(recorder, what)()
 
     def flash(self, first: int, last: int, ms: int = 250) -> None:
         self._flash = (first, last)

@@ -15,6 +15,8 @@ or a note held over the next one); `amp` follows the velocity.
 
 from __future__ import annotations
 
+import math
+import re
 from fractions import Fraction
 
 MAJOR = (0, 2, 4, 5, 7, 9, 11)
@@ -68,6 +70,23 @@ def events(take: dict, grid: float) -> list[tuple[Fraction, list[int], float, Fr
     return out
 
 
+def trim(take: dict) -> dict:
+    """Without the empty whole bars at the start and the end: a first note a
+    bar late, a stop pressed a bar late, make no bar of rest. A note a little
+    before a bar line (an eager one) belongs to that bar; a held note keeps
+    the bars it sounds in."""
+    notes = take.get("notes") or []
+    if not notes:
+        return take
+    bar = float(take["beats_per_bar"])
+    first = min(float(n["beat"]) for n in notes)
+    cut = max(0, math.floor((first + bar / 16) / bar)) * bar
+    moved = [{**n, "beat": max(0.0, float(n["beat"]) - cut)} for n in notes]
+    end = max(n["beat"] + max(float(n.get("length") or 0.0), 1e-6) for n in moved)
+    bars = max(1, min(int(take["bars"]) - int(cut / bar), math.ceil(end / bar - 1e-6)))
+    return {**take, "notes": moved, "bars": bars}
+
+
 def to_code(take: dict, player: str = "k1", synth: str = "pluck", grid: float = 0.25) -> str:
     """The recording as one statement; "" when nothing was played."""
     timeline = events(take, grid)
@@ -105,7 +124,33 @@ def to_code(take: dict, player: str = "k1", synth: str = "pluck", grid: float = 
     elif levels[0] < 0.99:
         parts.append(f"amp={levels[0]:g}")
     parts.append(f"scale=Scale.{'major' if major else 'chromatic'}")
-    return layout(f"{player} >> {synth}", parts)
+    return layout(f"{player} >> {synth_code(synth)}", parts)
+
+
+_PLAYER_NAME = re.compile(r"[a-z][a-z0-9]\Z")
+
+
+def is_player_name(name: str) -> bool:
+    """Renardo makes every name of a letter and a letter or digit a player
+    (`instantiate_player_objects`): `fm` the synth is out of reach so."""
+    return bool(_PLAYER_NAME.match(name))
+
+
+def synth_code(synth: str) -> str:
+    """How code names `synth`: `pluck`, or `SynthDefs["fm"]` for two letters."""
+    return f'SynthDefs["{synth}"]' if is_player_name(synth) else synth
+
+
+def with_fx(code: str, fx: str) -> str:
+    """A player's statement with the live effects (`lpf=800, room=0.4`) added
+    to its call: at the end of its line, or as a line of their own."""
+    fx = fx.strip().strip(",")
+    if not fx or not code.endswith(")"):
+        return code
+    if "\n" not in code:
+        return f"{code[:-1]}, {fx})"
+    head, _, _last = code.rpartition("\n")
+    return f"{head}\n    {fx},\n)"
 
 
 def layout(head: str, parts: list[str]) -> str:
@@ -161,7 +206,7 @@ def free_player(used: set[str], prefix: str = "k") -> str:
 
 def loop_code(
     player: str, sample: str, beats: float, end: float = 0.0, bar: float = 4.0,
-    tempo: float | None = None, steps_only: bool = False,
+    tempo: float | None = None, steps_only: bool = False, fx: str = "",
 ) -> str:  # fmt: skip
     """A take of the audio input as a player that begins on beat `end`:
     `l1 >> loop("rec/take3", dur=16)`. Renardo starts a player on a beat its
@@ -170,8 +215,8 @@ def loop_code(
     `l1 >> loop("rec/take2", [4, 8, 0], dur=4)` (12 beats, ending on 20:
     event 5 since beat 0, step 5 % 3 = 2 plays from 0).
     `steps_only`: a bar at a time anyway (it joins at the next bar, not on a
-    beat its whole length divides)."""
-    tail = f", tempo={tempo:g}" if tempo else ""
+    beat its whole length divides). `fx`: effects at the end, "lpf=800"."""
+    tail = (f", tempo={tempo:g}" if tempo else "") + (f", {fx.strip()}" if fx.strip() else "")
     steps = round(beats / bar) if bar else 0
     whole = abs(end / beats - round(end / beats)) < 1e-6
     if not steps or abs(steps * bar - beats) > 1e-6 or steps == 1 or (whole and not steps_only):

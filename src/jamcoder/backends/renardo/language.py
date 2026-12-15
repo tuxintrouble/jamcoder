@@ -14,6 +14,7 @@ from pathlib import Path
 
 from ...highlight import RENARDO_CALLS, RENARDO_NAMES
 from ...language import Completion, Item, Language, PlayerCall, PlayerLine, Problem, SliderCall
+from ...recording import is_player_name
 
 _DATA = Path(__file__).with_name("params.json")
 
@@ -25,8 +26,11 @@ TEMPLATES = {
     "pads": "(${1:[0, 2, 4]}, dur=${2:4}, oct=${3:5}, amp=${4:0.7}, lpf=${5:2000}, room=${6:0.3})",
     "bass": "(${1:[0, 0, 3, 4]}, dur=${2:1/2}, oct=${3:3}, amp=${4:0.8}, lpf=${5:1200})",
     "pluck": "(${1:[0, 2, 4, 7]}, dur=${2:1/2}, oct=${3:5}, amp=${4:0.7}, room=${5:0.2})",
+    "MidiOut": "(${1:[0, 2, 4, 7]}, dur=${2:1/2}, oct=${3:5}, amp=${4:0.8}, channel=${5:0})",
 }
 NAME_HELP = {
+    "MidiOut": "plays no sound: sends MIDI notes to a synth, a drum machine or a DAW "
+    "(SuperCollider's first MIDI out) · amp is the velocity · channel from 0",
     "Clock": "the tempo clock. Clock.bpm = 120 · Clock.clear() stops everything",
     "Scale": "Scale.default = Scale.minor sets the scale for all players",
     "Root": "Root.default = 2 transposes everything (semitones or note name)",
@@ -57,8 +61,6 @@ NAME_HELP = {
     "into a sample of exactly dur beats (inaudibly, from the bar after next)",
     "once": "once(p1): p1 plays its next event once, then stops (a sample plays out); "
     "once(p1, now=True): at once, not at the bar, and ends p1's last once sound (cut=False: not)",
-    "Controller": 'Controller("MiniLab"): any MIDI controller; knobs([cc…]), pads([note…]), '
-    "learn() names what you move",
 }
 BOUNCE_KEYWORDS = {
     "dur": "beats, the sample's exact length",
@@ -100,7 +102,7 @@ VIEW_CALLS = {
     },
     "jcmix[]": {"bind": "bind(drums): this strip is a player or group", "unbind": "free again"},
     "jcpar": {"focus": "focus(b1): show this player", "page": "page(2): turn to a page"},
-    "jcfix": {
+    "jcctl": {
         "page": 'page(1, knobs=["b1.lpf"], faders=["b1.atk"]): a page of fixed controls',
     },
     "jclaunch": {
@@ -108,6 +110,11 @@ VIEW_CALLS = {
         "scene": "scene(row): a whole row at the bar",
         "stop": "stop(column): its player at the bar",
         "stop_all": "every column at the bar",
+    },
+    "jcmidi": {
+        "cc": 'cc(21, "device", ch=1): a knob, fader or button by its CC number',
+        "note": 'note(36, "device", ch=1): a pad or key by its note number',
+        "learn": "learn(): the log names what you move, for 30 s",
     },
 }
 
@@ -158,24 +165,19 @@ _CONTROL = {
     "choice": "choice([...]): one entry of a list",
     "on_change": "on_change(function): called with each new value",
 }
-# Any MIDI controller (Controller(...)): what follows its dot, its groups', its controls'.
-_MC = {
-    "knobs": "knobs([cc, …]): knobs by CC number; knobs() the ones there are",
-    "faders": "faders([cc, …]): faders by CC number",
-    "buttons": "buttons([cc, …], toggle=False): buttons that send CC",
-    "pads": "pads([note, …]): pads or keys that send notes",
-    "learn": "learn(): the log names what you move · learn('knobs', 8) defines them",
-    "save": "save('name'): a profile, for Controller(profile='name')",
-    "profiles": "profiles(): the profiles there are",
-}
-_MC_BUTTON = {
+# What a button or pad does when pressed (jcmidi.note(36).  jcmidi.cc(42).)
+_ACTIONS = {
     "press": "press(function): on every press",
     "release": "release(function): when let go",
+    "toggle": "toggle(): every press switches it on or off",
     "mute": "mute(p1): mutes and unmutes the player",
-    "on": "on(): True while held (or toggled on)",
+    "solo": "solo(p1): only p1 sounds, press by press",
+    "start": "start(p1, bar=False): stops it or starts it as it last ran",
+    "stop": "stop(p1, bar=False): stops it",
 }
-_MC_ASSIGN = re.compile(r"^\s*(\w+)\s*=\s*Controller\s*\(", re.MULTILINE)
-_CONTROL_DOT = re.compile(r"\b(?:(?:jcmidi|jckey)\.cc\([^)]*\)|jckey\.volume|apf\[[^\]]*\])\.\Z")
+_CONTROL_DOT = re.compile(
+    r"\b(?:(?:jcmidi|jckey)\.cc\([^)]*\)|jcmidi\.note\([^)]*\)|jckey\.volume|apf\[[^\]]*\])\.\Z"
+)
 DEFAULT_TEMPLATE = "(${1:[0, 2, 4]}, dur=${2:1}, oct=${3:5}, amp=${4:0.7})"
 
 _SYNTH = re.compile(r"(\w+)\s*>>\s*(\w*)\Z")
@@ -242,22 +244,14 @@ def free_player(letter: str, text: str) -> str | None:
     return None
 
 
-# a usual name for a controller made in code, also the name of one of Renardo's players
-MAKE_FIRST = {
-    "mc": 'mc = Controller("…")',
-}
 # what a controller has and a player has not
 CONTROLLER_ATTRS = {
     "cc",
     "volume",
-    "knobs",
-    "faders",
     "free",
     "strips",
     "learn",
     "own_volume",
-    "pads",
-    "save",
     "close",
     "synth",
     "note",
@@ -279,6 +273,8 @@ class RenardoLanguage(Language):
         # results per block source, so a keystroke costs one block, not the set
         self._player_cache: dict[str, list[PlayerLine]] = {}
         self._problem_cache: dict[str, list[tuple]] = {}
+        # Renardo's own names (the agent's list once connected)
+        self.renardo_names: frozenset[str] = RENARDO_NAMES
         self._lint_key: tuple | None = None
 
     # --- data from the runtime ----------------------------------------------------
@@ -288,8 +284,14 @@ class RenardoLanguage(Language):
         self.synth_files = {s["name"]: str(s["file"]) for s in synths if s.get("file")}
         self._synth_params = {s["name"]: list(s.get("params") or []) for s in synths}
 
-    def set_attributes(self, attributes: list[str], effects: dict[str, dict]) -> None:
+    def set_attributes(
+        self, attributes: list[str], effects: dict[str, dict], names: list[str] | None = None
+    ) -> None:
+        """`names`: Renardo's own (see runtime.renardo_names); the linter
+        warns where code assigns to one."""
         self.attributes = list(attributes) or list(COMMON)
+        if names:
+            self.renardo_names = frozenset(names) | RENARDO_NAMES
         self.effects = {name: dict(args or {}) for name, args in effects.items()}
 
     def effect_params(self) -> list[str]:
@@ -313,9 +315,8 @@ class RenardoLanguage(Language):
 
         synth = _SYNTH.search(before)
         if synth:
-            items = [
-                Item(n, f"{n}(", self._synth_detail(n)) for n in _rank(prefix, sorted(self.synths))
-            ]
+            names = [*sorted(self.synths), "MidiOut"]
+            items = [Item(n, f"{n}(", self._synth_detail(n)) for n in _rank(prefix, names)]
             return Completion(start, items, auto=True) if items else None
 
         # A call may run over several lines: look at the block up to the cursor.
@@ -338,14 +339,15 @@ class RenardoLanguage(Language):
                 return self._bounce(context[call[0] + 1 :], "\n".join(lines), prefix, start)
             return None
 
-        found = self._dotted(head, prefix, start) or self._controller_dot(
-            head, "\n".join(lines), prefix, start
-        )
+        found = self._dotted(head, prefix, start)
         if found is not None:
             return found
 
         if _CONTROL_DOT.search(head):  # jcmidi.cc(21).  jckey.volume.  apf[1].
-            items = [Item(n, f"{n}(", _CONTROL[n]) for n in _rank(prefix, list(_CONTROL))]
+            # a pad is there to be pressed; a knob to be read
+            pad = re.search(r"jcmidi\.note\([^)]*\)\.\Z", head)
+            options = {**_ACTIONS, **_CONTROL} if pad else {**_CONTROL, **_ACTIONS}
+            items = [Item(n, f"{n}(", options[n]) for n in _rank(prefix, list(options))]
             return Completion(start, items, auto=True) if items else None
 
         if head.endswith("."):
@@ -383,7 +385,7 @@ class RenardoLanguage(Language):
         """What Clock., Scale. and Root. have (renardo_lib's TempoClock,
         Scale and Root): Clock.bpm, Scale.minor, Root.default."""
         dotted = re.search(
-            r"\b(Clock|Scale|Root|jcmix|jcpar|jcfix|jclaunch)(\[\s*\d+\s*\])?\.\Z", head
+            r"\b(Clock|Scale|Root|jcmix|jcpar|jcctl|jclaunch|jcmidi)(\[\s*\d+\s*\])?\.\Z", head
         )
         if dotted is None:
             return None
@@ -401,31 +403,6 @@ class RenardoLanguage(Language):
             items = [Item("default", "default", "the key players use, Root.default = 'E'")]
         found = [i for i in items if i.label.lower().startswith(prefix.lower())]
         return Completion(start, found, auto=True) if found else None
-
-    def _controller_dot(self, head: str, text: str, prefix: str, start: int):
-        """mc.  knobs[1].  pads[2].  after a `mc = Controller(...)` in the text."""
-        names = set(_MC_ASSIGN.findall(text))
-        if not names:
-            return None
-        alt = "|".join(map(re.escape, sorted(names)))
-        if re.search(rf"\b(?:{alt})\.\Z", head):
-            options, calls = _MC, set(_MC)
-        else:
-            groups = re.findall(
-                rf"^\s*(\w+)\s*=\s*(?:{alt})\s*(?:\.(knobs|faders|buttons|pads)\s*\(|\[)",
-                text,
-                re.MULTILINE,
-            )
-            kinds = dict(groups)
-            target = re.search(r"\b(\w+)\[[^\]]*\]\.\Z", head)
-            if target is None or target.group(1) not in kinds:
-                return None
-            options = dict(_CONTROL)
-            if kinds[target.group(1)] in ("buttons", "pads", ""):
-                options = {**_MC_BUTTON, **options}
-            calls = set(options)
-        items = [Item(n, f"{n}(", options[n]) for n in _rank(prefix, list(options)) if n in calls]
-        return Completion(start, items, auto=True) if items else None
 
     def _bounce(self, inside: str, text: str, prefix: str, start: int) -> Completion | None:
         """In bounce(...): the players of the set, then its keywords."""
@@ -445,10 +422,14 @@ class RenardoLanguage(Language):
         return Completion(start, items, auto=True) if items else None
 
     def _synth_detail(self, name: str) -> str:
+        if name in MIDI_OUT:
+            return "MIDI out · channel"
         args = [a for a in self.synths.get(name, {}) if a not in ("amp", "sus", "pan", "freq")]
         return ", ".join(args[:4])
 
     def _param_detail(self, name: str, default=None) -> str:
+        if name == "channel":
+            return CHANNEL_HELP.partition(": ")[2]
         info = self.params.get(name)
         if info:
             return f"{info['type']} · {info['doc']}"
@@ -456,7 +437,7 @@ class RenardoLanguage(Language):
 
     def _params(self, synth: str, text: str, prefix: str, start: int) -> Completion | None:
         used = set(re.findall(r"(\w+)\s*=(?!=)", text))
-        own = self.synths.get(synth, {})
+        own = MIDI_OUT[synth] if synth in MIDI_OUT else self.synths.get(synth, {})
         groups = [
             [
                 (n, own[n])
@@ -464,7 +445,8 @@ class RenardoLanguage(Language):
                 if n not in ("freq", "bus", "fmod", "rate", "blur", "beat_dur")
             ],
             [(n, None) for n in (*COMMON, *self.attributes)],
-            [(n, None) for n in self.effect_params()],
+            # MIDI goes to a device: Renardo's effects do nothing there
+            [] if synth in MIDI_OUT else [(n, None) for n in self.effect_params()],
         ]
         ordered: dict[str, object] = {}
         low = prefix.lower()
@@ -526,6 +508,8 @@ class RenardoLanguage(Language):
             return ""
         head = re.search(r"(\w+)\s*\Z", before[: stack[-1][1]])
         synth = head.group(1) if head else ""
+        if synth in MIDI_OUT:
+            return f"{synth}(degree, dur, oct, amp, sus, channel) · MIDI: amp is the velocity"
         if synth not in self.synths:
             return ""
         first = '"pattern"' if synth in ("play", "loop") else "degree"
@@ -533,6 +517,8 @@ class RenardoLanguage(Language):
         return f"{synth}({first}, dur, oct, amp, …)" + (f" · own: {own}" if own else "")
 
     def describe(self, name: str) -> str:
+        if name == "channel":
+            return CHANNEL_HELP
         info = self.params.get(name)
         if not info:
             for args in (*self.synths.values(), *self.effects.values()):
@@ -547,6 +533,7 @@ class RenardoLanguage(Language):
 
     def player_name(self, synth: str, text: str) -> str:
         letter = "d" if synth == "play" else "b" if "bass" in synth else "p"
+        letter = "m" if synth in MIDI_OUT else letter
         return free_player(letter, text) or f"{letter}1"
 
     # --- help ---------------------------------------------------------------------
@@ -592,8 +579,6 @@ class RenardoLanguage(Language):
         if not used:
             return ""
         var = used[0]
-        if var in MAKE_FIRST:
-            return f"{var} is a player here: make it first, {MAKE_FIRST[var]}"
         if name in CONTROLLER_ATTRS:  # not a typo of a player's keyword
             return f"{var} is one of Renardo's players: give it a value first ({var} = …)"
         return ""
@@ -602,7 +587,7 @@ class RenardoLanguage(Language):
         if error_type == "IndexError" and "valid:" in message:
             return "strips and controls count from 1"
         if error_type == "AttributeError" and "'Control' object" in message:
-            return self._closest(name, _CONTROL)
+            return self._closest(name, {**_ACTIONS, **_CONTROL})
         return ""
 
     def fix(self, error_type: str, message: str, code: str = "") -> str:  # noqa: C901
@@ -614,6 +599,8 @@ class RenardoLanguage(Language):
             controller = self._player_fix(message, name, code)
         if error_type == "TypeError" and "object is not callable" in message:
             for synth in re.findall(r">>\s*(\w+)\s*\(", code):
+                if synth in self.synths and is_player_name(synth):  # Renardo made it a player
+                    return f'{synth}: two letters are a player; write SynthDefs["{synth}"](…)'
                 if synth in self.synths:  # a variable of the set took its name
                     back = f"from renardo_lib.runtime import {synth}"
                     return f"{synth} is hidden: rename yours, then {back}"
@@ -885,7 +872,7 @@ class RenardoLanguage(Language):
         for _first, source, tree in blocks:
             if tree is not None:
                 defined |= _defined(source, tree)
-        key = (frozenset(defined), frozenset(self.synths))
+        key = (frozenset(defined), frozenset(self.synths), self.renardo_names)
         if key != self._lint_key:  # what one block may use depends on all the others
             self._lint_key, self._problem_cache = key, {}
         problems: list[Problem] = []
@@ -910,6 +897,8 @@ class RenardoLanguage(Language):
         players: dict[str, int] = {}
         for node in ast.walk(tree):
             self._check(node, defined, players, found)
+            if _is_page_call(node):
+                found += _page_twice(node)
         out = []
         for p in found:
             line = lines[p.line - 1]
@@ -932,6 +921,8 @@ class RenardoLanguage(Language):
             target = node.targets[0]
             if isinstance(target, ast.Name) and target.id in self.synths:
                 add(target, f"{target.id} is a synth; this name hides it")
+            elif isinstance(target, ast.Name) and target.id in self.renardo_names:
+                add(target, f"{target.id} is Renardo's; this name hides it")
             elif isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name):
                 if target.attr in _BAD_ZERO and _is_zero(node.value):
                     add(node, f"{target.attr}=0 breaks the filter; use 0.1–1")
@@ -954,7 +945,7 @@ class RenardoLanguage(Language):
                     add(node.left, f"{name} is already used in line {{}}\0{players[name]}")
                 players.setdefault(name, node.lineno)
             call = _synth_call(node.right)
-            if call is not None and call.func.id == "play" and call.args:
+            if call is not None and synth_name(call) == "play" and call.args:
                 first = call.args[0]
                 if (
                     isinstance(first, ast.Constant)
@@ -962,17 +953,20 @@ class RenardoLanguage(Language):
                     and _SOUND_FILE.search(first.value)
                 ):
                     add(first, "play() plays one sample per character; a file: loop()")
-            if call is not None and call.func.id not in STRING_SYNTHS and call.args:
+            if call is not None and synth_name(call) not in STRING_SYNTHS and call.args:
                 first = call.args[0]
                 if isinstance(first, ast.Constant) and isinstance(first.value, str):
                     add(
                         first,
-                        f"{call.func.id}() plays degrees (numbers); characters: play(),"
+                        f"{synth_name(call)}() plays degrees (numbers); characters: play(),"
                         " a rest: rest(1)",
                     )
             if call is not None and self.synths:
-                synth = call.func.id
-                if (
+                synth = synth_name(call)
+                if synth in self.synths and is_player_name(synth) and synth not in defined:
+                    if isinstance(call.func, ast.Name):  # Renardo made the name a player
+                        add(call.func, f'{synth} is a player\'s name: SynthDefs["{synth}"](…)')
+                elif (
                     synth not in self.synths
                     and synth not in defined
                     and synth not in NOT_SYNTHDEFS | STRING_SYNTHS
@@ -983,11 +977,43 @@ class RenardoLanguage(Language):
 # player targets that are no SynthDef, so no synth list has them:
 # MidiOut sends MIDI through sclang (renardo_lib/Midi.py; `midi` is its alias)
 NOT_SYNTHDEFS = frozenset({"MidiOut", "midi"})
+# what MidiOut sends (ServerManager.get_midi_message): note, velocity from
+# amp, sus, channel (from 0); every other keyword stays in Renardo
+MIDI_OUT = {"MidiOut": {"channel": 0}, "midi": {"channel": 0}}  # midi: its alias
+CHANNEL_HELP = "channel: MIDI channel from 0 · 0 is channel 1, 9 the drums"
 # synths whose first argument may be a string: samples by character, a file
 STRING_SYNTHS = frozenset({"play", "loop", "stretch", "gsynth"})
 _SOUND_FILE = re.compile(r"\.(wav|wave|aiff?|flac)$", re.IGNORECASE)
 CACHE_MAX = 2000  # blocks kept per cache; a long set has a few hundred
 _trees: dict[str, ast.Module | None] = {}
+
+
+def _is_page_call(node) -> bool:
+    """jcctl.page(…): a page of the controls."""
+    return (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "page"
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id == "jcctl"
+    )
+
+
+def _page_twice(call: ast.Call) -> list[Problem]:
+    """A parameter is on a page once: each later "b1.lpf" of the same page."""
+    seen: set[str] = set()
+    out = []
+    for keyword in call.keywords:
+        if keyword.arg not in ("knobs", "faders") or not isinstance(keyword.value, ast.List):
+            continue
+        for item in keyword.value.elts:
+            if isinstance(item, ast.Constant) and isinstance(item.value, str):
+                if item.value in seen:
+                    end = item.end_col_offset if item.end_lineno == item.lineno else 10**6
+                    message = f"{item.value} is on this page already"
+                    out.append(Problem(item.lineno, item.col_offset, end, message))
+                seen.add(item.value)
+    return out
 
 
 def _keep(cache: dict, key, value) -> None:
@@ -1029,12 +1055,30 @@ def _defined(source: str, tree: ast.Module) -> frozenset[str]:
 
 def _synth_call(node) -> ast.Call | None:
     """The `synth(...)` call right of a `>>`. Methods chained to it are
-    stepped over: in `pluck([0, 1]).every(4, "reverse")` it is `pluck(...)`."""
+    stepped over: in `pluck([0, 1]).every(4, "reverse")` it is `pluck(...)`.
+    A synth of two letters is written `SynthDefs["fm"](...)` (its name is a
+    player's); `synth_name` gives "fm" for it."""
     while isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
         node = node.func.value
-    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+    if isinstance(node, ast.Call) and synth_name(node):
         return node
     return None
+
+
+def synth_name(call: ast.Call) -> str:
+    """`pluck` of `pluck(...)`, `fm` of `SynthDefs["fm"](...)`, else ""."""
+    func = call.func
+    if isinstance(func, ast.Name):
+        return func.id
+    if (
+        isinstance(func, ast.Subscript)
+        and isinstance(func.value, ast.Name)
+        and func.value.id == "SynthDefs"
+        and isinstance(func.slice, ast.Constant)
+        and isinstance(func.slice.value, str)
+    ):
+        return func.slice.value
+    return ""
 
 
 def _moved(player: PlayerLine, shift: int) -> PlayerLine:
@@ -1107,7 +1151,7 @@ def _player_call(name: str, call: ast.Call, lines: list[str], first: int, node) 
     mode = "open" if last.endswith("(") else "after_comma" if last.endswith(",") else "comma"
     return PlayerCall(
         name,
-        call.func.id,
+        synth_name(call),
         first + node.lineno - 1,
         first + node.end_lineno - 1,
         values,

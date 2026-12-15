@@ -21,3 +21,4 @@ HALF = 4
 TIGHT = 2
 HEAD_FONT = (FONT_FAMILY, 10, "bold")
 VALUE_FONT = (FONT_FAMILY, 8)
+SIGN_FONT = (FONT_FAMILY, 13)  # the strip's ↳ and ▤: signs read small at the type sizes

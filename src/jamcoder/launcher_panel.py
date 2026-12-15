@@ -23,6 +23,7 @@ from .view_tabs import view_tabs
 from .widgets import Tooltip, hover_ring
 
 MIN_ROWS = 4  # an empty grid still shows a few rows to fill
+GROW_ROWS = 8  # the view grows with its rows up to these, then scrolls
 WIDEST = 18  # characters a pad grows to when the view has the room
 
 
@@ -39,6 +40,24 @@ def pad_texts(cells: dict, width: int, rows: int) -> dict[tuple[int, int], str]:
         before = cells.get((column - 1, row))
         texts[(column, row)] = "" if label and before == (state, colour, label) else label
     return texts
+
+
+AREA_LINE = 1  # the frame round what a device's pads show
+
+
+def _only_when_needed(bar: ttk.Scrollbar, **place) -> Callable[[str, str], None]:
+    """A scroll command that shows `bar` (packed with `place`) only while
+    not everything is in sight."""
+
+    def scroll(first: str, last: str) -> None:
+        bar.set(first, last)
+        needed = float(first) > 0.0 or float(last) < 1.0
+        if needed and not bar.winfo_manager():
+            bar.pack(**place)
+        elif not needed and bar.winfo_manager():
+            bar.pack_forget()
+
+    return scroll
 
 
 class LauncherPanel(tk.Frame):
@@ -67,25 +86,33 @@ class LauncherPanel(tk.Frame):
         self.chars = PAD_CHARS  # a pad's width in characters, as the room allows
         self.scene_names: dict[int, str] = {}  # row -> its `# [scene name]`
         self.on_resize: Callable[[], None] | None = None  # more or fewer rows: its height
+        # what a device's pads reach: [(first column, first row, columns, rows, colour)]
+        self.areas: list[tuple[int, int, int, int, str]] = []
+        self._area_lines: list[tk.Frame] = []
         head = tk.Frame(self, bg=theme["panel"])
         head.pack(fill="x")
+        self.head = head  # stays when the view is folded away (app: fold_views)
         tk.Label(head, text="Launcher", font=self.bold, fg=theme["fg"], bg=theme["panel"]).pack(
             side="left"
         )
         if on_view is not None:
-            view_tabs(head, theme, self.font, "launcher", on_view)
+            self.tabs = view_tabs(head, theme, self.font, "launcher", on_view)
         area = tk.Frame(self, bg=theme["panel"])
         area.pack(fill="both", expand=True, pady=(HALF, 0))
         self.canvas = tk.Canvas(area, bg=theme["panel"], highlightthickness=0, height=1)
-        down = ttk.Scrollbar(area, orient="vertical", command=self.canvas.yview)
+        self.yscroll = down = ttk.Scrollbar(area, orient="vertical", command=self.canvas.yview)
         across = ttk.Scrollbar(area, orient="horizontal", command=self.canvas.xview)
-        self.canvas.configure(xscrollcommand=across.set, yscrollcommand=down.set)
-        across.pack(side="bottom", fill="x")
         self.master_holder = tk.Frame(area, bg=theme["panel"])  # the app puts the master there
         self.master_holder.pack(side="right", fill="y")
         self.master_strip = None
-        down.pack(side="right", fill="y")
         self.canvas.pack(side="left", fill="both", expand=True)
+        # the bars only while there is something to scroll to
+        self.canvas.configure(
+            xscrollcommand=_only_when_needed(
+                across, side="bottom", fill="x", before=self.master_holder
+            ),
+            yscrollcommand=_only_when_needed(down, side="right", fill="y", before=self.canvas),
+        )
         self.body = tk.Frame(self.canvas, bg=theme["panel"])
         self.canvas.create_window(0, 0, window=self.body, anchor="nw")
         self.canvas.bind("<Configure>", lambda e: self._fit(), add=True)
@@ -100,9 +127,15 @@ class LauncherPanel(tk.Frame):
     # --- showing ------------------------------------------------------------------------
 
     def wanted_height(self) -> int:
-        """As high as all its rows and the stop buttons below them need."""
+        """As high as its rows and the stop buttons below them need, up to
+        GROW_ROWS rows; more scroll."""
         self.update_idletasks()
-        return self.winfo_reqheight() - self.canvas.winfo_reqheight() + self.body.winfo_reqheight()
+        high = self.body.winfo_reqheight()
+        rows = self._shape[1] if self._shape else 0
+        if rows > GROW_ROWS and len(self.scenes) > GROW_ROWS:
+            pitch = self.scenes[1].winfo_y() - self.scenes[0].winfo_y()
+            high -= (rows - GROW_ROWS) * max(0, pitch)
+        return self.winfo_reqheight() - self.canvas.winfo_reqheight() + high
 
     def show_grid(self, columns: list[str], lights: list, colours: dict | None = None) -> None:
         """[column, row, state, colour, label] per pad (1-based), as for a device;
@@ -133,9 +166,38 @@ class LauncherPanel(tk.Frame):
                 fg=self.head_colours.get(name) or self.theme["fg"],
             )
         self._paint()
+        self.after_idle(self._frame_areas)
         blinking = any(s in ("starting", "stopping") for s, _k, _l in self.cells.values())
         if blinking and self._blink_job is None:
             self._blink_job = self.after(BLINK_MS, self._blink)
+
+    def set_areas(self, areas: list[tuple[int, int, int, int, str]]) -> None:
+        """The part of the grid each device's pads show, framed in its colour."""
+        if list(areas) != self.areas:
+            self.areas = list(areas)
+            self.after_idle(self._frame_areas)
+
+    def _frame_areas(self) -> None:
+        for line in self._area_lines:
+            line.destroy()
+        self._area_lines = []
+        if not self.winfo_exists() or not self._shape or not self.pads:
+            return
+        width, rows = self._shape
+        self.body.update_idletasks()
+        for left, top, columns, high, colour in self.areas:
+            right, bottom = min(width, left + columns - 1), min(rows, top + high - 1)
+            if left > right or top > bottom:
+                continue
+            first, last = self.pads[(left, top)], self.pads[(right, bottom)]
+            x, y = first.winfo_x() - 1, first.winfo_y() - 1
+            w = last.winfo_x() + last.winfo_width() + 1 - x
+            h = last.winfo_y() + last.winfo_height() + 1 - y
+            for box in ((x, y, w, AREA_LINE), (x, y + h - AREA_LINE, w, AREA_LINE),
+                        (x, y, AREA_LINE, h), (x + w - AREA_LINE, y, AREA_LINE, h)):  # fmt: skip
+                line = tk.Frame(self.body, bg=colour or self.theme["fg"])
+                line.place(x=box[0], y=box[1], width=box[2], height=box[3])
+                self._area_lines.append(line)
 
     def _fit(self) -> None:
         """The pads share the view's width, from PAD_CHARS up to WIDEST characters."""
@@ -155,6 +217,7 @@ class LauncherPanel(tk.Frame):
                 label.configure(width=chars)
             self._shown = {}
             self.show_grid(self.columns, self._lights(), self.head_colours)
+        self.after_idle(self._frame_areas)
 
     def _lights(self) -> list:
         return [[c, r, s, k, label] for (c, r), (s, k, label) in self.cells.items()]

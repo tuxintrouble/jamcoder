@@ -417,3 +417,52 @@ def test_learn_names_the_keyboards_knob_and_leaves_the_sound(kb):
     assert heard == [("cc", 7, "jckey.cc(7)")] and kb.level == 1.0  # the volume stayed
     kb._on_midi(msg(type="control_change", control=7, value=0))
     assert kb.level == 0.0 and len(heard) == 1
+
+
+def test_more_keyboard_inputs_are_heard_too(kb, monkeypatch):
+    import sys
+
+    from jamcoder_agent import controllers
+
+    opened, closed = [], []
+
+    class Port:
+        def __init__(self, name):
+            self.name = name
+
+        def close(self):
+            closed.append(self.name)
+
+    names = ["Keystation 24:0", "APC mini mk2 Control 32:0", "APC mini mk2 Notes 32:1"]
+    fake = types.SimpleNamespace(
+        get_input_names=lambda: names,
+        open_input=lambda name, callback: opened.append(name) or Port(name),
+    )
+    monkeypatch.setitem(sys.modules, "mido", fake)
+    monkeypatch.setattr(controllers, "keyboard_port", "keystation")
+    monkeypatch.setattr(controllers, "keyboard_more", ["apc mini mk2 notes"])
+    assert kb.connect()
+    assert opened == ["Keystation 24:0", "APC mini mk2 Notes 32:1"]
+    kb.replug(names[:2])  # the APC unplugged: its note port closes, the Keystation stays
+    assert closed == ["APC mini mk2 Notes 32:1"] and kb.port_name == "Keystation 24:0"
+    kb.replug(names)  # and back
+    assert opened[-1] == "APC mini mk2 Notes 32:1"
+    monkeypatch.setattr(controllers, "keyboard_more", [])
+    kb.listen_more()  # the role taken away
+    assert closed[-1] == "APC mini mk2 Notes 32:1" and not kb._more
+
+
+def test_live_effects_come_on_top_of_the_synth_and_go_again():
+    voice = FakeVoice()
+    k = lp.LivePlay("pluck", voice=voice, connect=False, log="quiet")
+    try:
+        k.synth("pluck", oct=4)
+        k.set_fx(lpf=800, room=0.4)
+        assert voice.params == {"oct": 4, "lpf": 800, "room": 0.4}
+        k.synth("keys")  # another synth: the effects stay
+        assert voice.synth_name == "keys" and voice.params["lpf"] == 800
+        k.set_fx(room=0.2)  # lpf named no more: the synth's own again
+        assert voice.params == {"room": 0.2}
+        assert k.snapshot()["fx"] == {"room": 0.2}
+    finally:
+        k.close()

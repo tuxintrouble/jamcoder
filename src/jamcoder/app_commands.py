@@ -72,9 +72,13 @@ class CommandsPart:
                     ("Save scene", "Ctrl+Alt+S", ["<Control-Alt-s>"], self.save_scene),
                     ("Scenes…", "", [], self.scene_palette),
                     None,
-                    ("Record sound", "F12", ["<F12>"], self.recorder.toggle_sound),
-                    ("Record video", "Shift+F12", ["<Shift-F12>"], self.recorder.toggle_video),
-                    ("Looper", "Shift+F11", ["<Shift-F11>"], self.toggle_loop_record),
+                    (
+                        "Recording…",
+                        "Shift+F12 · Ctrl+Alt+R",
+                        ["<Shift-F12>"],
+                        self.toggle_record_window,
+                    ),
+                    ("Looper", "Shift+F11 · Ctrl+Alt+O", ["<Shift-F11>"], self.toggle_loop_record),
                     None,
                     ("Close tab", "Ctrl+W", ["<Control-w>"], self.close_tab),
                     ("Quit", "Ctrl+Q", ["<Control-q>"], self.close),
@@ -197,7 +201,7 @@ class CommandsPart:
                     ("Number down", "Alt+Down", [], lambda: self._step(-1)),
                     ("Value slider", "Ctrl+E", ["<Control-e>"], self.value_slider),
                     ("MIDI learn", "Ctrl+L", ["<Control-l>"], self.midi_learn),
-                    ("Sort controls", "", [], self.sort_controls),
+                    ("Player controls as in code", "", [], self.sort_controls),
                     None,
                     (
                         "Older version of block",
@@ -250,15 +254,14 @@ class CommandsPart:
                     ),
                     # what shows something is here; what does something in Tools
                     None,
-                    ("Mixer", "F6", [], lambda: self.toggle_view("mixer")),
-                    ("Player view", "F7", [], lambda: self.toggle_view("player")),
-                    ("Fixed controls", "Shift+F7", [], lambda: self.toggle_view("fixed")),
-                    ("Launcher", "F8", [], lambda: self.toggle_view("launcher")),
+                    ("Mixer", "F6 · Ctrl+Alt+M", [], lambda: self.toggle_view("mixer")),
+                    ("Player", "F7 · Ctrl+Alt+P", [], lambda: self.toggle_view("player")),
+                    ("Controls", "Shift+F7 · Ctrl+Alt+C", [], lambda: self.toggle_view("controls")),
+                    ("Launcher", "F8 · Ctrl+Alt+G", [], lambda: self.toggle_view("launcher")),
                     ("Next view", "Shift+F6", [], self.switch_control_view),
-                    ("Keyboard", "F9", ["<F9>"], self.toggle_keyboard),
-                    ("Sample editor", "Shift+F8", [], self.open_sample_editor),
+                    ("Keyboard", "F9 · Ctrl+Alt+K", ["<F9>"], self.toggle_keyboard),
                     None,
-                    ("Projection", "F5", ["<F5>"], self.toggle_projection),
+                    ("Projection", "F5", [], self.toggle_projection),  # the key: projection_key
                     (
                         "Projection fullscreen",
                         "Shift+F5",
@@ -272,23 +275,32 @@ class CommandsPart:
                 [
                     ("Commands…", "Ctrl+P", ["<Control-p>"], self.command_palette),
                     None,
-                    ("Browser", "F2", ["<F2>"], self.show_browser),
-                    ("Sample browser", "", [], lambda: self.show_browser("Samples")),
-                    ("Synth browser", "", [], lambda: self.show_browser("Synths")),
-                    ("Effect browser", "", [], lambda: self.show_browser("Effects")),
-                    ("Scale browser", "", [], lambda: self.show_browser("Scales")),
+                    ("Browser", "F2 · Ctrl+Alt+B", ["<F2>"], self.show_browser),
+                    ("Sample editor", "Shift+F8", [], self.open_sample_editor),
                     None,
                     (
-                        "Next live synth",
-                        "Shift+F9",
-                        ["<Shift-F9>"],
-                        lambda: self.step_live_synth(1),
-                    ),
-                    (
-                        "Previous live synth",
-                        "Ctrl+Shift+F9",
-                        ["<Control-Shift-F9>"],
-                        lambda: self.step_live_synth(-1),
+                        "Keyboard",  # playing live, with the window open or not
+                        [
+                            (
+                                "Next live synth",
+                                "Shift+F9",
+                                ["<Shift-F9>"],
+                                lambda: self.step_live_synth(1),
+                            ),
+                            (
+                                "Previous live synth",
+                                "Ctrl+Shift+F9",
+                                ["<Control-Shift-F9>"],
+                                lambda: self.step_live_synth(-1),
+                            ),
+                            ("Arpeggiator on / off", "Alt+F9", ["<Alt-F9>"], self.toggle_arp),
+                            (
+                                "Arpeggio to code",
+                                "Alt+Shift+F9",
+                                ["<Alt-Shift-F9>"],
+                                self.arp_to_code,
+                            ),
+                        ],
                     ),
                     None,
                     ("Settings…", "Ctrl+,", ["<Control-comma>"], self.show_settings),
@@ -352,10 +364,10 @@ class CommandsPart:
         view.add_separator()
         caps = self.backend.capabilities
         shows = [
-            ("Console", "F4", self.show_console, self._console_toggled, True),
+            ("Console", "F4 · Ctrl+Alt+J", self.show_console, self._console_toggled, True),
             ("OSC stream", "Shift+F4", self.osc_on, self._osc_toggled, True),
             (
-                "Player buttons",
+                "Player switches in the margin",
                 "",
                 self.show_player_strip,
                 self._player_strip_toggled,
@@ -405,7 +417,7 @@ class CommandsPart:
             )
         view.add_cascade(label="Arrange", menu=arrange)
         view.add_command(label="Full screen", accelerator="F11", command=self.toggle_fullscreen)
-        view.add_command(label="Clear log", command=self.clear_log)
+        view.add_command(label="Clear console", command=self.clear_log)
         self._bindings += self._panel_keys()
         runtime = menus["Run"]  # the engine: its state is in the status line
         runtime.add_separator()

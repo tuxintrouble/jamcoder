@@ -22,3 +22,7 @@ p1.stop()
 
 # ... or all of them (the same as Ctrl+.).
 Clock.clear()
+
+# Typing helps: after  p2 >>  the list of synths opens, Tab after the
+# synth's name writes a whole player to fill in. Ctrl+K lists snippets,
+# ready-made blocks; Ctrl+P every command, with its key.

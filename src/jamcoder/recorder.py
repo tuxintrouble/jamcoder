@@ -1,4 +1,5 @@
-"""File > Record sound / Record video: start, stop, show the time (Tk side).
+"""Recording sound or video: start, stop, show the time (Tk side); the
+window is record_window.py (File > Recording…, Shift+F12).
 
 What is heard is written by the sound server (`Backend.record`); the video
 is the projection window, grabbed by ffmpeg (`capture`). Everything after
@@ -27,10 +28,13 @@ def elapsed(seconds: float) -> str:
     return f"■ stop   ● rec {clock}"
 
 
-def names(folder: Path, sound_format: str, now: float | None = None) -> tuple[Path, Path, str]:
+def names(
+    folder: Path, sound_format: str, now: float | None = None, stem: str = ""
+) -> tuple[Path, Path, str]:
     """(the WAV the server writes, the sound file to keep, the stem for a
-    video), none of which is there yet."""
-    stem = capture.stamp(now)
+    video), none of which is there yet; `stem` the name asked for (else
+    date and time), with -2, -3 … if taken."""
+    stem = stem or capture.stamp(now)
     n = 1
     while True:
         base = stem if n == 1 else f"{stem}-{n}"
@@ -56,22 +60,10 @@ class Recorder:
         self.grab: capture.Grab | None = None
         self.program: str | None = None
         self.last_thread = None  # the finishing step of the last recording (tests)
+        self.last: Path | None = None  # the file the last recording keeps
 
-    # --- what the menu calls ---------------------------------------------------------
-
-    def toggle_sound(self) -> None:
-        if self.kind is not None:
-            self.stop()
-        else:
-            self.start("sound")
-
-    def toggle_video(self) -> None:
-        if self.kind is not None:
-            self.stop()
-        else:
-            self.start("video")
-
-    def start(self, kind: str) -> bool:
+    def start(self, kind: str, name: str = "") -> bool:
+        """`name`: the file's (without extension), else date and time."""
         app = self.app
         settings = app.settings
         folder = capture.folder(str(settings.get("record_folder") or ""))
@@ -95,7 +87,7 @@ class Recorder:
         except OSError as exc:
             app.say(f"recording: {exc}", error=True)
             return False
-        wav, kept, base = names(folder, sound_format)
+        wav, kept, base = names(folder, sound_format, stem=name)
         if sound_format != "wav" and not self.program:
             kept = wav  # nothing to convert with: the WAV stays
         self.wav = self.sound_out = self.video = self.video_out = None
@@ -109,8 +101,7 @@ class Recorder:
             app.backend.record(str(wav), self._sound_started)
         self.kind, self.started = kind, time.monotonic()
         app.log(f"recording: {kind} started\n")
-        key = "F12" if kind == "sound" else "Shift+F12"
-        app.say(f"recording {kind} · {key} or ■ stop (bottom left) ends it")
+        app.say(f"recording {kind} · ■ stop ends it (bottom left, or in the window)")
         self._tick()
         return True
 
@@ -121,6 +112,7 @@ class Recorder:
         if self.wav is not None:
             self.app.backend.record("")
         grab, self.grab = self.grab, None
+        self.last = self.video_out if kind == "video" else self.sound_out
         args = (self.program, self.wav, self.sound_out, self.video, self.video_out, self.sound_time)
 
         def report(text: str) -> None:
@@ -203,3 +195,6 @@ class Recorder:
         shower = getattr(self.app, "show_recording", None)
         if shower is not None and hasattr(self.app, "rec_button"):
             shower(text)
+        window = getattr(self.app, "record_window", None)
+        if window is not None:
+            window.update()  # stopped from the status bar: the window shows it

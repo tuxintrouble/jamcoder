@@ -192,10 +192,18 @@ def test_settings_values_are_cleaned():
         "block_colours": True,  # a line beside the code in the block's colour
         "line_numbers": True,
         "params_on_new_lines": True,  # the player view: a parameter a line
-        "pv_outside": True,  # parameters the code does not name: controls behind
         "pv_order": "split",
         "launcher_mode": "rerun",  # a playing pad pressed again runs again
         "launcher_follow": "cursor",
+        "device_colours": "",
+        "pad_idle": "dim",
+        "mixer_layout": "grow",
+        "mixer_step": "page",
+        "launcher_step": "column",
+        "player_layout": "grow",
+        "player_step": "page",
+        "controls_layout": "grow",
+        "controls_step": "page",
         "pv_fill": "rows",
         "pv_exclude": "dur, sus",
         "views_window": False,  # mixer, player view, launcher under the editor

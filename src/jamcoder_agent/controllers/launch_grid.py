@@ -62,7 +62,7 @@ LIGHTS = {
     "starting": (21, 14),  # green, blinking with the clock
     "stopping": (5, 14),  # red, blinking
     "error": (5, 6),  # red
-    "clip": (21, 2),  # green, half: a clip that is there but does not play
+    "clip": (21, 1),  # 25 %, in the darker shade (DARKER): there, not playing
 }
 COLOURS = {  # the launcher's colour names in that palette
     "red": 5,
@@ -80,6 +80,11 @@ COLOURS = {  # the launcher's colour names in that palette
     "white": 3,
 }
 COLOURED = ("playing", "partly", "starting", "clip")  # these show the clip's own colour
+# a clip that only sits there: the palette's darker shade of its colour (the
+# next velocity; white: grey), at the "clip" light's brightness
+DARKER = {**{v: v + 1 for v in COLOURS.values()}, COLOURS["white"]: 2}
+# how bright a waiting clip is (the IDE's setting): (its darker shade?, channel)
+IDLE = {"dark": (True, 0), "dim": (True, 1), "medium": (False, 0), "bright": (False, 1)}
 
 _launch_hook: Any = None
 
@@ -126,12 +131,25 @@ class GridController:
     lights = LIGHTS
     colours = COLOURS
     pages = 4  # pages of columns and of rows
+    channel: int | None = None  # 0-15: only messages on it count; None: any
+    dim = "dim"  # a waiting clip's light (IDLE)
     # stop buttons that, with shift, turn the page: {button: "up", "down",
     # "left" or "right"} (their other shift meaning, mute, goes)
     page_buttons: dict[int, str] = {}
     # stop buttons that, with shift, choose the faders' mode: {button: "mixer",
-    # "instrument", "fixed" or "launcher"} (one of the device's modes)
+    # "player", "controls" or "launcher"} (one of the device's modes)
     mode_buttons: dict[int, str] = {}
+    # scene buttons that, with shift, say what the stop buttons do (as the
+    # APC's soft keys): {button: "stop", "solo", "mute", "arm" or "select"}
+    soft_keys: dict[int, str] = {}
+    stop_all = 0  # the scene button that, with shift, stops every column (0: none)
+    device_keys: tuple = ()  # scene buttons the device itself uses with shift (APC: drum, note)
+    button_lights = False  # the stop and scene buttons have a light each (note-on 0 / 1 / 2)
+    # the sysex a device sends when it changes its own mode (without F0, the
+    # mode byte that follows it): the APC's 0x62; 0 is its clip mode
+    mode_sysex: tuple = ()
+    own_modes: dict[int, str] = {}  # its modes' names, by that byte
+    leave_modes: tuple = ()  # those of them JamCoder asks the device out of
 
     # --- what the device sends: ("note", n) or ("cc", n), None for nothing ----------
 
@@ -157,7 +175,21 @@ class GridController:
         velocity, channel = self.lights.get(state, self.lights["off"])
         if colour in self.colours and state in COLOURED:
             velocity = self.colours[colour]
+        if state == "clip":
+            darker, channel = IDLE.get(self.dim, (True, channel))
+            if darker:
+                velocity = DARKER.get(velocity, velocity)
         return velocity, channel
+
+    def set_dim(self, level: str) -> None:
+        """How bright a waiting clip is: "dark", "dim", "medium" or "bright"."""
+        if level in IDLE and level != self.dim:
+            self.dim = level
+            self._relight()
+
+    def set_step(self, step: str) -> None:
+        """The arrows move a page ("page") or a column / row ("column")."""
+        self.step = "column" if step == "column" else "page"
 
     def start_device(self) -> None:
         """Once it is connected, before the lights: e.g. a sysex for a mode."""
@@ -204,7 +236,13 @@ class GridController:
         self.port_open = ""
         self.connected = False
         self.held_shift = False
-        self.page = [0, 0]  # the page of columns and of rows the device shows
+        self.soft = "stop"  # what the stop buttons do now (soft_keys)
+        self.pan = False  # the faders pan the strips (the mode button "pan")
+        self._pan_takeover: dict[int, Any] = {}  # column -> its pan's takeover
+        self.buttons: dict = {}  # from the IDE: {"tracks": {column: [flags]}, "scenes": [rows]}
+        self.lit_buttons: dict[tuple, int] = {}  # on the device
+        self.offset = [0, 0]  # the first column and row the device shows (0-based)
+        self.step = "page"  # its arrows move a page ("page") or a column / row ("column")
         self.master_level = 1.0
         # a strip per column of every page, for what is bound to it and for
         # starting and stopping; the volume is the shared mixer's (jcmix.py),
@@ -279,7 +317,7 @@ class GridController:
         if not self.mixer:
             return [float(v or 0.0) for v in self._free_at]
         strips = self.faders - (1 if self.master else 0)
-        first = self.page[0] * self.columns
+        first = self.offset[0]
         shown = [float(s.vol.value) for s in self.shared.strips[first : first + strips]]
         return shown + ([self.master_level] if self.master else [])
 
@@ -367,7 +405,7 @@ class GridController:
                 "faders": [round(v, 3) for v in self.levels],
                 "shift": self.held_shift,
                 "columns": list(self.names),
-                "page": list(self.page),
+                "offset": list(self.offset),
                 "mixer": self.mixer,
                 "mode": self.mode,
                 "bound": {str(n): name_of(t) for n, t in sorted(self.bound.items())},
@@ -430,7 +468,7 @@ class GridController:
 
     def _relight(self) -> None:
         """The lights of the page shown; sends only what changed."""
-        left, top = self.page[0] * self.columns, self.page[1] * self.rows
+        left, top = self.offset
         with self._lock:
             wanted = {
                 (c - left, r - top): self.light(state, colour)
@@ -462,6 +500,11 @@ class GridController:
             kind = event[0]
             if kind == "shift":
                 self.held_shift = bool(event[1])
+                if not event[1]:  # shift + a button may have switched the device's own
+                    self._resend()  # mode (the APC's note mode): back, its pads are dark
+                    self.lit_buttons = {}
+                    self._resend_later()  # the device may clear them a moment after
+                self._light_buttons()  # with shift held: the modes chosen
             elif kind == "fader":
                 self._fader(event[1], event[2])
             elif event[-1]:  # a press; releases do nothing
@@ -471,37 +514,111 @@ class GridController:
                 if kind == "track" and self.held_shift and event[1] in self.mode_buttons:
                     self.choose_mode(self.mode_buttons[event[1]])
                     return
-                left, top = self.page[0] * self.columns, self.page[1] * self.rows
+                if kind == "scene" and self.held_shift and self._shift_scene(event[1]):
+                    return
+                left, top = self.offset
                 if kind == "pad":
                     what = [event[1] + left, event[2] + top]
                 else:
                     what = event[1] + (left if kind == "track" else top)
+                press = {kind: what, "other": self.held_shift, "device": self._name()}
+                if kind == "track" and not self.held_shift and self.soft_keys:
+                    press["action"] = self.soft
                 if _launch_hook is not None:
-                    _launch_hook({kind: what, "other": self.held_shift, "device": self._name()})
+                    _launch_hook(press)
         except Exception as exc:  # the sound comes first
             self._log(f"{event}: {exc!r}")
+
+    def _shift_scene(self, row: int) -> bool:
+        """Shift and scene button `row`: a soft key, stop all, or the
+        device's own (nothing here). False: the scene's own shift meaning."""
+        if row in self.soft_keys:
+            self.soft = self.soft_keys[row]
+            self._log(f"stop buttons: {self.soft}")
+            self._light_buttons()
+            return True
+        if row == self.stop_all:
+            if _launch_hook is not None:
+                _launch_hook({"stop_all": True, "device": self._name()})
+            return True
+        return row in self.device_keys
+
+    def set_buttons(self, buttons: dict) -> None:
+        """From the IDE: {"tracks": {column: ["playing", "muted", "solo",
+        "focus", "armed"]}, "scenes": [rows that play]}, columns and rows of the whole grid."""
+        with self._lock:
+            self.buttons = dict(buttons or {})
+        self._light_buttons()
+
+    def _button_states(self) -> dict[tuple, int]:
+        """{("track", n) or ("scene", n): 0 off, 1 on} as they should be now:
+        with shift held the modes chosen, else what the soft key shows."""
+        out: dict[tuple, int] = {}
+        if self.held_shift:
+            mode = "pan" if self.pan else self.mode
+            if mode == "launcher" and mode not in self.mode_buttons.values():
+                mode = "mixer"  # the launcher's faders mix
+            for column in range(1, self.tracks + 1):
+                out[("track", column)] = int(self.mode_buttons.get(column) == mode)
+            for row in range(1, self.scenes + 1):
+                out[("scene", row)] = int(self.soft_keys.get(row) == self.soft)
+            return out
+        flag = {"stop": "playing", "solo": "solo", "mute": "muted", "select": "focus",
+                "arm": "armed"}  # fmt: skip
+        tracks = {int(c): set(f) for c, f in (self.buttons.get("tracks") or {}).items()}
+        left, top = self.offset
+        for column in range(1, self.tracks + 1):
+            out[("track", column)] = int(flag.get(self.soft, "") in tracks.get(left + column, ()))
+        rows = {int(r) for r in self.buttons.get("scenes") or ()}
+        for row in range(1, self.scenes + 1):
+            out[("scene", row)] = int(top + row in rows)
+        return out
+
+    def _light_buttons(self) -> None:
+        if not self.button_lights:
+            return
+        with self._lock:
+            wanted = self._button_states()
+            changed = {k: v for k, v in wanted.items() if self.lit_buttons.get(k) != v}
+            self.lit_buttons.update(changed)
+        for (kind, number), value in changed.items():
+            message = self.track(number) if kind == "track" else self.scene(number)
+            if message is not None and message[0] == "note":
+                self._send("note_on", 0, int(message[1]), value)
 
     # --- modes: what the faders do -------------------------------------------------
 
     def choose_mode(self, mode: str) -> None:
-        """A mode button: the faders' mode, and the IDE shows its view."""
+        """A mode button: the faders' mode, and the IDE shows its view.
+        "pan": the mixer's, its faders on the strips' pan."""
         from . import mapped
 
+        pan = mode == "pan"
+        if pan:
+            mode = "mixer"
         if mode not in self.modes:
             self._log(f"{mode}: not one of its modes ({' + '.join(self.modes)})")
             return
         with self._lock:
-            self.mode = mode
-        self._log(mode)
+            self.mode, self.pan = mode, pan
+        self._log("pan" if pan else mode)
         mapped.emit("nav", device=self._name(), action="mode", mode=mode, column="")
+        self._light_buttons()
 
-    def follow_view(self, mode: str) -> None:
-        """The IDE shows the view of `mode`: the faders follow, if it is one of the device's."""
+    def tell_mode(self) -> None:
+        """The IDE learns the device's mode ("" when it is not connected)."""
+        from . import mapped
+
+        mode = self.mode if self.connected else ""
+        mapped.emit("nav", device=self._name(), action="device", mode=mode, column="")
+
+    def set_mode(self, mode: str) -> None:
+        """Into `mode`, if it is one of the device's (not from the IDE's views)."""
         if mode in self.modes:
             with self._lock:
                 self.mode = mode
 
-    def instrument_page(self, player: str, values: dict, mode: str = "instrument",
+    def instrument_page(self, player: str, values: dict, mode: str = "player",
                         page: int = 0) -> None:  # fmt: skip
         """Where the faders stand in the player view or the fixed controls,
         for soft takeover: {"fader": [units or None], …}, slot 1 first."""
@@ -534,7 +651,7 @@ class GridController:
             return
         value = max(0.0, min(1.0, value))
         last = self.master and number == self.faders
-        if self.mode in ("instrument", "fixed") and not last and number <= self.columns:
+        if self.mode in ("player", "controls") and not last and number <= self.columns:
             with self._lock:
                 self._control_fader(self.mode, number, value)
             return
@@ -552,11 +669,18 @@ class GridController:
                     self._free[number - 1]._set(value)
                 return
             strips = self.faders - (1 if self.master else 0)
-            if self.master and number == self.faders:  # all columns, every page
+            if self.master and number == self.faders and self.pan:  # the master's pan
+                if self._master_pan_caught(value):
+                    self.shared.pan_master(value * 2 - 1)
+            elif self.master and number == self.faders:  # all columns, every page
                 self.master_level = value
                 self.shared.master(value)
+            elif number <= strips and self.pan:
+                column = self.offset[0] + number - 1
+                if self._pan_caught(column, value):
+                    self.shared.set(column, "pan", value * 2 - 1)
             elif number <= strips:
-                column = self.page[0] * self.columns + number - 1
+                column = self.offset[0] + number - 1
                 strips = self.shared.strips
                 if column < len(strips) and strips[column].player is None:
                     strips[column].vol.value = value  # no player yet: just its place
@@ -579,6 +703,29 @@ class GridController:
             pickup("mixer", "fader", column + 1, self._name())
         return True
 
+    def _master_pan_caught(self, value: float) -> bool:
+        """Soft takeover against the master's pan (-1 … 1 as 0 … 1)."""
+        from .mapped import Takeover
+
+        control = self.__dict__.setdefault("_master_pan_takeover", Takeover())
+        control.aim((float(getattr(self.shared, "master_pan", 0.0)) + 1) / 2)
+        return control.move(value)
+
+    def _pan_caught(self, column: int, value: float) -> bool:
+        """Soft takeover against the strip's pan (-1 … 1 as 0 … 1)."""
+        from .mapped import Takeover, pickup
+
+        control = self._pan_takeover.setdefault(column, Takeover())
+        strips = self.shared.strips
+        if column >= len(strips) or strips[column].player is None:
+            return False
+        control.aim((float(strips[column].pan.value) + 1) / 2)
+        if not control.move(value):
+            return False
+        if control.just_caught:
+            pickup("mixer", "pan", column + 1, self._name())
+        return True
+
     def turn(self, direction: str) -> None:
         """Another page: "left", "right" (8 columns), "up", "down" (8 rows),
         as far as the grid has something there."""
@@ -593,14 +740,19 @@ class GridController:
             axis, step = {"left": (0, -1), "right": (0, 1), "up": (1, -1), "down": (1, 1)}[
                 direction
             ]
-            page = max(0, min(last[axis], self.page[axis] + step))
-            if page == self.page[axis]:
+            size = (self.columns, self.rows)[axis]
+            if self.step == "column":  # one column or row, until the last is on the device
+                most = (max(used, default=1), max(rows, default=1))[axis] - size
+                at = max(0, min(most, self.offset[axis] + step))
+            else:
+                at = max(0, min(last[axis], self.offset[axis] // size + step)) * size
+            if at == self.offset[axis]:
                 return
-            self.page[axis] = page
+            self.offset[axis] = at
         self._relight()
+        self._light_buttons()
         what = "columns" if axis == 0 else "rows"
-        size = self.columns if axis == 0 else self.rows
-        self._log(f"{what} {page * size + 1}-{(page + 1) * size}")
+        self._log(f"{what} {at + 1}-{at + size}")
 
     # --- the device ----------------------------------------------------------------------
 
@@ -639,6 +791,7 @@ class GridController:
                     self.start_device()
                     self._resend()
                     self._log(f"connected: {port}")
+                    self.tell_mode()
                     while not stop.wait(2.0):
                         if port not in mido.get_input_names():
                             self._log("disconnected")
@@ -647,7 +800,9 @@ class GridController:
                 self._log(f"MIDI port error: {exc}")
                 stop.wait(2.0)
             finally:
-                self.connected, self.port_open = False, ""
+                was, self.connected, self.port_open = self.connected, False, ""
+                if was:
+                    self.tell_mode()
                 out, self._out = self._out, None
                 try:
                     if out is not None:
@@ -657,6 +812,11 @@ class GridController:
 
     def _message(self, msg) -> None:
         try:
+            if msg.type == "sysex":
+                self._sysex(tuple(msg.data))
+                return
+            if self.channel is not None and getattr(msg, "channel", self.channel) != self.channel:
+                return  # e.g. the APC's own drum mode (channel 10): no clips
             if msg.type == "control_change":
                 number, value = msg.control, msg.value
             else:
@@ -666,6 +826,40 @@ class GridController:
                 self._handle(event)
         except Exception as exc:
             self._log(f"{msg}: {exc!r}")
+
+    def _sysex(self, data: tuple) -> None:
+        """The device's own mode changed (drum, note …): out of its clip mode
+        it shows none of our lights; back in it, all of them again. Trying to
+        send it back to clip mode at once, with the same message."""
+        prefix = tuple(self.mode_sysex)
+        if not prefix or data[: len(prefix)] != prefix or len(data) <= len(prefix):
+            self._log(f"sysex {' '.join(f'{b:02X}' for b in data)}")
+            return
+        mode = data[-1]
+        name = self.own_modes.get(mode, str(mode))
+        if mode == 0:
+            self._log(f"{name}: lights again")
+            self._resend()
+            with self._lock:
+                self.lit_buttons = {}
+            self._light_buttons()
+            return
+        if mode in self.leave_modes:
+            self._log(f"its own {name} mode: back")
+            self._send_sysex((*data[:-1], 0))
+        else:
+            self._log(f"its own {name} mode: shift and the same key go back")
+
+    def _send_sysex(self, data: tuple) -> None:
+        out = self._out
+        if out is None:
+            return
+        try:
+            import mido
+
+            out.send(mido.Message("sysex", data=list(data)))
+        except Exception as exc:
+            self._log(f"sysex: {exc!r}")
 
     def _light_pad(self, column: int, row: int, velocity: int, channel: int) -> None:
         message = self.pad(column, row)
@@ -706,6 +900,26 @@ class GridController:
         """All lights again, to a device that was just plugged in."""
         for (column, row), (velocity, channel) in dict(self.lit).items():
             self._light_pad(column, row, velocity, channel)
+
+    RESEND_AFTER = 0.5  # seconds: the APC clears its pads as it leaves drum or note mode
+
+    def _resend_later(self) -> None:
+        """Pads and buttons once more, a moment after shift is let go."""
+
+        def again() -> None:
+            try:
+                if self.held_shift:
+                    return
+                self._resend()
+                with self._lock:
+                    self.lit_buttons = {}
+                self._light_buttons()
+            except Exception as exc:  # the lights only
+                print(f"[{self.device}] lights: {exc!r}", flush=True)
+
+        timer = threading.Timer(self.RESEND_AFTER, again)
+        timer.daemon = True
+        timer.start()
 
     def close(self) -> None:
         from . import mapped

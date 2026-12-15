@@ -146,3 +146,97 @@ def test_every_reading_at_its_ends_and_untouched(controls):
     assert untouched["choice"].value == "b" and untouched["on"].value is True
     with pytest.raises(ValueError, match="at least one"):
         knob.choice([])
+
+
+def test_a_button_acts_on_its_press_and_release_only(controls):
+    button = controls.Control("jcmidi.cc", 42)
+    calls = []
+    assert not button.acts()
+    button.press(lambda: calls.append("down")).release(lambda: calls.append("up"))
+    assert button.acts()
+    for raw in (1.0, 0.8, 0.2, 0.0, 1.0):  # held is one press, the middle lets go
+        button._set(raw)
+    assert calls == ["down", "up", "down"]
+    button.press(lambda: 1 / 0)  # a broken action is logged, the button lives on
+    button._set(0.0)
+    button._set(1.0)
+    assert button.held
+
+
+def test_a_toggled_button_switches_on_every_press(controls):
+    button = controls.Control("jcmidi.note", 36).toggle()
+    on = button.on()
+    button._set(0.0)
+    assert on.value is False  # let go before it was pressed: off
+    button._set(1.0)
+    button._set(0.0)
+    assert on.value is True
+    button._set(1.0)
+    assert on.value is False
+
+
+def test_a_button_mutes_solos_and_starts_a_player(controls, monkeypatch):
+    class Player:
+        def __init__(self):
+            self.attr = {"amplify": 0.7}
+            self.solos = []
+
+        def __setattr__(self, name, value):
+            if name == "amplify":
+                self.attr["amplify"] = value
+            else:
+                object.__setattr__(self, name, value)
+
+        def solo(self, on):
+            self.solos.append(on)
+
+    d1 = Player()
+    mute = controls.Control("jcmidi.note", 37).mute(d1)
+    mute._set(1.0)
+    assert d1.attr["amplify"] == 0
+    mute._set(0.0)
+    mute._set(1.0)
+    assert d1.attr["amplify"] == 0.7 and "mute" in mute.help
+
+    controls.Control("jcmidi.note", 38).solo(d1)._set(1.0)
+    assert d1.solos == [1]
+
+    done = []
+
+    class Strip:
+        def toggle_now(self):
+            done.append("now")
+
+        def toggle_at_bar(self):
+            done.append("bar")
+
+        def stop_now(self):
+            done.append("stop")
+
+        def stop_at_bar(self):
+            done.append("stop at bar")
+
+    monkeypatch.setattr(controls, "_strip", lambda player: Strip())
+    controls.Control("jcmidi.note", 39).start(d1)._set(1.0)
+    controls.Control("jcmidi.note", 40).start(d1, bar=True)._set(1.0)
+    controls.Control("jcmidi.note", 41).stop(d1, bar=True)._set(1.0)
+    assert done == ["now", "bar", "stop at bar"]
+
+
+def test_notes_reach_jcmidi_note_and_not_jcmidi_cc(controls):
+    from jamcoder_agent.controllers.jcmidi import Learned, code_for
+
+    learned = Learned()
+    pad, knob = learned.note(36), learned.cc(36)
+    presses = []
+    pad.press(lambda: presses.append(1))
+    learned.feed_note(36, True, ("MPD218",), 10)
+    assert (pad.raw, knob.raw, presses) == (1.0, None, [1])
+    learned.feed_note(36, False, ("MPD218",), 10)
+    assert pad.raw == 0.0 and not pad.held
+    assert learned.claimed(36) is False  # a note claims no CC
+    learned.cc(42).press(print)
+    assert learned.claimed(42)  # a button with an action is the code's
+    assert code_for(36, "MPD", 10, "note") == 'jcmidi.note(36, "MPD", ch=10)'
+    with pytest.raises(ValueError, match="0 to 127"):
+        learned.note(128)

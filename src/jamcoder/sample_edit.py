@@ -9,8 +9,12 @@ at the clock's tempo (renardo-internals.md). So a cut is code only:
     l1 >> loop("rec/take1", 2, dur=4, tempo=120)             # from beat 2, 4 beats
     l1 >> loop("rec/take1", [0, 2, 1, 3], dur=1, tempo=120)  # slices, in another order
     l1 >> loop("rec/take1", [0, 1, 0, 3], dur=[1, 1, rest(1), 1], tempo=120)  # one left out
+    l1 >> loop("rec/take1", dur=16, tempo=120, rate=-1)            # backwards
+    l1 >> loop("rec/take1", [0, 2, 1, 3], dur=1, tempo=120, rate=[1, -1, 1, 1])  # one of them
 
-The file is never changed."""
+A slice backwards plays from its end to its start (Renardo moves `pos` on
+by `sus` for a negative `rate`; loop_back.py in the agent makes that right
+when the clock's tempo is not the file's). The file is never changed."""
 
 from __future__ import annotations
 
@@ -49,13 +53,15 @@ class LoopCall:
     name_start: tuple[int, int] = (0, 0)  # (line, column) of the file name's quote
     synth: str = "loop"  # or "stretch": the whole file over `dur`, its pitch kept
     synth_at: tuple[int, int, int] = (0, 0, 0)  # (line, start, end) of the synth's name
+    key_at: dict = field(default_factory=dict)  # keyword -> (line, column) of its name
 
 
 @dataclass(frozen=True)
 class Cut:
     """What of the file plays: from beat `start` for `length` beats (beats
     of the file, at its `tempo`), in `slices` equal slices played in
-    `order` (a slice's number, or None: left out)."""
+    `order` (a slice's number, or None: left out); `back`: which steps
+    play backwards (one for each step; empty: none)."""
 
     beats: float  # the whole file
     tempo: float
@@ -63,15 +69,43 @@ class Cut:
     length: float = 0.0
     slices: int = 1
     order: tuple = (0,)
+    back: tuple = ()
 
     @property
     def slice_beats(self) -> float:
         return self.length / self.slices if self.slices else self.length
 
+    @property
+    def backs(self) -> tuple:
+        """For each step: backwards?"""
+        return tuple(bool(b) for b in self.back[: len(self.order)]) + (False,) * max(
+            0, len(self.order) - len(self.back)
+        )
+
+    @property
+    def all_back(self) -> bool:
+        """Every step that plays goes backwards."""
+        played = [b for b, i in zip(self.backs, self.order, strict=True) if i is not None]
+        return bool(played) and all(played)
+
+    def turned(self) -> Cut:
+        """The whole cut backwards: its steps the other way round, each one
+        reversed (in one piece: `rate=-1`); twice is as it was."""
+        backs = tuple(not b for b in reversed(self.backs))
+        return replace(self, order=tuple(reversed(self.order)), back=backs if any(backs) else ())
+
+    def flipped(self, k: int) -> Cut:
+        """Step `k` the other way round."""
+        backs = list(self.backs)
+        backs[k] = not backs[k]
+        return replace(self, back=tuple(backs) if any(backs) else ())
+
     def sliced(self, slices: int) -> Cut:
-        """In `slices` slices, played in their order."""
+        """In `slices` slices, played in their order (a piece played backwards
+        stays so: the slices from the last, each backwards)."""
         slices = max(1, int(slices))
-        return replace(self, slices=slices, order=tuple(range(slices)))
+        cut = replace(self, slices=slices, order=tuple(range(slices)), back=())
+        return cut.turned() if self.all_back and self.slices <= 1 else cut
 
     def moved(self, start: float | None = None, end: float | None = None) -> Cut:
         """A new start and/or end (beats of the file), kept inside the file."""
@@ -82,8 +116,29 @@ class Cut:
         return replace(self, start=first, length=last - first)
 
     def trimmed(self) -> Cut:
-        """Only its ends: the file from start to end in one piece."""
-        return replace(self, slices=1, order=(0,))
+        """Only its ends: the file from start to end in one piece, forwards."""
+        return replace(self, slices=1, order=(0,), back=())
+
+    def dragged(self, which: str, beat: float, grid: float = 0.0) -> Cut:
+        """Its `which` end ("start" or "end") moved to `beat`, on the `grid`
+        (beats; 0: anywhere). On the grid the length stays a whole number of
+        its steps, so the loop keeps to the beat: the end counts from the
+        start, and moving the start pulls an end that is off the grid (the
+        file's end, often) back onto it."""
+        if not grid:
+            return self.moved(**{which: beat})
+        if which == "start":
+            cut = self.moved(start=snapped(beat, grid))
+        else:
+            cut = self.moved(end=self.start + max(grid, snapped(beat - self.start, grid)))
+        return cut.fitted(grid)
+
+    def fitted(self, grid: float) -> Cut:
+        """Its length a whole number of `grid` steps (at least one, if the file has room)."""
+        steps = int(self.length / grid + 1e-6)
+        room = int((self.beats - self.start) / grid + 1e-6)
+        steps = max(steps, min(1, room))
+        return replace(self, length=steps * grid) if steps else self
 
 
 # --- reading the code ------------------------------------------------------------------
@@ -157,6 +212,7 @@ def find(text: str, line: int) -> LoopCall | None:
             return Arg(_literal(node), where, start, end)
 
         keywords = {k.arg: arg(k.value) for k in call.keywords if k.arg}
+        key_at = {k.arg: at(k.lineno, k.col_offset) for k in call.keywords if k.arg}
         if "pos" in keywords:
             pos = keywords.pop("pos")
         else:
@@ -176,6 +232,7 @@ def find(text: str, line: int) -> LoopCall | None:
             close=at(call.end_lineno, call.end_col_offset - 1),
             pos=pos,
             keywords=keywords,
+            key_at=key_at,
         )
     return None
 
@@ -224,10 +281,41 @@ def cut_of(call: LoopCall | None, seconds: float, bpm: float = 120.0) -> Cut:
         slices = max([o for o in order if o is not None], default=0) + 1
         slices = max(slices, len(pos))
         cut = Cut(beats, float(tempo), float(start), slices * step, slices, tuple(order))
-        return cut.moved()  # inside the file
+        return replace(cut, back=_backs(call, len(order))).moved()  # inside the file
     start = float(pos) if isinstance(pos, (int, float)) else 0.0
     length = float(plain_dur) if plain_dur else beats - start
-    return Cut(beats, float(tempo), start, length).moved()
+    return Cut(beats, float(tempo), start, length, back=_backs(call, 1)).moved()
+
+
+def _signs(value) -> list[bool] | bool | None:
+    """A `rate` of -1/1 (True: backwards) or a list of them; None: another rate."""
+    if isinstance(value, (int, float)) and abs(value) == 1:
+        return value < 0
+    if (
+        isinstance(value, list)
+        and value
+        and all(isinstance(v, (int, float)) and abs(v) == 1 for v in value)
+    ):
+        return [v < 0 for v in value]
+    return None
+
+
+def rate_ours(call: LoopCall | None) -> bool:
+    """Its `rate` is ours to write: none, or -1/1 for all steps or each."""
+    if call is None or "rate" not in call.keywords:
+        return True
+    return _signs(call.keywords["rate"].value) is not None
+
+
+def _backs(call: LoopCall | None, steps: int) -> tuple:
+    if call is None or "rate" not in call.keywords:
+        return ()
+    signs = _signs(call.keywords["rate"].value)
+    if isinstance(signs, bool):
+        return (True,) * steps if signs else ()
+    if isinstance(signs, list) and len(signs) == steps and any(signs):
+        return tuple(signs)
+    return ()
 
 
 def number(value: float) -> str:
@@ -243,13 +331,18 @@ def number(value: float) -> str:
 
 
 def args_of(cut: Cut) -> dict[str, str]:
-    """The cut as code: {"pos", "dur", "tempo"} (no "pos" for the start of the file)."""
+    """The cut as code: {"pos", "dur", "tempo", "rate"} (no "pos" for the
+    start of the file, no "rate" if nothing goes backwards)."""
     out = {"tempo": number(cut.tempo)}
+    if cut.all_back:
+        out["rate"] = "-1"
+    elif any(cut.backs):
+        out["rate"] = "[" + ", ".join("-1" if b else "1" for b in cut.backs) + "]"
     if cut.slices <= 1:
         if cut.start:
             out["pos"] = number(cut.start)
         out["dur"] = number(cut.length)
-        return out
+        return _ordered(out)
     step = cut.slice_beats
     out["pos"] = "[" + ", ".join(
         number(cut.start + (i if i is not None else 0) * step) for i in cut.order
@@ -261,7 +354,11 @@ def args_of(cut: Cut) -> dict[str, str]:
         ) + "]"  # fmt: skip
     else:
         out["dur"] = number(step)
-    return out
+    return _ordered(out)
+
+
+def _ordered(words: dict[str, str]) -> dict[str, str]:
+    return {key: words[key] for key in ("pos", "dur", "tempo", "rate") if key in words}
 
 
 def write(
@@ -270,7 +367,8 @@ def write(
     """(first line, last line, new text of those lines): the statement with
     the cut's `pos`, `dur` and `tempo` (and file `name` or `synth`, if
     another); everything else as it was. `stretch` keeps `pos` and `tempo`
-    (it does not use them), so the line goes back to `loop` as it was."""
+    (it does not use them), so the line goes back to `loop` as it was.
+    A `rate` that is not -1/1 stays as it was (rate_ours)."""
     lines = text.split("\n")
     body = lines[call.line - 1 : call.end_line]
     wanted = args_of(cut)
@@ -290,7 +388,14 @@ def write(
         line, col = call.name_end
         edits.append((line, col, col, f", {wanted['pos']}"))
     appended = []
-    for key in ("dur", "tempo"):
+    keys = ["dur", "tempo"]
+    if rate_ours(call):
+        keys.append("rate")
+        if "rate" in call.keywords and "rate" not in wanted:
+            edits.append(_without(lines, call, "rate"))
+    for key in keys:
+        if key not in wanted:
+            continue
         if key in call.keywords:
             a = call.keywords[key]
             edits.append((a.line, a.start, a.end, wanted[key]))
@@ -312,6 +417,22 @@ def write(
     return call.line, call.end_line, "\n".join(body)
 
 
+def _without(lines: list[str], call: LoopCall, key: str) -> tuple[int, int, int, str]:
+    """The edit that takes `key=…` out, with its comma (on its own line)."""
+    line, start = call.key_at[key]
+    end = call.keywords[key].end
+    text = lines[line - 1]
+    after = text[end:]
+    if after.lstrip().startswith(","):
+        end += len(after) - len(after.lstrip()) + 1
+        end += len(text[end:]) - len(text[end:].lstrip(" "))
+    else:
+        before = text[:start].rstrip(" ")
+        if before.endswith(","):
+            start = len(before) - 1
+    return line, start, end, ""
+
+
 def snapped(beat: float, step: float) -> float:
     return round(beat / step) * step if step > 0 else beat
 
@@ -320,7 +441,7 @@ def statement(player: str, name: str, cut: Cut, synth: str = "loop") -> str:
     """A new player for a cut: `s1 >> loop("drums/beat", 2, dur=4, tempo=120)`."""
     words = args_of(cut)
     pos = f", {words.pop('pos')}" if "pos" in words else ""
-    rest = ", ".join(f"{key}={words[key]}" for key in ("dur", "tempo"))
+    rest = ", ".join(f"{key}={words[key]}" for key in ("dur", "tempo", "rate") if key in words)
     return f'{player} >> {synth}("{name}"{pos}, {rest})'
 
 
@@ -350,34 +471,52 @@ def steps_of(cut: Cut) -> list[tuple[float | None, float]]:
     return [(None if i is None else cut.start + i * step, step) for i in cut.order]
 
 
-def seconds_of(cut: Cut) -> list[tuple[float | None, float]]:
-    """The cut's steps in seconds of the file, for saving it."""
+def seconds_of(cut: Cut) -> list[tuple[float | None, float, bool]]:
+    """The cut's steps in seconds of the file, for saving it: (from, how
+    long, backwards)."""
     each = 60.0 / cut.tempo
-    return [(None if b is None else b * each, n * each) for b, n in steps_of(cut)]
+    return [
+        (None if b is None else b * each, n * each, back)
+        for (b, n), back in zip(steps_of(cut), cut.backs, strict=True)
+    ]
 
 
 def whole(cut: Cut) -> bool:
-    """The cut is all of the file, in one piece: what `stretch` can play."""
-    return cut.slices <= 1 and cut.start < 1e-6 and abs(cut.length - cut.beats) < 1e-3
+    """The cut is all of the file, in one piece, forwards: what `stretch` can play."""
+    return (
+        cut.slices <= 1
+        and cut.start < 1e-6
+        and abs(cut.length - cut.beats) < 1e-3
+        and not any(cut.backs)
+    )
 
 
-def order_text(order: tuple) -> str:
-    """The steps as typed: "1 3 3 -" (slices counted from 1, "-" left out)."""
-    return " ".join("-" if i is None else str(i + 1) for i in order)
+def order_text(order: tuple, back: tuple = ()) -> str:
+    """The steps as typed: "1 3r 3 -" (slices counted from 1, "r" backwards,
+    "-" left out)."""
+    backs = (tuple(back) + (False,) * len(order))[: len(order)]
+    steps = zip(order, backs, strict=True)
+    return " ".join("-" if i is None else f"{i + 1}{'r' if b else ''}" for i, b in steps)
 
 
-def parse_order(text: str, slices: int) -> tuple | None:
-    """Typed steps, "1 3 3 -" (or "1,3,3,-", "1 3 3 0"): one for each slice
-    (so the line reads back as the same cut); None if that is not so."""
-    words = text.replace(",", " ").split()
+def parse_order(text: str, slices: int) -> tuple[tuple, tuple] | None:
+    """Typed steps, "1 3r 3 -" (or "1,3r,3,-", "1 3 3 0"): one for each slice
+    (so the line reads back as the same cut); (order, back), None if that is not so."""
+    words = text.replace(",", " ").lower().split()
     if not words:
         return None
-    out = []
+    order, back = [], []
     for word in words:
-        if word in ("-", "–", ".", "0", "r"):
-            out.append(None)
-        elif word.isdigit() and 1 <= int(word) <= slices:
-            out.append(int(word) - 1)
-        else:
+        if word in ("-", "–", ".", "0"):
+            order.append(None)
+            back.append(False)
+            continue
+        reverse = word.endswith("r")
+        word = word.removesuffix("r")
+        if not (word.isdigit() and 1 <= int(word) <= slices):
             return None
-    return tuple(out) if len(out) == slices else None
+        order.append(int(word) - 1)
+        back.append(reverse)
+    if len(order) != slices:
+        return None
+    return tuple(order), tuple(back) if any(back) else ()

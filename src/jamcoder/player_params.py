@@ -236,7 +236,6 @@ DEFAULT_EXCLUDE = ("dur", "sus")
 class Options:
     """How the player view arranges a player's parameters."""
 
-    outside: bool = True  # parameters the code does not name get controls too, behind
     order: str = "split"
     fill: str = "rows"
     exclude: frozenset = frozenset(DEFAULT_EXCLUDE)
@@ -250,20 +249,19 @@ def exclude_names(text) -> frozenset:
 @dataclass(frozen=True)
 class Kept:
     """What stays while the player is there: the code's parameters in the
-    order they came (only ever added to), and those already placed behind
-    them, which stay there even once the code names them."""
+    order they came (only ever added to)."""
 
     code: tuple[str, ...] = ()
-    outside: frozenset = frozenset()
 
 
 @dataclass(frozen=True)
 class Arranged:
-    """Pages of controls: per page (fader row, knob row), seven each at most."""
+    """Pages of controls: per page (fader row, knob row), seven each at most;
+    only what the code names. `rest`: the others it could name (the "+")."""
 
     rows: tuple[tuple[tuple[Param, ...], tuple[Param, ...]], ...]
-    outside_from: int | None = None  # the first page of parameters the code does not name
     kept: Kept = Kept()
+    rest: tuple[Param, ...] = ()
 
     @property
     def pages(self) -> int:
@@ -280,10 +278,6 @@ class Arranged:
             if any(p.name == name for p in (*faders, *knobs)):
                 return number
         return None
-
-    def outside(self, number: int) -> bool:
-        """Whether page `number` holds parameters the code does not name."""
-        return self.outside_from is not None and number >= self.outside_from
 
 
 def _split_pages(faders: list[Param], knobs: list[Param]) -> list:
@@ -311,42 +305,46 @@ def arrange(
     in_code,
     options: Options = Options(),
     kept: Kept | None = None,
-    written=frozenset(),
 ) -> Arranged:
     """The pages of a player whose synth has `catalogue` and whose code names
-    the parameters `in_code`, in this order. Page 1 (and more, if needed)
-    holds only those; the others follow from the next page on, if
-    `options.outside`. `kept`: what an earlier call placed (see Kept); what
-    the code names since goes to the end of the code's part, except what a
-    control wrote into the code itself (`written`): that stays where the
-    hand is."""
+    the parameters `in_code`, in this order: controls only for those, packed
+    without gaps. `kept`: what an earlier call placed (see Kept); what the
+    code names since goes to the end. The others, not excluded, are `rest`."""
     kept = kept or Kept()
     known = {p.name: p for p in (*catalogue.synth, *catalogue.effects)}
     usable = [n for n in known if n not in options.exclude]
-    code = [n for n in kept.code if n in known and n not in options.exclude]
+    code = [n for n in kept.code if n in known and n not in options.exclude and n in in_code]
     code += [
         n
         for n in dict.fromkeys(in_code)
-        if n in known
-        and n not in options.exclude
-        and n not in code
-        and not (n in kept.outside and n in written)
+        if n in known and n not in options.exclude and n not in code
     ]
-    rest = [n for n in usable if n not in code]
     synth = {p.name for p in catalogue.synth}
-
-    def pages(names: list[str]) -> list:
-        params = [known[n] for n in names]
-        if options.order == "code":
-            return _mixed_pages(params, options.fill)
-        return _split_pages(
+    params = [known[n] for n in code]
+    if options.order == "code":
+        rows = _mixed_pages(params, options.fill)
+    else:
+        rows = _split_pages(
             [p for p in params if p.name in synth], [p for p in params if p.name not in synth]
         )
+    rest = tuple(known[n] for n in usable if n not in code)
+    return Arranged(tuple(rows) or (((), ()),), Kept(tuple(code)), rest)
 
-    rows = pages(code) or [((), ())]  # page 1 is the code's, even when empty
-    outside_from = None
-    if options.outside and rest:
-        outside_from = len(rows)
-        rows += pages(rest)
-    shown_outside = frozenset(rest) if options.outside else frozenset()
-    return Arranged(tuple(rows), outside_from, Kept(tuple(code), kept.outside | shown_outside))
+
+def span_of(line: str, start: int, end: int) -> tuple[int | None, int | None]:
+    """Where `name=value` stands in `line` with one of its commas, given the
+    value's columns (`start`, `end` exclusive): what *remove* deletes. (None,
+    None) when the value goes on past the line."""
+    if end > len(line):
+        return None, None
+    begin = re.search(r"[A-Za-z_]\w*\s*=\s*$", line[:start])
+    if begin is None:
+        return None, None
+    first = begin.start()
+    after = re.match(r"\s*,[ \t]*", line[end:])
+    if after is not None:  # `lpf=800, ` before the next: with its comma after
+        return first, end + after.end()
+    before = re.search(r",\s*$", line[:first])
+    if before is not None:  # the last: with its comma before
+        return before.start(), end
+    return first, end

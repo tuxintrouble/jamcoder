@@ -4,7 +4,7 @@
   say which player or group is on which strip, for the view and every device
   that mixes (a device with the role Mixer, the faders of an APC mini).
 - `jcpar`: the player view. `jcpar.focus(b1)`, `jcpar.page(2)`.
-- `jcfix`: the fixed controls. `jcfix.page(1, knobs=["b1.lpf"], faders=[…])`
+- `jcctl`: the fixed controls. `jcctl.page(1, knobs=["b1.lpf"], faders=[…])`
   is a page of them; the IDE reads these lines from the text (fixed.py),
   so here they only have to run.
 - `jclaunch`: the launcher. `jclaunch.launch(1, 2)` (column, row),
@@ -126,7 +126,7 @@ class JcPar:
         return "jcpar: focus(player), page(n)"
 
 
-class JcFix:
+class JcCtl:
     """The fixed controls from code: the IDE reads the pages from the text;
     running a line checks it and keeps it for `repr`."""
 
@@ -152,12 +152,12 @@ class JcFix:
 
     def __repr__(self) -> str:
         if not self._pages:
-            return "jcfix: page(n, knobs=[…], faders=[…])"
+            return "jcctl: page(n, knobs=[…], faders=[…])"
         shown = "; ".join(
             f"{n}: " + ", ".join(i for i in (*k, *f) if i)
             for n, (k, f) in sorted(self._pages.items())
         )
-        return f"jcfix({shown})"
+        return f"jcctl({shown})"
 
 
 class JcLaunch:
@@ -214,6 +214,6 @@ class JcKey:
 
 jcmix = JcMix()
 jcpar = JcPar()
-jcfix = JcFix()
+jcctl = JcCtl()
 jclaunch = JcLaunch()
 jckey = JcKey()

@@ -21,14 +21,17 @@
 # Alt+letter      open a menu (the underlined letter), then a letter for the entry
 # Ctrl+F / Ctrl+H find / replace         Ctrl+G  find next (Shift: previous)
 # F4 / Shift+F4   console / OSC stream
-# F6 / F7 / F8    mixer / player view / launcher under the editor (again: away)
-# Shift+F7        fixed controls: parameters of any player, they stay put
+# F6 / F7 / F8    mixer / player / launcher under the editor (again: fold)
+#                 also Ctrl+Alt+M / P / G, Ctrl+Alt+C controls, Ctrl+Alt+V fold
+#                 Ctrl+Alt+B browser, K keyboard, J console, O looper, R recording
+# Shift+F7        controls: parameters of any player, they stay put
 #                 in code: jcmix.strips(d1, b1), jcpar.focus(b1), jclaunch.scene(2), jckey,
-#                 jcfix.page(1, knobs=["b1.lpf"], faders=["b1.atk"])
+#                 jcctl.page(1, knobs=["b1.lpf"], faders=["b1.atk"])
 # F9              keyboard on screen (docked: show / hide): play with A S D F …, W E T …,
 #                 ← → octave; Space there: record from the next bar, again: stop and paste
 # Shift+F9        next synth for the keyboard    Ctrl+Shift+F9  previous
-# F12 / Shift+F12 record sound / video
+# Alt+F9          arpeggiator on / off           Alt+Shift+F9   the arpeggio as a player
+# Shift+F12 recording window: sound or video
 # Shift+F11       looper: opens it; again: record / stop (on the bar)
 # Shift+F8        sample editor: cut and slice the loop(…) line at the cursor, or a file
 # Ctrl+Tab        next tab (Ctrl+Shift+Tab back)   Ctrl+1 … Ctrl+9  a tab directly

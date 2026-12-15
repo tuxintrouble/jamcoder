@@ -15,6 +15,7 @@ from .mixer_panel import MixerPanel, master_column
 
 MIXER_TICK_MS = 200  # how often the columns are looked at
 LEVEL_FRESH = 0.3  # seconds a player's level counts without a new one: then silence
+STEPS_AGAIN_SECONDS = 5.0  # the devices hear what their arrows move this often
 
 
 class MixerViewPart:
@@ -22,8 +23,9 @@ class MixerViewPart:
 
     mixer_view: MixerPanel | None = None
     _mix_sent: tuple | None = None
+    _steps_sent: tuple = (None, 0.0)  # (launcher, mixer) and when they went
     _mix_columns: list | None = None  # as the last `mixer` event had them
-    _mix_bank: int = 0  # the bank a device chose last (underlined)
+    _mix_bank: int = 0  # the bank a device chose last
     _mix_width: int = 8  # how many strips that device's bank has
     _pad_page: int | None = None  # the pad controller's page of columns
 
@@ -35,7 +37,6 @@ class MixerViewPart:
     def _open_mixer_view(self) -> None:
         """The mixer under the editor, where the player view was."""
         self._view_mode = "mixer"
-        self.backend.device_mode("mixer")  # the device's faders: the strips
         self.mixer_view = MixerPanel(
             self._view_parent(),
             self.theme,
@@ -46,12 +47,14 @@ class MixerViewPart:
             self.show_control_view,
             self.learn_master,
         )
+        self.mixer_view.on_code = self.jump_to_player
         self._place_view(self.mixer_view)
         self._show_master()
         self._mix_sent = None  # the columns once more, for the fresh view
         self.mixer_view.colours = self.track_hex()
         self.mixer_view.show(self._mix_columns or [], self.player_states)
-        self.mixer_view.set_bank(self._mix_bank, self._mix_width)
+        self.mixer_view.grow = self.settings.get("mixer_layout", "grow") != "pages"
+        self.mixer_view.set_bank(self._mix_bank, self._mix_width, self._device_in("mixer"))
         self._pv_refresh_now()  # the frame on the player at the cursor
 
     def show_mixer(self, columns: list, master: dict | None = None) -> None:
@@ -73,6 +76,7 @@ class MixerViewPart:
             self.theme,
             lambda unit: self.backend.mixer_input(0, "master", unit),
             self.learn_master,
+            lambda pan: self.backend.mixer_input(0, "master_pan", pan),
         )
         self._show_master()
 
@@ -83,7 +87,7 @@ class MixerViewPart:
     def _show_master(self) -> None:
         master = getattr(self, "_mix_master", None) or {}
         for strip in self._master_strips():
-            strip.show(master.get("level", 1.0), master.get("source", ""))
+            strip.show(master.get("level", 1.0), master.get("source", ""), master.get("pan", 0.0))
 
     def learn_master(self, on: bool) -> None:
         """The master's right click: the next control moved moves the master
@@ -119,14 +123,16 @@ class MixerViewPart:
         if code:
             self.backend.master_source(code)
 
-    def device_bank(self, bank: int, width: int | None = None) -> None:
-        """A device turned to `bank` (0-based), `width` strips wide: the
-        mixer underlines it."""
-        self._mix_bank = bank
+    def device_bank(self, first: int, width: int | None = None) -> None:
+        """A device reaches the strips from `first` (0-based) on, `width` of
+        them: the mixer shows its bank (its dot in the device's colour) or,
+        side by side, a frame round them."""
+        self._mix_bank = first
         if width:
             self._mix_width = int(width)
         if self.mixer_view is not None:
-            self.mixer_view.set_bank(bank, self._mix_width)
+            colour = self._device_in("mixer") or self.device_colour("")
+            self.mixer_view.set_bank(first, self._mix_width, colour)
 
     def mixer_players_changed(self) -> None:
         if self.mixer_view is not None:
@@ -150,10 +156,20 @@ class MixerViewPart:
                 if sent != self._mix_sent:
                     self._mix_sent = sent
                     self.backend.mixer_columns(list(grid.columns), members)
+            # the devices' arrows and bank buttons: a page or a column (again now and
+            # then: a Renardo started anew or a device plugged in hears it too)
+            steps = (self.settings.get("launcher_step") or "column",
+                     self.settings.get("mixer_step") or "page")  # fmt: skip
+            now = time.monotonic()
+            if steps != self._steps_sent[0] or now - self._steps_sent[1] > STEPS_AGAIN_SECONDS:
+                self._steps_sent = (steps, now)
+                self.backend.device_steps(*steps)
             # the meters: only while a view with strips is there
             views = (self.mixer_view, self.player_view, self.fixed_view, self.launcher_view,
                      self.looper_window)  # fmt: skip
             wanted = any(view is not None for view in views)  # the master's meter too
+            if self._views_folded and self.looper_window is None:
+                wanted = False  # folded to its head: no meter in sight
             if wanted != getattr(self, "_levels_wanted", False):
                 self._levels_wanted = wanted
                 self.backend.watch_levels(wanted)
@@ -192,6 +208,27 @@ class MixerViewPart:
     def _mix_player(self, name: str, action: str) -> None:
         self._sound(self.launch_tab, "player_action", player=name, action=action)
         self.say(f"{name} {action}")
+
+    def jump_to_player(self, name: str) -> None:
+        """A strip's ↳: the cursor to the block the player plays (the tab
+        that ran it), else to its first statement in the tab shown."""
+        found = None
+        for tab in [self.tab, *self.tabs]:
+            if tab is not None and name in self._clips(tab):
+                found = (tab, self._clips(tab)[name])
+                break
+        if found is None and self.tab is not None:
+            line = next((p.line for p in self.tab.players if p.name == name), None)
+            found = (self.tab, line) if line is not None else None
+        if found is None:
+            self.say(f"{name}: not in the code")
+            return
+        tab, line = found
+        if tab is not self.tab and tab in self.tabs:
+            self.notebook.select(self.tabs.index(tab))
+        tab.text.mark_set("insert", f"{line}.0")
+        tab.text.see("insert")
+        tab.text.focus_set()
 
     def _mix_focus(self, name: str) -> None:
         """A strip's name: the player view shows that player, in the mixer's place."""

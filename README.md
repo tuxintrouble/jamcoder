@@ -12,7 +12,7 @@
 
 **A live coding audio workstation.** It plays [Renardo](https://renardo.org/), the Python library for making music with code (the successor of FoxDot). JamCoder helps you learn Renardo, play it on stage and jam with friends.
 
-> **New to live coding?** The free book *Live Coding Music with Renardo and JamCoder* takes you from your first line of code to the stage: [Learn-Live-Coding-1.4.pdf](docs/pdf/Learn-Live-Coding-1.4.pdf) (English) · [Lerne-Live-Coding-1.4.pdf](docs/pdf/Lerne-Live-Coding-1.4.pdf) (Deutsch)
+> **New to live coding?** The free book *Live Coding Music with Renardo and JamCoder* takes you from your first line of code to the stage: [Learn-Live-Coding-1.5.pdf](docs/pdf/Learn-Live-Coding-1.5.pdf) (English) · [Lerne-Live-Coding-1.5.pdf](docs/pdf/Lerne-Live-Coding-1.5.pdf) (Deutsch)
 
 ![The JamCoder window](docs/images/window.png)
 
@@ -32,7 +32,7 @@ Type a line and press `Ctrl+Enter`: it plays. Change it, press again, and the mu
 
 ### Learn as you go
 
-Help > Tutorials walks you through short lessons, from the first sound to the clip launcher and your own MIDI controllers. Examples and a cheat sheet are in the same menu.
+Help > Tutorials walks you through twelve short lessons, from the first sound through patterns, sound and the views to the clip launcher, controllers, MIDI instruments and your own samples. Examples (among them *Showcase*, a whole set) and a cheat sheet are in the same menu.
 
 ![Snippets](docs/images/snippets.png)
 
@@ -56,7 +56,7 @@ Completion knows Renardo's synths, parameters, effects, samples and scales. `F1`
 
 ### On stage
 
-`Ctrl+Alt+S` saves the whole tab as a scene that you can go back to later. `Ctrl+P` finds any command by name, panic (`Ctrl+Shift+.`) silences everything at once, and `F12` records what you play.
+`Ctrl+Alt+S` saves the whole tab as a scene that you can go back to later. `Ctrl+P` finds any command by name, panic (`Ctrl+Shift+.`) silences everything at once, and `Shift+F12` opens a window that records what you play.
 
 ### Show your code, record the jam
 
@@ -64,7 +64,7 @@ Completion knows Renardo's synths, parameters, effects, samples and scales. `F1`
 
 `F5` opens a second window for the projector on stage or for a stream. You decide what it shows: split it into panels with your code, a second tab with messages for the audience, a set list, pictures, the camera or a video, over a wallpaper or a slideshow that changes in time with the music. Save a look under a name and bring it back with one click.
 
-`Shift+F12` records this window together with the sound as a video, ready to share your session (Linux and Windows for now).
+The same window records this one together with the sound as a video, ready to share your session (Linux and Windows for now).
 
 ### Jam together
 
@@ -76,19 +76,21 @@ One person hosts a session, the others join over the network. Everyone edits the
 
 ![The mixer](docs/images/view_mixer.png)
 
-The mixer (`F6`) gives every player a strip with fader, pan, level meter and mute; the player view (`F7`) puts every parameter of the player at the cursor on a knob; the fixed controls (`Shift+F7`) keep the parameters you choose in place. They all work with the mouse, and a Korg nanoKONTROL2 works them out of the box.
+The mixer (`F6`) gives every player a strip with fader, pan, level meter and mute; Player (`F7`) puts the parameters your code gives the player at the cursor on knobs, and turning one writes the number into the line; the controls (`Shift+F7`) keep the parameters you choose in place. They all work with the mouse, and a Korg nanoKONTROL2 works them out of the box; the views say which device works which of them.
 
 **Bring your own controller.** Any other MIDI controller with knobs, faders, buttons or pads works too: a small device file says which numbers it sends and what they do ([Describe your own controller](docs/devices.md)).
 
-Play a MIDI keyboard (or the on-screen piano, `F9`) and record what you play straight into your code.
+Play a MIDI keyboard (or the on-screen piano, `F9`) and record what you play straight into your code, on a grid of your choice, also after the take. The arpeggiator (`Alt+F9`) plays held chords in step with the clock and turns the arpeggio into a player with one key.
 
-**Several devices at once.** A nanoKONTROL2, an APC mini and a keyboard can play together. In the settings every MIDI input gets a role, and JamCoder starts the device as soon as it is plugged in, without a line of code. Each device gets the modes it is there for (mixer, instrument, fixed controls, launcher), and picks up a value only when it reaches it, so nothing jumps. `Ctrl+L` learns any knob for any parameter.
+**Play your hardware.** `m1 >> MidiOut([0, 2, 4], channel=0)` plays a hardware synth, a drum machine or a DAW on the same clock; the settings choose the MIDI port.
+
+**Several devices at once.** A nanoKONTROL2, an APC mini and a keyboard can play together. In the settings every MIDI input gets a role, and JamCoder starts the device as soon as it is plugged in, without a line of code. Each device gets the modes it is there for (mixer, player, controls, launcher), and picks up a value only when it reaches it, so nothing jumps. `Ctrl+L` learns any knob for any parameter.
 
 ### Launch clips
 
 ![The launcher](docs/images/view_launcher.png)
 
-The launcher (`F8`) shows your set as a grid: every player is a column, every variation a row, lit while it plays. A click runs the block at the next bar; `# [scene chorus]` headings make rows into scenes. Mark a block with `# [1]` and `Alt+1` runs it too. An Akai APC mini mk2 (or, experimental, a Novation Launchpad X or Mini MK3) launches the same grid from its pads. Lesson 9 of the tutorials starts with it.
+The launcher (`F8`) shows your set as a grid: every player is a column, every variation a row, lit while it plays. A click runs the block at the next bar; `# [scene chorus]` headings make rows into scenes. Mark a block with `# [1]` and `Alt+1` runs it too. An Akai APC mini mk2 (or, experimental, a Novation Launchpad X or Mini MK3) launches the same grid from its pads. Lesson 8 of the tutorials starts with it.
 
 ### Loop and cut audio
 
@@ -144,8 +146,8 @@ JamCoder is developed on Linux and runs on Windows. macOS has not been tried yet
 
 | | |
 | --- | --- |
-| [Learn-Live-Coding-1.4.pdf](docs/pdf/Learn-Live-Coding-1.4.pdf) | **the book** *Live Coding Music with Renardo and JamCoder*, for beginners from about 15: the basics, sound design, recipes for techno, ambient, trance, jungle and synthwave, practising and performing |
-| [Lerne-Live-Coding-1.4.pdf](docs/pdf/Lerne-Live-Coding-1.4.pdf) | the same book in German (the original) |
+| [Learn-Live-Coding-1.5.pdf](docs/pdf/Learn-Live-Coding-1.5.pdf) | **the book** *Live Coding Music with Renardo and JamCoder*, for beginners from about 15: the basics, sound design, recipes for techno, ambient, trance, jungle and synthwave, practising and performing |
+| [Lerne-Live-Coding-1.5.pdf](docs/pdf/Lerne-Live-Coding-1.5.pdf) | the same book in German (the original) |
 | [User manual](docs/manual.md) ([PDF](docs/pdf/JamCoder-Manual.pdf)) | every part of the program and all its keys |
 | [Short tutorial](docs/tutorial.md) | the main ideas on a few pages |
 

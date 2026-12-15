@@ -172,6 +172,8 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
             insertwidth=2,
         )
         self.scroll = ttk.Scrollbar(self, orient=tk.VERTICAL, command=self.text.yview)
+        # sideways only while a line goes past the edge
+        self.xscroll = ttk.Scrollbar(self, orient=tk.HORIZONTAL, command=self.text.xview)
         self.text.configure(yscrollcommand=self._on_scroll, xscrollcommand=self._on_xscroll)
         self.gutter.pack(side=tk.LEFT, fill=tk.Y)
         self.gutter.bind("<Button-1>", self._strip_clicked)
@@ -355,6 +357,12 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
         self._place_ruler()
 
     def _on_xscroll(self, first: str, last: str) -> None:
+        self.xscroll.set(first, last)
+        wide = float(first) > 0.0 or float(last) < 1.0
+        if wide and not self.xscroll.winfo_manager():
+            self.xscroll.pack(side=tk.BOTTOM, fill=tk.X, before=self.text)
+        elif not wide and self.xscroll.winfo_manager():
+            self.xscroll.pack_forget()
         self._place_ruler()
 
     def _place_ruler(self) -> None:

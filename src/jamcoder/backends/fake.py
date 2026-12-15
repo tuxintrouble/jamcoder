@@ -16,7 +16,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from jamcoder_agent import looper
-from jamcoder_agent.controllers import apc_mini
+from jamcoder_agent.controllers import apc_mini, arpeggio
 from jamcoder_agent.controllers.launchpad import LaunchpadMini, LaunchpadX
 from jamcoder_agent.controllers.live_play import SAMPLE_SYNTHS, counted, take
 
@@ -126,8 +126,7 @@ class FakeBackend(Backend):
         self.now_values: dict[tuple, float] = {}  # player_values offline, for tests
         self.pages: list[tuple] = []  # the instrument pages sent, for tests
         self.fixed_pages: list[dict] = []  # the fixed pages sent, for tests
-        self.device_modes: list[str] = []  # the views shown, as the devices hear it
-        self.master = {"level": 1.0, "source": ""}  # the master fader, as the agent's
+        self.master = {"level": 1.0, "pan": 0.0, "source": ""}  # the master fader, as the agent's
         self.muted: set[str] = set()
         self.solo: str | None = None
         self.values: dict[tuple, float] = {}  # what set_attr and set_value received
@@ -153,6 +152,7 @@ class FakeBackend(Backend):
         self._takes = 0
         self.loop_in: dict | None = None  # the looper's input, while on
         self.sample_folders: list[str] = []  # where find_sample looks (tests set them)
+        self.monitoring = False  # the settings page shows what MIDI inputs send
         self.keyboard = {
             "dock": None,
             "port": "",
@@ -163,7 +163,22 @@ class FakeBackend(Backend):
             "recent": [],
             "played": 0,
             "pressed": [],
+            "arp": {
+                "on": False,
+                "pattern": "up",
+                "rate": "1/16",
+                "octaves": 1,
+                "gate": 0.5,
+                "swing": 0.0,
+                "velocity": "played",
+                "latch": False,
+                "steps": [],
+                "phase": 0,
+                "sources": {},
+            },
+            "fx": {},
         }
+        self._arp_keys: dict[int, int] = {}  # the fake arpeggio's chord, in the order pressed
         self._running = False
         self._thread: threading.Thread | None = None
 
@@ -196,6 +211,15 @@ class FakeBackend(Backend):
     def keyboard_note(self, note: int, velocity: int = 100, on: bool = True) -> None:
         """As the agent's LivePlay: keys down, the last notes, then an event."""
         keys, rec = self.keyboard, self._rec
+        arp = keys["arp"]
+        if arp["on"]:
+            if on:
+                if not keys["pressed"] and arp["latch"]:
+                    self._arp_keys.clear()
+                self._arp_keys[note] = velocity
+            elif not arp["latch"]:
+                self._arp_keys.pop(note, None)
+            self._arp_steps()
         if on:
             keys["pressed"] = sorted({*keys["pressed"], note})
             keys["recent"] = [*keys["recent"], note][-8:]
@@ -267,6 +291,35 @@ class FakeBackend(Backend):
         self.keyboard["hold"] = bool(hold)
         self.post("keyboard", {"present": True, **self._dress(self.keyboard, "keyboard")})
 
+    def midi_monitor(self, on: bool) -> None:
+        """Tests post `midi_heard` themselves; this says whether it is on."""
+        self.monitoring = bool(on)
+
+    def keyboard_arp(self, settings=None, sources=None, handover: str = "", on_done=None) -> None:
+        """As the agent's arpeggiator, without sound: its settings and the
+        steps of the keys held come back in the `keyboard` events."""
+        arp = self.keyboard["arp"]
+        for key, value in (settings or {}).items():
+            if key in arp:
+                arp[key] = value
+        for key, code in (sources or {}).items():
+            if code:
+                arp["sources"][key] = code
+            else:
+                arp["sources"].pop(key, None)
+        if not arp["on"] or handover:
+            self._arp_keys.clear()
+        self._arp_steps()
+        self._post_keyboard()
+        if on_done is not None:
+            answer = {"beat": float(self.beat())} if handover else {}
+            self.post("call", {"fn": on_done, "arg": answer})
+
+    def _arp_steps(self) -> None:
+        arp = self.keyboard["arp"]
+        steps = arpeggio.sequence(list(self._arp_keys.items()), arp["pattern"], arp["octaves"])
+        arp["steps"] = [[list(n), list(v)] for n, v in steps]
+
     def start(self) -> None:
         self._running = True
         self._thread = threading.Thread(target=self._tick, name="fake-clock", daemon=True)
@@ -326,11 +379,14 @@ class FakeBackend(Backend):
         self.previews.append(("sample", char, index, pack) if pack else ("sample", char, index))
 
     def play_file(self, path: str, pos: float = 0.0, sus: float = 8.0, tempo: float = 0.0,
-                  stretch: bool = False, on_start=None) -> None:  # fmt: skip
+                  stretch: bool = False, on_start=None, back: bool = False) -> None:  # fmt: skip
         if on_start is not None:  # heard after the latency, as Renardo's
             self.post("call", {"fn": on_start, "arg": time.time() + 0.25})
         if stretch:
             self.previews.append(("stretch", path, sus))
+            return
+        if back:
+            self.previews.append(("file", path, pos, sus, tempo, "back"))
             return
         self.previews.append(("file", path) if (pos, sus, tempo) == (0.0, 8.0, 0.0) else
                              ("file", path, pos, sus, tempo))  # fmt: skip
@@ -400,15 +456,21 @@ class FakeBackend(Backend):
         self.mix_members = {k: list(v) for k, v in (members or {}).items()}
         self._post_mixer()
 
-    def instrument_page(self, player: str, values: dict, mode: str = "instrument",
+    def keyboard_fx(self, fx: str) -> None:
+        self.keyboard_effects = fx
+        self.keyboard["fx"] = {}  # the fake hears nothing: it only names them
+
+    def device_steps(self, launcher: str, mixer: str) -> None:
+        self.steps = {"launcher": launcher, "mixer": mixer}
+        if getattr(self, "apc", None) is not None:
+            self.apc.set_step(launcher)
+
+    def instrument_page(self, player: str, values: dict, mode: str = "player",
                         page: int = 0) -> None:  # fmt: skip
-        if mode == "instrument":
-            self.pages.append((player, values))
+        if mode == "player":
+            self.pages.append((player, values, page))
         else:
             self.fixed_pages.append(values)
-
-    def device_mode(self, mode: str) -> None:
-        self.device_modes.append(mode)
 
     def master_source(self, code: str) -> None:
         self.master = {**self.master, "source": str(code or "")}
@@ -417,6 +479,10 @@ class FakeBackend(Backend):
     def mixer_input(self, strip: int, kind: str, value: float | None = None) -> None:
         if kind == "master" and value is not None:
             self.master = {**self.master, "level": max(0.0, min(1.0, float(value)))}
+            self._post_mixer()
+            return
+        if kind == "master_pan" and value is not None:
+            self.master = {**self.master, "pan": max(-1.0, min(1.0, float(value)))}
             self._post_mixer()
             return
         columns = getattr(self, "mix_columns", [])
@@ -452,10 +518,14 @@ class FakeBackend(Backend):
             )  # fmt: skip
         self.post("mixer", {"columns": columns, "master": dict(self.master)})
 
-    def launcher(self, columns: list[str], lights: list[list], device=None, members=None) -> None:
+    def launcher(self, columns: list[str], lights: list[list], device=None, members=None,
+                 buttons=None, dim=None) -> None:  # fmt: skip
         if self._apc_named(device):
+            if dim:
+                self.apc.set_dim(dim)
             self.apc.set_columns(columns)
             self.apc.set_lights({(c, r): (state, colour) for c, r, state, colour in lights})
+            self.apc.set_buttons(dict(buttons or {}))
 
     def stop(self, keep_runtime: bool = False) -> None:
         self._running = False
@@ -512,10 +582,10 @@ class FakeBackend(Backend):
         )
 
     def loop_input(self, on: bool, channel: int = 1, stereo: bool = False, gain: float = 1.0,
-                   monitor: bool = False) -> None:  # fmt: skip
+                   monitor: bool = False, fx: str = "") -> None:  # fmt: skip
         """As the agent's: its level comes with the beats while it is on."""
         self.loop_in = {"channel": channel, "stereo": stereo, "gain": gain,
-                        "monitor": monitor} if on else None  # fmt: skip
+                        "monitor": monitor, "fx": fx} if on else None  # fmt: skip
 
     def _loop_beat(self, beat: float) -> None:
         """The take moves on with the clock."""

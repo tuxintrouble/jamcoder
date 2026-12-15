@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import time
 import tkinter as tk
 from pathlib import Path
 
 from . import (
+    dialogs,
     documents,
     prompts,
     scenes,
@@ -15,11 +17,54 @@ from . import theme as themes
 from .blocks import find_block
 from .keyboard_window import KeyboardWindow
 from .projection import Projection
+from .record_window import RecordWindow
 from .settings_dialog import ProjectionDialog
 
 
 class StagePart:
     """Mixed into `App` (stage); uses its tabs, backend and settings."""
+
+    record_window: RecordWindow | None = None
+
+    # --- File > Recording…: the session recording in a window --------------------
+
+    def toggle_record_window(self) -> None:
+        """Shift+F12: the window opens and closes; a recording runs on without it."""
+        if self.record_window is not None:
+            self.record_window.close()
+        else:
+            self.open_record_window()
+
+    def open_record_window(self) -> None:
+        if self.record_window is not None:
+            self.record_window.window.deiconify()
+            self.record_window.window.lift()
+            return
+        settings = self.settings
+        values = {
+            key: settings.get(key) for key in ("record_kind", "record_folder", "record_format")
+        }
+        self.record_window = RecordWindow(
+            self.root, self.theme, values, self._record_state,
+            on_start=lambda kind, name: self.recorder.start(kind, name),
+            on_stop=self.recorder.stop, on_change=self._record_values,
+            choose_folder=lambda now: dialogs.open_directory(
+                self.record_window.window, now or None, "Recordings"
+            ),
+            on_close=self._record_window_closed,
+        )  # fmt: skip
+
+    def _record_state(self) -> tuple[str | None, float, str]:
+        recorder = self.recorder
+        seconds = time.monotonic() - recorder.started if recorder.kind else 0.0
+        return recorder.kind, seconds, str(recorder.last or "")
+
+    def _record_values(self, values: dict) -> None:
+        self.settings.update(values)
+        self._save_settings()
+
+    def _record_window_closed(self) -> None:
+        self.record_window = None
 
     # --- stage: projection, themes, scenes, block history -------------------------
 
@@ -38,6 +83,20 @@ class StagePart:
         self.projection = Projection(self, self.theme, self._projection_closed, self.look)
         if self.tab is not None:
             self.tab.text.focus_set()
+
+    def projection_key(self) -> None:
+        """F5: opens the projection at once; closing it on stage wants a
+        second press within 2 s (the menu entry goes through at once)."""
+        if self.projection is None:
+            self.toggle_projection()
+            return
+        now = time.monotonic()
+        if now - getattr(self, "_projection_asked", -9.0) < 2.0:
+            self._projection_asked = -9.0
+            self.projection.close()
+        else:
+            self._projection_asked = now
+            self.say("F5 again: close the projection")
 
     def projection_fullscreen(self) -> None:
         """Fullscreen on and off; opens the projection if it is closed."""

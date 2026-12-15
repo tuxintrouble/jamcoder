@@ -41,7 +41,7 @@ def test_synths_after_the_shift(lang):
     done = complete(lang, "d1 >> p")
     assert (done.start, done.auto) == (6, True)
     assert labels(done) == ["pads", "play", "pluck"]
-    assert labels(complete(lang, "d1 >> ")) == ["acidbass", "pads", "play", "pluck"]
+    assert labels(complete(lang, "d1 >> ")) == ["acidbass", "pads", "play", "pluck", "MidiOut"]
     assert labels(complete(lang, "d1 >> bas")) == ["acidbass"]  # contained, not only prefix
     assert complete(lang, "d1 >> zz") is None
     assert complete(lang, "# d1 >> p") is None
@@ -336,20 +336,17 @@ def test_completion_for_the_midi_controller():
     assert "stop" in labels("p1.")  # a player still gets its own
 
 
-def test_completion_for_any_other_controller():
+def test_completion_for_buttons_and_pads():
     language = RenardoLanguage()
-    head = ['mc = Controller("MiniLab")', "knobs = mc.knobs([74, 71])", "pads = mc.pads([36])"]
 
     def labels(text):
-        found = language.complete([*head, text], len(head) + 1, len(text))
+        found = language.complete([text], 1, len(text))
         return [item.label for item in found.items] if found else []
 
-    assert labels("mc.")[:4] == ["knobs", "faders", "buttons", "pads"]
-    assert "learn" in labels("mc.") and labels("mc.sa") == ["save"]
-    assert labels("l1 >> saw(lpf=knobs[1].")[:3] == ["f", "i", "hz"]
-    assert labels("pads[1].")[:3] == ["press", "release", "mute"]
-    assert labels("other.") == []  # not a controller
-    assert "Controller" in language.complete(["Contr"], 1, 5).items[0].label
+    assert labels("jcmidi.") == ["cc", "note", "learn"]
+    assert labels("jcmidi.note(36).")[:3] == ["press", "release", "toggle"]
+    assert {"mute", "solo", "start", "stop", "hz"} <= set(labels("jcmidi.cc(42)."))
+    assert "Controller" not in labels("Contr")
 
 
 def test_fix_suggestions_for_the_midi_controller():
@@ -493,11 +490,6 @@ def test_a_name_that_hides_a_synth_is_flagged():
 
 
 def test_a_controller_name_that_is_still_a_player(lang):
-    message = "Player Object has no attribute 'cc'"
-    code = "b1 >> bbass(0, amp=mc.cc(7).f(0, 1), dur=1/4)"
-    assert lang.fix("AttributeError", message, code) == (
-        'mc is a player here: make it first, mc = Controller("…")'
-    )
     code = "x9.volume"
     assert lang.fix("AttributeError", "Player Object has no attribute 'volume'", code) == (
         "x9 is one of Renardo's players: give it a value first (x9 = …)"
@@ -537,3 +529,50 @@ def test_the_views_complete_their_calls(lang):
     assert [i.label for i in lang.complete(["jcmix[3].b"], 1, 10).items] == ["bind"]
     assert "stop_all" in [i.label for i in lang.complete(["jclaunch.s"], 1, 10).items]
     assert "jcmix" in [i.label for i in lang.complete(["jcm"], 1, 3).items]
+
+
+def test_a_synth_of_two_letters_is_written_with_synthdefs():
+    language = RenardoLanguage()
+    language.set_synths([{"name": "fm"}, {"name": "pluck"}])
+    text = 'a4 >> SynthDefs["fm"]([0, 2], dur=1/4, lpf=800)'
+    call = language.player_call(text, 1)
+    assert call.synth == "fm" and "lpf" in call.values  # the player view knows it
+    assert language.lint(text) == []
+    assert [p.message for p in language.lint("a4 >> fm([0])")] == [
+        'fm is a player\'s name: SynthDefs["fm"](…)'
+    ]
+    hint = language.fix("TypeError", "'EmptyPlayer' object is not callable", "a4 >> fm([0])")
+    assert hint == 'fm: two letters are a player; write SynthDefs["fm"](…)'
+
+
+def test_a_name_that_hides_one_of_renardos_is_flagged():
+    from jamcoder.backends.renardo.language import RenardoLanguage
+
+    language = RenardoLanguage()
+    language.set_attributes([], {}, ["rest", "var", "linvar"])
+    text = "rest = 2\nnk = 3\n_rest = 4\nfade = linvar([0, 1], 8)\n"
+    found = [(p.line, p.message) for p in language.lint(text)]
+    assert found == [(1, "rest is Renardo's; this name hides it")]
+
+
+def test_midi_out_is_offered_with_its_channel_and_without_effects():
+    lang = RenardoLanguage()
+    lang.set_synths([{"name": "pluck", "args": {}}, {"name": "pads", "args": {}}])
+    lang.set_attributes(["amp", "dur"], {"lpf": {"lpf": 0, "lpr": 1}})
+    found = lang.complete(["m1 >> Mi"], 1, 8)
+    assert [i.insert for i in found.items] == ["MidiOut("]
+    params = [i.insert for i in lang.complete(["m1 >> MidiOut([0], "], 1, 18).items]
+    assert params[0] == "channel=" and "dur=" in params and "lpf=" not in params
+    assert "lpf=" in [i.insert for i in lang.complete(["p1 >> pluck([0], "], 1, 17).items]
+    assert "MIDI" in lang.hint("m1 >> MidiOut(", 14)
+    assert lang.hint("m1 >> midi([0], channel=9)", 18).startswith("channel: MIDI channel from 0")
+    assert not lang.lint("m1 >> MidiOut([0, 2], channel=1)\n")
+
+
+def test_a_parameter_twice_on_a_controls_page_is_flagged():
+    from jamcoder.backends.renardo.language import RenardoLanguage
+
+    text = 'jcctl.page(1, knobs=["b1.lpf", "p1.room"],\n           faders=["b1.amp", "b1.lpf"])\n'
+    found = [(p.line, p.start, p.message) for p in RenardoLanguage().lint(text)]
+    assert found == [(2, 29, "b1.lpf is on this page already")]  # the second one
+    assert RenardoLanguage().lint('jcctl.page(2, knobs=["b1.lpf"], faders=["p1.lpf"])') == []

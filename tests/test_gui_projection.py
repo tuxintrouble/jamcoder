@@ -42,7 +42,18 @@ def test_projection_hides_private_lines_and_m_shows_the_picture_alone(app):
     until(app, lambda: not [i for i in canvas.find_withtag("text")])
     projection.next_mode()
     assert projection.mode_name == "code"
+    press(app, "F5")  # on stage one press does not close it
+    pump(app)
+    assert app.projection is projection and "F5 again" in app.status_msg.get()
     press(app, "F5")
+    pump(app)
+    assert app.projection is None
+    app._projection_asked = -9.0
+    press(app, "F5")  # opens at once
+    pump(app)
+    assert app.projection is not None
+    app.projection.window.event_generate("<F5>")  # in its own window as well
+    app.projection.window.event_generate("<F5>")
     pump(app)
     assert app.projection is None
 
@@ -488,7 +499,7 @@ def test_camera_in_a_panel_or_as_the_wallpaper(app, monkeypatch):
 def test_projection_dialog_has_a_camera_page(app):
     dialog = app.projection_settings()
     pump(app, 0.1)
-    assert "camera / video" in [dialog.pages.tab(t, "text") for t in dialog.pages.tabs()]
+    assert "Camera / video" in [dialog.pages.tab(t, "text") for t in dialog.pages.tabs()]
     dialog.camera_rotate.set("270")
     dialog.camera_tint.set("#00ff00")
     dialog.camera_device.set("2: Webcam")

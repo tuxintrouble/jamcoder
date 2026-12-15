@@ -151,6 +151,8 @@ def test_list_attributes(renardo):
     assert {"dur", "oct", "amp", "sample"} <= set(reply["attributes"])
     assert reply["effects"]["lpf"] == {"lpf": 0, "lpr": 1}
     assert reply["effects"]["room"]["mix"] == 0.1
+    names = set(reply["names"])  # Renardo's own: no players, no modules
+    assert {"var", "rest", "Clock", "pads"} <= names and not names & {"p1", "nk", "math"}
 
 
 def test_panic(renardo):
@@ -602,3 +604,60 @@ def test_find_sample_finds_what_loop_plays(renardo):
     found = renardo.request("find_sample", name="loops/beat7")
     assert found["ok"] and found["path"] == str(folder / "beat7.wav")
     assert renardo.request("find_sample", name="loops/no_such_file_here")["path"] == ""
+
+
+def test_the_loopers_live_monitor_is_a_hidden_audioin_player(renardo):
+    # what runtime._live_monitor plays: Renardo takes it, the players do not list it
+    code = (
+        '_jc_live = Player("_jc_live")\n'
+        "_jc_live >> audioin([0], dur=4, amp=0, channel=(1, 2), pan=(-1, 1), lpf=800, room=0.4)"
+    )
+    assert renardo.request("exec", code=code)["ok"] is True
+    time.sleep(0.3)
+    assert renardo.request("players")["players"] == []
+    assert renardo.request("exec", code="print(_jc_live in Clock.playing)")["ok"] is True
+    renardo.request("stop_all")
+
+
+def test_a_loop_backwards_begins_where_its_slice_ends(renardo):
+    # loop("x", 4, dur=2, tempo=120, rate=-1) with the clock at 140: from second 3 down to 2
+    code = """
+class _Metro:
+    bpm = 140
+    def beat_dur(self, n=1):
+        return 60.0 / 140 * n
+_t = Player("_t")
+_t.__dict__.update(metro=_Metro(), synthdef="loop", event={"tempo": 120})
+_m = _t.new_message_header({"degree": 4, "buf": 1, "sus": 2, "rate": -1, "bpm": 140})
+assert Player._jc_loop_back and abs(_m["pos"] - 3.0) < 1e-6, _m
+"""
+    reply = renardo.request("exec", code=code)
+    assert reply["ok"] is True, reply
+
+
+def test_a_midi_player_reports_its_notes(renardo):
+    """MidiOut goes to sclang, not scsynth; its notes light up all the same."""
+    is_notes = lambda m: m.get("event") == "notes"  # noqa: E731
+    try:
+        renardo.request("subscribe", events=["notes"])
+        assert renardo.request("exec", code="m7 >> MidiOut([0, 2], dur=1/4, channel=1)")["ok"]
+        mine = []
+        for _ in range(6):
+            event = renardo.wait(is_notes, timeout=2)
+            mine += [i for i in event["items"] if i["player"] == "m7"]
+            if len(mine) >= 2:
+                break
+        assert mine and mine[0]["synth"] == "MidiOut"
+        assert {tuple(i["pitch"]) for i in mine} <= {(60.0,), (64.0,)}  # C, E
+    finally:
+        renardo.request("exec", code="m7.stop()")
+
+
+def test_midi_outputs_are_listed_and_midi_out_writes_its_file(renardo):
+    ports = renardo.request("midi_ports")
+    assert isinstance(ports["outputs"], list)
+    assert renardo.request("midi_out", port="Midi Through:Midi Through Port-0 14:0")["ok"]
+    from jamcoder_agent.runtime import _cache
+
+    code = (_cache() / "jamcoder_midi_out.scd").read_text()
+    assert 'var wanted = "Midi Through Port-0";' in code

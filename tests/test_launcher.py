@@ -100,6 +100,23 @@ def test_mark_parts_in_any_order():
     assert m("# [@0]") == launcher.Mark(label="@0")
 
 
+def test_colour_is_said_or_a_label_quoted():
+    m = launcher.parse_mark
+    # colour= decides: "red" is then part of the label
+    assert m("# [red herring @1,5 color=lime]") == launcher.Mark(None, 1, 5, "lime", "red herring")
+    assert m('# ["red" lime]') == launcher.Mark(colour="lime", label="red")  # quoted: a word
+    assert m('# ["3" "@2"]') == launcher.Mark(label="3 @2")
+    assert m("# [scene drop colour=sky]").colour == "sky"
+
+
+def test_a_block_put_into_another_column_is_stopped_there():
+    text = 'd1 >> play("x")\n\nb1 >> bass([0])\n\n# [fill @1,5]\nl3 >> loop("c")\n'
+    g = launcher.grid(text, [P("d1", 1), P("b1", 3), P("l3", 6)])
+    assert g.columns == ["d1", "b1", "l3"]  # l3 keeps its strip
+    assert g.at(1, 5).players == ("l3",)
+    assert g.players_of(1) == ("d1", "l3") and g.players_of(3) == ("l3",)
+
+
 SET = """\
 Clock.bpm = 120  # [tempo]
 
