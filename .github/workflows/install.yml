@@ -12,6 +12,7 @@ on:
     paths:
       - "packaging/get-jamcoder.*"
       - "src/jamcoder/setup_check.py"
+      - "src/jamcoder/uninstall.py"
       - ".github/workflows/install.yml"
 
 jobs:
@@ -66,3 +67,15 @@ jobs:
           else
             jamcoder --offline --no-splash --quit-after 3000
           fi
+
+      - name: Uninstall (all, no questions)
+        shell: bash
+        run: jamcoder --uninstall --all --yes
+
+      - name: Nothing of it is left
+        shell: bash
+        run: |
+          sleep 15
+          uv tool list | tee tools.txt
+          if grep -E "^(jamcoder|renardo) " tools.txt; then exit 1; fi
+          if command -v jamcoder; then exit 1; fi

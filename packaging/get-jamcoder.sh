@@ -7,10 +7,11 @@
 # 2. Renardo 0.9.13 with MIDI, unless a Renardo is there
 # 3. JamCoder from the latest release (JAMCODER_VERSION=v0.2.2 for another,
 #    JAMCODER_SOURCE=<folder or URL> for a checkout)
-# 4. SuperCollider: on macOS with Homebrew; on Linux it says what to type
+# 4. SuperCollider: on macOS with Homebrew; on Linux (apt, pacman) with
+#    sudo, after asking
 # 5. `jamcoder --setup`: Renardo's SuperCollider classes, the samples, MIDI,
 #    sc3-plugins; then the start menu entry
-# Run it again to update; nothing needs root.
+# Run it again to update; only SuperCollider on Linux needs root.
 set -eu
 
 REPO="tuxintrouble/jamcoder"
@@ -59,11 +60,42 @@ fi
 say "installing JamCoder from $SOURCE"
 uv tool install --force --python "$PYTHON" "jamcoder[$EXTRAS] @ $SOURCE"
 
+# Linux: SuperCollider comes from the system's packages, which need sudo:
+# asked first (the answer comes from the terminal, also under curl | sh)
+linux_supercollider() {
+    if command -v apt-get >/dev/null 2>&1; then
+        set -- sh -c "sudo apt-get update && sudo apt-get install -y supercollider sc3-plugins-server"
+        WHAT="sudo apt install supercollider sc3-plugins-server"
+    elif command -v pacman >/dev/null 2>&1; then
+        set -- sudo pacman -S --needed supercollider sc3-plugins
+        WHAT="sudo pacman -S supercollider sc3-plugins"
+    else
+        say "SuperCollider: install it with your package manager (https://supercollider.github.io/downloads)"
+        return 0
+    fi
+    if ! (: </dev/tty) 2>/dev/null; then
+        say "SuperCollider: $WHAT"
+        return 0
+    fi
+    printf 'SuperCollider is missing. Install it now (%s)? [Y/n] ' "$WHAT"
+    read -r ANSWER </dev/tty || ANSWER=n
+    case "$ANSWER" in
+        [nN]*) say "SuperCollider: $WHAT" ;;
+        *) "$@" || say "SuperCollider did not install: $WHAT" ;;
+    esac
+}
+
 if ! command -v sclang >/dev/null 2>&1 \
     && [ ! -x /Applications/SuperCollider.app/Contents/MacOS/sclang ]; then
-    if [ "$(uname)" = "Darwin" ] && command -v brew >/dev/null 2>&1; then
-        say "installing SuperCollider"
-        brew install --cask supercollider || say "SuperCollider: see https://supercollider.github.io/downloads"
+    if [ "$(uname)" = "Darwin" ]; then
+        if command -v brew >/dev/null 2>&1; then
+            say "installing SuperCollider"
+            brew install --cask supercollider || say "SuperCollider: see https://supercollider.github.io/downloads"
+        else
+            say "SuperCollider: see https://supercollider.github.io/downloads"
+        fi
+    else
+        linux_supercollider
     fi
 fi
 

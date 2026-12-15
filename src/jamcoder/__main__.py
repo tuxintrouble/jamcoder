@@ -32,6 +32,13 @@ def main() -> None:
     parser.add_argument("--check", action="store_true", help="with --setup: only look")
     parser.add_argument("--install-starter", action="store_true", help="put it in the start menu")
     parser.add_argument("--remove-starter", action="store_true", help="take it out again")
+    parser.add_argument(
+        "--uninstall", action="store_true", help="take out what the one-command install put in"
+    )
+    parser.add_argument(
+        "--all", action="store_true", help="with --uninstall: settings, samples, classes too"
+    )
+    parser.add_argument("--yes", action="store_true", help="with --uninstall: ask nothing")
     parser.add_argument("--autosave-dir", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.install_starter or args.remove_starter:
@@ -39,6 +46,10 @@ def main() -> None:
 
         print(starter.install() if args.install_starter else starter.remove())
         return
+    if args.uninstall:
+        from . import uninstall
+
+        sys.exit(uninstall.main(everything=args.all, yes=args.yes))
     if args.setup:
         from . import setup_check
 

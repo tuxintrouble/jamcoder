@@ -39,7 +39,9 @@ u=https://raw.githubusercontent.com/tuxintrouble/jamcoder/main/packaging
 curl -LsSf $u/get-jamcoder.sh | sh
 ```
 
-Nothing needs administrator rights, except SuperCollider on Windows (`winget` asks once). On macOS SuperCollider comes with [Homebrew](https://brew.sh/) if you have it. On Linux install it with your package manager first: `sudo apt install supercollider sc3-plugins-server` (Arch: `pacman -S supercollider sc3-plugins`). A Renardo you installed before is kept. Run the command again to update. You can read the scripts first: [get-jamcoder.ps1](../packaging/get-jamcoder.ps1), [get-jamcoder.sh](../packaging/get-jamcoder.sh).
+Nothing needs administrator rights, except SuperCollider: on Windows `winget` asks once; on Linux the script asks whether to install it with `sudo` (`apt install supercollider sc3-plugins-server`, Arch: `pacman -S supercollider sc3-plugins`; on other systems use your package manager first). On macOS SuperCollider comes with [Homebrew](https://brew.sh/) if you have it. What is there already stays: a Renardo or SuperCollider you installed before, Renardo's classes, the samples.
+
+**Update and removal.** Run the same command again to update JamCoder; Renardo and SuperCollider stay as they are. `jamcoder --uninstall` takes out the start menu entry and JamCoder, and asks before it removes a Renardo the script installed. `jamcoder --uninstall --all` also offers, one by one and with their size, JamCoder's settings, Renardo's settings with its samples, Renardo's SuperCollider classes and the sc3-plugins JamCoder unpacked. Your sets and the JamCoder sample pack in your music folder always stay, and so does SuperCollider (`winget uninstall SuperCollider.SuperCollider`, `brew uninstall --cask supercollider`). You can read the scripts first: [get-jamcoder.ps1](../packaging/get-jamcoder.ps1), [get-jamcoder.sh](../packaging/get-jamcoder.sh).
 
 Later, Help › Check setup (or `jamcoder --setup` in a terminal) shows the same list and puts right what is missing.
 
@@ -82,6 +84,7 @@ To update, unpack the new version over the folder and run the script again. `pyt
 | `jamcoder --offline` | without Renardo and without sound, for trying things out and writing |
 | `jamcoder --setup` | checks SuperCollider, Renardo, its classes, the samples, MIDI and sc3-plugins and puts right what it can (`--check`: only looks) |
 | `jamcoder --install-starter` | adds JamCoder to the start menu (`--remove-starter` takes it out) |
+| `jamcoder --uninstall` | takes out the start menu entry and JamCoder (`--all`: also settings, samples, classes; each asked) |
 | `jamcoder --theme retro --projection` | picks a theme and opens the projection window |
 
 **Linux: crackles and latency.** If the sound crackles, or a MIDI keyboard answers late, see "Linux: crackles and latency" in section 13.
