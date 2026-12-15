@@ -12,6 +12,7 @@ import getpass
 import queue
 import re
 import subprocess
+import threading
 import time
 import tkinter as tk
 import webbrowser
@@ -32,6 +33,7 @@ from . import (
     prompts,
     recording,
     session,
+    setup_check,
     shared,
 )
 from . import theme as themes
@@ -65,6 +67,7 @@ from .popups import Palette
 from .projection import Projection
 from .recorder import Recorder
 from .settings_dialog import LIVE_KEYS, SettingsDialog, ruler
+from .setup_window import SetupDialog
 from .theme import FONT_FAMILY, UI_FONT_SIZE, blend
 from .tkindex import at
 from .widgets import Tooltip
@@ -197,6 +200,7 @@ class App(
         self.recorder = Recorder(self)
         self.detach_keyboard = tk.BooleanVar(value=True)  # see _keyboard_docked
         self.settings_dialog = self.projection_dialog = self.about_dialog = None
+        self.setup_dialog = None
         self.osc_window: OscWindow | None = None
         self.keyboard_window: KeyboardWindow | None = None
         self._clock_state: dict = {}  # the last `clock` event (Renardo's scale)
@@ -261,6 +265,8 @@ class App(
         self.root.after(documents.AUTOSAVE_SECONDS * 1000, self._autosave)
         self.backend.configure(self.settings.get(self.backend.name) or {})
         self.backend.start()
+        if self.backend.name == "renardo" and self.settings.get("setup_check", True):
+            self._check_setup_soon()
         if self.monitor is not None:
             self.monitor.start()
 
@@ -1391,6 +1397,47 @@ class App(
         if not self._raised(self.about_dialog):
             self.about_dialog = AboutDialog(self.root, self.theme)
         return self.about_dialog
+
+    def show_setup(self) -> SetupDialog:
+        """Help > Check setup: SuperCollider, Renardo, samples … and their buttons."""
+        if self._raised(self.setup_dialog):
+            return self.setup_dialog
+        at_start = tk.BooleanVar(value=bool(self.settings.get("setup_check", True)))
+
+        def keep(*_args) -> None:
+            self.settings["setup_check"] = at_start.get()
+            self._save_settings_soon()
+
+        at_start.trace_add("write", keep)
+        engine = self.settings.get(self.backend.name) or {}
+        self.setup_dialog = SetupDialog(
+            self.root,
+            self.theme,
+            restart=self.restart_engine,
+            at_start=at_start,
+            sclang=str(engine.get("sclang") or ""),
+        )
+        return self.setup_dialog
+
+    def _check_setup_soon(self) -> None:
+        """At start, in a thread: if something needed is missing, the window opens."""
+        engine = self.settings.get(self.backend.name) or {}
+
+        def look() -> None:
+            try:
+                found = setup_check.checks(wanted_sclang=str(engine.get("sclang") or ""))
+            except Exception as exc:  # the IDE starts in any case
+                self.post("log", {"level": "normal", "text": f"setup check: {exc!r}"})
+                return
+            missing = [c.label for c in found if not c.ok and not c.optional]
+            if missing:
+                self.post("call", {"fn": self._setup_missing, "arg": missing})
+
+        threading.Thread(target=look, name="setup-check", daemon=True).start()
+
+    def _setup_missing(self, missing: list[str]) -> None:
+        self.log(f"setup: missing {', '.join(missing)} (Help > Check setup)")
+        self.show_setup()
 
     def show_settings(self) -> SettingsDialog:
         if self._raised(self.settings_dialog):

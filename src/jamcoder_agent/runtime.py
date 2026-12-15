@@ -199,7 +199,7 @@ _TWO_LETTERS = re.compile(r"[a-z][a-z0-9]\Z")
 MIDI_OUT_SCD = """// JamCoder: Renardo's MidiOut to the MIDI output chosen by name
 (
 var wanted = "%s";
-var out, dest, said;
+var out, dest, said, held = IdentityDictionary.new, count = 0;
 if (MIDIClient.initialized.not) { MIDIClient.init };
 if (wanted.isEmpty) {
     out = MIDIOut(0);  // as Renardo.midi: SuperCollider's own, connected by hand
@@ -219,13 +219,27 @@ if (out.isNil) {
             if (f.isKindOf(OSCFunc) and: { f.path.asString == "/foxdot_midi" }) { f.free }
         }
     };
+    // MIDIOut's own latency (0.2 s) would put every note behind Renardo's synths,
+    // which play at the bundle's time: the clock here already schedules them
+    out.latency = 0;
     OSCdef(\\jamcoderMidi, { |msg, time|
         var note = msg[2], vel = msg[3].round.clip(0, 127).asInteger;
-        var sus = msg[4], channel = msg[5], nudge = msg[6];
+        var sus = msg[4], channel = msg[5], nudge = msg[6], key = channel * 128 + note;
         // amp 0 (a muted player: amplify 0) gives Renardo's velocity -1: no note
         if (vel > 0) {
-            SystemClock.schedAbs(time + nudge, { out.noteOn(channel, note, vel) });
-            SystemClock.schedAbs(time + nudge + sus, { out.noteOff(channel, note, vel) });
+            SystemClock.schedAbs(time + nudge, {
+                var id = count = count + 1;
+                // a pitch still sounding ends first, as from a sequencer; its own
+                // end later (or at this very moment) is left out, it would cut this one
+                if (held[key].notNil) { out.noteOff(channel, note, 0) };
+                held[key] = id;
+                out.noteOn(channel, note, vel);
+                SystemClock.sched(sus, {
+                    if (held[key] == id) { out.noteOff(channel, note, 0); held.removeAt(key) };
+                    nil
+                });
+                nil
+            });
         };
     }, '/foxdot_midi');
     ("JamCoder MIDI out: " ++ said).postln;
@@ -670,6 +684,12 @@ class RenardoRuntime:
         players = getattr(player, "players", None)
         for one in players if players is not None else [player]:
             try:
+                if getattr(one, "isplaying", True) is False:
+                    # stopped, Renardo has reset its patterns (play("x") would
+                    # look for the sample "0"): it needs its line again
+                    name = getattr(one, "name", None) or "the player"
+                    print(f"once: {name} has stopped; run it with its line", flush=True)
+                    continue
                 one.stopping = True
                 if now:
                     clock = one.metro

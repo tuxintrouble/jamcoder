@@ -1,0 +1,62 @@
+# The one-command install (packaging/get-jamcoder.*) on each system, with
+# JamCoder from this commit: Renardo, its SuperCollider classes, the
+# samples, then JamCoder starts once without sound. Run by hand, and for
+# each release tag.
+name: install
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      JAMCODER_SOURCE: ${{ github.workspace }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: SuperCollider (Linux, from the system)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y supercollider sc3-plugins-server xvfb
+
+      - name: Install (macOS, Linux)
+        if: runner.os != 'Windows'
+        run: |
+          sh packaging/get-jamcoder.sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Install (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          powershell -ExecutionPolicy ByPass -File packaging/get-jamcoder.ps1
+          "$HOME\.local\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+
+      - name: What the setup check says
+        shell: bash
+        run: |
+          jamcoder --setup --check | tee setup.txt || true
+          grep -q "^ok  Renardo:" setup.txt
+          grep -q "^ok  Renardo's SuperCollider classes:" setup.txt
+          grep -q "^ok  samples:" setup.txt
+          grep -q "^ok  MIDI in Renardo:" setup.txt
+
+      - name: "SuperCollider was found (not on Windows: winget may be missing there)"
+        if: runner.os != 'Windows'
+        shell: bash
+        run: grep -q "^ok  SuperCollider:" setup.txt
+
+      - name: JamCoder starts (offline, 3 s)
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run -a jamcoder --offline --no-splash --quit-after 3000
+          else
+            jamcoder --offline --no-splash --quit-after 3000
+          fi

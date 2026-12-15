@@ -67,7 +67,10 @@ If something does not work
 
     python3 scripts/install.py --check
 
-says what is missing, and changes nothing.
+says what is missing, and changes nothing. Inside JamCoder,
+Help > Check setup does the same for SuperCollider, Renardo, its
+SuperCollider classes, the samples and the sc3-plugins, with a button
+for each part that can be put right.
 
 For recordings as FLAC or MP3, and for video: ffmpeg
 (Windows: winget install ffmpeg, macOS: brew install ffmpeg).
@@ -92,7 +95,7 @@ for a python.exe). Usual places:
 
 Linux: crackles, or a MIDI keyboard that answers late? The manual
 (docs/manual.md, section 13, "Linux: crackles and latency") and the
-handbook (appendix F) show how to set up the audio buffer, realtime
+handbook (appendix G) show how to set up the audio buffer, realtime
 rights and the kernel.
 
 JamCoder is free software (GPL-3.0-or-later). (c) 2026 Sebastian Stetter

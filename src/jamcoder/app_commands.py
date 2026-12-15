@@ -317,6 +317,7 @@ class CommandsPart:
                     ("Examples…", "", [], lambda: self.lesson_palette("examples")),
                     ("Cheat sheet", "", [], lambda: self.open_lesson(learn.CHEATSHEET)),
                     None,
+                    ("Check setup…", "", [], self.show_setup),
                     ("JamCoder on GitHub", "", [], self.open_home),
                     ("About JamCoder", "", [], self.show_about),
                 ],

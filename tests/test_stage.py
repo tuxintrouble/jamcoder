@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from jamcoder import scenes, stage, theme
 from jamcoder.library import load_settings, save_settings
 
@@ -360,7 +362,7 @@ def test_one_of_our_papers_by_name_on_any_theme():
 
 
 def test_the_logo_goes_into_its_corner_under_the_panels():
-    from PIL import Image
+    Image = pytest.importorskip("PIL.Image")  # the optional "images" extra
 
     from jamcoder import floating
 
@@ -431,3 +433,20 @@ def test_split_shares_are_kept_within_bounds():
     assert stage.look_from({"split_across": "x"}).split_across == 0
     look = stage.look_from({"split_across": 33})
     assert stage.look_from(look.as_dict()) == look
+
+
+def test_the_projection_follows_a_launch_or_a_control_until_the_editor_moves():
+    from jamcoder.stage import Focus, Look, focus_line
+
+    tab, other, editor = object(), object(), (1, 12, (1, 30))
+    look = Look()  # launches yes, controls no
+    launched = Focus(tab, 40, "launch", editor)
+    assert focus_line(look, launched, tab, editor) == 40
+    assert focus_line(look, launched, tab, (1, 13, (1, 30))) is None  # the cursor moved
+    assert focus_line(look, launched, tab, (1, 12, (5, 34))) is None  # scrolled
+    assert focus_line(look, launched, other, editor) is None  # another tab's code
+    moved = Focus(tab, 7, "controls", editor)
+    assert focus_line(look, moved, tab, editor) is None
+    assert focus_line(Look(follow_controls=True), moved, tab, editor) == 7
+    assert focus_line(Look(follow_launch=False), launched, tab, editor) is None
+    assert focus_line(look, None, tab, editor) is None

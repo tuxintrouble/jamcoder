@@ -23,7 +23,29 @@ The pictures are made offline, dressed as a session with Renardo and the devices
 
 ## 1. Install and start
 
-**Renardo first.** JamCoder makes no sound by itself: it needs Renardo and SuperCollider. [renardo.org](https://renardo.org/) explains their installation step by step for every system. With Renardo you also have the Python that JamCoder needs (3.11 or newer, with tkinter).
+**One command** installs JamCoder with everything around it: [uv](https://docs.astral.sh/uv/) (it brings its own Python), Renardo 0.9.13, JamCoder itself, SuperCollider where it can, then it checks the rest (Renardo's SuperCollider classes, the samples, MIDI, sc3-plugins) and adds JamCoder to your start menu.
+
+Windows, in PowerShell:
+
+```powershell
+$u = "https://raw.githubusercontent.com/tuxintrouble/jamcoder/main/packaging"
+powershell -ExecutionPolicy ByPass -c "irm $u/get-jamcoder.ps1 | iex"
+```
+
+macOS and Linux, in a terminal:
+
+```bash
+u=https://raw.githubusercontent.com/tuxintrouble/jamcoder/main/packaging
+curl -LsSf $u/get-jamcoder.sh | sh
+```
+
+Nothing needs administrator rights, except SuperCollider on Windows (`winget` asks once). On macOS SuperCollider comes with [Homebrew](https://brew.sh/) if you have it. On Linux install it with your package manager first: `sudo apt install supercollider sc3-plugins-server` (Arch: `pacman -S supercollider sc3-plugins`). A Renardo you installed before is kept. Run the command again to update. You can read the scripts first: [get-jamcoder.ps1](../packaging/get-jamcoder.ps1), [get-jamcoder.sh](../packaging/get-jamcoder.sh).
+
+Later, Help › Check setup (or `jamcoder --setup` in a terminal) shows the same list and puts right what is missing.
+
+JamCoder starts SuperCollider itself and then Renardo; which `sclang` and which audio device are in the settings, page *Engine* (section 12).
+
+**Or step by step.** JamCoder makes no sound by itself: it needs Renardo and SuperCollider. [renardo.org](https://renardo.org/) explains their installation step by step for every system. With Renardo you also have the Python that JamCoder needs (3.11 or newer, with tkinter).
 
 **SuperCollider's extra UGens (sc3-plugins).** Some of Renardo's synths, such as `radio`, use UGens from the sc3-plugins. Without them those synths stay silent; the log names them after the start ("still missing: …"). The server part must be installed, not only the classes: on Debian and Ubuntu the package `sc3-plugins-server`, on other systems the sc3-plugins release for your SuperCollider version. Then quit JamCoder with Run > Keep engine running on quit switched off, so that Renardo ends too, and start it again: the server loads plugins only when it starts.
 
@@ -58,6 +80,8 @@ To update, unpack the new version over the folder and run the script again. `pyt
 | `jamcoder` | starts JamCoder and Renardo |
 | `jamcoder my_set.py` | opens a file right away |
 | `jamcoder --offline` | without Renardo and without sound, for trying things out and writing |
+| `jamcoder --setup` | checks SuperCollider, Renardo, its classes, the samples, MIDI and sc3-plugins and puts right what it can (`--check`: only looks) |
+| `jamcoder --install-starter` | adds JamCoder to the start menu (`--remove-starter` takes it out) |
 | `jamcoder --theme retro --projection` | picks a theme and opens the projection window |
 
 **Linux: crackles and latency.** If the sound crackles, or a MIDI keyboard answers late, see "Linux: crackles and latency" in section 13.
@@ -368,6 +392,8 @@ You play with the letter keys, the mouse or a MIDI keyboard. A key you hold show
 
 **Live effects.** *fx* in the keyboard's second row takes effects and parameters as code, as the looper's: `lpf=800, room=0.4`. Enter (or leaving the field) makes them sound at once on what you play, on top of the synth; a recording, *→ code* of the arpeggio and the code of a take get them in the player's call. Without code they go: the synth plays as it is. JamCoder keeps them for the next start; while they are not code, *fx* is red and its tooltip says why. While you type in *fx* the keys write and play no notes; `Escape` takes you back to the piano.
 
+**Recording.** The space bar in the keyboard window (or REC on the nanoKONTROL2; on another device the button its device file calls `record`) records what you play, from the next bar; with *click* a click counts in. The space bar again stops. The take goes into the editor on a line of its own after the cursor's, as a new player with a free name, in the synth and with the *fx* you played: `k1 >> keys([0, 2, (0, 4), 4], dur=[1, 1, 1/2, 3/2], amp=[0.8, 0.7, 1, 0.8])`; `Ctrl+Enter` loops it. Empty whole bars at the start and the end are left out. *grid* puts the notes on a grid counted in beats: `1/4` on sixteenths (the default), `1/2` eighths, `1/3` triplets, `1/1` quarters, `1/8` thirty-seconds, *off* as played (to 1/48 of a beat). Another grid chosen after a take writes the last take anew in its place, as long as its text is as it was written; a take that plays is heard so at once.
+
 **Arpeggiator.** Tick *arp* (or press `Alt+F9`, with the window open or not) and the keys you hold play one after another, in step with the clock. It works with the letter keys, the mouse and a MIDI keyboard alike.
 
 ![The keyboard with the arpeggiator on](images/keyboard_arp.png)
@@ -389,7 +415,7 @@ All notes fall on the clock's grid, the first one too: it waits for the next ste
 
 A knob can move *step* and *gate*. Right-click either one (or use `⋯`), choose *learn a knob* and turn a knob on the keyboard or on any controller; JamCoder remembers it. In code the arpeggiator is `jckey.arp`: `jckey.arp.on = True`, `jckey.arp.set(pattern="up-down", rate="1/16", octaves=2)`.
 
-**Any MIDI keyboard.** The keyboard is not made for one model: it plays from any keyboard that sends notes, the one set to *keyboard* in the settings. It understands what keyboards have in common: notes with their velocity, the sustain pedal (CC 64), the mod wheel (CC 1), the pitch wheel, *all notes off* (CC 120, 123), and every other knob or fader through `jckey.cc(number)` (`jckey.volume` is CC 7). There is nothing more to set up. Pads and buttons of a keyboard (as on a MiniLab or a Launchkey) are a device of their own, with a device file or `Controller("MiniLab")`.
+**Any MIDI keyboard.** The keyboard is not made for one model: it plays from any keyboard that sends notes, from every input set to *keyboard* in the settings (two keyboards play the same piano). It understands what keyboards have in common: notes with their velocity, the sustain pedal (CC 64), the mod wheel (CC 1), the pitch wheel, *all notes off* (CC 120, 123), and every other knob or fader through `jckey.cc(number)` (`jckey.volume` is CC 7). There is nothing more to set up. Pads and buttons of a keyboard (as on a MiniLab or a Launchkey) are a device of their own: a device file, or *MIDI* in the settings and `jcmidi` in your code.
 
 ## 9. Projection
 
@@ -416,7 +442,7 @@ The dialog shows only the fields that the choices made so far use.
 - **layout:** The window can be split into areas. Each area shows code, the log, the OSC stream, a picture, a Markdown file, the camera or nothing, and next to its kind where the content comes from: a code area shows the current tab or a tab you choose (code in one tab, messages to the audience in another), a picture or Markdown area its file. A folder in a picture area is a slideshow, timed like the wallpaper's (background page). Every code area follows its tab as it is scrolled in the editor; the cursor stays in view while it is on screen. `first column` and `first row` say how much of the width and height the first part takes, in per cent (pick a value or type one, 10–90); the other parts share the rest, `even` splits evenly. They apply to every split of their direction. Below are the panels' style (`dots` lays a dot pattern over the picture), opacity, corners, frosted-glass blur, and how pictures fill their panels: `cover` fills the whole panel, cut to its round corners, `contain` shows the whole picture with a margin. The camera's `fit` does the same for a camera area.
 - **background:** The wallpaper. JamCoder brings six of its own: dark sandpaper with the JamCoder mark (`pressed`, `printed`, `pressed orange`, `neon`, `edge`, `wave`). `default` is `pressed` on dark themes; light themes stay plain. `pressed` and `edge` carry name and mark in a corner, behind the panels (`logo`: the corner, top right unless chosen otherwise; `logo size` in per cent of the height). `logo in front` puts the logo over everything, panels included, on any background. `own picture` takes any picture (JPEG and others need Pillow). `slideshow` shows the pictures of a folder in turn, in time with the music: a new one every few bars, fading over a number of beats (0 is a cut; fades need Pillow). Without Renardo's clock a bar counts as two seconds. A slideshow costs far less than a video: only the fade itself mixes pictures. `camera / video` puts the camera or a video behind the panels. `none` shows only the background colour. `dim` darkens the wallpaper so the code stays readable.
 - **camera / video:** The webcam, or a **video file** in its place. It shows in one place only: as the wallpaper (background page) or in the first `camera` area of the layout. A video plays at its own pace, without sound, in a loop or once (then its last picture stays). For both: turn (some cameras are mounted on their side), mirror, fill the place (`cover`) or show it whole (`contain`), zoom into the middle, tint in shades of one colour, dim. Fewer pictures per second spare the computer. The camera is only on while the projection shows it. It needs OpenCV, which the install script adds; on macOS the system asks once for permission to use the camera. Decoding a video costs more than the camera: every frame of a video must be decoded at its full size, a Full HD video at 30 frames a second takes about half of one processor core for that alone. So JamCoder makes a light copy with ffmpeg in the background, at the size the video is shown in and at the pictures per second set here, and plays that once it is ready (in a 640×360 panel at 15 pictures a second: about a tenth of the cost). The copies are kept in `~/.cache/jamcoder/video`. Without ffmpeg the original plays.
-- **text:** Font, size and colours (`syntax` as in the editor, `mono` one colour, `cycle` round the colour wheel), the notes that light up, the cursor (its line, a caret and what is selected, as in the editor; on by default), the clock.
+- **text:** Font, size and colours (`syntax` as in the editor, `mono` one colour, `cycle` round the colour wheel), the notes that light up, the cursor (its line, a caret and what is selected, as in the editor; on by default), the clock. The projection follows the editor's cursor and scrolling; *follows* lets it go elsewhere for a moment: *pads* (on by default) to the block a pad or a scene starts while the editor stays where it is (settings, page *Devices*, *the editor*: *stays where it is*), *controls* to the line whose value a knob or fader moves. As soon as you move the cursor or scroll, it follows the editor again.
 
 Changes apply at once. At the bottom, on every page: the window's opacity (needs a compositor), and **saved looks**, which keep the whole look under a name (`save…`); picking a name loads it again, `delete` forgets it.
 
@@ -459,7 +485,7 @@ A session is made for one stage or one room: the sound comes from one machine. F
 - **Editor:** when completion opens, *typing* (brackets in pairs, the line at the line length), *left of the code* (line numbers, the coloured line beside each block), what commenting out does, and the text every new file starts with.
 - **Colours:** the tracks' colours, a colour a line (`green = ["d*", "drums"]`); a line that is no such rule is named below the field. The palette is shown underneath.
 - **Views:** under *Player*, the order of the controls (synth below and effects above, or mixed as in the code, row by row or column by column), whether parameters the code does not name get controls behind, which parameters never get one, and where *+ parameter* puts a new one in the line. Under *Pages*, for mixer, Player, controls and launcher: one page at a time or all **side by side**, and whether a device's ◀ ▶ move a page or a column (see *Pages*). The launcher always shows all its columns.
-- **Engine:** where Renardo is (shown when it is not found), whether it boots SuperCollider, sc3-plugins, the *startup code*, and whether Renardo keeps running when JamCoder quits. The startup code runs once Renardo is ready, each time JamCoder starts it: lines every set needs, such as `Clock.bpm = 120` or a `jcmidi` knob, can live there instead of in each file. It does not run again when JamCoder connects to a Renardo that kept running; an error in it shows in the console with its line. Under *Advanced* are its start arguments. What is marked `*` applies when Renardo starts again; once you change one, **restart now** saves and starts it again (the music stops).
+- **Engine:** where Renardo is (shown when it is not found), whether SuperCollider is booted, which `sclang` (empty: found on PATH or where SuperCollider usually installs) and which *audio device* (empty: the system's; the name as SuperCollider lists it), sc3-plugins, the *startup code*, and whether Renardo keeps running when JamCoder quits. The startup code runs once Renardo is ready, each time JamCoder starts it: lines every set needs, such as `Clock.bpm = 120` or a `jcmidi` knob, can live there instead of in each file. It does not run again when JamCoder connects to a Renardo that kept running; an error in it shows in the console with its line. JamCoder starts SuperCollider itself, before Renardo, and keeps its messages in `sclang.log` next to `renardo.log` (in the console too); a known problem, such as Renardo's SuperCollider classes missing or the audio device being busy, is told in a line of its own. A SuperCollider already running is used as it is. Under *Advanced* are Renardo's start arguments and *booted by*: *Renardo* goes back to Renardo's own `--boot`. What is marked `*` applies when Renardo starts again; once you change one, **restart now** saves and starts it again (the music stops).
 - **Samples & recording:** more sample folders (add, remove), the JamCoder pack that `bounce()` fills, and where and how recordings are saved.
 - **Devices:** under *MIDI*, every MIDI input with what it is: *not used*, *keyboard*, *device* (a device file) or *MIDI* (its controls only in code: `jcmidi.cc(n)`, `jcmidi.note(n)`); a *device* has ticks for its modes *mixer*, *player*, *controls* and *launcher* (see *Devices*). Without *mixer* a pad controller's faders are free for MIDI learn (see *One device mixes, another plays the effects*). JamCoder starts a device itself once it is plugged in, without a line in your set. Next to an input not used yet it says what it looks like; a click there takes it. At the end of each line is what the input sent last (`cc 74 = 64`, `note 36 ch 10`), also for inputs not used: that is how you find a control's number. *MIDI out* chooses where `MidiOut` players play (see *MIDI instruments*). *look again* finds a device plugged in later. *colours* gives devices their colours (`orange = nano, sky = apc`, see *Pages*). Under *Launcher*: what *a playing pad* does when pressed again, whether *the editor* goes to the block a pad runs, and how bright *a waiting clip* lights on the device (*dark*, *dim*, *medium*, *bright*; playing clips are always full).
 - **Session:** your name, the port and the token for playing together.
@@ -475,7 +501,7 @@ Themes of your own are JSON files in the folder `themes` of the configuration fo
 | What you see | What helps |
 | --- | --- |
 | The status line says "offline · no sound" | Renardo was not found, or JamCoder runs with `--offline`. See "If JamCoder does not find Renardo" in section 1. |
-| No sound, but no error | Is SuperCollider running? The console (`F4`) shows Renardo's messages. |
+| No sound, but no error | Help › Check setup: is everything there? The console (`F4`) shows Renardo's messages and SuperCollider's (`sclang:`). Is the right audio device set (settings, page *Engine*)? |
 | Notes that hang | `Ctrl+Shift+.` (panic). |
 | A synth is silent, in patterns too | Renardo loses synths while starting, and a few of its synth files are broken. JamCoder checks for them after the start and loads them again (mending the broken ones where it can); what is still missing is named in the log, often for want of the sc3-plugins (section 1). |
 | "agent code changed: Run > Restart engine" | JamCoder was updated (or its files changed) while Renardo kept running: Renardo still runs the old part of JamCoder that lives inside it. Run > Restart engine starts Renardo again with the new one. |

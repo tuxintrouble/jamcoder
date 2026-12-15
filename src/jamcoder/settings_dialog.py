@@ -1223,6 +1223,8 @@ class ProjectionDialog(_Form):
         self.image_dim = tk.IntVar(value=look.image_dim)
         self.notes = tk.BooleanVar(value=look.notes)
         self.cursor = tk.BooleanVar(value=look.cursor)
+        self.follow_launch = tk.BooleanVar(value=look.follow_launch)
+        self.follow_controls = tk.BooleanVar(value=look.follow_controls)
         self.clock = tk.BooleanVar(value=look.clock)
         self.note_colour = tk.StringVar(value=look.note_colour)
         self.font = tk.StringVar(value=look.font)
@@ -1570,6 +1572,15 @@ class ProjectionDialog(_Form):
         self.row("cursor", ttk.Checkbutton(page, variable=self.cursor, text="its line and caret"))
         box = self.frame()
         self.row(
+            "follows",
+            self.line(
+                ttk.Checkbutton(box, variable=self.follow_launch, text="pads"),
+                ttk.Checkbutton(box, variable=self.follow_controls, text="controls"),
+            ),
+            "the block a pad starts, the line a control moves; till the editor moves",
+        )
+        box = self.frame()
+        self.row(
             "note colour",
             self.line(
                 ttk.Entry(box, textvariable=self.note_colour, width=10),
@@ -1853,6 +1864,8 @@ class ProjectionDialog(_Form):
                 "image_dim": self._number(self.image_dim, 0),
                 "notes": self.notes.get(),
                 "cursor": self.cursor.get(),
+                "follow_launch": self.follow_launch.get(),
+                "follow_controls": self.follow_controls.get(),
                 "clock": self.clock.get(),
                 "note_colour": self.note_colour.get().strip(),
                 "font": self.font.get().strip(),

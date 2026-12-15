@@ -237,6 +237,13 @@ def test_once_plays_the_next_event_and_then_stops(runtime):
     once(object())  # no player: said, not raised
 
 
+def test_once_of_a_stopped_player_says_so_and_leaves_it(runtime, capsys):
+    stopped = types.SimpleNamespace(isplaying=False, stopping=False, name="s1")
+    assert runtime.namespace["once"](stopped) is stopped
+    assert stopped.stopping is False  # its patterns are reset: nothing to play
+    assert "s1 has stopped; run it with its line" in capsys.readouterr().out
+
+
 def _once_now_setup(runtime, monkeypatch):
     """The runtime's clock with a server, and a player that sends one note
     per event through server.get_bundle, as Player.push_osc_to_server does."""
@@ -441,3 +448,5 @@ def test_midi_out_names_the_port_for_sclang():
     assert 'var wanted = "";' in midi_out_code("")  # SuperCollider's own, as Renardo
     # a muted player (amplify 0) gets velocity -1 from Renardo: no note goes out
     assert "clip(0, 127)" in code and "if (vel > 0)" in code
+    assert "out.latency = 0;" in code  # MIDIOut's 0.2 s would put MIDI behind the synths
+    assert "if (held[key].notNil) { out.noteOff" in code  # a held pitch ends before it sounds again

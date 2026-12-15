@@ -12,7 +12,7 @@
 
 **A live coding audio workstation.** It plays [Renardo](https://renardo.org/), the Python library for making music with code (the successor of FoxDot). JamCoder helps you learn Renardo, play it on stage and jam with friends.
 
-> **New to live coding?** The free book *Live Coding Music with Renardo and JamCoder* takes you from your first line of code to the stage: [Learn-Live-Coding-1.6.pdf](docs/pdf/Learn-Live-Coding-1.6.pdf) (English) · [Lerne-Live-Coding-1.6.pdf](docs/pdf/Lerne-Live-Coding-1.6.pdf) (Deutsch)
+> **New to live coding?** The free book *Live Coding Music with Renardo and JamCoder* takes you from your first line of code to the stage: [Learn-Live-Coding-1.7.pdf](docs/pdf/Learn-Live-Coding-1.7.pdf) (English) · [Lerne-Live-Coding-1.7.pdf](docs/pdf/Lerne-Live-Coding-1.7.pdf) (Deutsch)
 
 ![The JamCoder window](docs/images/window.png)
 
@@ -100,9 +100,27 @@ The looper (`Shift+F11`) records your audio input in time with the music and pla
 
 ## Install
 
-**Renardo first.** JamCoder does not make sound on its own: it needs Renardo and SuperCollider. [renardo.org](https://renardo.org/) explains step by step how to install them on every system. Python comes with it (JamCoder needs 3.11 or newer, with tkinter).
+**One command** installs JamCoder with everything around it: [uv](https://docs.astral.sh/uv/) (it brings its own Python), Renardo 0.9.13, JamCoder itself, SuperCollider where it can, then it checks the rest (Renardo's SuperCollider classes, the samples, MIDI, sc3-plugins) and adds JamCoder to your start menu.
 
-**Then JamCoder.** Download `jamcoder-<version>.zip` from the [latest release](https://github.com/tuxintrouble/jamcoder/releases/latest) (under "Assets", not "Source code", which lacks the install starters). Unzip it somewhere it can stay and run the install script:
+Windows, in PowerShell:
+
+```powershell
+powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/tuxintrouble/jamcoder/main/packaging/get-jamcoder.ps1 | iex"
+```
+
+macOS and Linux, in a terminal:
+
+```bash
+curl -LsSf https://raw.githubusercontent.com/tuxintrouble/jamcoder/main/packaging/get-jamcoder.sh | sh
+```
+
+Nothing needs administrator rights, except SuperCollider on Windows (`winget` asks once). On macOS SuperCollider comes with [Homebrew](https://brew.sh/) if you have it. On Linux install it with your package manager first: `sudo apt install supercollider sc3-plugins-server` (Arch: `pacman -S supercollider sc3-plugins`). A Renardo you installed before is kept. Run the command again to update. You can read the scripts first: [get-jamcoder.ps1](packaging/get-jamcoder.ps1), [get-jamcoder.sh](packaging/get-jamcoder.sh).
+
+Later, Help › Check setup (or `jamcoder --setup` in a terminal) shows the same list and puts right what is missing.
+
+### From the zip file
+
+If you would rather keep Renardo and SuperCollider as [renardo.org](https://renardo.org/) installs them (JamCoder needs Python 3.11 or newer, with tkinter): download `jamcoder-<version>.zip` from the [latest release](https://github.com/tuxintrouble/jamcoder/releases/latest) (under "Assets", not "Source code", which lacks the install starters). Unzip it somewhere it can stay and run the install script:
 
 | System | Start |
 | --- | --- |
@@ -146,8 +164,8 @@ JamCoder is developed on Linux and runs on Windows. macOS has not been tried yet
 
 | | |
 | --- | --- |
-| [Learn-Live-Coding-1.6.pdf](docs/pdf/Learn-Live-Coding-1.6.pdf) | **the book** *Live Coding Music with Renardo and JamCoder*, for beginners from about 15: the basics, sound design, recipes for techno, ambient, trance, jungle and synthwave, practising and performing |
-| [Lerne-Live-Coding-1.6.pdf](docs/pdf/Lerne-Live-Coding-1.6.pdf) | the same book in German (the original) |
+| [Learn-Live-Coding-1.7.pdf](docs/pdf/Learn-Live-Coding-1.7.pdf) | **the book** *Live Coding Music with Renardo and JamCoder*, for beginners from about 15: the basics, sound design, recipes for techno, ambient, trance, jungle and synthwave, practising and performing |
+| [Lerne-Live-Coding-1.7.pdf](docs/pdf/Lerne-Live-Coding-1.7.pdf) | the same book in German (the original) |
 | [User manual](docs/manual.md) ([PDF](docs/pdf/JamCoder-Manual.pdf)) | every part of the program and all its keys |
 | [Short tutorial](docs/tutorial.md) | the main ideas on a few pages |
 

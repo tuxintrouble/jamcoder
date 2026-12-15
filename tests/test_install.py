@@ -34,30 +34,6 @@ def test_pip_installs_the_checkout_with_its_extras():
     assert all(f"\n{extra} = [" in text for extra in module.EXTRAS)
 
 
-def test_starters_for_windows_and_macos():
-    module = load()
-    path, text = module.starter(
-        "windows", PureWindowsPath("C:/my jam"), PureWindowsPath("C:/Users/x"), "C:/Users/x/Roam"
-    )
-    assert path == PureWindowsPath(
-        "C:/Users/x/Roam/Microsoft/Windows/Start Menu/Programs/JamCoder.lnk"
-    )  # the start menu shows shortcuts, not .cmd files
-    assert "CreateShortcut('C:\\Users\\x\\Roam\\Microsoft" in text
-    assert r"$s.TargetPath = 'C:\my jam\.venv\Scripts\pythonw.exe'" in text
-    assert "$s.Arguments = '-m jamcoder'" in text and "icon.ico" in text
-    _, quoted = module.starter("windows", PureWindowsPath("C:/Bob's jam"), PureWindowsPath("C:/U"))
-    assert "'C:\\Bob''s jam\\.venv" in quoted  # a quote in a path is doubled
-    path, _ = module.starter("windows", PureWindowsPath("C:/j"), PureWindowsPath("C:/Users/x"))
-    assert "AppData" in path.parts and "Roaming" in path.parts  # without APPDATA
-    path, text = module.starter(
-        "macos", PurePosixPath("/Users/x/my jam"), PurePosixPath("/Users/x")
-    )
-    assert str(path) == "/Users/x/Applications/JamCoder.command"
-    assert text.startswith("#!/bin/sh\n") and 'cd "/Users/x/my jam"' in text
-    assert 'exec "/Users/x/my jam/.venv/bin/python" -m jamcoder "$@"' in text
-    assert module.starter("linux", PurePosixPath("/p"), PurePosixPath("/h")) is None
-
-
 def test_what_stops_the_installation_and_what_only_the_sound():
     module = load()
     assert module.problems((3, 12), True, True, "linux") == []

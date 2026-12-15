@@ -163,6 +163,7 @@ class Projection:
             self.window.attributes("-alpha", look.opacity / 100)
         except tk.TclError:
             pass
+        self._focus: int | None = None  # a launch or a control move shown, not the cursor
         self._seen = None
 
     def _show_picture(self, path: str, ours: bool = False) -> None:
@@ -384,6 +385,14 @@ class Projection:
         self._next_slide(now)
         text = tab.get_text() if tab is not None else ""
         cursor = tab.follow_line if tab is not None else 1
+        # a pad's block or a control's line, until the editor moves (settings: follows)
+        self._focus = None
+        if tab is not None and not tab.show_authors:
+            editor = getattr(self.host, "projection_editor", None)
+            if editor is not None:
+                self._focus = stage.focus_line(
+                    self.look, getattr(self.host, "stage_focus", None), tab, editor(tab)
+                )
         # the caret: (line, column) of the current tab's cursor, when nobody else's show
         caret = tab._cursor() if tab is not None and self.look.cursor else None
         selection = None  # what is selected in the editor, shown as there
@@ -419,6 +428,7 @@ class Projection:
             size,
             self.mode,
             self.rows,
+            self._focus,
             self._flash,
             edits,
             self.look,
@@ -506,7 +516,9 @@ class Projection:
                 person = by_key.get(area.owner)
                 focuses = [(person.key, person.cursor[0])] if person else [("me", cursor)]
                 scroll = None  # in a session an area follows its person
-                if person is None and source is not None:
+                if person is None and own and self._focus is not None:
+                    focuses = [("me", self._focus)]  # a launch or a control: there
+                elif person is None and source is not None:
                     scroll = source.view_lines()
                 self._draw_code(
                     area.box, public, focuses, colour, everyone if own else (), main,

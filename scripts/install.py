@@ -46,38 +46,6 @@ def pip_command(python: Path, project: Path, extras: tuple[str, ...]) -> list[st
     return [str(python), "-m", "pip", "install", "--editable", target]
 
 
-def start_menu(home: Path, appdata: str = "") -> Path:
-    roaming = type(home)(appdata) if appdata else home / "AppData" / "Roaming"
-    return roaming / "Microsoft" / "Windows" / "Start Menu" / "Programs"
-
-
-def _quoted(path) -> str:
-    """A path in single quotes for PowerShell."""
-    return "'" + str(path).replace("'", "''") + "'"
-
-
-def starter(kind: str, project: Path, home: Path, appdata: str = "") -> tuple[Path, str] | None:
-    """Where the starter goes and what is in it. Linux has install_desktop.py.
-    Windows: a shortcut (the start menu shows nothing else), made by the
-    PowerShell script returned here."""
-    if kind == "windows":
-        link = start_menu(home, appdata) / "JamCoder.lnk"
-        python = venv_python(project, kind, windowed=True)
-        icon = project / "src" / "jamcoder" / "assets" / "icon.ico"
-        script = (
-            "$s = (New-Object -ComObject WScript.Shell).CreateShortcut("
-            f"{_quoted(link)}); $s.TargetPath = {_quoted(python)}; "
-            f"$s.Arguments = '-m jamcoder'; $s.WorkingDirectory = {_quoted(project)}; "
-            f"$s.IconLocation = {_quoted(icon)}; $s.Description = 'JamCoder'; $s.Save()"
-        )
-        return link, script
-    if kind == "macos":
-        python = venv_python(project, kind)
-        text = f'#!/bin/sh\ncd "{project}"\nexec "{python}" -m jamcoder "$@"\n'
-        return home / "Applications" / "JamCoder.command", text
-    return None
-
-
 def problems(version: tuple[int, int], has_tk: bool, has_venv: bool, kind: str) -> list[str]:
     """What stops the installation, each with what to do about it."""
     found = []
@@ -173,33 +141,19 @@ def install_packages(python: Path, project: Path) -> None:
 
 
 def install_starter(kind: str, python: Path) -> None:
+    """The start menu entry, written by the installed JamCoder (jamcoder.starter);
+    on Linux also the command in ~/.local/bin."""
     if kind == "linux":
         _run([str(python), str(PROJECT / "scripts" / "install_desktop.py")])
         return
-    path, text = starter(kind, PROJECT, Path.home(), os.environ.get("APPDATA", ""))
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if kind == "windows":
-        old = path.with_suffix(".cmd")  # earlier versions: never shown in the start menu
-        old.unlink(missing_ok=True)
-        if not _run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", text]):
-            print("no start menu entry: the shortcut could not be made (see above)")
-            return
-        print(f"wrote {path}")
-        return
-    path.write_text(text, encoding="utf-8", newline="")
-    if kind == "macos":
-        path.chmod(0o755)
-    print(f"wrote {path}")
+    _run([str(python), "-m", "jamcoder", "--install-starter"])
 
 
 def remove_starter(kind: str, python: Path) -> None:
     if kind == "linux":
         _run([str(python), str(PROJECT / "scripts" / "install_desktop.py"), "--remove"])
         return
-    path, _ = starter(kind, PROJECT, Path.home(), os.environ.get("APPDATA", ""))
-    path.unlink(missing_ok=True)
-    path.with_suffix(".cmd").unlink(missing_ok=True)  # from earlier versions
-    print(f"removed {path}")
+    _run([str(python), "-m", "jamcoder", "--remove-starter"])
 
 
 def main() -> None:

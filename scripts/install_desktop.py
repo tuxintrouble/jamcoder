@@ -5,7 +5,7 @@ again (it keeps an old entry in a cache otherwise).
     .venv/bin/python scripts/install_desktop.py            # install
     .venv/bin/python scripts/install_desktop.py --remove   # take it out again
 
-The entry starts the IDE from this folder with its venv and uses the icon in
+The entry (jamcoder.starter) starts the IDE with this folder's venv and uses the icon in
 src/jamcoder/assets/. StartupWMClass ties the running window to the entry,
 so the task bar shows the icon (KDE on Wayland takes it from there).
 """
@@ -14,8 +14,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import shutil
-import subprocess
 import sys
 from pathlib import Path
 
@@ -44,43 +42,19 @@ def link_command(project: Path, link: Path) -> str:
     return f"left {link} alone (not a link)"
 
 
-def refresh_menu() -> None:
-    """KDE reads .desktop files through a cache; build it again (quietly)."""
-    for tool in ("kbuildsycoca6", "kbuildsycoca5"):
-        if shutil.which(tool):
-            env = {"XDG_MENU_PREFIX": "plasma-", **os.environ}
-            subprocess.run([tool], env=env, capture_output=True, check=False)
-            return
-
-
-def quoted(path: Path) -> str:
-    """A path as one argument of an Exec line."""
-    text = str(path)
-    for char in ("\\", '"', "`", "$"):
-        text = text.replace(char, "\\" + char)
-    return f'"{text}"'
-
-
 def entry(project: Path) -> str:
-    python = project / ".venv" / "bin" / "python"
+    """The entry for this checkout's venv (jamcoder.starter writes the same
+    for the Python it runs in)."""
+    from jamcoder.starter import desktop_entry
+
     icon = project / "src" / "jamcoder" / "assets" / "icon_256.png"
-    return "\n".join(
-        [
-            "[Desktop Entry]",
-            "Type=Application",
-            "Name=JamCoder",
-            "GenericName=Coding audio workstation",
-            "Comment=Live coding audio workstation",
-            f"Exec={quoted(python)} -m jamcoder %F",
-            f"Path={project}",
-            f"Icon={icon}",
-            "Terminal=false",
-            "Categories=AudioVideo;Audio;Music;",
-            "MimeType=text/x-python;",
-            "StartupWMClass=JamCoder",
-            "",
-        ]
-    )
+    return desktop_entry(project / ".venv" / "bin" / "python", icon)
+
+
+def refresh_menu() -> None:
+    from jamcoder.starter import refresh_menu as refresh
+
+    refresh()
 
 
 def main() -> None:

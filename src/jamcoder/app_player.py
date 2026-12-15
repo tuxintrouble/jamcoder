@@ -691,11 +691,13 @@ class PlayerViewPart:
         if start != end:  # a number replaced
             tab.set_param(line, start, end, new, start)
             self.say(f"{call.name}.{name} = {pp.text(value)}")
+            self.focus_stage(tab, line, "controls")
             return
         last = new.split("\n")[-1]  # appended, maybe on a line of its own
         number_col = (start if "\n" not in new else 0) + last.index("=") + 1
         tab.set_param(line, start, end, new, number_col, line + new.count("\n"))
         self.say(f"{call.name}.{name} = {pp.text(value)}")
+        self.focus_stage(tab, line + new.count("\n"), "controls")
 
     def _pv_learn(self, name: str) -> None:
         """*learn* on a control: the parameter goes into the line if it is not

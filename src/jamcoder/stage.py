@@ -55,6 +55,8 @@ class Look:
     notes: bool = True  # light up what plays, as in the editor
     clock: bool = True  # tempo and bar in the corner
     cursor: bool = True  # the cursor's line and a caret, as in the editor
+    follow_launch: bool = True  # show the block a pad (or a scene) starts
+    follow_controls: bool = False  # show the line whose value a knob or fader moves
     note_colour: str = ""  # behind what plays; "" = the theme's
     font: str = ""  # family; "" = the editor's
     font_size: int = 0  # letter height in pixels; 0 = from the number of lines (+ -)
@@ -147,6 +149,8 @@ def look_from(data) -> Look:
         opacity=int(number("opacity", 20, 100)),
         notes=bool(data.get("notes", default.notes)),
         cursor=bool(data.get("cursor", default.cursor)),
+        follow_launch=bool(data.get("follow_launch", default.follow_launch)),
+        follow_controls=bool(data.get("follow_controls", default.follow_controls)),
         clock=bool(data.get("clock", default.clock)),
         note_colour=note if _COLOUR.match(note) else "",
         font=str(data.get("font") or "").strip(),
@@ -634,3 +638,25 @@ def log_tail(text: str, rows: int, columns: int) -> list[str]:
     lines = [line for line in text.splitlines() if line.strip()]
     tail = lines[-rows:] if rows > 0 else []
     return [line if len(line) <= columns else line[: max(0, columns - 1)] + "…" for line in tail]
+
+
+@dataclass(frozen=True)
+class Focus:
+    """Where something happened that the audience should see: a block a pad
+    started ("launch") or a line a control moved ("controls"); `editor` is
+    the editor's state then (tab, cursor line, lines in view)."""
+
+    tab: object
+    line: int
+    kind: str
+    editor: tuple
+
+
+def focus_line(look: Look, focus: Focus | None, tab: object, editor: tuple) -> int | None:
+    """The line the projection shows instead of the editor's, or None: the
+    kind is switched on, the code is that tab's, and the editor has not moved
+    since (a cursor move or a scroll gives the projection back to it)."""
+    if focus is None or focus.tab is not tab or focus.editor != editor:
+        return None
+    wanted = look.follow_launch if focus.kind == "launch" else look.follow_controls
+    return focus.line if wanted else None

@@ -76,6 +76,22 @@ class StagePart:
     def scene_dir(self) -> Path:
         return self.config_dir / "scenes"
 
+    stage_focus: stage.Focus | None = None  # a launch or a control move to show
+
+    def projection_editor(self, tab) -> tuple:
+        """The editor's state as the projection follows it: its cursor line
+        and the lines in view."""
+        return (tab.cursor_line, tab.view_lines())
+
+    def focus_stage(self, tab, line: int, kind: str) -> None:
+        """Something the audience should see happened at `line` ("launch":
+        a pad started its block; "controls": a control moved its value); the
+        projection shows it while its settings say so, until the editor moves."""
+        try:
+            self.stage_focus = stage.Focus(tab, line, kind, self.projection_editor(tab))
+        except tk.TclError:  # the tab is gone
+            self.stage_focus = None
+
     def toggle_projection(self) -> None:
         if self.projection is not None:
             self.projection.close()

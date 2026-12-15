@@ -25,6 +25,7 @@ from typing import Any
 from jamcoder_agent import protocol
 
 from ..base import Backend, Capabilities, ExecResult, Option, option_values
+from . import sclang
 from .client import AgentClient
 from .language import RenardoLanguage
 from .launch import (
@@ -51,6 +52,7 @@ __all__ = ["RenardoBackend", "bootstrap_line", "find_renardo", "free_port"]
 HOST = "127.0.0.1"
 CONNECT_TIMEOUT = 30.0
 CONNECT_TIMEOUT_BOOT = 90.0  # sclang has to start first
+BOOT_BY = ("JamCoder", "Renardo")
 RETRY_SECONDS = 0.2
 ATTACH_SECONDS = 3.0  # how long a Renardo left running may take to answer
 TAIL_SECONDS = 0.05  # how often the log is looked at
@@ -112,6 +114,9 @@ class RenardoBackend(Backend):
         self.executable = executable or find_renardo()
         self.boot = boot
         self.sc3_plugins = sc3_plugins
+        self.boot_by = BOOT_BY[0]  # who starts SuperCollider: JamCoder or Renardo's --boot
+        self.sclang = ""  # the sclang to start; "": found (sclang.find_sclang)
+        self.audio_device = ""  # scsynth's device; "": the system's
         self.arguments = ["--pipe"]
         self.sample_folders: list[str] = []
         self.startup = ""  # code run once a Renardo this IDE started is ready
@@ -136,8 +141,9 @@ class RenardoBackend(Backend):
         self._stop = threading.Event()
         self._lost = threading.Event()
         self._thread: threading.Thread | None = None
-        self._tail_stop: threading.Event | None = None  # ends the current log tail
+        self._tails: dict[str, threading.Event] = {}  # source -> ends its log tail
         self._owner = None  # the lock that says: this IDE has the runtime
+        self._sclang_proc: subprocess.Popen | None = None  # the one this IDE started
         self._greeted = False  # the agent of this Renardo has answered once
         self._hello_error = ""
         self._osc_wanted = False  # the OSC window is open
@@ -174,7 +180,14 @@ class RenardoBackend(Backend):
                    at_start=True),
             Option("arguments", "arguments", "text", "--pipe", "-m renardo --pipe for a python",
                    page="advanced", at_start=True),
-            Option("boot", "SuperCollider", "bool", True, "boot it with Renardo", at_start=True),
+            Option("boot", "SuperCollider", "bool", True, "boot it", at_start=True),
+            Option("sclang", "sclang", "path", "", f"empty: {sclang.find_sclang() or 'not found'}",
+                   at_start=True),
+            Option("audio_device", "audio device", "text", "",
+                   "empty: the system's; the name as SuperCollider lists it", at_start=True),
+            Option("boot_by", "booted by", "choice", BOOT_BY[0],
+                   "JamCoder: any sclang, its log, the audio device · Renardo: its --boot",
+                   BOOT_BY, page="advanced", at_start=True),
             Option("sc3_plugins", "sc3-plugins", "bool", False, "use their synths",
                    at_start=True),
             Option("startup", "startup code", "code", "",
@@ -228,6 +241,9 @@ class RenardoBackend(Backend):
         self.executable = os.path.expanduser(path) or find_renardo()
         self.arguments = split_arguments(values["arguments"])
         self.boot = bool(values["boot"])
+        self.boot_by = values["boot_by"] if values["boot_by"] in BOOT_BY else BOOT_BY[0]
+        self.sclang = str(values["sclang"]).strip().strip('"').strip()
+        self.audio_device = str(values["audio_device"]).strip()
         self.sc3_plugins = bool(values["sc3_plugins"])
         self.startup = str(values["startup"])
         port = str(values["midi_out"])
@@ -297,6 +313,7 @@ class RenardoBackend(Backend):
             if self.pid is not None:
                 end_process(self.pid, self._proc)  # ... then Renardo
             Session.remove(self.state_dir)
+            self._end_sclang()  # ... then the SuperCollider started for it
         finally:
             self._disown()
 
@@ -363,8 +380,8 @@ class RenardoBackend(Backend):
             self._log(f"renardo: {exc!r}")
             self._status("failed")
         finally:
-            if self._tail_stop is not None:
-                self._tail_stop.set()
+            for stop in self._tails.values():
+                stop.set()
             if not self._stop.is_set():
                 self._disown()  # nothing runs any more: another IDE may start it
 
@@ -519,6 +536,9 @@ class RenardoBackend(Backend):
             time.sleep(RETRY_SECONDS)
         self.port, self.token = session.port, session.token
         self._tail(Path(session.log), from_end=True)
+        running = sclang.Running.load(self.state_dir)
+        if running is not None and sclang.is_sclang(running.pid):
+            self._tail(Path(running.log), from_end=True, source="sclang")
         self._log(f"renardo: reattached (pid {self.pid})")
         return True
 
@@ -535,6 +555,10 @@ class RenardoBackend(Backend):
             if boot and sclang_running():
                 boot = False  # Renardo would crash; the running SuperCollider is used
                 self._log("renardo: sclang is already running, not booting another one")
+            if boot and self.boot_by == "JamCoder":
+                boot = False  # Renardo gets a SuperCollider that runs already
+                if not self._boot_sclang() and self._stop.is_set():
+                    return False
             command = build_command(self.executable, boot, self.arguments)
         log_path = self.state_dir / "renardo.log"
         keep_previous_log(log_path)
@@ -566,6 +590,47 @@ class RenardoBackend(Backend):
             Session.remove(self.state_dir)
         return False
 
+    def _boot_sclang(self) -> bool:
+        """Start SuperCollider for Renardo and wait until its server runs.
+        False if it could not: Renardo starts anyway, without sound."""
+        found = sclang.find_sclang(self.sclang)
+        if found is None:
+            where = f" at {self.sclang}" if self.sclang else ""
+            self._log(
+                f"sclang: not found{where} · install SuperCollider, or Settings (Ctrl+,)"
+                " > engine > sclang · https://supercollider.github.io"
+            )
+            return False
+        try:
+            proc, log_path = sclang.launch(found, self.state_dir, self.audio_device)
+        except OSError as exc:
+            self._log(f"sclang: cannot start {found}: {exc}")
+            return False
+        sclang.Running(proc.pid, str(log_path)).save(self.state_dir)
+        self._sclang_proc = proc
+        device = f" on {self.audio_device}" if self.audio_device else ""
+        self._log(f"sclang: starting SuperCollider{device} ({found})")
+        self._status("starting")
+        self._tail(log_path, from_end=False, source="sclang")
+        ready = sclang.wait_ready(
+            log_path, proc, CONNECT_TIMEOUT_BOOT, self._stop.is_set, self._log
+        )
+        if ready:
+            self._log("sclang: SuperCollider ready")
+        return ready
+
+    def _end_sclang(self) -> None:
+        """End the SuperCollider that JamCoder started (none that someone
+        else started: only the one in sclang.json)."""
+        running = sclang.Running.load(self.state_dir)
+        if running is None:
+            return
+        if sclang.is_sclang(running.pid):
+            sclang.quit_server()
+            end_process(running.pid, self._sclang_proc, grace=1.5)
+        sclang.Running.remove(self.state_dir)
+        self._sclang_proc = None
+
     def _reconnect(self) -> bool:
         """After a dropped connection: retry while Renardo is alive."""
         while not self._stop.is_set():
@@ -580,16 +645,22 @@ class RenardoBackend(Backend):
 
     # --- Renardo's own output -----------------------------------------------------
 
-    def _tail(self, path: Path, from_end: bool) -> None:
-        """Follow the log. One tail at a time: the one before is told to end."""
-        if self._tail_stop is not None:
-            self._tail_stop.set()
-        self._tail_stop = stop = threading.Event()
+    def _tail(self, path: Path, from_end: bool, source: str = "renardo") -> None:
+        """Follow a log (Renardo's, sclang's). One tail per source: the one
+        before is told to end."""
+        if source in self._tails:
+            self._tails[source].set()
+        self._tails[source] = stop = threading.Event()
         threading.Thread(
-            target=self._tail_loop, args=(path, from_end, stop), name="renardo-log", daemon=True
+            target=self._tail_loop,
+            args=(path, from_end, stop, source),
+            name=f"{source}-log",
+            daemon=True,
         ).start()
 
-    def _tail_loop(self, path: Path, from_end: bool, stop: threading.Event) -> None:
+    def _tail_loop(
+        self, path: Path, from_end: bool, stop: threading.Event, source: str = "renardo"
+    ) -> None:
         try:
             with open(path, "rb") as f:
                 if from_end:
@@ -601,7 +672,7 @@ class RenardoBackend(Backend):
                         if stop.is_set() or self._stop.is_set():
                             return
                         if f.tell() > LOG_LIMIT and cut_log(path, LOG_LIMIT):
-                            self._log("renardo: log cut, the earlier part is in renardo.log.1")
+                            self._log(f"{source}: log cut, the earlier part is in {path.name}.1")
                         if os.fstat(f.fileno()).st_size < f.tell():
                             f.seek(0)  # the file was cut: start over, not in the middle
                             rest = b""
@@ -612,9 +683,9 @@ class RenardoBackend(Backend):
                     *lines, rest = (rest + chunk).split(b"\n")
                     if lines:  # one event per burst, not per line
                         text = b"\n".join(lines).decode("utf-8", errors="replace")
-                        self.post("log", {"level": "normal", "text": text, "source": "renardo"})
+                        self.post("log", {"level": "normal", "text": text, "source": source})
         except OSError as exc:
-            self._log(f"renardo: log unreadable: {exc}")
+            self._log(f"{source}: log unreadable: {exc}")
 
     # --- agent callbacks (reader thread) ---------------------------------------
 

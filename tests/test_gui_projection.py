@@ -839,3 +839,30 @@ def test_what_is_selected_shows_as_in_the_editor(app):
     shot(app, "projection_selection", projection.window)
     app.tab.text.tag_remove("sel", "1.0", "end")
     until(app, lambda: not canvas.find_withtag("selection"))
+
+
+def test_the_projection_shows_a_launched_block_until_the_editor_moves(app):
+    filler = "\n".join(f"# line {n}" for n in range(60))
+    app.tab.set_text(
+        f'd1 >> play("x-")  # [kick]\n\n{filler}\n\nd1 >> play("x-o-")  # [far away]\n'
+    )
+    app.tab.lint_now()
+    app.settings["launcher_follow"] = "stage"  # the editor stays at the top
+    app.tab.text.mark_set("insert", "1.0")
+    app.tab.text.see("1.0")
+    press(app, "F5")
+    pump(app, 0.3)
+    projection = app.projection
+    assert "# [far away]" not in " ".join(projection.shown_text())
+    app.launch_clip(1, 2)  # the pad of the far block
+    until(app, lambda: any("far away" in t for t in projection.shown_text()))
+    assert app.tab.cursor_line == 1  # the editor did not move
+    app.tab.text.mark_set("insert", "3.0")  # the cursor moves: the projection goes back
+    until(app, lambda: not any("far away" in t for t in projection.shown_text()))
+    look = dataclasses.replace(projection.look, follow_launch=False)
+    projection.set_look(look)
+    app.launch_clip(1, 2)
+    pump(app, 0.4)
+    assert not any("far away" in t for t in projection.shown_text())  # switched off
+    press(app, "F5")
+    press(app, "F5")

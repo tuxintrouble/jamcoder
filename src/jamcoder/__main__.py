@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import sys
 import tkinter as tk
 from pathlib import Path
 
@@ -25,8 +26,23 @@ def main() -> None:
     parser.add_argument("--theme", help="dark, light, contrast, retro or a theme of your own")
     parser.add_argument("--projection", action="store_true", help="open the projection window")
     parser.add_argument("--no-splash", action="store_true", help="start without the splash screen")
+    parser.add_argument(
+        "--setup", action="store_true", help="check SuperCollider, Renardo, samples and put right"
+    )
+    parser.add_argument("--check", action="store_true", help="with --setup: only look")
+    parser.add_argument("--install-starter", action="store_true", help="put it in the start menu")
+    parser.add_argument("--remove-starter", action="store_true", help="take it out again")
     parser.add_argument("--autosave-dir", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.install_starter or args.remove_starter:
+        from . import starter
+
+        print(starter.install() if args.install_starter else starter.remove())
+        return
+    if args.setup:
+        from . import setup_check
+
+        sys.exit(setup_check.main(put_right=not args.check))
 
     from . import icon, library, splash, theme
     from .app import SIZE, App

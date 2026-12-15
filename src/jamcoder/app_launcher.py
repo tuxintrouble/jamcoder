@@ -321,8 +321,10 @@ class LauncherPart:
 
     def _launch_follow(self, tab: EditorTab, item) -> None:
         """With follow "cursor" (the default) the editor goes to the block, as
-        if one had clicked there; the block flashes in any case."""
+        if one had clicked there, and the projection with it; else only the
+        projection may (its settings, *follows*). The block flashes in any case."""
         if self.settings.get("launcher_follow", "cursor") != "cursor":
+            self.focus_stage(tab, item.first_line, "launch")  # the projection may go there
             return
         if tab is not self.tab:
             self.notebook.select(self.tabs.index(tab))

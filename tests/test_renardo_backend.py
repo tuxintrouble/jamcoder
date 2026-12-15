@@ -294,8 +294,13 @@ def test_no_boot_when_sclang_is_already_running(monkeypatch, tmp_path):
     monkeypatch.setattr(backend_module, "sclang_running", lambda: True)
     assert backend._launch() is False
     monkeypatch.setattr(backend_module, "sclang_running", lambda: False)
+    booted = []
+    monkeypatch.setattr(backend, "_boot_sclang", lambda: booted.append(1) or True)
+    assert backend._launch() is False  # JamCoder boots it, Renardo gets no --boot
+    backend.boot_by = "Renardo"
     assert backend._launch() is False
-    assert commands == [["/x/renardo", "--pipe"], ["/x/renardo", "--pipe", "--boot"]]
+    assert commands == [["/x/renardo", "--pipe"]] * 2 + [["/x/renardo", "--pipe", "--boot"]]
+    assert booted == [1]
     assert "renardo: sclang is already running, not booting another one" in logs
 
 
