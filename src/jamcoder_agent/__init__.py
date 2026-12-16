@@ -13,7 +13,7 @@ Rules:
 
 from __future__ import annotations
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 _server = None
 
@@ -29,6 +29,7 @@ def start(port: int, token: str, host: str = "127.0.0.1", keepalive_fd: int | No
     IDE crash. The `shutdown` request closes it.
     """
     global _server
+    _stacks_on_signal()
     try:
         from . import controllers
         from .server import AgentServer
@@ -42,3 +43,16 @@ def start(port: int, token: str, host: str = "127.0.0.1", keepalive_fd: int | No
         print(f"[caw-agent] listening on {host}:{port}", flush=True)
     except Exception as exc:  # never break Renardo
         print(f"[caw-agent] failed to start: {exc!r}", flush=True)
+
+
+def _stacks_on_signal() -> None:
+    """`kill -USR1 <renardo pid>` writes every thread's stack to Renardo's
+    log (stderr): a hang can be looked into without a debugger."""
+    try:
+        import faulthandler
+        import signal
+        import sys
+
+        faulthandler.register(signal.SIGUSR1, file=sys.stderr, all_threads=True)
+    except Exception as exc:  # not on every platform (Windows: no SIGUSR1)
+        print(f"[caw-agent] no stacks on SIGUSR1: {exc!r}", flush=True)

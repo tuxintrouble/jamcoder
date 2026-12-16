@@ -4,6 +4,7 @@ Opt-in, they need a display:
 scripts/headless.sh .venv/bin/python -m pytest -m gui
 """
 
+import time
 import tkinter as tk
 from pathlib import Path
 from tkinter import ttk
@@ -594,6 +595,27 @@ def test_open_menus_close_when_the_program_loses_the_focus(app):
     menu_guard.close_open_menus(app.root)
 
 
+def test_a_right_click_menu_stays_when_the_button_comes_up(app):
+    """Open with the right button: its release does not close it, the next click does."""
+    import tkinter as tk
+
+    from jamcoder import menu_guard
+
+    chosen = []
+    menu = tk.Menu(app.root, tearoff=False)
+    menu.add_command(label="one", command=lambda: chosen.append(1))
+    menu_guard.popup(menu, 100, 100)
+    pump(app, 0.1)
+    menu.event_generate("<ButtonRelease-3>")  # the opening click's release
+    pump(app, 0.1)
+    assert menu.winfo_ismapped() and not chosen
+    menu.event_generate("<ButtonPress-3>")  # another click, off the menu
+    menu.event_generate("<ButtonRelease-3>")
+    pump(app, 0.1)
+    assert not menu.winfo_ismapped() and not chosen
+    menu.destroy()
+
+
 def test_an_open_combobox_list_closes_too(app):
     from jamcoder import menu_guard
 
@@ -605,6 +627,47 @@ def test_an_open_combobox_list_closes_too(app):
     assert menu_guard.close_open_menus(app.root) >= 1
     pump(app, 0.1)
     assert menu_guard.open_lists(app.root) == []
+
+
+def test_menus_close_when_another_window_of_jamcoder_gets_the_focus(app):
+    """The menubar's, a right-click menu, a list open in a window: the focus
+    in their own window keeps them, in another window of JamCoder closes them."""
+    from jamcoder import menu_guard
+
+    type_text(app, "p1 >> pluck([0, 2])")
+    app.open_piano_roll()
+    roll = app.piano_window
+    pump(app, 0.2)
+    menubar = app.root.nametowidget(app.root.cget("menu"))
+    cascade = next(menubar.entrycget(i, "menu") for i in range(menubar.index("end") + 1)
+                   if menubar.type(i) == "cascade")  # fmt: skip
+    context = app.context_menu(app.tab)  # made, not open yet
+    grid_box = next(w for w in roll.window.winfo_children()[0].winfo_children()
+                    if w.winfo_class() == "TCombobox")  # fmt: skip
+
+    def focus_to(widget):
+        widget.focus_force()
+        pump(app, 0.05)
+        widget.event_generate("<FocusOut>")
+        pump(app, menu_guard.CHECK_MS / 1000 + 0.1)
+
+    for open_it, home, away in (
+        (lambda: app.root.nametowidget(cascade).post(100, 100), app.tab.text, roll.canvas),
+        (lambda: menu_guard.popup(context, 100, 100), app.tab.text, roll.canvas),
+        (lambda: app.root.tk.call("ttk::combobox::Post", grid_box), roll.canvas, app.tab.text),
+    ):
+        open_it()
+        pump(app, 0.1)
+        assert menu_guard.open_menus(app.root) or menu_guard.open_lists(app.root)
+        focus_to(home)
+        if menu_guard.has_focus(app.root):  # a headless desktop may not give it
+            assert menu_guard.open_menus(app.root) or menu_guard.open_lists(app.root)
+        focus_to(away)
+        if menu_guard.has_focus(app.root):
+            assert not menu_guard.open_menus(app.root) and not menu_guard.open_lists(app.root)
+        menu_guard.close_open_menus(app.root)
+        pump(app, 0.1)
+    roll.close()
 
 
 def test_tab_keys(app):
@@ -966,3 +1029,34 @@ def test_settings_name_the_synth_folders_to_read(app, monkeypatch, tmp_path):
     dialog._open_folder(str(own))
     assert own.is_dir() and shown == [str(own)]  # one's own folder is made on the way
     dialog.close()
+
+
+def test_a_mixer_strips_jump_signs_have_tooltips(app):
+    from jamcoder import widgets
+
+    shown = []
+    label = tk.Label(app.root, text="↳")
+    tip = widgets.Tooltip(label, "to its code", app.theme, ("Sans", 9))
+    tip._show()
+    shown.append(tip.tip is not None)
+    tip.hide()
+    label.destroy()
+    assert shown == [True]
+
+
+def test_a_hanging_desktop_dialog_is_given_up_with_escape_and_never_doubled(app):
+    from jamcoder import dialogs
+
+    nested = []
+
+    def escape() -> None:
+        nested.append(dialogs.run(app.root, ["sleep", "30"]))  # Ctrl+S again meanwhile
+        shield = app.root.focus_get()
+        shield.event_generate("<Escape>")
+
+    app.root.after(300, escape)
+    started = time.monotonic()
+    assert dialogs.run(app.root, ["sleep", "30"]) is None  # given up: Tk's own comes
+    assert time.monotonic() - started < 5
+    assert nested == [""]  # the second never started
+    assert not dialogs._running

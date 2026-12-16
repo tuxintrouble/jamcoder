@@ -159,6 +159,76 @@ def test_panic(renardo):
     assert renardo.request("panic")["ok"] is True
 
 
+def test_the_beat_editors_hidden_player_plays_unseen(renardo):
+    from jamcoder import app_beat
+    from jamcoder import beat_edit as be
+
+    class Backend:
+        def execute(self, code):
+            assert renardo.request("exec", code=code)["ok"] is True
+
+    part = app_beat.BeatEditorPart()
+    part.backend = Backend()
+    part._beat_play(be.parse("x.o.", {"amp": [1, 0]}), 0.25)
+    part._beat_play(be.parse("x-o-"), 0.25)  # again: the same player, changed
+    assert renardo.request("players")["players"] == []  # hidden
+    code = "assert _jcbeat.isplaying and _jcbeat.playstring == 'x-o-'"
+    assert renardo.request("exec", code=code)["ok"] is True  # it plays, changed
+    part._beat_stop()
+    part._beat_stop()  # twice: no error
+    renardo.request("stop_all")
+
+
+def test_the_editors_preview_players_send_notes_and_no_other_hidden_one(renardo):
+    """The playhead of the beat editor and the piano roll: their hidden
+    players' notes come as events (with the event counter), the agent's
+    own preview player's do not."""
+    from jamcoder import app_piano
+    from jamcoder import piano_edit as pe
+
+    class Backend:
+        def execute(self, code):
+            assert renardo.request("exec", code=code)["ok"] is True
+
+    part = app_piano.PianoRollPart()
+    part.backend = Backend()
+    roll = pe.parse(pe.find("p1 >> pluck([0, 2, 4], dur=1/4, amp=0)", 1))
+    try:
+        renardo.request("subscribe", events=["notes"])
+        code = "_jcbeat = Player('_jcbeat')\n_jcbeat >> play('x-o-', dur=1/4, amp=0)"
+        assert renardo.request("exec", code=code)["ok"] is True
+        part._piano_play(roll)
+        assert renardo.request("players")["players"] == []  # hidden all the same
+        seen: dict[str, list[int]] = {}
+        deadline = time.time() + 8
+        while time.time() < deadline and not ({"_jcbeat", "_jcroll"} <= seen.keys()):
+            event = renardo.wait(lambda m: m.get("event") == "notes", timeout=2)
+            for item in (event or {}).get("items", []):
+                seen.setdefault(item["player"], []).append(item["n"])
+        assert {"_jcbeat", "_jcroll"} <= seen.keys(), seen
+        assert all(not name.startswith("_") or name in ("_jcbeat", "_jcroll") for name in seen)
+        assert seen["_jcroll"] == sorted(seen["_jcroll"])  # the counter goes up
+    finally:
+        renardo.request("subscribe", events=[])
+        renardo.request("exec", code="_jcbeat.stop(); _jcroll.stop()")
+        renardo.request("stop_all")
+
+
+def test_players_start_again_after_stop_all_and_panic(renardo):
+    code = "d1 >> play('x-o-', amp=0)\n\np1 >> pluck([0, 2, 4], amp=0, dur=1/2)"
+    assert renardo.request("exec", code=code)["ok"] is True
+    for stop in ("stop_all", "panic"):
+        assert renardo.request(stop)["ok"] is True
+        assert renardo.request("players")["players"] == []
+        assert sorted(renardo.request("restart_players")["players"]) == ["d1", "p1"]
+        players = {x["name"]: x for x in renardo.request("players")["players"]}
+        assert players["p1"]["synth"] == "pluck"
+        assert players["p1"]["attrs"]["degree"] == "P[0, 2, 4]"
+        assert players["p1"]["attrs"]["dur"] == "P[0.5]"
+    assert renardo.request("restart_players")["players"] == []  # they play
+    renardo.request("stop_all")
+
+
 def test_a_frequency_from_zero_never_stops_the_player(renardo):
     """hz(0, 8000) once divided by zero in the clock and in the MIDI thread."""
     code = (
@@ -693,11 +763,26 @@ def test_a_cued_player_ends_in_the_cue_pair(renardo):
     assert renardo.request("exec", code="assert not cue.ACTIVE.names")["ok"] is True
 
 
+def test_the_previews_stay_cued_after_they_stop(renardo):
+    assert renardo.request("cue", players=["@preview"], on=True)["ok"] is True
+    assert renardo.request("play_sample", char="x", index=0, pack=0)["ok"] is True
+    assert renardo.request("stop_preview")["ok"] is True
+    time.sleep(0.5)  # a few polls: tidy() leaves a source alone
+    code = (
+        "import jamcoder_agent.cue as cue\n"
+        "assert cue.ACTIVE.cued(cue.PREVIEW) and '@preview' in cue.ACTIVE.names\n"
+        "assert cue.PREVIEW in globals()"
+    )
+    assert renardo.request("exec", code=code)["ok"] is True
+    assert renardo.request("cue", players=["@preview"], on=False)["ok"] is True
+    assert renardo.request("exec", code="assert not cue.ACTIVE.names")["ok"] is True
+
+
 def test_an_own_synth_is_registered_as_renardos(renardo):
     code = "SynthDef.new(\\jcfluffy, { |bus=0| ReplaceOut.ar(bus, In.ar(bus, 2)) }).add;"
-    # no server here: it waits for the def, then says it is not loaded
+    # no server: it waits for the def, then says it is not loaded (with one: loaded)
     reply = renardo.result(renardo.send("load_synth", name="jcfluffy", code=code), timeout=20)
-    assert reply["ok"] is False and "not loaded" in reply["error"]["message"]
+    assert reply["ok"] is True or "not loaded" in reply["error"]["message"]
     check = (
         "assert 'jcfluffy' in SynthDefs and SynthDefs['jcfluffy'] is jcfluffy\n"
         "assert jcfluffy.filename.endswith('own_synths/jcfluffy.scd')"

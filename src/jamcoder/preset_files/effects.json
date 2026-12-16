@@ -1,0 +1,7 @@
+{
+  "dub": {"echo": "0.5", "echotime": "0.75", "room": "0.6", "mix": "0.4", "lpf": "2500"},
+  "space": {"room": "0.9", "mix": "0.6", "chorus": "0.3"},
+  "lofi": {"lofi": "0.5", "crush": "8", "lpf": "3000"},
+  "dirt": {"shape": "0.4", "drive": "0.3", "hpf": "80"},
+  "dry": {"room": "0", "mix": "0", "echo": "0", "chorus": "0"}
+}

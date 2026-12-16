@@ -241,7 +241,7 @@ class Highlighter:
         """`tokenize`: another language's tokenize_line (same signature)."""
         self.synths = frozenset(synths)
         self.tokenize = tokenize or tokenize_line
-        self._lines: list[str] = []
+        self._lines: list[str | None] = []  # None: to be coloured again
         self._starts: list[State] = []
         self._ends: list[State] = []
 
@@ -253,6 +253,14 @@ class Highlighter:
         self.synths = synths
         self._lines, self._starts, self._ends = [], [], []
         return True
+
+    def touch(self, first: int, last: int | None = None) -> None:
+        """Lines `first`..`last` (1-based) are reported by the next update even
+        if their text is the same: Tk took their tags (a text replaced by
+        the same text, such as a preset put in again)."""
+        for i in range(first - 1, min(last or first, len(self._lines))):
+            if i >= 0:
+                self._lines[i] = None
 
     def update(self, lines: list[str]) -> list[tuple[int, list[Token]]]:
         """Take the new text; return [(line_number, tokens)] for changed lines.

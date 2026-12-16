@@ -8,12 +8,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from . import macros
+
 
 @dataclass(frozen=True)
 class Item:
     label: str  # shown in the list
     insert: str  # replaces the typed prefix
     detail: str = ""  # shown dimmed next to the label
+    kind: str = ""  # "preset": `insert` is "synth/name", the editor puts its sound in
 
 
 @dataclass(frozen=True)
@@ -21,6 +24,21 @@ class Completion:
     start: int  # column where the typed prefix begins
     items: list[Item]
     auto: bool = False  # worth opening without Ctrl+Space
+
+
+@dataclass(frozen=True)
+class Expansion:
+    """What a macro before the cursor becomes. From column `start` to the
+    cursor (and `after` characters behind it) goes; then `snippet` comes
+    there, or `sound` goes into the player call at the cursor as a preset
+    does (its keywords set, the call's others kept; "_" its first argument)."""
+
+    start: int
+    snippet: str = ""
+    sound: dict | None = None
+    after: int = 0
+    comment: str = ""  # a `# …` line over the statement names it
+    learn: bool = False  # MIDI learn behind the `=` instead, where a controller runs
 
 
 @dataclass(frozen=True)
@@ -77,6 +95,7 @@ class SliderCall:
 class Language:
     name: str = "text"
     snippet_dirs: list = field(default_factory=list)
+    macros: list = field(default_factory=list)  # macros.Macro, from files
 
     def tokenizer(self):
         """Its own `tokenize_line` (as highlight.tokenize_line), or None:
@@ -94,6 +113,15 @@ class Language:
     def template(self, line_text: str, col: int) -> tuple[int, str] | None:
         """(start column, snippet) to replace the text before the cursor on Tab."""
         return None
+
+    def expand(self, row: str, col: int, scale=None) -> Expansion | None:
+        """The macro before the cursor (`:lin200-4000/16`, Tab) or None.
+        `scale(name)`: (steps, root, octave) of a scale, for those that need it."""
+        found = macros.match(self.macros, row[:col])
+        if found is None:
+            return None
+        macro, start, values = found
+        return Expansion(start, macros.fill(macro.body, values))
 
     def lint(self, text: str) -> list[Problem]:
         return []

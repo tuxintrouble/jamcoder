@@ -76,7 +76,7 @@ def test_the_fake_speaks_the_agents_protocol():
     seen = {name for name, _ in events}
     # no scsynth, no device: no pad controller, nothing with a mapping
     gone = {"server", "launch", "instrument", "nav", "pickup", "controller", "midi_heard"}
-    gone |= {"synth_loaded"}  # the synth folder loads with the engine
+    gone |= {"synth_loaded", "table_loaded"}  # the synth folder, DX7 voices: with the engine
     assert seen == protocol.EVENT_NAMES - gone
     assert {name for name, _ in posted} - seen <= {"call", "status"}  # the IDE's own
     full = {"clock", "notes", "osc", "players", "recorded", "keyboard"}
@@ -117,3 +117,14 @@ def test_the_engine_starts_again_offline():
     time.sleep(0.25)
     fake.stop()
     assert any(kind == "clock" for kind, _ in posted)
+
+
+def test_fake_restarts_the_players_of_before_the_stop():
+    posted = []
+    fb = FakeBackend(lambda name, payload: posted.append((name, payload)))
+    fb.execute("d1 >> play('x-o-')\np1 >> pluck([0, 2])")
+    fb.panic()
+    fb.stop_all()  # nothing plays: the list stays
+    fb.restart_players(lambda names: None)
+    assert sorted(fb.players) == ["d1", "p1"]
+    assert sorted(posted[-1][1]["arg"]) == ["d1", "p1"]

@@ -477,3 +477,58 @@ def test_midi_out_in_a_set_reaches_sclang(tmp_path, monkeypatch):
     assert '[0, "amsynth"]' in (tmp_path / "jamcoder_midi_out.scd").read_text()
     Runtime.apply_midi_out(host)  # after a start: the same routing again
     assert len(loaded) == 2 and '[0, "amsynth"]' in (tmp_path / "jamcoder_midi_out.scd").read_text()
+
+
+def test_players_that_played_before_stop_all_start_again(runtime):
+    class Proxy:
+        def __init__(self, synth):
+            self.synth = synth
+
+    class Played:
+        def __init__(self, name):
+            self.__dict__.update(id=name, isplaying=False, got=[])
+
+        def __rshift__(self, other):
+            self.__dict__["isplaying"] = True
+            self.got.append(other.synth)
+            clock.playing.append(self)
+            return self
+
+    class Clearing(Clock):
+        playing: list = []
+
+        def clear(self):
+            for player in self.playing:
+                player.__dict__["isplaying"] = False
+            self.playing = []
+
+    clock = runtime.namespace["Clock"] = Clearing()
+    runtime.namespace["Player"] = Played
+    runtime._hook_given()
+    runtime._hook_given()  # once is enough: no second wrapper
+    p1, p2, _p = Played("p1"), Played("p2"), Played("_preview")
+    runtime.namespace.update(p1=p1, p2=p2)
+    p1 >> Proxy("pluck")
+    p1 >> Proxy("bass")  # the last one counts
+    p2 >> Proxy("pads")
+    _p >> Proxy("blip")  # a player of the IDE's own: never noted
+    runtime.stop_all()
+    runtime.stop_all()  # nothing plays: the list stays
+    assert runtime.restart_players() == ["p1", "p2"]
+    assert p1.got == ["pluck", "bass", "bass"] and p2.got == ["pads", "pads"]
+    assert runtime.restart_players() == []  # they play: left alone
+
+
+def test_notes_of_hidden_players_stay_hidden_but_the_beat_editors(runtime):
+    class Sending(Player):
+        def send(self, *args, **kwargs):
+            return "sent"
+
+    runtime.namespace["Player"] = Sending
+    notes = []
+    runtime.install_note_hook(notes.append)
+    for name in ("d1", "_ide_preview", "_jcbeat"):
+        player = Sending(name)
+        player.__dict__.update(synthdef="play1", event_n=3)
+        assert player.send() == "sent"
+    assert [n["player"] for n in notes] == ["d1", "_jcbeat"] and notes[1]["n"] == 3

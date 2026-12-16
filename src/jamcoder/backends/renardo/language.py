@@ -12,11 +12,26 @@ import json
 import re
 from pathlib import Path
 
+from ... import chords, note_complete, sounds
 from ...highlight import RENARDO_CALLS, RENARDO_NAMES
-from ...language import Completion, Item, Language, PlayerCall, PlayerLine, Problem, SliderCall
+from ...language import (
+    Completion,
+    Expansion,
+    Item,
+    Language,
+    PlayerCall,
+    PlayerLine,
+    Problem,
+    SliderCall,
+)
+from ...library import synth_about, synth_summary
 from ...recording import is_player_name
 
 _DATA = Path(__file__).with_name("params.json")
+# per synth: method, role, what it is like, how it is built, search words
+# (sorted by hand from the synths' SuperCollider code)
+_SYNTH_INFO = Path(__file__).with_name("synth_info.json")
+HELP_PRESETS = 12  # a synth's help lists at most this many of its presets
 
 # Player keywords that every synth takes, most used first.
 COMMON = ("dur", "amp", "oct", "sus", "pan", "delay", "blur", "amplify", "scale", "root")
@@ -185,6 +200,10 @@ DEFAULT_TEMPLATE = "(${1:[0, 2, 4]}, dur=${2:1}, oct=${3:5}, amp=${4:0.7})"
 
 _SYNTH = re.compile(r"(\w+)\s*>>\s*(\w*)\Z")
 _TEMPLATE = re.compile(r"\s*\w+\s*>>\s*(\w+)\Z")
+_MACRO = re.compile(r"\b\w+\s*>>\s*(\w+):([\w-]*)\Z")  # `p1 >> pluck:soft`: a preset
+_SIGIL_WORD = re.compile(r"(?<![\w:]):([\w-]*)\Z")  # `:dub`, `:kn`: a macro typed
+_KNOB = re.compile(r"(\w+)\s*=\s*:knob\Z")  # `lpf=:knob`
+_IN_PLAYER = re.compile(r">>\s*\w+\s*\(")
 _PLAYER_CALL = re.compile(r"(\w+)\s*>>\s*(\w+)\s*\(")
 _WORD = re.compile(r"[^\W\d]\w*")
 _PLAYER_DEF = re.compile(r"^\s*([a-zA-Z]\w)\s*>>", re.MULTILINE)
@@ -192,6 +211,13 @@ _NUM = r"-?(?:\d+\.\d*|\.\d+|\d+)"
 _SLIDER = re.compile(rf"\bslider\(\s*({_NUM})\s*,\s*({_NUM})\s*,\s*({_NUM})\s*\)")
 _BAD_ZERO = ("lpr", "hpr", "bpr")
 _VARS = ("var", "linvar", "expvar", "sinvar", "Pvar")
+
+
+def load_synth_info() -> dict:
+    try:
+        return json.loads(_SYNTH_INFO.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
 
 
 def load_params() -> dict:
@@ -271,8 +297,9 @@ class RenardoLanguage(Language):
         self.attributes: list[str] = list(COMMON)
         self.effects: dict[str, dict] = {}
         self.params = load_params()
+        self.synth_info: dict[str, dict] = load_synth_info()
         self.scales: dict[str, list] = {}
-        self.presets: dict[str, dict[str, str]] = {}  # user templates per synth
+        self.presets: dict[str, dict[str, dict]] = {}  # sounds.load(): {synth: {name: sound}}
         # results per block source, so a keystroke costs one block, not the set
         self._player_cache: dict[str, list[PlayerLine]] = {}
         self._problem_cache: dict[str, list[tuple]] = {}
@@ -316,11 +343,8 @@ class RenardoLanguage(Language):
         if before.lstrip().startswith("#"):
             return None
 
-        synth = _SYNTH.search(before)
-        if synth:
-            names = [*sorted(self.synths), "MidiOut"]
-            items = [Item(n, f"{n}(", self._synth_detail(n)) for n in _rank(prefix, names)]
-            return Completion(start, items, auto=True) if items else None
+        if _MACRO.search(before) or _SYNTH.search(before) or _SIGIL_WORD.search(before):
+            return self._synth_names(before, prefix, start, col)
 
         # A call may run over several lines: look at the block up to the cursor.
         first = line - 1
@@ -438,6 +462,24 @@ class RenardoLanguage(Language):
             return f"{info['type']} · {info['doc']}"
         return "" if default is None else f"default {default}"
 
+    def _synth_names(self, before: str, prefix: str, start: int, col: int) -> Completion | None:
+        """After `>>` the synths; after `>> pluck:` its presets, one chosen
+        becomes the call."""
+        if _SIGIL_WORD.search(before):
+            return self._macro_names(before, col)
+        macro = _MACRO.search(before)
+        if macro is None:
+            names = [*sorted(self.synths), "MidiOut"]
+            found = [Item(n, f"{n}(", self._synth_detail(n)) for n in _rank(prefix, names)]
+            return Completion(start, found, auto=True) if found else None
+        synth, typed = macro.group(1), macro.group(2)
+        items = [
+            Item(f"♪ {n}", n, sounds.text(s), kind="macro")
+            for n, s in self.presets.get(synth, {}).items()
+            if n.lower().startswith(typed.lower())
+        ]
+        return Completion(col - len(typed), items, auto=True) if items else None
+
     def _params(self, synth: str, text: str, prefix: str, start: int) -> Completion | None:
         used = set(re.findall(r"(\w+)\s*=(?!=)", text))
         own = MIDI_OUT[synth] if synth in MIDI_OUT else self.synths.get(synth, {})
@@ -461,6 +503,18 @@ class RenardoLanguage(Language):
                     if matches(name) and (name not in used or name == prefix):
                         ordered.setdefault(name, default)
         items = [Item(n, f"{n}=", self._param_detail(n, d)) for n, d in ordered.items()]
+        # the synth's presets: a sound in place of the line's (sounds.py)
+        presets = [
+            Item(
+                f"♪ {name}",
+                f"{synth}/{name}",
+                ", ".join(f"{k}={v}" for k, v in sound.items()),
+                kind="preset",
+            )  # fmt: skip
+            for name, sound in self.presets.get(synth, {}).items()
+            if not prefix or name.lower().startswith(low)
+        ]
+        items = presets + items
         return Completion(start, items, auto=True) if items else None
 
     def _players(self, prefix: str, text: str, start: int) -> Completion | None:
@@ -548,9 +602,19 @@ class RenardoLanguage(Language):
             lines += [self.describe(word), f"bind: {info['binding']}"]
         if word in self.synths:
             args = ", ".join(f"{k}={v}" for k, v in self.synths[word].items())
-            lines.append(f"{word}: synth" + (f"\n{args}" if args else ""))
-            for name in self.presets.get(word, {}):
-                lines.append(f"preset: {name}")
+            info = self.synth_info.get(word) or {}
+            kind = synth_summary(info)
+            lines.append(f"{word}: synth" + (f" · {info['role']}" if info.get("role") else "")
+                         + (f" · {kind}" if kind else ""))  # fmt: skip
+            if info:
+                lines.append(synth_about(info))
+            if args:
+                lines.append(args)
+            presets = list(self.presets.get(word, {}).items())
+            for name, sound in presets[:HELP_PRESETS]:
+                lines.append(f"preset {name}: " + ", ".join(f"{k}={v}" for k, v in sound.items()))
+            if len(presets) > HELP_PRESETS:
+                lines.append(f"… {len(presets) - HELP_PRESETS} more presets")
         if word in self.effects:
             args = ", ".join(f"{k}={v}" for k, v in self.effects[word].items())
             lines.append(f"{word}: effect ({args})")
@@ -655,9 +719,123 @@ class RenardoLanguage(Language):
             return None
         return col, self.synth_template(match.group(1))
 
+    # --- macros -------------------------------------------------------------------
+
+    def expand(self, row: str, col: int, scale=None) -> Expansion | None:
+        """The macro before the cursor: `pluck:soft`, `lpf=:knob`, `:Am7` in
+        a note list, `:dub` in a player call, then those of files."""
+        before, after = row[:col], row[col:]
+        for found in (
+            self._preset_macro(before, after),
+            self._knob_macro(before),
+            self._chord_macro(before, after, scale),
+            self._effects_macro(before, after),
+        ):
+            if found is not None:
+                return found
+        return super().expand(row, col, scale)
+
+    @staticmethod
+    def fixed_macros() -> list[tuple[str, str, str]]:
+        """(form, what the palette types, what it does) of those built in."""
+        return [
+            ("pluck:soft", ":", "a preset; before the ( of a line: its sound only"),
+            ("play:house", ":", "a drum pattern"),
+            ("lpf=:knob", ":knob", "a controller knob: move one"),
+            ("[0, :Am7", ":", "the chord in the line's scale"),
+        ]
+
+    def _preset_macro(self, before: str, after: str) -> Expansion | None:
+        """`p1 >> pluck:soft`: the call with the preset's sound; before a call
+        that is there (`pluck:soft|([0, 2], …)`) only the sound goes in."""
+        match = _MACRO.search(before)
+        if not match or match.group(2) not in self.presets.get(match.group(1), {}):
+            return None
+        synth, name = match.group(1), match.group(2)
+        start = len(before) - len(name) - 1
+        comment = f"{synth}:{name}"
+        if re.match(r"\s*\((?!\s*\)\s*\Z)", after):  # a call with arguments
+            return Expansion(start, sound=dict(self.presets[synth][name]), comment=comment)
+        empty = re.match(r"\s*\(\s*\)\s*\Z", after)  # `pluck:soft|()`: the pair goes
+        snippet = self.preset_template(synth, name)
+        return Expansion(start, snippet, after=len(after) if empty else 0, comment=comment)
+
+    def _knob_macro(self, before: str) -> Expansion | None:
+        """`lpf=:knob`: MIDI learn behind the `=`; without a controller the
+        parameter's knob with its range, the CC number to fill in."""
+        match = _KNOB.search(before)
+        if match is None:
+            return None
+        binding = (self.params.get(match.group(1)) or {}).get("binding") or "jcmidi.cc(21).f(0, 1)"
+        snippet = re.sub(r"cc\((\d+)\)", r"cc(${1:\1})", binding, count=1)
+        return Expansion(len(before) - len(":knob"), snippet, learn=True)
+
+    def _chord_macro(self, before: str, after: str, scale) -> Expansion | None:
+        """`[0, :Am7`: the chord's degrees in the line's scale and root."""
+        match = chords.CHORD.search(before)
+        if match is None or scale is None:
+            return None
+        notes = note_complete.context(before[: match.start()], after)
+        if notes is None:
+            return None
+        steps, root, _octave = scale(notes.scale)
+        found = chords.text(match.group(0), steps, notes.root if notes.root is not None else root)
+        return Expansion(match.start(), found) if found else None
+
+    def _effects_macro(self, before: str, after: str) -> Expansion | None:
+        """`:dub` where an argument of a player call goes: the effects of
+        that preset, set as a preset's are (sounds.EFFECTS)."""
+        match = _SIGIL_WORD.search(before)
+        effects = self.presets.get(sounds.EFFECTS, {})
+        if match is None or match.group(1) not in effects or not self._argument_at(before):
+            return None
+        tail = re.match(r"\s*,\s*", after)  # `:dub, dur=1`: its comma goes too
+        return Expansion(
+            match.start(),
+            sound=dict(effects[match.group(1)]),
+            after=len(tail.group()) if tail else 0,
+        )
+
+    @staticmethod
+    def _argument_at(before: str) -> bool:
+        """Is the text before a `:word` the place of an argument of a player call?"""
+        head = _SIGIL_WORD.sub("", before)
+        call = _open_call(head)
+        return (
+            call is not None
+            and bool(_IN_PLAYER.search(head[: call[0] + 1]))
+            and bool(re.search(r"[(,]\s*\Z", head))
+        )
+
+    def _macro_names(self, before: str, col: int) -> Completion | None:
+        """After `:`: the macros that fit there."""
+        typed = _SIGIL_WORD.search(before).group(1)
+        head = before[: len(before) - len(typed) - 1]
+        items: list[Item] = []
+        if re.search(r"\w\s*=\s*\Z", head):
+            items.append(Item(":knob", "knob", "a controller knob: move one", kind="macro"))
+        if self._argument_at(before):
+            effects = self.presets.get(sounds.EFFECTS, {})
+            items += [Item(f":{n}", n, sounds.text(e), kind="macro") for n, e in effects.items()]
+        if re.search(r"[=(,]\s*\Z", head):  # where a value goes
+            items += [Item(f":{m.trigger}", m.head, m.description) for m in self.macros]
+        low = typed.lower()
+        items = [i for i in items if i.label[1:].lower().startswith(low)]
+        return Completion(col - len(typed), items, auto=True) if items else None
+
+    def preset_template(self, synth: str, preset: str) -> str:
+        """The synth's template with its notes and dur, then the preset's
+        sound; a drum pattern's own pattern first (sounds.FIRST)."""
+        sound = self.presets[synth][preset]
+        if sounds.FIRST in sound:
+            rest = sounds.snippet(sound)
+            return f"({sound[sounds.FIRST]}{', ' + rest if rest else ''})$0"
+        template = self.synth_template(synth)
+        head = re.match(r"\(([\"']?\$\{1:[^}]*\}[\"']?|\$1)(, dur=\$\{2:[^}]*\})?", template)
+        start = head.group(0) if head else "(${1:[0, 2, 4]}, dur=${2:1}"
+        return f"{start}, {sounds.snippet(sound, start.count('$') + 1)})"
+
     def synth_template(self, synth: str) -> str:
-        if "default" in self.presets.get(synth, {}):
-            return self.presets[synth]["default"]
         if synth in TEMPLATES:
             return TEMPLATES[synth]
         for key, template in TEMPLATES.items():

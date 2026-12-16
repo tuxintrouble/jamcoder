@@ -1,0 +1,232 @@
+"""The piano roll in the app (Tools > Piano roll): opened on a melodic
+player's line (`p1 >> pluck([0, 2, 4], dur=1/2)`), it shows its notes over
+time; elsewhere an empty roll for a new player. *apply* writes the notes
+into that line (a running player hears them at once) or into a new player.
+▶ plays the roll on a hidden player (`_jcroll`) from the next bar, with
+the line's other values (oct, scale, effects)."""
+
+from __future__ import annotations
+
+import re
+from fractions import Fraction
+
+from jamcoder_agent.protocol import NOTED_HIDDEN
+
+from . import piano_edit as pe
+from . import recording
+from .blocks import Block
+from .piano_window import PianoWindow
+
+PLAYER_PREFIX = "p"  # a new player: p1, p2, …
+SYNTH = "pluck"  # a new player's synth
+PREVIEW = "_jcroll"  # the hidden player of ▶; its notes are sent (the playhead)
+assert PREVIEW in NOTED_HIDDEN
+
+
+class PianoRollPart:
+    """Mixed into `App`."""
+
+    piano_window: PianoWindow | None = None
+    _piano_target: tuple | None = None  # (tab, player or "", line)
+
+    def open_piano_roll(self) -> None:
+        tab = self.tab
+        call = pe.find(tab.get_text(), tab.cursor_line) if tab is not None else None
+        if call is None:
+            roll = pe.Roll([], Fraction(4))
+            player, line = "", tab.cursor_line if tab else 0
+        else:
+            try:
+                roll = pe.parse(call)
+            except pe.Unsupported as exc:
+                self.say(f"piano roll: {exc}", error=True)
+                return
+            player, line = call.player, call.line
+        self._piano_target = (tab, player, line)
+        # notes played from now on count for step input (none reported yet: none played)
+        self._piano_played = int((self._keyboard_state or {}).get("played") or 0)
+        self._piano_chord: list[int] = []
+        if self.piano_window is None:
+            self.piano_window = PianoWindow(
+                self.root, self.theme, self._piano_apply, self._piano_play, self._piano_stop,
+                self._piano_closed,
+                cue=self._piano_cue if self.backend.capabilities.cue else None,
+                key=self._piano_key if self.backend.capabilities.keyboard else None,
+            )  # fmt: skip
+            self.keep_on_top("piano")
+        steps, root, octave, name = self._piano_scale(call)
+        self.piano_window.show(roll, player, steps, root, octave, name)
+        window = self.piano_window
+
+        def got(scales: dict) -> None:  # the scale field's; the line's own scale's steps
+            if self.piano_window is window and scales:
+                window.set_scales(scales)
+
+        self.backend.fetch("scales", got)
+        self.piano_window.window.lift()
+        self.say(f"piano roll: {player or 'new player'}")
+
+    def note_scale(self, name: str | None = None) -> tuple[list, float, int]:
+        """(semitones, root, octave) for the note keyboard of the editor: the
+        clock's scale, or the one the line names (if the runtime said its
+        steps)."""
+        state = self._clock_state
+        steps = state.get("scale_steps") or [0, 2, 4, 5, 7, 9, 11]
+        if name and name != state.get("scale"):
+            known = getattr(self.backend.language, "scales", {}) or {}
+            steps = known.get(name) or steps
+        try:
+            root = float(state.get("root") or 0)
+        except (TypeError, ValueError):
+            root = 0.0
+        return list(steps), root, 5
+
+    def _piano_scale(self, call: pe.MelodyCall | None) -> tuple[list | None, float, int, str]:
+        """(semitones of the line's scale, root, octave, the scale's name) for
+        the rows' names: Renardo's own from the clock, unless the line sets
+        another (None: asked for afterwards)."""
+        state = self._clock_state
+        steps, root = state.get("scale_steps") or [0, 2, 4, 5, 7, 9, 11], state.get("root") or 0
+        name = str(state.get("scale") or "major")
+        octave = 5
+        if call is not None:
+            scale = call.keywords.get("scale")
+            given = scale_name(self._piano_source(call, "scale")) if scale is not None else name
+            if given != name:
+                steps, name = None, given  # another scale
+            given = call.keywords.get("root")
+            if given is not None:
+                root = float(given.value) if isinstance(given.value, Fraction) else root
+            oct_ = call.keywords.get("oct")
+            if oct_ is not None and isinstance(oct_.value, Fraction):
+                octave = int(oct_.value)
+        try:
+            root = float(root)
+        except (TypeError, ValueError):
+            root = 0.0
+        return steps, root, octave, name if name.isidentifier() else ""
+
+    def _piano_source(self, call: pe.MelodyCall, name: str) -> str:
+        tab = self._piano_target[0] if self._piano_target else self.tab
+        arg = call.keywords[name]
+        if tab is None:
+            return ""
+        line = tab.get_text().split("\n")[arg.line - 1]
+        return line[arg.start : arg.end]
+
+    def _piano_call(self) -> tuple | None:
+        """(tab, the statement) *apply* writes into, None for a new player."""
+        if self._piano_target is None:
+            return None
+        tab, player, line = self._piano_target
+        if not player or tab not in self.tabs:
+            return None
+        text = tab.get_text()
+        call = pe.find(text, line)
+        if call is None or call.player != player:
+            lines = text.split("\n")
+            starts = [n for n, s in enumerate(lines, 1) if s.lstrip().startswith(f"{player} >>")]
+            call = next((c for n in starts if (c := pe.find(text, n)) and c.player == player), None)
+        return (tab, call) if call is not None else None
+
+    def _piano_apply(self, roll: pe.Roll) -> None:
+        found = self._piano_call()
+        if found is None:
+            tab = self.tab
+            if tab is None or tab.plain:
+                self.say("piano roll: no tab for its player")
+                return
+            used = {p.name for p in tab.players} | set(self.player_states)
+            player = recording.free_player(used, PLAYER_PREFIX)
+            line = self._insert_statement(tab, pe.statement(player, SYNTH, roll))
+            self._piano_target = (tab, player, line)
+            self.piano_window.show_target(player)
+            self.say(f"piano roll: {player} plays")
+            return
+        tab, call = found
+        first, last, new = pe.write(tab.get_text(), call, roll)
+        tab._replace(f"{first}.0", f"{last}.end", new)
+        tab.lint_now()
+        self._piano_target = (tab, call.player, first)
+        if call.player in self.player_states:
+            end = first + new.count("\n")
+            self._run_block(tab, Block(first, end, new), flash=False)
+        self.say(f"{call.player}: {len(roll.notes)} notes")
+
+    def _piano_statement(self, roll: pe.Roll) -> str:
+        """The roll as the hidden player's statement: the line's own with
+        its other values, else a new one."""
+        found = self._piano_call()
+        if found is None:
+            return pe.statement(PREVIEW, SYNTH, roll)
+        tab, call = found
+        _, _, new = pe.write(tab.get_text(), call, roll)
+        return re.sub(rf"^(\s*){re.escape(call.player)}\b", rf"\g<1>{PREVIEW}", new, count=1)
+
+    def piano_notes(self, items: list[dict]) -> None:
+        """Where the roll sounds now: from ▶'s notes while it plays, else
+        from the edited player's."""
+        window = self.piano_window
+        if window is None or not items:
+            return
+        target = self._piano_target
+        name = PREVIEW if window.playing else (target[1] if target else "")
+        for item in items:
+            if name and item.get("player") == name:
+                bpm = float(self._clock_state.get("bpm") or 120)
+                window.show_event(int(item.get("n") or 0), bpm / 60.0)
+                return
+
+    def _piano_key(self, note: int, on: bool) -> None:
+        """A key of the roll clicked: the note on the live keyboard (which
+        adds its transpose itself)."""
+        transpose = int((self._keyboard_state or {}).get("transpose") or 0)
+        self.backend.keyboard_note(note - transpose, 100, on)
+
+    def piano_keyboard(self, state: dict | None) -> None:
+        """A `keyboard` event: the keys held light their rows. With step
+        input on, what is played until all keys are up again is one step
+        (a key, or a chord) at the frame."""
+        window = self.piano_window
+        if window is None or state is None:
+            return
+        transpose = int(state.get("transpose") or 0)
+        pressed = [int(n) + transpose for n in state.get("pressed") or ()]
+        window.show_pressed(pressed)
+        played = int(state.get("played") or 0)
+        before, self._piano_played = getattr(self, "_piano_played", None), played
+        chord = getattr(self, "_piano_chord", [])
+        if before is not None and played > before:
+            recent = [int(n) for n in state.get("recent") or ()]  # as they sounded
+            chord = [*chord, *recent[-min(played - before, len(recent)) :]]
+        if chord and not pressed:  # all keys up: the step is complete
+            if window.stepping.get():
+                window.step_input(chord)
+            chord = []
+        self._piano_chord = chord
+
+    def _piano_cue(self, on: bool) -> None:
+        self.backend.cue([PREVIEW], on)
+        self.say(f"piano roll: {'cue' if on else 'main'}")
+
+    def _piano_play(self, roll: pe.Roll) -> None:
+        if self.piano_window is not None and self.piano_window.cued:
+            self.backend.cue([PREVIEW], True)
+        code = (
+            f"try:\n    {PREVIEW}\nexcept NameError:\n    {PREVIEW} = Player({PREVIEW!r})\n"
+            + self._piano_statement(roll)
+        )
+        self.backend.execute(code)
+
+    def _piano_stop(self) -> None:
+        self.backend.execute(f"try:\n    {PREVIEW}.stop()\nexcept NameError:\n    pass")
+
+    def _piano_closed(self) -> None:
+        self.piano_window = None
+        self._piano_target = None
+
+
+def scale_name(source: str) -> str:
+    """`Scale.minor` -> "minor"; anything else as it is."""
+    source = source.strip()
+    return source.split(".", 1)[1] if source.startswith("Scale.") else source

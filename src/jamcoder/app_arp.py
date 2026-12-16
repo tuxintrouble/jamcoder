@@ -8,9 +8,11 @@ the next start; on goes off with each start."""
 
 from __future__ import annotations
 
-from . import arp_code, recording
+from . import arp_code, note_complete, recording
+from . import piano_edit as pe
 
 PLAYER_PREFIX = "a"  # a1, a2, …
+CHORD_PREFIX = "k"  # a chord taken from the keyboard: as a take, k1, k2, …
 AGENT_KEYS = ("on", "pattern", "rate", "octaves", "gate", "swing", "velocity", "latch")
 
 
@@ -119,9 +121,66 @@ class ArpPart:
 
         self.backend.keyboard_arp(None, None, name, handed)
 
+    def chord_to_code(self) -> None:
+        """The keys held now as a chord in the code: in the note list at the
+        cursor (in the line's scale, root and octave), else as a new player
+        below the cursor's block (in the clock's), with the live effects."""
+        tab = self.tab
+        state = self._keyboard_state or {}
+        transpose = int(state.get("transpose") or 0)
+        notes = sorted({int(n) + transpose for n in state.get("pressed") or ()})
+        if not notes:
+            self.say("chord: hold some keys first")
+            return
+        if tab is None or tab.plain:
+            self.say("chord: no tab for its code")
+            return
+        text, line = tab.text, tab.cursor_line
+        before = text.get(f"{max(1, line - 20)}.0", "insert")
+        after = note_complete.statement_after(text.get("insert", f"{line + 20}.0 lineend"))
+        found = note_complete.context(before, after)
+        steps, root, octave = self.note_scale(found.scale if found else None)
+        if found is not None:
+            root = found.root if found.root is not None else root
+            octave = found.octave if found.octave is not None else octave
+        degrees = [pe.degree_of_midi(n, steps, root, octave) for n in notes]
+        chord = pe.chord_text(degrees)
+        if found is not None:
+            tab._replace("insert", "insert", chord_insert(before, chord, after))
+            tab.text.focus_set()
+            self.say(f"chord {chord}")
+            return
+        used = {p.name for p in tab.players} | set(self.player_states)
+        name = recording.free_player(used, CHORD_PREFIX)
+        window = self.keyboard_window
+        synth = state.get("synth") or (window.synth.get() if window is not None else "pluck")
+        head = f"{name} >> {recording.synth_code(synth)}([{chord}], dur=4)"
+        self._insert_statement(tab, recording.with_fx(head, self.keyboard_effects()), run=False)
+        self.say(f"{name}: the chord {chord}; Ctrl+Enter plays it")
+
     def arp_take_code(self, take: dict, name: str, synth: str, grid: float) -> str:
         """A recording with the arpeggio: its notes, or short."""
         arp = take.get("arp") or {}
         if self.arp_prefs().get("record") == "short":
             return arp_code.compact_code(take, name, synth)
         return recording.to_code(take, name, synth, float(arp.get("rate") or grid))
+
+
+def chord_insert(before: str, chord: str, after: str = "") -> str:
+    """What goes in at the cursor of a note list: `(0, 2, 4)`; inside an open
+    `(` its notes alone; a comma before it after a note, after it before one."""
+    depth, opener = 0, ""
+    for char in reversed(before):
+        if char in ")]":
+            depth += 1
+        elif char in "([":
+            if not depth:
+                opener = char
+                break
+            depth -= 1
+    if opener == "(" and chord.startswith("("):
+        chord = chord[1:-1]
+    last = before.rstrip()[-1:]
+    chord = chord if last in ("[", "(", ",", "") else f", {chord}"
+    following = after.lstrip(" ")[:1]
+    return f"{chord}, " if following and (following.isdigit() or following in "(-.") else chord

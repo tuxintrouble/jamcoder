@@ -87,8 +87,13 @@ REPORT_AGAIN_SECONDS = 2.0  # the same error is logged again only after this
 # sos picks its own frequencies too, but stays in: as a sound surface.
 UNPITCHED = frozenset({
     "audioin", "brown", "clip", "gray", "gsynth", "hydra", "latoo", "lfnoise", "loop",
-    "mySynth", "play1", "play2", "shore", "stretch", "video", "vrender",
+    "mySynth", "play", "play1", "play2", "shore", "stretch", "video", "vrender",
 })  # fmt: skip
+
+
+TABLE_PART = 50_000  # numbers in one load_table message (about 0.5 MB)
+# synths JamCoder brings (.scd), loaded at each start as one's own are
+BUILTIN_SYNTHS = Path(__file__).resolve().parents[2] / "synth_files"
 
 
 def free_port() -> int:
@@ -233,7 +238,8 @@ class RenardoBackend(Backend):
         known = self.info.get("synth_folders") or {}
         out = [(f"Renardo's {kind}", str(known[kind])) for kind in ("synths", "effects")
                if known.get(kind)]  # fmt: skip
-        return [*out, ("your synths", str(paths.synth_dir()))]
+        return [*out, ("JamCoder's synths", str(BUILTIN_SYNTHS)),
+                ("your synths", str(paths.synth_dir()))]  # fmt: skip
 
     def _audio_device_options(self) -> list[Option]:
         """The sound card SuperCollider plays to; not with JACK (Linux):
@@ -293,9 +299,30 @@ class RenardoBackend(Backend):
         self._client.request("load_synth", reply, name=name, code=code)
 
     def _load_own_synths(self) -> None:
-        folder = paths.synth_dir()
-        if folder.is_dir():
-            self._client.request("load_synths", self._report, folder=str(folder))
+        """JamCoder's synths (jc_amsyn …), then one's own: one of the same name
+        wins; then the numbers they read (the DX7 voices)."""
+        for folder in (BUILTIN_SYNTHS, paths.synth_dir()):
+            if folder.is_dir():
+                self._client.request("load_synths", self._report, folder=str(folder))
+        try:
+            found = self.tables() if self.tables is not None else {}
+        except Exception as exc:  # the voices file: the synths load anyway
+            self._log(f"tables: {exc!r}")
+            found = {}
+        for buf, values in found.items():
+            if values:
+                self.load_table(buf, values)
+
+    def load_table(self, buf: int, values: list[float]) -> None:
+        """In parts of TABLE_PART numbers: a message stays well under the
+        protocol's limit however many voices there are."""
+        if not self._client.connected:
+            return
+        total = len(values)
+        for start in range(0, max(total, 1), TABLE_PART):
+            part = [round(v, 6) for v in values[start : start + TABLE_PART]]
+            self._client.request("load_table", self._report, buf=int(buf), values=part,
+                                 offset=start, total=total)  # fmt: skip
 
     def cue(self, players: list[str], on: bool | None = None) -> None:
         self._client.request("cue", self._report, players=list(players), on=on)
@@ -839,6 +866,14 @@ class RenardoBackend(Backend):
 
     def panic(self) -> None:
         self._client.request("panic", self._report)
+
+    def restart_players(self, on_done) -> None:
+        def reply(message: dict[str, Any]) -> None:
+            self._report(message)
+            names = [str(n) for n in message.get("players") or []] if message.get("ok") else []
+            self.post("call", {"fn": on_done, "arg": names})
+
+        self._client.request("restart_players", reply)
 
     def fetch(self, kind: str, on_done) -> None:
         def reply(message: dict[str, Any]) -> None:

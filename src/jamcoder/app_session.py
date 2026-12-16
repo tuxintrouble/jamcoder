@@ -351,5 +351,8 @@ class SessionPart:
             elif action in ("stop_all", "panic"):
                 getattr(self.backend, action)()
                 self.say(f"{name}: {action.replace('_', ' ')}")
+            elif action == "restart_players":
+                self.backend.restart_players(lambda names: None)
+                self.say(f"{name}: restart players")
         except (KeyError, TypeError, ValueError):
             self.log(f"session: bad request from {name}: {action}")

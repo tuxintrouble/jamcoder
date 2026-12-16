@@ -17,6 +17,7 @@ import time
 import tkinter as tk
 from collections.abc import Callable
 
+from . import menu_guard
 from .grid_view import BLINK_MS, mix
 from .page_bar import PageBar
 from .player_panel import flash
@@ -422,7 +423,7 @@ class MasterStrip:
         menu.add_command(label="learn a control", command=lambda: self.on_learn(True))
         if self.source:
             menu.add_command(label=f"forget {self.source}", command=lambda: self.on_learn(False))
-        menu.tk_popup(event.x_root, event.y_root)
+        menu_guard.popup(menu, event.x_root, event.y_root)
 
     def show(self, level: float, source: str = "", pan: float = 0.0) -> None:
         """The agent's master: its level, pan and the control bound to it."""

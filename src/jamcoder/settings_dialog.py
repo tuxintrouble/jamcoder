@@ -21,6 +21,18 @@ from .session import DEFAULT_PORT
 from .theme import DARK, FONT_FAMILY, UI_FONT_SIZE
 from .widgets import Tooltip
 
+# windows that can stay above the main window: key -> label (App.ON_TOP_WINDOWS)
+ON_TOP = {
+    "keyboard": "keyboard",
+    "looper": "looper",
+    "sample": "sample editor",
+    "beat": "beat editor",
+    "piano": "piano roll",
+    "record": "recording",
+    "browser": "browser",
+    "osc": "OSC stream",
+    "views": "views",
+}
 IDLE_LEVELS = ("dark", "dim", "medium", "bright")  # a waiting clip's pad (launch_grid.IDLE)
 DEFAULTS = {
     "name": "",
@@ -29,6 +41,7 @@ DEFAULTS = {
     "complete_after": AUTO_CHARS,
     "comment_stops": True,
     "auto_pair": True,
+    "note_keys": True,
     "ruler": 80,
     "block_colours": True,
     "line_numbers": True,
@@ -48,6 +61,7 @@ DEFAULTS = {
     "pv_fill": "rows",
     "pv_exclude": "dur, sus",
     "views_window": False,
+    "on_top": [],  # keys of ON_TOP
     "new_file_header": "",
     "track_colours": track_colours.PRESETS,
     "record_folder": "",
@@ -87,6 +101,7 @@ def cleaned(values: dict) -> dict:
         "complete_after": complete_after(values.get("complete_after")),
         "comment_stops": bool(values.get("comment_stops", True)),
         "auto_pair": bool(values.get("auto_pair", True)),
+        "note_keys": bool(values.get("note_keys", True)),
         "ruler": ruler(values.get("ruler", 80)),
         "block_colours": bool(values.get("block_colours", True)),
         "line_numbers": bool(values.get("line_numbers", True)),
@@ -108,6 +123,7 @@ def cleaned(values: dict) -> dict:
         "pv_fill": values.get("pv_fill") if values.get("pv_fill") in pp.FILLS else "rows",
         "pv_exclude": ", ".join(sorted(pp.exclude_names(values.get("pv_exclude", "dur, sus")))),
         "views_window": bool(values.get("views_window", False)),
+        "on_top": on_top(values.get("on_top")),
         "new_file_header": str(values.get("new_file_header") or "").rstrip(),
         "track_colours": str(values.get("track_colours") or "").strip(),
         "record_folder": str(values.get("record_folder") or "").strip(),
@@ -129,6 +145,12 @@ def cleaned(values: dict) -> dict:
             for edge in panels.EDGES
         },
     }
+
+
+def on_top(value) -> list[str]:
+    """The windows that stay on top, in the order of ON_TOP."""
+    given = set(value) if isinstance(value, (list, tuple, set)) else set()
+    return [key for key in ON_TOP if key in given]
 
 
 def gain_db(value) -> float:
@@ -685,6 +707,7 @@ class SettingsDialog(_Form):
         self.complete_after = tk.StringVar(value=str(after) if after else "off")
         self.comment_stops = tk.BooleanVar(value=bool(current["comment_stops"]))
         self.auto_pair = tk.BooleanVar(value=bool(current["auto_pair"]))
+        self.note_keys = tk.BooleanVar(value=bool(current["note_keys"]))
         self.block_colours = tk.BooleanVar(value=bool(current["block_colours"]))
         self.line_numbers = tk.BooleanVar(value=bool(current["line_numbers"]))
         column = ruler(current.get("ruler", 80))
@@ -705,6 +728,8 @@ class SettingsDialog(_Form):
         self.pv_fill = tk.StringVar(value=FILL_TEXT[current["pv_fill"]])
         self.pv_exclude = tk.StringVar(value=str(current["pv_exclude"]))
         self.views_window = tk.BooleanVar(value=bool(current["views_window"]))
+        chosen = on_top(current["on_top"])
+        self.on_top = {key: tk.BooleanVar(value=key in chosen) for key in ON_TOP}
         self.keep_runtime = tk.BooleanVar(value=bool(current["keep_runtime"]))
         self.record_folder = tk.StringVar(value=str(current["record_folder"]))
         self.record_format = tk.StringVar(value=str(current["record_format"]))
@@ -800,6 +825,19 @@ class SettingsDialog(_Form):
             ),
             "panels at that edge come up when the pointer rests there",
         )
+        keys = list(ON_TOP)
+        for first, (start, end) in enumerate(((0, 4), (4, len(keys)))):
+            box = self.frame()
+            self.row(
+                "stay on top" if first == 0 else "",
+                self.line(
+                    *(
+                        ttk.Checkbutton(box, variable=self.on_top[key], text=ON_TOP[key])
+                        for key in keys[start:end]
+                    )
+                ),
+                "these windows stay above the main window" if first == 0 else "",
+            )
 
     def _editor_page(self, page) -> None:
         """Writing code."""
@@ -811,12 +849,16 @@ class SettingsDialog(_Form):
         )
         aids = ttk.Frame(page, style="Panel.TFrame")
         ttk.Checkbutton(aids, variable=self.auto_pair, text="brackets in pairs").pack(side="left")
+        ttk.Checkbutton(aids, variable=self.note_keys, text="note keyboard").pack(
+            side="left", padx=(16, 0)
+        )
         ttk.Label(aids, text="line length").pack(side="left", padx=(16, 6))
         self._combo(aids, self.ruler, RULER_CHOICES, 6).pack(side="left")
         self.row(
             "typing",
             aids,
-            "( [ { \" ' come with their partner; a thin line after so many characters",
+            "( [ { \" ' come with their partner; a keyboard beside a note list being typed;"
+            " a thin line after so many characters",
         )
         box = self.frame()
         self.row(
@@ -1248,6 +1290,7 @@ class SettingsDialog(_Form):
                 "complete_after": self.complete_after.get(),
                 "comment_stops": self.comment_stops.get(),
                 "auto_pair": self.auto_pair.get(),
+                "note_keys": self.note_keys.get(),
                 "block_colours": self.block_colours.get(),
                 "line_numbers": self.line_numbers.get(),
                 "ruler": ruler(self.ruler.get()),
@@ -1281,6 +1324,7 @@ class SettingsDialog(_Form):
                 "pv_fill": next(k for k, v in FILL_TEXT.items() if v == self.pv_fill.get()),
                 "pv_exclude": self.pv_exclude.get(),
                 "views_window": self.views_window.get(),
+                "on_top": [key for key, var in self.on_top.items() if var.get()],
                 "keep_runtime": self.keep_runtime.get(),
                 "new_file_header": self.header.get("1.0", "end-1c"),
                 "track_colours": self.colour_rules.get("1.0", "end-1c"),

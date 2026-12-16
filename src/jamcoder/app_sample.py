@@ -80,6 +80,7 @@ class SampleEditorPart:
                 self.root, self.theme, self._sample_apply, self._sample_play, self._sample_loop,
                 self._sample_stop, self.open_sample_file, self._sample_closed, self._sample_save,
             )  # fmt: skip
+            self.keep_on_top("sample")
         stretch = call is not None and call.synth == "stretch"
         self.sample_window.show(name, sound, cut, player, stretch=stretch)
         self.sample_window.window.lift()

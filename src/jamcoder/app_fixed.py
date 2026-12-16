@@ -37,6 +37,7 @@ class FixedViewPart:
         )
         self.fixed_view.on_learn = self._fx_learn
         self.fixed_view.on_remove = self._fx_remove
+        self.fixed_view.on_swap = self._fx_swap
         self.fixed_view.on_fill = self._fx_fill
         self.fixed_view.on_go = self._fx_go
         self.fixed_view.on_new = self._fx_new
@@ -263,6 +264,16 @@ class FixedViewPart:
         row = page.knobs if place < fixed.ROW else page.faders
         row[place % fixed.ROW] = None
         self._fx_write(tab, pages, page)
+
+    def _fx_swap(self, place: int, other: int, number: int | None = None) -> None:
+        """Two places of a page change over (dragged, or the menu's move)."""
+        tab = self.tab
+        if tab is None:
+            return
+        pages = self._fx_pages(tab)
+        page = pages.get((self._fx_shown() if number is None else number) + 1)
+        if page is not None and fixed.swap(page, place, other):
+            self._fx_write(tab, pages, page)
 
     def _fx_choices(self, tab: EditorTab) -> list[str]:
         """`b1.lpf` for every player of the text: what their lines name

@@ -7,6 +7,7 @@ editor_live, shared editing in editor_shared.
 
 from __future__ import annotations
 
+import contextlib
 import itertools
 import re
 import time
@@ -15,7 +16,7 @@ from collections.abc import Callable
 from tkinter import font as tkfont
 from tkinter import ttk
 
-from . import bookmarks, collab, editing, indent, snippets
+from . import arg_lines, bookmarks, collab, editing, indent, note_complete, snippets, sounds
 from .blocks import Block, find_block
 from .documents import Document
 from .editor_live import InlineSlider, LivePart
@@ -24,7 +25,7 @@ from .find_bar import FindBar
 from .highlight import TAGS, Highlighter
 from .keys import breaking
 from .language import AUTO_CHARS, Language, PlayerLine, Problem, in_string, opens_by_itself
-from .popups import CompletionPopup, HelpPopup
+from .popups import CompletionPopup, HelpPopup, NoteKeys
 from .theme import DARK, FONT_FAMILY, blend
 from .tkindex import at, offset, position
 
@@ -58,6 +59,10 @@ class Host:
 
     def tab_failed(self, tab, text: str) -> None:
         """Something in the tab went wrong and was skipped (for the log)."""
+
+    def tab_learn(self, tab) -> bool:
+        """MIDI learn at the tab's cursor; False: there is nothing to learn from."""
+        return False
 
 
 CONTROL = 0x4  # the Ctrl bit in a Tk event's state
@@ -107,6 +112,7 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
         self.host = host or Host()
         self.find: FindBar | None = None  # made with the first Ctrl+F
         self.auto_complete = AUTO_CHARS  # letters before the list opens by itself; 0: never
+        self.note_keys = True  # note completion: a keyboard beside a note list being typed
         self.auto_pair = True  # ( [ { " ' come with their partner
         self._marks_job: str | None = None  # the matching bracket and the same words, soon
         self._typed: tuple[int, float] | None = None  # kind of the last typed character, when
@@ -208,6 +214,7 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
         )
         self.ruler.bind("<Button-1>", self._ruler_clicked)
         self.popup = CompletionPopup(self.text, theme)
+        self.keys_popup = NoteKeys(self.text, theme)
         self.help = HelpPopup(self.text, theme)
         # an empty editor says how to go on; the first letter takes it away
         self.hint = tk.Label(
@@ -234,7 +241,7 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
         self.text.bind("<Configure>", lambda e: self._draw_gutter())
         self.text.bind("<KeyRelease>", self._key_released, add=True)
         self.text.bind("<ButtonRelease-1>", self._clicked, add=True)
-        self.text.bind("<FocusOut>", lambda e: self.popup.hide(), add=True)
+        self.text.bind("<FocusOut>", lambda e: self._hide_popups(), add=True)
         self.text.bind("<Tab>", self._tab)
         for sequence in ("<Shift-Tab>", "<ISO_Left_Tab>"):  # X11 names Shift+Tab its own key
             try:
@@ -270,7 +277,7 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
         self.text.bind("<Up>", lambda e: self._popup_move(-1))
         self.text.bind("<Down>", lambda e: self._popup_move(1))
         self.text.bind("<<Accept>>", lambda e: self.accept_completion())
-        self.text.bind("<Destroy>", lambda e: self.popup.hide(), add=True)
+        self.text.bind("<Destroy>", lambda e: self._hide_popups(), add=True)
 
     def destroy(self) -> None:
         """Take the timers along: one that fires after the widgets are gone
@@ -340,6 +347,7 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
         numbers = 4 * self._char + 14 if self.show_numbers else 8  # 8: bookmark and colour
         self.gutter.configure(width=strip + numbers)
         self._draw_gutter()
+        self.event_generate("<<GutterSized>>")  # the app's fold arrow sits at the strip's edge
 
     def set_gutter(self, strip: bool | None = None, numbers: bool | None = None) -> None:
         """Show or hide the players' buttons and the line numbers."""
@@ -409,6 +417,7 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
         if self._loading:
             return
         self._take_local()
+        self.highlighter.touch(self._cursor()[0])  # its tags may be gone, its text the same
         self.document.dirty = True
         self.document.backed_up = False
         if self._highlight_job is None:
@@ -608,13 +617,22 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
             for start, end in spans:
                 text.tag_add("same_word", offset(start), offset(end))
 
+    def _hide_popups(self) -> None:
+        self.popup.hide()
+        self.keys_popup.hide()
+
     def _clicked(self, event=None) -> None:
         self.popup.hide()
         self.end_snippet()
         self._cursor_moved()
+        self.note_keys_follow()
 
     def _key_released(self, event) -> None:
         self._cursor_moved()
+        if event.keysym not in ("Up", "Down", "Return", "KP_Enter", "Escape", "Tab") and (
+            event.keysym not in _MODIFIER_KEYS
+        ):
+            self.note_keys_follow()
         if event.keysym in _MOVE_KEYS:
             self.popup.hide()
         elif (
@@ -689,8 +707,10 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
         found = self.language.complete(lines, line - first + 1, col)
         typed = before[found.start :] if found else ""
         opens = found is not None and (
-            self.popup.visible or opens_by_itself(typed, found.auto, self.auto_complete)
-        )
+            self.popup.visible
+            or opens_by_itself(typed, found.auto, self.auto_complete)
+            or (self.auto_complete > 0 and found.items[:1] and found.items[0].kind == "macro")
+        )  # `p1 >> pluck:`: the presets at once
         if found is None or (auto and not opens):
             self.popup.hide()
         elif len(found.items) == 1 and found.items[0].insert == typed:
@@ -704,7 +724,20 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
         would go with it."""
         item = self.popup.selected
         self.popup.hide()
-        if item is not None:
+        if item is not None and item.kind == "macro":  # `pluck:so`, `:du`: it is done
+            line, col = self._cursor()
+            typed = re.search(r"[\w-]*\Z", self._line_text()[:col]).group()
+            self._replace(at(line, col - len(typed)), "insert", item.insert)
+            self.expand_macro()
+        elif item is not None and item.kind == "preset":
+            synth, _, name = item.insert.partition("/")
+            sound = getattr(self.language, "presets", {}).get(synth, {}).get(name)
+            line, col = self._cursor()
+            typed = re.search(r"\w*\Z", self._line_text()[:col]).group()
+            self.text.delete(at(line, col - len(typed)), "insert")
+            if sound:
+                self.put_sound(sound)
+        elif item is not None:
             line, col = self._cursor()
             typed = re.search(r"\w*\Z", self._line_text()[:col]).group()
             new, after = item.insert, self.text.get("insert", "insert lineend")
@@ -718,18 +751,130 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
                 self._replace(at(line, col - len(typed)), "insert", new)
         return "break"
 
+    def expand_macro(self) -> bool:
+        """The macro before the cursor (language.expand): `p1 >> pluck:soft`,
+        `lpf=:knob`, `:Am7`, `:dub` … becomes its code, as one undo step
+        (Tab, a chosen item; `(` for a preset)."""
+        expand = getattr(self.language, "expand", None)
+        if expand is None or self.plain:
+            return False
+        line, col = self._cursor()
+        found = expand(self._line_text(), col, getattr(self.host, "note_scale", None))
+        if found is None:
+            return False
+        self.popup.hide()
+        learn = found.learn and getattr(self.host, "tab_learn", None)
+        with self._one_step():
+            self.text.delete(at(line, found.start), f"insert +{found.after}c")
+            if found.comment:
+                self._preset_comment(line, found.comment)
+            if found.sound is not None:
+                self._sound_in(found.sound)
+            elif not learn:
+                self.insert_snippet(found.snippet, separate=False)
+        if learn and not learn(self):  # no controller to learn from: the knob as code
+            with self._one_step():
+                self.insert_snippet(found.snippet, separate=False)
+        return True
+
+    def _preset_comment(self, line: int, preset: str) -> None:
+        """`# pluck:soft` over the player's line; one of an earlier preset
+        there gets replaced."""
+        indent = re.match(r"\s*", self.text.get(f"{line}.0", f"{line}.end")).group()
+        above = self.text.get(f"{line - 1}.0", f"{line - 1}.end") if line > 1 else ""
+        comment = f"{indent}# {preset}"
+        if re.fullmatch(r"\s*# \w+:[\w-]+\s*", above):
+            self.text.replace(f"{line - 1}.0", f"{line - 1}.end", comment)
+        else:
+            self.text.insert(f"{line}.0", comment + "\n")
+
+    def put_sound(self, sound: dict) -> None:
+        """A preset in the player line at the cursor: the values it names
+        come (at the end, Tab through them), the line's others stay (sounds.py)."""
+        with self._one_step():
+            self._sound_in(sound)
+
+    def _sound_in(self, sound: dict) -> None:
+        text = self.text
+        line, _ = self._cursor()
+        sound = dict(sound)
+        pattern = sound.pop(sounds.FIRST, None)
+        found = sounds.without(self.get_text(), line, set(sound), pattern)
+        if found is not None:
+            first, last, new, close = found
+            text.replace(f"{first}.0", f"{last}.end", new)
+            self.highlighter.touch(first, last)
+            text.mark_set("insert", at(*close))
+        if sound:  # a drum pattern alone: nothing more to add
+            before = text.get("insert linestart", "insert")
+            self.insert_snippet(sounds.joined(before) + sounds.snippet(sound), separate=False)
+
+    @contextlib.contextmanager
+    def _one_step(self):
+        """The changes inside as one undo step."""
+        text = self.text
+        text.edit_separator()
+        text.configure(autoseparators=False)
+        try:
+            yield
+        finally:
+            text.configure(autoseparators=True)
+            text.edit_separator()
+            self._merging = False
+
     def _space(self, event) -> None:
         """A blank ends the word: the list goes (Ctrl+Space opens it instead)."""
         if not event.state & CONTROL:
             self.popup.hide()
 
     def _popup_move(self, step: int) -> str | None:
-        if not self.popup.visible:
-            return None  # the normal cursor movement
-        self.popup.move(step)
+        if self.popup.visible:
+            self.popup.move(step)
+            return "break"
+        if self.keys_popup.visible:
+            self.keys_popup.move(step)
+            return "break"
+        return None  # the normal cursor movement
+
+    # --- note completion --------------------------------------------------------------
+
+    def note_keys_follow(self) -> None:
+        """Open, redraw or close the note keyboard for the place of the cursor."""
+        if not self.note_keys or self.plain:
+            self.keys_popup.hide()
+            return
+        line, col = self._cursor()
+        first = max(1, line - 20)
+        before = self.text.get(f"{first}.0", "insert")
+        after = note_complete.statement_after(self.text.get("insert", f"{line + 20}.0 lineend"))
+        notes = note_complete.context(before, after)
+        if notes is None:
+            self.keys_popup.hide()
+            return
+        steps, root, octave = self.host.note_scale(notes.scale)
+        if notes.root is not None:
+            root = notes.root
+        if notes.octave is not None:
+            octave = notes.octave
+        self.keys_popup.show(notes, steps, root, octave)
+
+    def accept_note(self) -> str:
+        """Enter on the note keyboard: the chosen degree in place of the
+        number being typed."""
+        from .piano_edit import degree_text
+
+        degree = self.keys_popup.selected
+        if degree is None:
+            return "break"
+        line, col = self._cursor()
+        typed = re.search(r"-?[\d./]*\Z", self._line_text()[:col]).group()
+        self._replace(at(line, col - len(typed)), "insert", degree_text(degree))
+        self.note_keys_follow()
         return "break"
 
     def _tab(self, event=None) -> str:
+        if self.popup.visible and not self._stops and self.expand_macro():
+            return "break"  # `:Am7` typed out: the macro, not what the list offers
         if self.popup.visible:
             return self.accept_completion()
         if self._stops:
@@ -737,6 +882,8 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
             return "break"
         if self._selected_lines() > 1:  # as everywhere: Tab moves the selected lines in
             self.shift_lines()
+            return "break"
+        if self.expand_macro():  # `pluck:soft`, also before a call that is there
             return "break"
         line, col = self._cursor()
         row = self._line_text()
@@ -770,6 +917,8 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
         return "break"
 
     def _return(self, event=None) -> str | None:
+        if self.keys_popup.visible and not self.popup.visible:
+            return self.accept_note()
         if self.popup.visible:
             if self.popup.selected is not None:  # Return takes the item, as Tab does,
                 return self.accept_completion()  # never a new line with the list open
@@ -884,6 +1033,8 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
         """( [ { " ' with their partner, ) ] } " ' over the one there; a
         selection gets put in the pair."""
         char = event.char
+        if char == "(" and not self.text.tag_ranges("sel") and self.expand_macro():
+            return "break"  # `p1 >> pluck:soft(`: the preset's call
         if not self.auto_pair or self.plain or not char or char not in PAIR_CHARS:
             return None
         if self.popup.visible:
@@ -936,6 +1087,25 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
         self._draw_gutter()
         return True
 
+    def arguments_lines(self) -> bool:
+        """Ctrl+J: the arguments of the call at the cursor one a line, or
+        back on one line (arg_lines), as one undo step; the cursor goes to
+        the statement's start. False if there is no call there."""
+        text = self.text
+        lines = text.get("1.0", "end-1c").split("\n")
+        found = arg_lines.statement(lines, self._cursor()[0])
+        if found is None:
+            return False
+        first, last = found
+        new = arg_lines.toggle("\n".join(lines[first - 1 : last]))
+        if new is None:
+            return False
+        self._replace(f"{first}.0", f"{last}.end", new)
+        text.tag_remove("sel", "1.0", "end")
+        text.mark_set("insert", f"{first}.end")
+        text.see("insert")
+        return True
+
     def delete_lines(self) -> None:
         """Ctrl+Shift+K: the selected lines (or the cursor's) go."""
         text = self.text
@@ -970,6 +1140,9 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
         return "break"
 
     def _escape(self, event=None) -> str:
+        if self.keys_popup.visible:  # first only the keyboard: typing goes on
+            self.keys_popup.hide()
+            return "break"
         self.popup.hide()
         self.end_snippet()
         self.host.tab_escape(self)
@@ -977,14 +1150,15 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
 
     # --- snippets --------------------------------------------------------------------
 
-    def insert_snippet(self, body: str) -> None:
+    def insert_snippet(self, body: str, separate: bool = True) -> None:
         """Insert at the cursor and select the first placeholder."""
         self.end_snippet()
         indent = self._line_text()[: self._cursor()[1]]
         if not indent.strip():  # keep the indentation for the following lines
             body = body.replace("\n", "\n" + indent)
         plain, stops = snippets.expand(body)
-        self.text.edit_separator()
+        if separate:
+            self.text.edit_separator()
         self.text.mark_set("snippet", "insert")
         self.text.mark_gravity("snippet", "left")
         self.text.insert("insert", plain)

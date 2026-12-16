@@ -6,8 +6,10 @@ of 1/2; everything else about the note (synth, effects, clock) is Renardo's.
 Renardo builds a note's bundle in `Server.get_bundle`, which asks
 `get_exit_node` for that last synth: this swaps it while a cued player's
 note is being built (`Player.push_osc_to_server` says whose). The keyboard
-(KEYBOARD) and the looper's input monitor (INPUT) can be cued too; with
-INPUT goes the hidden player that plays the input through effects (LIVE).
+(KEYBOARD), the looper's input monitor (INPUT) and the previews (PREVIEWS)
+can be cued too; with INPUT goes the hidden player that plays the input
+through effects (LIVE), with PREVIEWS the agent's preview player (PREVIEW),
+which stops after every preview and stays cued all the same.
 A note whose exit another hook made (audioin's seamless one) keeps it and
 gets the cue's `out`.
 
@@ -39,8 +41,10 @@ OUT_NODE = 1_999_940  # at the tail of the root, after every note
 PROBE_NODE = 1_999_990  # next to the looper's own
 KEYBOARD = "@keyboard"
 INPUT = "@input"
-SOURCES = (KEYBOARD, INPUT)  # cued by name, never "stopped" here
+PREVIEWS = "@preview"  # the browser's previews (and the editors' that use them)
+SOURCES = (KEYBOARD, INPUT, PREVIEWS)  # cued by name, never "stopped" here
 LIVE = "_jc_live"  # the looper's monitor through effects (runtime.LIVE_PLAYER)
+PREVIEW = "_ide_preview"  # the agent's player for previews (runtime.PREVIEW_PLAYER)
 DEFAULT_OUT = 2  # channels 3/4
 ACTIVE: Cue | None = None  # the one installed, for the keyboard (live_play.py)
 
@@ -111,7 +115,11 @@ class Cue:
     def cued(self, name: str | None) -> bool:
         """Notes of `name` go to the cue pair."""
         names = self.names
-        return name is not None and (name in names or (name == LIVE and INPUT in names))
+        return name is not None and (
+            name in names
+            or (name == LIVE and INPUT in names)
+            or (name == PREVIEW and PREVIEWS in names)
+        )
 
     def _exit(self, made: Any, node: int, bus: int, group_id: int, packet: dict) -> tuple[Any, int]:
         """The exit Renardo (or a hook before) `made`, to the cue pair:

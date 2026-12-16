@@ -92,3 +92,14 @@ def test_a_recording_with_a_gap():
     assert "delay" not in code
     swung = ac.compact_code(take([(i * 0.25, C) for i in range(16)], swing=0.5))
     assert swung == "k1 >> pluck([0], dur=1/4, sus=1/8, delay=[0, 1/16], scale=Scale.major)"
+
+
+def test_a_chord_goes_into_a_note_list_as_it_fits():
+    from jamcoder.app_arp import chord_insert
+
+    assert chord_insert("p1 >> pluck([", "(0, 2, 4)") == "(0, 2, 4)"
+    assert chord_insert("p1 >> pluck([0", "(0, 2, 4)") == ", (0, 2, 4)"
+    assert chord_insert("p1 >> pluck([0, ", "(0, 2, 4)") == "(0, 2, 4)"
+    assert chord_insert("p1 >> pluck([0, (", "(0, 2, 4)") == "0, 2, 4"  # in an open chord
+    assert chord_insert("p1 >> pluck([(0, 2), ", "4") == "4"
+    assert chord_insert("p1 >> pluck([", "(0, 2, 4)", "0, 1])") == "(0, 2, 4), "

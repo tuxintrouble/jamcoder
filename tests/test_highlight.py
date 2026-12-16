@@ -138,3 +138,14 @@ def test_real_set_tokenizes_cleanly():
         assert all(a.end <= b.start for a, b in zip(tokens, tokens[1:], strict=False))
     all_tags = {t.tag for _, tokens in changed for t in tokens}
     assert {"player", "synth", "number", "comment", "param"} <= all_tags
+
+
+def test_a_touched_line_is_coloured_again_with_its_text_the_same():
+    highlighter = Highlighter()
+    lines = ["p1 >> pluck([0])", "d1 >> play('x')"]
+    highlighter.update(lines)
+    assert highlighter.update(lines) == []
+    highlighter.touch(2)
+    assert [n for n, _ in highlighter.update(lines)] == [2]
+    highlighter.touch(1, 9)  # past the end: as far as there are lines
+    assert [n for n, _ in highlighter.update(lines)] == [1, 2]

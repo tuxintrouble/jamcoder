@@ -1,0 +1,12 @@
+jc_amsyn.json: the sounds of amsynth's factory banks, as presets of jc_amsyn
+
+amsynth, an analogue modelling synthesizer, is written by Nick Dowell and
+others, https://github.com/amsynth/amsynth, and licensed under the GNU
+General Public License, version 2 or later (GPL-2.0-or-later). Its sound
+banks come with it under the same license; their sounds were made by many
+people, named in the banks and in amsynth's AUTHORS file.
+
+JamCoder (GPL-3.0-or-later) brings them converted to the parameters of its
+own synth jc_amsyn (23 banks, 2660 sounds; scripts/make_amsyn_presets.py).
+They sound near amsynth, not the same. You may share and change them under
+the GPL: https://www.gnu.org/licenses/

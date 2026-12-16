@@ -64,6 +64,7 @@ SLOW_REQUESTS = frozenset(
         "play_file",
         "find_sample",
         "play_synth",
+        "restart_players",
         "midi_ports",
         "keyboard_port",
         "midi_roles",
@@ -399,6 +400,9 @@ class AgentServer:
             self._cancel_scheduled()
         return protocol.result_ok(msg_id)
 
+    def on_restart_players(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
+        return protocol.result_ok(msg_id, players=self.runtime.restart_players())
+
     def on_cue(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
         """Cue players ("@keyboard", "@input" too), `on` true or false, or
         null: each the other way."""
@@ -442,6 +446,22 @@ class AgentServer:
         if folder:
             names = self.runtime.own_synths().load_folder(Path(folder), done_for)
         return protocol.result_ok(msg_id, names=names)
+
+    def on_load_table(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
+        """Numbers into a buffer of the server (the DX7 voices); a
+        `table_loaded` event tells how it went."""
+        buf = int(message.get("buf") or 0)
+        values = list(message.get("values") or [])
+        offset = int(message.get("offset") or 0)
+        total = message.get("total")
+        last = total is None or offset + len(values) >= int(total)
+
+        def done(ok: bool, text: str) -> None:
+            if last or not ok:  # one event for the whole table
+                self.emit("table_loaded", buf=buf, ok=ok, message=text)
+
+        self.runtime.load_table(buf, values, done, offset, None if total is None else int(total))
+        return protocol.result_ok(msg_id)
 
     def on_panic(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
         try:

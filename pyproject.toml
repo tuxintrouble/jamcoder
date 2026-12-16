@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "jamcoder"
-version = "0.3.0"
+version = "0.4.0"
 description = "Live coding audio workstation, for Renardo (Tkinter)"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -48,7 +48,7 @@ markers = [
 [tool.ruff]
 line-length = 100
 target-version = "py311"
-extend-exclude = ["reference", "examples", "src/jamcoder/snippet_files", "src/jamcoder/learn/tutorials", "src/jamcoder/learn/examples", "src/jamcoder/learn/cheatsheet.py"]
+extend-exclude = ["reference", "examples", "src/jamcoder/snippet_files", "src/jamcoder/macro_files", "src/jamcoder/learn/tutorials", "src/jamcoder/learn/examples", "src/jamcoder/learn/cheatsheet.py"]
 
 [tool.ruff.lint]
 # SIM105 (contextlib.suppress) is left out: the explicit try/except is the house style.
@@ -64,7 +64,7 @@ max-complexity = 15  # the functions above it carry a noqa and are on the audit 
 
 [tool.coverage.run]
 source = ["jamcoder", "jamcoder_agent"]
-omit = ["*/snippet_files/*", "*/learn/tutorials/*", "*/learn/examples/*"]
+omit = ["*/snippet_files/*", "*/macro_files/*", "*/learn/tutorials/*", "*/learn/examples/*"]
 
 [tool.coverage.report]
 skip_covered = true

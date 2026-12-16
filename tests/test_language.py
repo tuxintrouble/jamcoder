@@ -1,5 +1,6 @@
 import pytest
 
+from jamcoder import macros, sounds
 from jamcoder.backends.renardo.language import RenardoLanguage, free_player, load_params
 from jamcoder.language import Language
 
@@ -227,21 +228,26 @@ def test_learn_code_uses_the_parameter_reference(lang):
 
 def test_help_for_parameters_synths_effects_and_names(lang):
     lang.scales = {"minor": [0, 2, 3, 5, 7, 8, 10]}
-    lang.presets = {"pads": {"default": "([0], dur=8)", "wide": "([0], room=0.9)"}}
+    lang.presets = {"pads": {"wide": {"room": "0.9", "mix": "0.5"}}}
     assert lang.help("lpf").split("\n") == [
         "lpf: Hz · default 0 (off) · try 200–8000 · low-pass cutoff in Hz",
         "bind: jcmidi.cc(21).hz(200, 8000, default=8000)",
         "lpf: effect (lpf=0, lpr=1)",
     ]
-    assert lang.help("acidbass") == "acidbass: synth\namp=1, cutoff=800, rq=0.3"
-    assert lang.help("pads").endswith("preset: default\npreset: wide")
+    assert lang.help("acidbass") == (
+        "acidbass: synth · Bass · Subtractive · like TB-303\n"
+        "LFPulse → RLPF with filter ADSR, glide by Lag\nno accent\namp=1, cutoff=800, rq=0.3"
+    )
+    assert lang.help("pads").endswith("preset wide: room=0.9, mix=0.5")
     assert lang.help("minor") == "Scale.minor: [0, 2, 3, 5, 7, 8, 10]"
     assert lang.help("PDur").startswith("PDur: PDur(3, 8): euclidean rhythm")
     lang.attributes.append("spack")
     assert lang.help("spack") == "spack: player keyword"
     assert lang.help("degree").endswith("bind: jcmidi.cc(21).deg(-7, 7)")
     assert lang.help("nonsense") == ""
-    assert lang.template("p1 >> pads", 10)[1] == "([0], dur=8)"  # the default preset wins
+    assert lang.template("p1 >> pads", 10)[1].startswith("(${1:[0, 2, 4]}, dur=${2:4}")
+    names = [i.label for i in lang.complete(["p1 >> pads([0], "], 1, 16).items]
+    assert names[0] == "♪ wide"  # the synth's presets first
     assert lang.player_name("play", "d1 >> play('x')") == "d2"
     assert lang.player_name("acidbass", "") == "b1" and lang.player_name("pluck", "") == "p1"
 
@@ -576,3 +582,52 @@ def test_a_parameter_twice_on_a_controls_page_is_flagged():
     found = [(p.line, p.start, p.message) for p in RenardoLanguage().lint(text)]
     assert found == [(2, 29, "b1.lpf is on this page already")]  # the second one
     assert RenardoLanguage().lint('jcctl.page(2, knobs=["b1.lpf"], faders=["p1.lpf"])') == []
+
+
+def test_a_preset_macro(lang):
+    lang.presets = {"pads": {"wide": {"room": "0.9"}}}
+    found = lang.expand("p1 >> pads:wide", 15)
+    assert found.start == 10 and found.comment == "pads:wide"
+    assert found.snippet == "(${1:[0, 2, 4]}, dur=${2:4}, room=${3:0.9})"
+    assert lang.expand("p1 >> pads:nope", 15) is None
+    assert [i.label for i in lang.complete(["p1 >> pads:w"], 1, 12).items] == ["♪ wide"]
+    line = "p1 >> pads:wide([0, 2], amp=1)"
+    found = lang.expand(line, 15)  # before a call: its sound only
+    assert found.sound == {"room": "0.9"} and not found.snippet
+    assert lang.expand("p1 >> pads:wide()", 15).after == 2  # the empty pair goes
+
+
+def test_a_drum_pattern_is_a_preset_of_play(lang):
+    lang.presets = sounds.load(None)
+    found = lang.expand("d1 >> play:rock", 15)
+    assert found.snippet.startswith('("<x   x   >') and found.comment == "play:rock"
+    assert lang.expand('d1 >> play:rock("x-o-", amp=1)', 15).sound["_"].startswith('"<x')
+
+
+def test_knob_chord_and_effects_macros(lang):
+    lang.presets = sounds.load(None)
+    found = lang.expand("p1 >> pluck([0], lpf=:knob", 26)
+    assert found.learn and found.start == 21
+    assert found.snippet == "jcmidi.cc(${1:21}).hz(200, 8000, default=8000)"
+    assert lang.expand("knob = 1; lpf=knob", 18) is None  # no :: a variable
+    major = lambda name: ([0, 2, 4, 5, 7, 9, 11], 0, 5)  # noqa: E731
+    found = lang.expand("p1 >> pluck([0, :Am7", 20, major)
+    assert found.start == 16 and found.snippet == "(5, 7, 9, 11)"
+    found = lang.expand("p1 >> pluck([:D, 2], root=2", 15, major)  # the line's root: D is 0
+    assert found.snippet == "(0, 2, 4)"
+    assert lang.expand("p1 >> pluck(dur=1, x=:Am7", 25, major) is None  # no note list
+    found = lang.expand("p1 >> pluck([0], :dub, dur=1)", 21)
+    assert found.sound["echo"] == "0.5" and found.after == 2  # its comma goes
+    assert lang.expand("x = :dub", 8) is None  # not in a player call
+    labels = [i.label for i in lang.complete(["p1 >> pluck([0], :d"], 1, 19).items]
+    assert labels == [":dub", ":dirt", ":dry"]
+    assert [i.label for i in lang.complete(["p1 >> pluck([0], lpf=:"], 1, 22).items][0] == ":knob"
+
+
+def test_macro_files(lang, tmp_path):
+    lang.macros = macros.load([macros.BUILTIN_DIR])
+    assert lang.expand("p1 >> pluck([0], lpf=:lin200-4000/16", 36).snippet == (
+        "linvar([200, 4000], 16)"
+    )
+    assert lang.expand("x = :e3/8", 9).snippet == "PDur(3, 8)"
+    assert lang.expand("x = e3/8", 8) is None

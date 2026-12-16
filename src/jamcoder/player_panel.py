@@ -17,6 +17,7 @@ from __future__ import annotations
 import tkinter as tk
 from collections.abc import Callable
 
+from . import menu_guard
 from . import player_params as pp
 from .grid_view import BLINK_MS
 from .page_bar import PageBar
@@ -116,7 +117,9 @@ class PlayerPanel(tk.Frame):
         self.devices.pack(side="left", padx=(16, 0))
         if self.on_mode is not None:  # mixer and launcher, in the same place
             self.tabs = view_tabs(head, theme, self.font, "player", self.on_mode)
-        self.pages = PageBar(head, theme, self.font, self.on_page, lambda n: self.on_go(n))
+        # grow: every page side by side, wider than the view; the bar scrolls
+        self._grow, self._grow_count, self._scroll_page = False, 1, 0
+        self.pages = PageBar(head, theme, self.font, self._turn, self._go)
         self.pages.pack(side="right", padx=(0, PAD))
         add = self._button(head, "+ parameter", lambda: self.on_add and self.on_add())
         add.pack(side="right", padx=(0, PAD))
@@ -145,11 +148,8 @@ class PlayerPanel(tk.Frame):
             on_jump=lambda _key: self.on_code() if self.on_code is not None else None,
             jumps=("code",),
         )
-        heads = tk.Frame(left, bg=theme["panel"])
-        heads.grid(row=0, column=1, sticky="n")
-        self.row_labels = [self._label(heads, heading) for heading in ("effects", "synth")]
-        for label in self.row_labels:  # synth below, on the faders
-            label.pack(side="top", anchor="e", padx=(PAD, HALF), pady=(18, 30))
+        # no names at the rows: the controls say what they are; a gap to the strip
+        tk.Frame(left, bg=theme["panel"], width=PAD + HALF).grid(row=0, column=1)
 
         self.master_holder = tk.Frame(body, bg=theme["panel"])  # the app puts the master there
         self.master_holder.pack(side="right", fill="y")
@@ -214,7 +214,7 @@ class PlayerPanel(tk.Frame):
             menu.add_command(label=f"{name} to controls", command=lambda: self.on_fix(name, row))
         if self.on_remove is not None:
             menu.add_command(label=f"remove {name}", command=lambda: self.on_remove(name))
-        menu.tk_popup(event.x_root, event.y_root)
+        menu_guard.popup(menu, event.x_root, event.y_root)
 
     def learn(self, name: str) -> None:
         if self.on_learn is not None:
@@ -264,8 +264,10 @@ class PlayerPanel(tk.Frame):
         number, count = page
         self.page = number
         self.device_page, device_colour = device
-        if grow:  # every page is there
-            self.pages.show(0, 1)
+        self._grow, self._grow_count = grow, count
+        if grow:  # every page is there, side by side: the bar scrolls to one
+            self._scroll_page = min(self._scroll_page, count - 1)
+            self.pages.show(self._scroll_page, count, self.device_page, device_colour)
         else:
             self.pages.show(number, count, self.device_page, device_colour)
         width = max(pp.SLOTS, len(entries) // 2)
@@ -277,9 +279,38 @@ class PlayerPanel(tk.Frame):
         self._marks(device_colour if self.device_page == number else "")
         self._fit_canvas(grow)
         self.after_idle(self._frame_window)
+        if grow and count > 1:
+            self.after_idle(lambda: self._scroll(self._scroll_page))
         self.empty.configure(text="" if any(entries) else "no parameters yet · + adds one")
         self.show_strip(column, player)
         self.set_focus(self.focus)
+
+    def _turn(self, step: int) -> None:
+        """◀ ▶ and the wheel: grown, the view scrolls a page; else the app turns it."""
+        if self._grow and self._grow_count > 1:
+            self._scroll(self._scroll_page + step)
+        else:
+            self.on_page(step)
+
+    def _go(self, page: int) -> None:
+        if self._grow and self._grow_count > 1:
+            self._scroll(page)
+        else:
+            self.on_go(page)
+
+    def _scroll(self, page: int) -> None:
+        """Grown: the view to the page's first column (the pages lie side by side)."""
+        page = max(0, min(self._grow_count - 1, page))
+        self._scroll_page = page
+        self.pages.show(page, self._grow_count, self.device_page, self.pages.colour)
+        column = page * pp.SLOTS - self.first_page * pp.SLOTS
+        frames = [c["frame"] for c in self.cells
+                  if c["column"] >= column and c["frame"].winfo_ismapped()]  # fmt: skip
+        total = self.grid_frame.winfo_reqwidth()
+        if not frames or total <= 1:
+            return
+        x = max(0, min(f.winfo_x() for f in frames) - HALF)
+        self.canvas.xview_moveto(0.0 if page == 0 else x / total)
 
     def _fit_canvas(self, grow: bool) -> None:
         self.grid_frame.update_idletasks()
@@ -345,13 +376,6 @@ class PlayerPanel(tk.Frame):
                 cell["mark"].place(relx=1.0, x=0, y=0, anchor="ne")
             else:
                 cell["mark"].place_forget()
-
-    def set_mixed(self, mixed: bool) -> None:
-        """Mixed in the code's order: the rows are knobs and faders, nothing more."""
-        for label, text in zip(
-            self.row_labels, ("knobs", "faders") if mixed else ("effects", "synth"), strict=True
-        ):
-            label.configure(text=text)
 
     def show_levels(self, levels: dict[str, list[float]]) -> None:
         """{player: [peak, rms]}: the strip's bar, the loudest of its players."""

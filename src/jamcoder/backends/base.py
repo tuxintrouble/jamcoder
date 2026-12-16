@@ -169,6 +169,11 @@ class Backend(ABC):
     def panic(self) -> None:
         self.stop_all()
 
+    def restart_players(self, on_done) -> None:
+        """Start again the players that played before the last stop all or
+        panic, as they were; `on_done(names)` on the GUI thread."""
+        on_done([])
+
     # Optional queries – return empty data when unsupported.
     def synths(self) -> list[dict[str, Any]]:
         """Known synths: [{name, args}]. A backend that learns them later
@@ -201,6 +206,14 @@ class Backend(ABC):
     def synth_folders(self) -> list[tuple[str, str]]:
         """(what, folder) of synth code to read: the runtime's own, one's own."""
         return []
+
+    # numbers for a synth to read, in a buffer of the server (the DX7 voices):
+    # `tables()` gives them at each engine start, {buffer: values}
+    tables: Callable[[], dict[int, list[float]]] | None = None
+
+    def load_table(self, buf: int, values: list[float]) -> None:
+        """Put `values` into buffer `buf`; a `table_loaded` event says how it went."""
+        return
 
     def load_synth(self, name: str, code: str, on_done: Callable[[bool, str], None]) -> None:
         """Load the SynthDef `code` as the synth `name`; `on_done(ok, message)`

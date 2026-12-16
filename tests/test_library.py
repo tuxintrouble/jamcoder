@@ -95,23 +95,6 @@ def test_favorites_are_kept(tmp_path):
     assert Favorites(path).items == set()
 
 
-def test_presets(tmp_path):
-    statement = "p1 >> pads([0, 2, 4], dur=4,\n           room=0.5)"
-    assert library.preset_from_statement(statement) == (
-        "pads",
-        "([0, 2, 4], dur=4,\n           room=0.5)",
-    )
-    assert library.preset_from_statement("x = 1") is None
-    library.save_preset(tmp_path, "pads", "wide room!", "([0], room=0.9)")
-    library.save_preset(tmp_path, "pads", "", "([0], dur=8)")
-    library.save_preset(tmp_path, "bass", "sub", "([0], oct=3)")
-    assert library.load_presets(tmp_path) == {
-        "bass": {"sub": "([0], oct=3)"},
-        "pads": {"default": "([0], dur=8)", "wide_room_": "([0], room=0.9)"},
-    }
-    assert library.load_presets(tmp_path / "none") == {}
-
-
 def test_piano_keys():
     keys = library.piano_keys()
     assert len(keys) == 13 and [k for k, black, _ in keys if black] == [1, 3, 6, 8, 10]

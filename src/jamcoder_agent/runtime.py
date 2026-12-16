@@ -33,6 +33,7 @@ from . import (
     meters,
     osc,
     own_synths,
+    protocol,
     smooth_time,
     synthcheck,
 )
@@ -102,7 +103,7 @@ def _plain(item: Any, depth: int = 0) -> Any:
         return text if len(text) <= 40 else text[:39] + "…"
 
 
-PREVIEW_PLAYER = "_ide_preview"  # hidden from players and notes events
+PREVIEW_PLAYER = cue.PREVIEW  # hidden from players and notes events
 LIVE_PLAYER = cue.LIVE  # the looper's live monitor with effects, hidden as well
 LIVE_DUR = 4  # beats a note of it lasts (audioin fades its notes into each other)
 SYNC_WAIT_STEPS = 40
@@ -335,6 +336,11 @@ class RenardoRuntime:
         # muting is read and written from the poll, MIDI, reader and clock threads
         self._mute_lock = threading.RLock()
         self._hook_mutes()
+        # player name -> what its last `>>` gave (a SynthDefProxy), and the
+        # players that played before the last stop all or panic
+        self._last_given: dict[str, Any] = {}
+        self._before_stop: list[str] = []
+        self._hook_given()
         loop_back.install()  # loop(…, tempo=…, rate=-1) from the right place
         self._sliders: dict[str, Any] = {}
         self._previews = 0
@@ -1046,6 +1052,62 @@ class RenardoRuntime:
         except Exception as exc:
             _report(exc)
 
+    def _hook_given(self) -> None:
+        """Note what every `p1 >> synth(...)` gives, to start the player
+        again as it was after a stop all or panic (which reset it)."""
+        try:
+            player_class = self.namespace["Player"]
+            original = player_class.__dict__.get("__rshift__")
+            if original is None or getattr(original, "_jc_given", False):
+                return
+            given = self._last_given
+
+            def rshift(player, other):
+                result = original(player, other)  # the sound first
+                try:
+                    name = str(player.__dict__.get("id"))
+                    if not name.startswith("_"):
+                        given[name] = other
+                except Exception as exc:
+                    _report(exc)
+                return result
+
+            rshift._jc_given = True  # type: ignore[attr-defined]
+            player_class.__rshift__ = rshift
+        except Exception as exc:
+            _report(exc)
+
+    def _note_playing(self) -> None:
+        """Before a stop all or panic: who plays now. A second stop with
+        nothing playing keeps the list."""
+        try:
+            names = []
+            for player in list(getattr(self._clock, "playing", [])):
+                name = str(player.__dict__.get("id"))
+                if name in self._last_given and name not in names:
+                    names.append(name)
+            if names:
+                self._before_stop = names
+        except Exception as exc:
+            _report(exc)
+
+    def restart_players(self) -> list[str]:
+        """Start again the players that played before the last stop all or
+        panic, with their last `>>`. One that plays now is left alone."""
+        started = []
+        for name in self._before_stop:
+            player = self.namespace.get(name)
+            given = self._last_given.get(name)
+            if player is None or given is None or player.__dict__.get("isplaying"):
+                continue
+            try:
+                with self._exec_lock:  # not in the middle of a block that runs
+                    player >> given
+                started.append(name)
+            except Exception as exc:
+                _report(exc)
+        return started
+
     def player_action(self, name: str, action: str) -> None:
         """stop, stop_at_bar, mute (toggle) or solo (toggle)."""
         player = self._player(name)
@@ -1110,7 +1172,8 @@ class RenardoRuntime:
         def send(player, *args, **kwargs):
             try:
                 attrs = player.__dict__
-                if not str(attrs.get("id")).startswith("_"):
+                name = str(attrs.get("id"))
+                if not name.startswith("_") or name in protocol.NOTED_HIDDEN:
                     note = {
                         "player": str(attrs.get("id")),
                         "synth": str(attrs.get("synthdef")),
@@ -1255,6 +1318,13 @@ class RenardoRuntime:
         audio = audio_in.AudioIn(self.namespace["Clock"].server, _report)
         audio.install(load=not os.environ.get("JAMCODER_NO_SYNTHCHECK"))
         self._audio_in = audio
+
+    def load_table(self, buf: int, values: list, done, offset: int = 0, total=None) -> None:
+        """Numbers in a buffer of the server for a synth to read (tables.py)."""
+        from . import tables
+
+        server, samples = self.namespace["Clock"].server, self.namespace["Samples"]
+        tables.load(server, samples, buf, values, done, offset, total)
 
     def own_synths(self) -> own_synths.OwnSynths:
         """Synths of one's own, from the IDE's .scd files (own_synths.py)."""
@@ -1870,11 +1940,13 @@ class RenardoRuntime:
         return float(beat)
 
     def stop_all(self) -> None:
+        self._note_playing()
         self._clock.clear()
 
     def panic(self) -> None:
         """Clear the clock and free every node. The second step is the one
         that silences the server, so it runs even if the first one fails."""
+        self._note_playing()
         try:
             self._clock.clear()
         finally:

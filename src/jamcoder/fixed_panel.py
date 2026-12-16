@@ -15,7 +15,7 @@ from __future__ import annotations
 import tkinter as tk
 from collections.abc import Callable
 
-from . import fixed
+from . import fixed, menu_guard
 from . import player_params as pp
 from .page_bar import PageBar
 from .player_panel import MARK_FONT_SIZE, NAME_CHARS, VALUE_CHARS, flash
@@ -31,8 +31,9 @@ AREA_LINE = 1  # the frame round what a device reaches (grow)
 FRAME_GAP = HALF  # between that frame and the controls in it
 
 
-DEVICE_ROWS = ("knobs", "faders")  # as the nanoKONTROL2 and most controllers have them
-NO_DEVICE_ROWS = ("row 1", "row 2")
+# no names at the rows: the controls say what they are (Sebastian, 2026-12-16)
+DEVICE_ROWS = ("", "")
+NO_DEVICE_ROWS = ("", "")
 
 
 class FixedPanel(tk.Frame):
@@ -55,6 +56,9 @@ class FixedPanel(tk.Frame):
         self.on_move, self.on_page, self.on_mode = on_move, on_page, on_mode
         self.on_learn: Callable[[int, int], None] | None = None  # right click, *learn*
         self.on_remove: Callable[[int, int], None] | None = None  # right click, *remove*
+        # (place, other place, page): dragged by the name, or the menu's moves
+        self.on_swap: Callable[[int, int, int], None] | None = None
+        self._dragged: tuple[int, int] | None = None  # (block, place) held by its name
         self.on_fill: Callable[[int, int], None] | None = None  # the "+" of an empty place
         self.on_go: Callable[[int], None] = lambda page: None  # a dot, or → n
         self.on_new: Callable[[], None] = lambda: None  # the page bar's "+"
@@ -157,6 +161,10 @@ class FixedPanel(tk.Frame):
         for widget in (knob.canvas, frame, player, name, value):
             widget.bind("<Button-3>", lambda event: self._menu(event, block, index))
             self.pages.wheel(widget)
+        for widget in (frame, player, name, value):  # not the knob: it turns
+            widget.bind("<ButtonPress-1>", lambda e: self._grab(block, index), add="+")
+            widget.bind("<ButtonRelease-1>", self._drop, add="+")
+            widget.configure(cursor="fleur")
         plus = tk.Label(frame, text="+", font=self.bold, bg=self.theme["panel"],
                         fg=self.theme["muted"], cursor="hand2")  # fmt: skip
         plus.bind("<Button-1>", lambda e: self.on_fill and self.on_fill(index, self._number(block)))
@@ -166,6 +174,25 @@ class FixedPanel(tk.Frame):
         Tooltip(frame, lambda: self._help(block, index), self.theme, self.font)
         return {"knob": knob, "player": player, "name": name, "value": value, "plus": plus,
                 "mark": mark, "frame": frame, "letter": "K" if row == 0 else "F"}  # fmt: skip
+
+    def _grab(self, block: int, index: int) -> None:
+        entry = self.blocks[block]["entries"][index]
+        self._dragged = (block, index) if entry is not None else None
+
+    def _drop(self, event) -> None:
+        """Let go over another place of the same page: the two change over."""
+        held, self._dragged = self._dragged, None
+        if held is None or self.on_swap is None:
+            return
+        under = self.winfo_containing(event.x_root, event.y_root)
+        block, index = held
+        for other, cell in enumerate(self.blocks[block]["cells"]):
+            widget = under
+            while widget is not None and widget is not cell["frame"]:
+                widget = widget.master
+            if widget is not None and other != index:
+                self.on_swap(index, other, self._number(block))
+                return
 
     def _number(self, block: int) -> int:
         return self.blocks[block]["number"] if block < len(self.blocks) else 0
@@ -178,9 +205,22 @@ class FixedPanel(tk.Frame):
         menu = tk.Menu(self, tearoff=0, bg=self.theme["panel"], fg=self.theme["fg"])
         if entry[6] and self.on_learn is not None:
             menu.add_command(label=f"learn {label}", command=lambda: self.on_learn(index, number))
+        if self.on_swap is not None:
+            column, row = index % fixed.ROW, index // fixed.ROW
+            swap = self.on_swap
+            if column > 0:
+                menu.add_command(
+                    label="← move left", command=lambda: swap(index, index - 1, number)
+                )
+            if column < fixed.ROW - 1:
+                menu.add_command(
+                    label="move right →", command=lambda: swap(index, index + 1, number)
+                )
+            other = index + fixed.ROW if row == 0 else index - fixed.ROW
+            menu.add_command(label="↕ to the other row", command=lambda: swap(index, other, number))
         if self.on_remove is not None:
             menu.add_command(label=f"remove {label}", command=lambda: self.on_remove(index, number))
-        menu.tk_popup(event.x_root, event.y_root)
+        menu_guard.popup(menu, event.x_root, event.y_root)
 
     def _help(self, block: int, index: int) -> str:
         entry = self.blocks[block]["entries"][index]

@@ -188,6 +188,7 @@ def test_settings_values_are_cleaned():
         "complete_after": 1,  # the default
         "comment_stops": True,  # Ctrl+/ stops the players of the lines
         "auto_pair": True,  # ( [ { " ' typed with their partner
+        "note_keys": True,  # a keyboard beside a note list being typed
         "ruler": 80,  # the line after 80 characters
         "block_colours": True,  # a line beside the code in the block's colour
         "line_numbers": True,
@@ -207,6 +208,7 @@ def test_settings_values_are_cleaned():
         "pv_fill": "rows",
         "pv_exclude": "dur, sus",
         "views_window": False,  # mixer, player view, launcher under the editor
+        "on_top": [],  # no window above the main window
         "new_file_header": "",
         "track_colours": "",
         "record_folder": "",
@@ -389,3 +391,10 @@ def test_guessing_tokens_locks_the_door(fast):
         assert at_host.empty() is None
     finally:
         host.close()
+
+
+def test_windows_on_top_are_known_ones_in_a_fixed_order():
+    from jamcoder.settings_dialog import cleaned
+
+    assert cleaned({"on_top": ["views", "nonsense", "keyboard"]})["on_top"] == ["keyboard", "views"]
+    assert cleaned({"on_top": "keyboard"})["on_top"] == []

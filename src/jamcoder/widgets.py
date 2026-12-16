@@ -191,7 +191,10 @@ def hover_ring(widget: tk.Widget, theme: dict, rest: str | None = None) -> None:
 class Tooltip:
     """Short help text shown when the mouse rests on a widget."""
 
-    def __init__(self, widget: tk.Misc, text: Callable[[], str], theme: dict, font) -> None:
+    def __init__(self, widget: tk.Misc, text: Callable[[], str] | str, theme: dict, font) -> None:
+        """`text`: the help, or a function that says it when it is shown."""
+        if isinstance(text, str):
+            text = (lambda said: lambda: said)(text)
         self.widget, self.text, self.theme, self.font = widget, text, theme, font
         self.tip: tk.Toplevel | None = None
         self.job: str | None = None
@@ -220,6 +223,76 @@ class Tooltip:
     def hide(self, event=None) -> None:
         if self.job is not None:
             self.widget.after_cancel(self.job)
+            self.job = None
+        if self.tip is not None:
+            self.tip.destroy()
+            self.tip = None
+
+
+def entry_keys(root: tk.Misc) -> None:
+    """Fields (fx, search …) as elsewhere: Ctrl+A chooses all of it (Tk's
+    X11 default goes to the start), Ctrl+End and Ctrl+Home to the end and
+    the start; before the app's own keys, which then do not reach the editor."""
+
+    def select_all(event) -> str:
+        event.widget.selection_range(0, "end")
+        event.widget.icursor("end")
+        return "break"
+
+    def move(event, where) -> str:
+        event.widget.selection_clear()
+        event.widget.icursor(where)
+        return "break"
+
+    for cls in ("Entry", "TEntry", "TCombobox", "Spinbox", "TSpinbox"):
+        root.bind_class(cls, "<Control-a>", select_all)
+        root.bind_class(cls, "<Control-End>", lambda e: move(e, "end"))
+        root.bind_class(cls, "<Control-Home>", lambda e: move(e, 0))
+
+
+class RowTip:
+    """A tooltip for the rows of a Treeview: `text(row)` says it for the row
+    under the pointer ("" for none); it follows the pointer from row to row."""
+
+    def __init__(self, tree, text: Callable[[str], str], theme: dict, font) -> None:
+        self.tree, self.text, self.theme, self.font = tree, text, theme, font
+        self.row = ""
+        self.tip: tk.Toplevel | None = None
+        self.job: str | None = None
+        tree.bind("<Motion>", self._moved, add="+")
+        for sequence in ("<Leave>", "<ButtonPress>", "<KeyPress>", "<MouseWheel>"):
+            tree.bind(sequence, self.hide, add="+")
+
+    def _moved(self, event) -> None:
+        row = self.tree.identify_row(event.y)
+        if row == self.row:
+            return
+        self.hide()
+        self.row = row
+        if row:
+            self.job = self.tree.after(TOOLTIP_MS, lambda: self._show(event.y))
+
+    def _show(self, y: int) -> None:
+        self.job = None
+        if not self.tree.exists(self.row):
+            return
+        text = self.text(self.row)
+        if not text:
+            return
+        box = self.tree.bbox(self.row) or (0, y, 0, 20)
+        top = self.tree.winfo_rooty() + box[1]
+        x = self.tree.winfo_rootx() + 40
+        self.tip = tip = tk.Toplevel(self.tree)
+        tip.wm_overrideredirect(True)
+        tk.Label(tip, text=text, bg=self.theme["select"], fg=self.theme["fg"], font=self.font,
+                 padx=4, justify="left", wraplength=640).pack()  # fmt: skip
+        place_popup(tip, x, top + box[3] + 4, top)
+
+    def hide(self, event=None) -> None:
+        if event is not None and str(event.type) != "Motion":
+            self.row = ""  # the next move over the same row shows it again
+        if self.job is not None:
+            self.tree.after_cancel(self.job)
             self.job = None
         if self.tip is not None:
             self.tip.destroy()

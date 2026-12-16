@@ -29,6 +29,7 @@ from . import (
     documents,
     learn,
     library,
+    menu_guard,
     numbers,
     panels,
     prompts,
@@ -40,6 +41,7 @@ from . import (
 from . import theme as themes
 from .about import HOME, AboutDialog
 from .app_arp import ArpPart
+from .app_beat import BeatEditorPart
 from .app_commands import CommandsPart
 from .app_files import FilesPart
 from .app_fixed import FixedViewPart
@@ -48,7 +50,8 @@ from .app_looper import LooperPart
 from .app_mixer import MixerViewPart
 from .app_palettes import PalettesPart
 from .app_panels import PanelPart
-from .app_player import PlayerViewPart
+from .app_piano import PianoRollPart
+from .app_player import FOLD_FONT, PlayerViewPart
 from .app_sample import SampleEditorPart
 from .app_session import SessionPart
 from .app_stage import StagePart
@@ -68,14 +71,16 @@ from .popups import Palette
 from .projection import Projection
 from .recorder import Recorder
 from .settings_dialog import LIVE_KEYS, SettingsDialog, ruler
+from .settings_dialog import on_top as on_top_setting
 from .setup_window import SetupDialog
 from .theme import FONT_FAMILY, UI_FONT_SIZE, blend
 from .tkindex import at
-from .widgets import Tooltip
+from .widgets import Tooltip, hover_ring
 
 OSC_KEPT = 300  # OSC lines kept for the projection
 SIZE = "1200x800"  # of the main window at the start
 SASH = 7  # height of the handle between editor and panels
+SCROLL_W = 15  # the editor's scrollbar: the folded right arrow stays left of it
 HOVER_MS = 100  # how often the pointer is looked at for auto-hide
 DRAIN_MS = 15
 LIVE_PICK_SECONDS = 2.0  # Shift+F9 again within this counts on from our own pick
@@ -140,6 +145,21 @@ def status_text(payload: dict) -> str:
     return f"{backend}: {state}"
 
 
+# the windows that can stay on top (settings ON_TOP): the App's attribute
+# holding each, an object with `.window` or the Toplevel itself
+ON_TOP_WINDOWS = {
+    "keyboard": "keyboard_window",
+    "looper": "looper_window",
+    "sample": "sample_window",
+    "beat": "beat_window",
+    "piano": "piano_window",
+    "record": "record_window",
+    "browser": "browser",
+    "osc": "osc_window",
+    "views": "_views_win",
+}
+
+
 class App(
     SessionPart,
     PanelPart,
@@ -150,6 +170,8 @@ class App(
     LooperPart,
     ArpPart,
     SampleEditorPart,
+    BeatEditorPart,
+    PianoRollPart,
     CommandsPart,
     FilesPart,
     PalettesPart,
@@ -174,6 +196,7 @@ class App(
         self.instance.claim()
         self.config_dir = Path(config_dir or library.config_dir())
         self.snippet_dir = Path(snippet_dir or self.config_dir / "snippets")
+        self.macro_dir = self.config_dir / "macros"
         self.settings = library.load_settings(self.config_dir)
         self.theme_name = tk.StringVar(value=theme or self.settings.get("theme") or themes.DEFAULT)
         self._theme_rejected: list[str] = []
@@ -219,6 +242,8 @@ class App(
         self.show_console = tk.BooleanVar(value=bool(self.settings.get("console", True)))
         # the players' buttons left of the line numbers (View menu)
         self.show_player_strip = tk.BooleanVar(value=bool(self.settings.get("player_strip", True)))
+        # the status row's ▸ at the right: the right dock folded away (console, OSC)
+        self.right_folded = bool(self.settings.get("right_folded", False))
         self.console_place = tk.StringVar(
             value=panels.console_side(self.settings.get("console_side"))
         )
@@ -267,6 +292,7 @@ class App(
         self.root.bind("<Leave>", self._mouse_left, add="+")
         self.root.after(documents.AUTOSAVE_SECONDS * 1000, self._autosave)
         self.backend.configure(self.settings.get(self.backend.name) or {})
+        self.backend.tables = self._synth_tables
         self.backend.start()
         if self.backend.name == "renardo" and self.settings.get("setup_check", True):
             self._check_setup_soon()
@@ -347,6 +373,11 @@ class App(
                     self._show_midi()
         elif name == "synth_loaded":  # the synth folder, at each engine start
             self.log(f"caw: synth {payload.get('message', '')}")
+        elif name == "table_loaded":  # the DX7 voices
+            if payload.get("ok"):
+                self.log(f"caw: jc_fmsyn voices: {payload.get('message', '')}")
+            else:
+                self.log(f"caw: jc_fmsyn voices not loaded: {payload.get('message', '')}")
         elif name == "log":
             self.log(payload.get("text", ""))
         elif name == "stale":  # Renardo runs the agent's code of before a change
@@ -419,6 +450,7 @@ class App(
             self.status_keys.set(keys_text(self._keyboard_state))
             if self.keyboard_window is not None and self._keyboard_state is not None:
                 self.keyboard_window.show_state(self._keyboard_state)
+            self.piano_keyboard(self._keyboard_state)
             self._keyboard_placed()
 
     # --- UI ---------------------------------------------------------------------
@@ -489,9 +521,18 @@ class App(
 
         self._build_menu()
 
-        # the load as thin bars, then panic: at the right of the tabs' row (placed
-        # there once the notebook is built), no row of their own
+        # a row of its own under the menu: the tab list at the left; the load as
+        # thin bars, stop, replay and panic at the right. Not beside the tabs: with
+        # many documents in a small window it would cover them
         self.toolbar = toolbar = tk.Frame(root, bg=theme["panel"])
+        toolbar.pack(side=tk.TOP, fill=tk.X)
+        tabs = tk.Label(toolbar, text="☰ tabs", bg=theme["panel"], fg=theme["fg"],
+                        font=ui_font, padx=6, cursor="hand2")  # fmt: skip
+        tabs.pack(side=tk.LEFT, padx=(6, 0), pady=1)
+        tabs.bind("<Button-1>", lambda e: self.tab_list())
+        hover_ring(tabs, theme)
+        Tooltip(tabs, lambda: "every open document · Ctrl+Shift+A", theme, ui_font)
+        self.tab_list_button = tabs
         panic = tk.Label(
             toolbar,
             text="panic",
@@ -501,9 +542,23 @@ class App(
             padx=8,
             cursor="hand2",
         )
-        panic.pack(side=tk.RIGHT, padx=(16, 14), pady=1)
+        panic.pack(side=tk.RIGHT, padx=(6, 14), pady=1)
         panic.bind("<Button-1>", lambda e: self.panic())
         self.panic_button = panic
+        # beside panic: stop all and start again what played before (Ctrl+F10)
+        self.transport_buttons = {}
+        for name, sign, tip, command in (
+            ("replay", "↻", "start again what played · Ctrl+F10", self.restart_players),
+            ("stop", "■", "stop all · Ctrl+.", self.stop_all),
+        ):
+            button = tk.Label(toolbar, text=sign, bg=theme["panel"], fg=theme["fg"],
+                              font=(FONT_FAMILY, UI_FONT_SIZE + 4), padx=6, pady=0,
+                              cursor="hand2")  # fmt: skip
+            button.pack(side=tk.RIGHT, padx=(6, 0), pady=1)
+            button.bind("<Button-1>", lambda e, c=command: c())
+            hover_ring(button, theme)
+            Tooltip(button, lambda t=tip: t, theme, ui_font)
+            self.transport_buttons[name] = button
         self.status_load = tk.StringVar(value="")  # the whole load as text, a tooltip
         self.meters = {}
         for name in ("SC", "RAM", "CPU"):  # right-aligned: from the right edge
@@ -599,13 +654,23 @@ class App(
         self.notebook.bind("<ButtonPress-2>", lambda e: self._tab_pressed(e, anywhere=True))
         split.add(self.notebook, weight=1)
         pane.add(split, weight=1)
-        self.toolbar.place(in_=self.notebook, relx=1.0, y=1, anchor="ne")
-        self.toolbar.lift()
         # the docks: at the right their panels are stacked, at the bottom side by side
         self.docks = {
             "right": ttk.PanedWindow(split, orient=tk.VERTICAL),
             "bottom": ttk.PanedWindow(pane, orient=tk.HORIZONTAL),
         }
+        # in the middle of each side, as the views' arrow at the bottom: the
+        # players' buttons at the left edge, the right dock beside its handle
+        self.fold_arrows = {}
+        for edge, command in (("left", self.fold_strip), ("right", self.fold_right)):
+            arrow = tk.Label(root, bg=theme["panel"], fg=theme["fg"], font=FOLD_FONT,
+                             padx=1, pady=6, cursor="hand2")  # fmt: skip
+            arrow.bind("<Button-1>", lambda e, c=command: c())
+            Tooltip(arrow, lambda e=edge: self._fold_tip(e), theme, ui_font)
+            self.fold_arrows[edge] = arrow
+        split.bind("<Configure>", lambda e: self._place_fold_arrows(), add=True)
+        self.docks["right"].bind("<Configure>", lambda e: self._place_fold_arrows(), add=True)
+        self._show_fold_arrows()
         self.osc_dock = None
         self._build_console()
         self._place_osc()
@@ -757,7 +822,7 @@ class App(
         )
         menu.add_command(label="Copy", command=lambda: widget.event_generate("<<Copy>>"))
         menu.add_command(label="Copy all", command=lambda: self.copy(everything()))
-        widget.bind("<Button-3>", lambda e: menu.tk_popup(e.x_root, e.y_root))
+        widget.bind("<Button-3>", lambda e: menu_guard.popup(menu, e.x_root, e.y_root))
 
     def copy(self, text: str) -> None:
         self.root.clipboard_clear()
@@ -804,12 +869,62 @@ class App(
         """Status line after a file operation went wrong, e.g. "cannot save: …"."""
         self.say(f"{what}: {exc.strerror or exc}", error=True)
 
+    def fold_strip(self) -> None:
+        """The status row's left arrow: the players' buttons in the margin off or on."""
+        self.show_player_strip.set(not self.show_player_strip.get())
+        self._player_strip_toggled()
+
+    def fold_right(self, fold: bool | None = None) -> None:
+        """The status row's right arrow: the right dock (console, OSC) away or back."""
+        self.right_folded = (not self.right_folded) if fold is None else fold
+        self.settings["right_folded"] = self.right_folded
+        self._place_docks()
+        self._show_fold_arrows()
+        self._save_settings()
+
+    def _fold_tip(self, edge: str) -> str:
+        if edge == "left":
+            return "player buttons" if not self.show_player_strip.get() else "fold player buttons"
+        return "show side panels" if self.right_folded else "fold side panels"
+
+    def _show_fold_arrows(self) -> None:
+        arrows = getattr(self, "fold_arrows", {})
+        if "left" in arrows:
+            arrows["left"].configure(text="◂" if self.show_player_strip.get() else "▸")
+        if "right" in arrows:
+            arrows["right"].configure(text="◂" if self.right_folded else "▸")
+        self._place_fold_arrows()
+
+    def _place_fold_arrows(self) -> None:
+        """Left: between the players' buttons and the line numbers (at the
+        editor's left edge while they are away); right: just right of the handle of
+        the right dock, or, folded, at the editor's right edge (by its scrollbar)."""
+        arrows, split = getattr(self, "fold_arrows", {}), getattr(self, "split", None)
+        if not arrows or split is None or self._closed:
+            return
+        tab, strip = self.tab, 0
+        if tab is not None and tab.winfo_ismapped():
+            strip = max(0, tab._sized_strip)
+            edge = tab.gutter.winfo_rootx() - split.winfo_rootx() + strip
+        if strip:  # just right of the strip, before the numbers: clear of its B
+            arrows["left"].place(in_=split, x=edge + 2, rely=0.5, anchor="w")
+        else:
+            arrows["left"].place(in_=split, x=0, rely=0.5, anchor="w")
+        dock = self.docks["right"]
+        if str(dock) in split.panes() and dock.winfo_ismapped():
+            arrows["right"].place(in_=split, relx=0.0, x=dock.winfo_x(), rely=0.5, anchor="w")
+        else:
+            arrows["right"].place(in_=split, relx=1.0, x=-SCROLL_W, rely=0.5, anchor="e")
+        for arrow in arrows.values():
+            arrow.lift()
+
     def _player_strip_toggled(self) -> None:
         """View > Player switches in the margin: ○ S M R left of the line numbers, every tab."""
         shown = self.show_player_strip.get()
         for tab in self.tabs:
             tab.set_gutter(strip=shown)
         self.settings["player_strip"] = shown
+        self._show_fold_arrows()
         self._save_settings()
 
     def toggle_fullscreen(self) -> None:
@@ -862,6 +977,8 @@ class App(
             ("o", self.toggle_loop_record),
             ("r", self.toggle_record_window),
             ("j", self.toggle_console),
+            ("d", self.open_beat_editor),  # drums
+            ("i", self.open_piano_roll),  # instrument
         ]
 
     def _iso_left_tab(self) -> list[str]:
@@ -903,6 +1020,8 @@ class App(
             return
         if tab is not None:
             tab.show_notes(items)
+        self.beat_notes(items)
+        self.piano_notes(items)
 
     def _conn_colour(self) -> str:
         """Green means sound: a guest has the host's, offline is fine but silent."""
@@ -1026,7 +1145,8 @@ class App(
         self.say(f"{player.name}: {'main' if cued else 'cue'}{when}")
 
     def cue_source(self, name: str) -> None:
-        """The keyboard ("@keyboard") or the looper's input ("@input"): cue / main."""
+        """The keyboard ("@keyboard"), the looper's input ("@input") or the
+        previews ("@preview"): cue / main."""
         cued = name in self.cued_names
         self.backend.cue([name], not cued)
         self.say(f"{name.lstrip('@')}: {'main' if cued else 'cue'}")
@@ -1039,10 +1159,18 @@ class App(
 
     def show_cued(self) -> None:
         """The cue switches of the keyboard and the looper, as the runtime says."""
-        for window, name in ((self.keyboard_window, "@keyboard"), (self.looper_window, "@input")):
+        windows = (
+            (self.keyboard_window, "@keyboard"),
+            (self.looper_window, "@input"),
+            (self.browser, "@preview"),
+        )
+        for window, name in windows:
             switch = getattr(window, "cue_switch", None)
-            if switch is not None:
-                switch.show(name in self.cued_names)
+            if switch is not None and getattr(window, "window", None) is not None:
+                try:
+                    switch.show(name in self.cued_names)
+                except tk.TclError:  # closed meanwhile
+                    pass
 
     def stop_cued(self) -> None:
         self.backend.cue_stop()
@@ -1100,6 +1228,11 @@ class App(
                 self._sound(tab, "player_action", player=name, action="stop")
             self.say(f"{', '.join(dict.fromkeys(players))} stop")
 
+    def arguments_lines(self) -> None:
+        tab = self.tab
+        if tab is not None and not tab.arguments_lines():
+            self.say("no call here: put the cursor in a player line")
+
     def midi_learn(self) -> None:
         """Ctrl+L on a number or behind a bare `=`, then move a knob or fader:
         that control is written there, with a range that fits the parameter."""
@@ -1138,6 +1271,13 @@ class App(
             self.say(f"learned: {code}")
 
         self.backend.controller_learn(learned, self._controller_name or None)
+
+    def tab_learn(self, tab: EditorTab) -> bool:
+        """`lpf=:knob`: MIDI learn behind the `=`, where a controller runs."""
+        if tab is not self.tab or not self.backend.capabilities.controller:
+            return False
+        self.midi_learn()
+        return True
 
     def tab_escape(self, tab: EditorTab) -> None:
         if self._learning is tab or self._learning in ("master", "arp"):
@@ -1264,6 +1404,19 @@ class App(
         self._tell_host("panic")
         self.say("panic")
 
+    def restart_players(self) -> None:
+        """Ctrl+F10: the players that played before the last stop all or
+        panic start again at the bar, with their last `>>`."""
+
+        def done(names: list[str]) -> None:
+            self.say(f"restart: {' '.join(names)}" if names else "restart: none to start")
+
+        if not self._guest():
+            self.backend.restart_players(done)
+        else:
+            self.say("restart players")
+        self._tell_host("restart_players")
+
     # --- about and settings ------------------------------------------------------
 
     def toggle_keyboard(self) -> None:
@@ -1291,7 +1444,7 @@ class App(
                 self.root,
                 self.theme,
                 lambda note, velocity, on: self.backend.keyboard_note(note, velocity, on),
-                self.backend.keyboard_synth,
+                self._keyboard_synth,
                 self.backend.live_synths(),
                 self._keyboard_closed,
                 self.toggle_recording,
@@ -1306,7 +1459,10 @@ class App(
                 regrid=self.regrid_take,
                 fx=str(self.settings.get("keyboard_fx") or ""),
                 cue=self._cue_keyboard if self.backend.capabilities.cue else None,
+                presets=lambda synth: getattr(self.backend.language, "presets", {}).get(synth, {}),
+                chord=self.chord_to_code,
             )
+            self.keep_on_top("keyboard")
             self.show_cued()
             if self.keyboard_window.effects():  # a Renardo started anew hears them too
                 self.backend.keyboard_fx(self.keyboard_window.effects())
@@ -1365,7 +1521,10 @@ class App(
         self.backend.keyboard_synth(name)
         if window is not None:
             window.synth.set(name)
-        self.say(f"live synth: {name}")
+        warning = self.synth_warning(name)
+        self.say(
+            f"live synth: {name}" + (f" · ⚠ {warning}" if warning else ""), error=bool(warning)
+        )
 
     def _keyboard_scales(self, scales: dict) -> None:
         if self.keyboard_window is not None and scales:
@@ -1609,8 +1768,10 @@ class App(
             self.say("Ctrl+Shift+R again: restart (the music stops)")
 
     def restart_engine(self, tries: int = 50) -> None:
-        """Stop the runtime and start it again (the music stops)."""
+        """Stop the runtime and start it again (the music stops); the presets
+        are read again (Check setup may have brought the DX7 sounds)."""
         self.backend.stop()
+        self._load_presets()
         self.say("restarting…")
 
         def again(left: int) -> None:
@@ -1622,6 +1783,19 @@ class App(
                 self.say("could not start again: Run › Restart engine", error=True)
 
         self.root.after(100, again, tries)
+
+    def keep_on_top(self, kind: str) -> None:
+        """A window of `kind` (ON_TOP_WINDOWS) above the main window or not,
+        as the settings say; a docked one or none open: nothing to do."""
+        held = getattr(self, ON_TOP_WINDOWS[kind], None)
+        window = getattr(held, "window", held)
+        if not isinstance(window, tk.Toplevel):
+            return
+        try:
+            if window.winfo_exists():
+                window.attributes("-topmost", kind in on_top_setting(self.settings.get("on_top")))
+        except tk.TclError:
+            pass
 
     def apply_settings(self, values: dict) -> None:
         """Name, session port and token apply to the next session."""
@@ -1641,6 +1815,7 @@ class App(
         for tab in self.tabs:
             tab.auto_complete = self._complete_after()
             tab.auto_pair = bool(self.settings.get("auto_pair", True))
+            tab.note_keys = bool(self.settings.get("note_keys", True))
             tab.set_ruler(ruler(self.settings.get("ruler", 80)))
             tab.set_gutter(numbers=bool(self.settings.get("line_numbers", True)))
         self.backend.configure(self.settings.get(self.backend.name) or {})
@@ -1648,6 +1823,8 @@ class App(
             self.show_control_view(self._view_mode, again=True)  # into its new place
         if "docked" in values:  # the keyboard moves at once
             self._keyboard_placed()
+        for kind in ON_TOP_WINDOWS:  # the open windows too
+            self.keep_on_top(kind)
         if theme and theme != self.theme_name.get():
             self.set_theme(theme)  # saves the settings, too
             return

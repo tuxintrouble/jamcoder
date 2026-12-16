@@ -12,6 +12,7 @@ from . import (
     bookmarks,
     dialogs,
     documents,
+    menu_guard,
     paths,
     prompts,
     scenes,
@@ -57,16 +58,22 @@ class FilesPart:
         )
         tab.auto_complete = self._complete_after()
         tab.auto_pair = bool(self.settings.get("auto_pair", True))
+        tab.note_keys = bool(self.settings.get("note_keys", True))
         tab.set_ruler(ruler(self.settings.get("ruler", 80)))
         tab.set_gutter(self.show_player_strip.get(), bool(self.settings.get("line_numbers", True)))
         tab.history = scenes.History()
         tab.set_players(self._states(tab), self.bindings)
         tab.highlighter.set_synths(s["name"] for s in self.backend.synths())
         path = document.path
-        if path is not None and path.parent == self.snippet_dir.resolve():
+        if path is not None and path.parent in (
+            self.snippet_dir.resolve(),
+            self.macro_dir.resolve(),
+        ):
             tab.linting = False  # ${1:…} is not Python: no warnings (also after a theme change)
         tab.set_text(text, dirty=dirty)
         self._bind_keys(tab.text)
+        self._bind_context_menu(tab)
+        tab.bind("<<GutterSized>>", lambda e: self.root.after_idle(self._place_fold_arrows))
         self.tabs.append(tab)
         self.notebook.add(tab, text=document.title)
         self.notebook.select(tab)
@@ -94,6 +101,7 @@ class FilesPart:
         if tab is not None:
             self.root.title(f"{tab.document.name} – JamCoder")
             tab.text.focus_set()
+            self.root.after_idle(self._place_fold_arrows)
 
     def select_tab(self, number: int) -> None:
         """Ctrl+1 … Ctrl+9: that tab (1-based); 9 is the last, as in browsers."""
@@ -101,6 +109,24 @@ class FilesPart:
             self.notebook.select(
                 len(self.tabs) - 1 if number == 9 else min(number, len(self.tabs)) - 1
             )
+
+    def tab_list(self) -> tk.Menu | None:
+        """Every open document in a list under the tab button: reaches the tabs
+        the tab bar has no room for."""
+        if not self.tabs:
+            return None
+        theme = self.theme
+        menu = tk.Menu(self.root, tearoff=0, bg=theme["panel"], fg=theme["fg"],
+                       activebackground=theme["select"], activeforeground=theme["fg"])  # fmt: skip
+        current = self.notebook.index("current")
+        for number, tab in enumerate(self.tabs):
+            mark = "● " if number == current else "   "
+            label = f"{mark}{self.notebook.tab(tab, 'text').strip()}"
+            menu.add_command(label=label, command=lambda t=tab: self.notebook.select(t))
+        button = self.tab_list_button
+        x, y = button.winfo_rootx(), button.winfo_rooty() + button.winfo_height()
+        menu_guard.popup(menu, x, y)
+        return menu
 
     def cycle_tab(self, step: int) -> None:
         if self.tabs:
@@ -281,6 +307,11 @@ class FilesPart:
         self._tab_changed()
         self._keep_bookmarks(tab)
         self._note_recent(path)
+        if path.parent.resolve() in (
+            self.macro_dir.resolve(),
+            (self.config_dir / "presets").resolve(),
+        ):
+            self._load_presets()  # a macro or preset file: in use at once
         self.say(f"saved {path.name}")
         return True
 
@@ -369,3 +400,5 @@ class FilesPart:
             self.browser.refresh()
         if self.keyboard_window is not None:
             self.keyboard_window.synth_box.configure(values=self.backend.live_synths())
+        if self.settings.get("check_synths", True):  # new or changed .scd files only
+            self.check_synths()

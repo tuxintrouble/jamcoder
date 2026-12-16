@@ -3,8 +3,10 @@ key bindings are made from, the menu bar and the keys."""
 
 from __future__ import annotations
 
+import sys
 import tkinter as tk
 
+from . import beat_edit as be
 from . import (
     documents,
     keys,
@@ -12,11 +14,73 @@ from . import (
     menu_guard,
     panels,
 )
+from . import piano_edit as pe
+from . import sample_edit as se
 from .blocks import find_block, line_at, whole
 from .keys import breaking
 from .theme import FONT_FAMILY, UI_FONT_SIZE
+from .widgets import entry_keys
 
 PANIC_KEYS = ("<Control-Shift-period>", "<Control-colon>", "<Control-greater>")
+
+# The editor's right-click menu: labels of `_commands`, None a separator.
+# Which groups show depends on the place clicked (see `context_labels`).
+CONTEXT_RUN = ("Run block", "Run line", "Run block at next bar")
+CONTEXT_PLAYER = ("Stop / start player", "Mute player", "Solo player", "Cue / main player")
+CONTEXT_CODE = ("Help for word", "Inspect pattern", "Value slider", "MIDI learn")
+CONTEXT_EDIT = ("Cut", "Copy", "Paste", "Comment lines in / out", "Toggle bookmark")
+
+
+def context_labels(
+    player: bool, selection: bool, sample: bool, beat: bool = False, piano: bool = False
+) -> list[str | None]:
+    """The right-click menu at a place: with `player` (the line has one),
+    `selection` (text is selected), `sample` (a `loop(…)` the sample editor
+    opens), `beat` (a `play("…")` the beat editor opens), `piano` (notes
+    the piano roll opens)."""
+    out: list[str | None] = [*CONTEXT_RUN, None]
+    if player:
+        out += [*CONTEXT_PLAYER, None, "Preset for this line…", "Save preset…", None]
+    out += list(CONTEXT_CODE)
+    if sample:
+        out.append("Sample editor")
+    if beat:
+        out.append("Beat editor")
+    if piano:
+        out.append("Piano roll")
+    out += [None, *CONTEXT_EDIT, None]
+    out += ["New snippet…"] if selection else []
+    out.append("Insert snippet…")
+    return out
+
+
+def find_commands(menus: list, labels: list[str | None]) -> list[tuple | None]:
+    """The entries of `menus` (as `_commands` gives them) for `labels`, in
+    their order. A label no menu has now is left out, and so are separators
+    that would then stand at an end or twice."""
+    found: dict[str, tuple] = {}
+
+    def walk(items: list) -> None:
+        for item in items:
+            if item is None:
+                continue
+            if len(item) == 2:
+                walk(item[1])
+            else:
+                found.setdefault(item[0], item)
+
+    for _title, items in menus:
+        walk(items)
+    out: list[tuple | None] = []
+    for label in labels:
+        if label is None:
+            if out and out[-1] is not None:
+                out.append(None)
+        elif label in found:
+            out.append(found[label])
+    while out and out[-1] is None:
+        out.pop()
+    return out
 
 
 class CommandsPart:
@@ -66,6 +130,7 @@ class CommandsPart:
             ("Stop all", "Ctrl+.", ["<Control-period>"], self.stop_all),
             # Shift turns the period into ':' (German layout) or '>' (US)
             ("Panic", "Ctrl+Shift+.", [*PANIC_KEYS], self.panic),
+            ("Restart last players", "Ctrl+F10", ["<Control-F10>"], self.restart_players),
         ]
         return [
             (
@@ -156,6 +221,12 @@ class CommandsPart:
                                 lambda: self._on_tab("move_lines", 1),
                             ),
                             (
+                                "Arguments one a line / on one",
+                                "Ctrl+J",
+                                ["<Control-j>"],
+                                self.arguments_lines,
+                            ),
+                            (
                                 "Delete lines",
                                 "Ctrl+Shift+K",
                                 ["<Control-K>"],
@@ -200,8 +271,28 @@ class CommandsPart:
                         "Snippets",
                         [
                             ("Insert snippet…", "Ctrl+K", ["<Control-k>"], self.snippet_palette),
-                            ("New snippet…", "", [], self.new_snippet),
+                            ("New snippet…", "Ctrl+Alt+N", ["<Control-Alt-n>"], self.new_snippet),
                             ("Edit snippet…", "", [], self.edit_snippet),
+                        ],
+                    ),
+                    (
+                        "Macros",
+                        [
+                            ("Macros…", "", [], self.macro_palette),
+                            ("New macro…", "", [], self.new_macro),
+                            ("Edit macro…", "", [], self.edit_macro),
+                        ],
+                    ),
+                    (
+                        "Presets",
+                        [
+                            ("Preset for this line…", "", [], self.choose_preset),
+                            ("Save preset…", "", [], self.save_preset),
+                            ("Save effects as :name…", "", [], self.save_effects),
+                            ("Edit presets…", "", [], self.edit_presets),
+                            ("Import amsynth banks", "", [], self.import_amsynth),
+                            ("Import DX7 cartridges", "", [], self.import_dx7),
+                            ("Import DX7 folder…", "", [], self.import_dx7_folder),
                         ],
                     ),
                     ("Insert banner…", "", [], self.insert_banner),
@@ -261,6 +352,12 @@ class CommandsPart:
                         ["<Control-Shift-Tab>", *self._iso_left_tab(), "<Control-Prior>"],
                         lambda: self.cycle_tab(-1),
                     ),
+                    (
+                        "All tabs",
+                        "Ctrl+Shift+A",
+                        ["<Control-Shift-A>", "<Control-Shift-a>"],
+                        self.tab_list,
+                    ),  # fmt: skip
                     # what shows something is here; what does something in Tools
                     None,
                     ("Mixer", "F6 · Ctrl+Alt+M", [], lambda: self.toggle_view("mixer")),
@@ -286,6 +383,14 @@ class CommandsPart:
                     None,
                     ("Browser", "F2 · Ctrl+Alt+B", ["<F2>"], self.show_browser),
                     ("Sample editor", "Shift+F8", [], self.open_sample_editor),
+                    (
+                        "Editor for this line",
+                        "Ctrl+Alt+E",
+                        ["<Control-Alt-e>"],
+                        self.open_line_editor,
+                    ),  # fmt: skip
+                    ("Beat editor", "Ctrl+Alt+D", [], self.open_beat_editor),
+                    ("Piano roll", "Ctrl+Alt+I", [], self.open_piano_roll),
                     ("Looper", "Shift+F11 · Ctrl+Alt+O", ["<Shift-F11>"], self.toggle_loop_record),
                     None,
                     (
@@ -328,6 +433,7 @@ class CommandsPart:
                     ("Cheat sheet", "", [], lambda: self.open_lesson(learn.CHEATSHEET)),
                     None,
                     ("Check setup…", "", [], self.show_setup),
+                    ("Check synths again", "", [], self.check_synths_again),
                     ("JamCoder on GitHub", "", [], self.open_home),
                     ("About JamCoder", "", [], self.show_about),
                 ],
@@ -450,6 +556,7 @@ class CommandsPart:
         self._underline(menubar, "gi")  # Alt+letter opens a menu, a letter picks an entry
         self.root.configure(menu=menubar)
         menu_guard.install(self.root)  # Wayland: a menu left open over another program
+        entry_keys(self.root)  # Ctrl+A, Ctrl+End in fields
 
     @classmethod
     def _underline(cls, menu: tk.Menu, avoid: str = "") -> None:
@@ -471,3 +578,67 @@ class CommandsPart:
         """Bind shortcuts on the Text itself, so they beat its default bindings."""
         for sequence, command in self._bindings:
             widget.bind(sequence, breaking(command))
+
+    def _bind_context_menu(self, tab) -> None:
+        """Right click in the editor: the commands for that place."""
+        text = tab.text
+        right = ("<Button-3>", "<Button-2>") if sys.platform == "darwin" else ("<Button-3>",)
+        for sequence in right:
+            text.bind(sequence, lambda event, tab=tab: self.context_menu(tab, event))
+
+    def open_line_editor(self) -> None:
+        """Ctrl+Alt+E: the editor for the player at the cursor, by what it
+        plays: `play("…")` the beat editor, `loop(…)` the sample editor,
+        notes the piano roll."""
+        tab = self.tab
+        if tab is None:
+            return
+        text, line = tab.get_text(), tab.cursor_line
+        if be.find(text, line) is not None:
+            self.open_beat_editor()
+        elif se.find(text, line) is not None:
+            self.open_sample_editor()
+        elif pe.find(text, line) is not None:
+            self.open_piano_roll()
+        else:
+            self.say("no player line here: Tools > Beat editor / Piano roll for a new one")
+
+    def context_menu(self, tab, event=None) -> tk.Menu:
+        """The editor's right-click menu at the mouse (or the cursor). A click
+        outside the selection moves the cursor there first, as most editors do."""
+        text = tab.text
+        if event is not None:
+            here = text.index(f"@{event.x},{event.y}")
+            inside = bool(text.tag_ranges("sel")) and (
+                text.compare("sel.first", "<=", here) and text.compare(here, "<", "sel.last")
+            )
+            if not inside:
+                text.tag_remove("sel", "1.0", tk.END)
+                text.mark_set(tk.INSERT, here)
+        text.focus_set()
+        selection = bool(text.tag_ranges("sel"))
+        sample = se.find(tab.get_text(), tab.cursor_line) is not None
+        beat = be.find(tab.get_text(), tab.cursor_line) is not None
+        piano = pe.find(tab.get_text(), tab.cursor_line) is not None
+        labels = context_labels(tab.player_at_cursor() is not None, selection, sample, beat, piano)
+        theme = self.theme
+        menu = tk.Menu(
+            text,
+            tearoff=False,
+            bg=theme["panel"],
+            fg=theme["fg"],
+            activebackground=theme["select"],
+            activeforeground=theme["fg"],
+            borderwidth=0,
+            font=(FONT_FAMILY, UI_FONT_SIZE),
+        )
+        for item in find_commands(self._commands(), labels):
+            if item is None:
+                menu.add_separator()
+            else:
+                label, accelerator, _, command = item
+                menu.add_command(label=label, accelerator=accelerator, command=command)
+        self._context = menu  # for tests
+        if event is not None:
+            menu_guard.popup(menu, event.x_root, event.y_root)
+        return menu

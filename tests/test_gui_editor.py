@@ -1164,3 +1164,77 @@ def test_f1_shows_help_and_no_completion_covers_it(app):
     pump(app, 0.1)
     assert app.tab.help.window is not None  # the help is there
     assert not app.tab.popup.visible  # and no list over it
+
+
+def _menu_entries(menu):
+    return {
+        menu.entrycget(i, "label"): menu.entrycget(i, "accelerator")
+        for i in range(menu.index("end") + 1)
+        if menu.type(i) == "command"
+    }
+
+
+def test_right_click_menu_fits_the_place(app):
+    type_text(app, "# notes\n\nd1 >> play('x-o-')")
+    tab = app.tab
+    until(app, lambda: tab.players)
+    tab.text.mark_set("insert", "1.2")
+    entries = _menu_entries(app.context_menu(tab))
+    assert "Run block" in entries and "Mute player" not in entries
+    assert "New snippet…" not in entries
+    tab.text.mark_set("insert", "3.3")
+    tab.text.tag_add("sel", "3.0", "3.end")
+    entries = _menu_entries(app.context_menu(tab))
+    assert {"Mute player", "Stop / start player", "New snippet…"} <= set(entries)
+    assert entries["Mute player"] == "Ctrl+M" and entries["New snippet…"] == "Ctrl+Alt+N"
+
+
+def test_ctrl_j_spreads_the_arguments_and_joins_them_again(app):
+    tab = app.tab
+    type_text(app, "p1 >> pluck([0, 2], dur=1/2, amp=0.8)\n\nx = 1")
+    tab.text.mark_set("insert", "1.5")
+    press(app, "Control-j")
+    assert tab.get_text() == "p1 >> pluck(\n    [0, 2],\n    dur=1/2,\n    amp=0.8,\n)\n\nx = 1"
+    tab.text.mark_set("insert", "3.2")  # anywhere in it
+    press(app, "Control-j")
+    assert tab.get_text() == "p1 >> pluck([0, 2], dur=1/2, amp=0.8)\n\nx = 1"
+    press(app, "Control-z")  # one step
+    assert tab.get_text().startswith("p1 >> pluck(\n")
+    tab.text.mark_set("insert", "end")
+    press(app, "Control-j")
+    assert "no call here" in app.status_msg.get()
+
+
+def test_the_status_row_lists_the_tabs_and_folds_both_sides(app):
+    type_text(app, "b1 >> bass([0])")  # a player: the strip has its buttons
+    tab, left = app.tab, app.fold_arrows["left"]
+    until(app, lambda: tab._sized_strip > 0)
+    pump(app, 0.2)
+    edge = tab.gutter.winfo_rootx() + tab._sized_strip  # between buttons and numbers
+    assert tab._sized_strip > 0 and abs(left.winfo_rootx() - edge - 2) < 3
+    for _ in range(3):
+        app.new_text_file()
+    pump(app)
+    assert app.toolbar.winfo_y() < app.notebook.winfo_rooty() - app.root.winfo_rooty()
+    menu = app.tab_list()  # Ctrl+Shift+A: every open document
+    assert menu.index("end") == len(app.tabs) - 1
+    menu.invoke(0)
+    menu.unpost()
+    assert app.notebook.index("current") == 0
+    app.fold_strip()  # the left arrow: the players' buttons away
+    assert not app.show_player_strip.get() and app.fold_arrows["left"].cget("text") == "▸"
+    app.fold_strip()
+    pump(app, 0.2)
+    right, dock = app.fold_arrows["right"], app.docks["right"]
+    assert abs(right.winfo_rootx() - dock.winfo_rootx()) < 4  # beside the dock's handle
+    app.fold_right()  # the right arrow: the console away
+    pump(app)
+    assert (
+        right.winfo_rootx() + right.winfo_width()
+        > app.split.winfo_rootx() + 0.9 * app.split.winfo_width()
+    )
+    assert not app.docks["right"].panes() and app.settings["right_folded"]
+    app.toggle_console()  # F4: off and on, it brings the side back
+    app.toggle_console()
+    pump(app)
+    assert not app.right_folded and app.docks["right"].panes()

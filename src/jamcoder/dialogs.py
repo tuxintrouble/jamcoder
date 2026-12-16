@@ -101,17 +101,27 @@ def with_extension(path: str, extension: str) -> str:
     return path + extension if extension and not Path(path).suffix else path
 
 
+_running: list[subprocess.Popen] = []  # the dialog open now: never two at once
+
+
 def run(parent: tk.Misc, argv: list[str]) -> str | None:
     """Run a dialog program and return what it printed; "" if cancelled,
     None if it could not run. The window keeps drawing meanwhile but takes
-    no input, as with a modal dialog."""
+    no input, as with a modal dialog. A dialog that hangs before it shows
+    (KDE's waits for every place in its side bar, a network folder that
+    does not answer too): Escape gives it up, and Tk's own comes instead.
+    While one is open, a second one is not started ("")."""
+    if _running:
+        return ""
     try:
         process = subprocess.Popen(
             argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True
         )
     except OSError:
         return None
+    _running.append(process)
     shield = None
+    given_up = []
     try:
         try:  # a tiny window that holds all input until the dialog is gone
             top = parent.winfo_toplevel()
@@ -120,6 +130,8 @@ def run(parent: tk.Misc, argv: list[str]) -> str | None:
             shield.geometry(f"1x1+{top.winfo_rootx()}+{top.winfo_rooty()}")
             shield.update_idletasks()
             shield.grab_set()
+            shield.bind("<Escape>", lambda e: given_up.append(True) or process.kill())
+            shield.focus_force()
         except tk.TclError:
             pass
         while process.poll() is None:
@@ -129,11 +141,14 @@ def run(parent: tk.Misc, argv: list[str]) -> str | None:
         process.kill()
         return ""
     finally:
+        _running.remove(process)
         if shield is not None:
             try:
                 shield.destroy()
             except tk.TclError:
                 pass
+    if given_up:
+        return None
     output = process.stdout.read() if process.stdout else ""
     if process.returncode == 0:
         return output

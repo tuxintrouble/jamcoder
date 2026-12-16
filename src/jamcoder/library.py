@@ -1,4 +1,4 @@
-"""Data behind the browsers and the window: waveforms, favourites, presets,
+"""Data behind the browsers and the window: waveforms, favourites,
 keyboard, and the settings file (no Tk)."""
 
 from __future__ import annotations
@@ -14,7 +14,6 @@ from pathlib import Path
 from . import documents, paths
 
 MAX_FRAMES = 2_000_000  # read at most this much of a long file
-_STATEMENT = re.compile(r"\s*\w+\s*>>\s*(\w+)\s*(\(.*\))\s*\Z", re.DOTALL)
 BLACK_KEYS = {1, 3, 6, 8, 10}
 
 
@@ -121,6 +120,48 @@ def filter_names(rows: dict[str, str], query: str, only: set[str] | None = None)
     ]
 
 
+# The synth browser's groups: what a synth's info (synth_info.json) says
+# not instruments to look for a sound among (the synth browser leaves them
+# out): sample players (the samples tab, beats), the audio input, MIDI out,
+# Renardo's video and visual senders, its demo synth
+NOT_INSTRUMENTS = frozenset({
+    "play", "play1", "play2", "loop", "stretch", "gsynth", "audioin", "MidiOut", "midi",
+    "video", "vrender", "hydra", "mySynth",
+})  # fmt: skip
+SYNTH_GROUPS = {"name": "", "role": "role", "method": "method", "model": "like"}
+OPEN_PRESETS = 8  # a synth with more presets shows them folded
+
+
+def synth_summary(info: dict) -> str:
+    """`Subtractive + Noise · like TB-303`, the kind of sound in a line."""
+    kind = " + ".join(m for m in (info.get("method"), info.get("method2")) if m)
+    like = info.get("like") or ""
+    if like and info.get("certainty") == "vague":
+        like += "?"
+    return " · ".join(t for t in (kind, f"like {like}" if like else "") if t)
+
+
+def synth_about(info: dict) -> str:
+    """The tooltip's lines: how it is built, a note, what it needs."""
+    lines = [info.get("build") or "", info.get("note") or ""]
+    if info.get("plugins"):
+        lines.append("needs sc3-plugins")
+    return "\n".join(line for line in lines if line)
+
+
+def synth_search(name: str, info: dict, args: str = "") -> str:
+    """What a search looks through besides the name."""
+    words = [info.get(k) or "" for k in ("role", "method", "method2", "like", "build", "note")]
+    if info.get("plugins"):
+        words.append("sc3-plugins")
+    return " ".join([*words, *(info.get("keywords") or []), args])
+
+
+def synth_group_of(info: dict, field: str) -> str:
+    """The group a synth goes in; "~other" (last) when its info says nothing."""
+    return str(info.get(field) or "") or "~other"
+
+
 class Favorites:
     """Favourite samples as "char:index", and synths, effects and scales as
     "kind/name", kept in a small JSON file."""
@@ -167,37 +208,6 @@ class Favorites:
             self.error = ""
         except OSError as exc:
             self.error = str(exc.strerror or exc)  # the star shows, but is not kept
-
-
-def preset_from_statement(statement: str) -> tuple[str, str] | None:
-    """("pads", "([0, 2], dur=4)") from `p1 >> pads([0, 2], dur=4)`."""
-    match = _STATEMENT.match(statement)
-    return (match.group(1), match.group(2)) if match else None
-
-
-def save_preset(directory: Path, synth: str, name: str, body: str) -> Path:
-    name = re.sub(r"[^\w-]+", "_", name.strip()) or "default"
-    path = Path(directory) / synth / f"{name}.py"
-    documents.write_file(path, body + "\n")
-    return path
-
-
-def load_presets(directory: Path) -> dict[str, dict[str, str]]:
-    """{synth: {name: "(args…)"}}"""
-    out: dict[str, dict[str, str]] = {}
-    try:
-        folders = sorted(p for p in Path(directory).iterdir() if p.is_dir())
-    except OSError:
-        return out
-    for folder in folders:
-        for path in sorted(folder.glob("*.py")):
-            try:
-                out.setdefault(folder.name, {})[path.stem] = path.read_text(
-                    encoding="utf-8"
-                ).strip()
-            except (OSError, UnicodeDecodeError):
-                continue
-    return out
 
 
 def piano_keys(octaves: int = 1) -> list[tuple[int, bool, float]]:

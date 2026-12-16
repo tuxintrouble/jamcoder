@@ -105,15 +105,11 @@ def test_browser_samples_synths_effects_scales(tmp_path):
         browser.preview_synth()
         assert app.backend.previews[-1] == ("synth", "pads", {})
         app.tab.text.mark_set("insert", "1.0")
-        browser.preset_name.set("default")
-        browser.save_preset()  # the play line becomes the template of play
-        assert "play/default" in browser.synths.get_children()
-        assert (
-            (tmp_path / "cfg" / "presets" / "play" / "default.py").read_text().startswith('("-x"')
-        )
-        browser.synths.selection_set("play/default")
-        browser.insert_synth()
-        assert app.tab.get_text().endswith('\n\nd2 >> play("-x", amp=1, sample=1)')
+        browser.preset_name.set("loud")
+        browser.save_preset()  # the play line's sound: its pattern and amp, not the sample
+        saved = (tmp_path / "cfg" / "presets" / "play.json").read_text()
+        assert '"_": "\\"-x\\""' in saved and '"amp": "1"' in saved and "sample" not in saved
+        assert not browser.synths.exists("play")  # a sample player: not among the synths
 
         app.show_browser("Effects")
         browser.effects.selection_set("room")
@@ -152,6 +148,18 @@ def test_panic_button(app):
     app.panic_button.event_generate("<Button-1>")
     pump(app)
     assert app.status_msg.get() == "panic" and app.backend.panics == 1
+
+
+def test_stop_and_replay_beside_panic(app):
+    app.backend.execute("d1 >> play('x.o.')")
+    pump(app)
+    app.transport_buttons["stop"].event_generate("<Button-1>")
+    pump(app)
+    assert app.status_msg.get() == "stop all" and app.backend.players == {}
+    app.transport_buttons["replay"].event_generate("<Button-1>")
+    pump(app, 0.2)
+    assert app.backend.players == {"d1": "play"} and app.status_msg.get() == "restart: d1"
+    shot(app, "toolbar", app.toolbar)
 
 
 def test_hover_help_inspector_and_error_hint(app):
@@ -679,6 +687,31 @@ def test_own_samples_stand_out_in_the_browser_and_loops_go_in_as_loop(app, tmp_p
     assert app.tab.get_text() == 'l1 >> loop("loops/beat", dur=4)'
 
 
+def test_synths_group_by_role_and_are_found_by_what_they_are(app):
+    app.show_browser("Synths")
+    browser = app.browser
+    until(app, lambda: browser.synths.get_children())
+    assert browser.synths.set("acidbass", "role") == "Bass"
+    assert "like TB-303" in browser.synths.set("acidbass", "sound")
+    browser.synth_group.set("role")
+    browser.show_synths()
+    heads = browser.synths.get_children()
+    assert "§Bass" in heads and browser.synths.parent("acidbass") == "§Bass"
+    assert browser.selected_synth() is not None  # a synth chosen, not a heading
+    browser.queries["synth"].set("303")  # a search word
+    assert browser.synths.get_children("§Bass") == ("acidbass",)
+    browser.queries["synth"].set("wide")  # a preset's name: its synth, with it
+    assert browser.synths.get_children("§Pad") == ("pads",)
+    assert browser.synths.get_children("pads") == ("pads/wide",)
+    tip = browser._synth_tip("acidbass")
+    assert "LFPulse" in tip and "sus=1" in tip  # how it is built, its parameters
+    assert browser._synth_tip("pads/wide").startswith("pads:wide\n")
+    browser.queries["synth"].set("")
+    browser.window.update()
+    shot(app, "browser_synth_groups", browser.window)
+    browser.synth_group.set("name")
+
+
 def test_synths_effects_and_scales_have_search_favourites_and_insert(app, tmp_path):
     app.show_browser("Synths")
     browser = app.browser
@@ -698,6 +731,7 @@ def test_synths_effects_and_scales_have_search_favourites_and_insert(app, tmp_pa
     browser.only["synth"].set(True)
     browser.show_synths()
     assert browser.synths.get_children() == ("pads",)
+    assert browser.synths.get_children("pads") == ("pads/wide", "pads/dark")  # its presets
     shot(app, "browser_synths", browser.window)
 
     app.show_browser("Effects")
@@ -1594,7 +1628,6 @@ def test_controls_follow_the_code_typed_parameters_go_to_its_end(app):
     until(app, lambda: view.title.cget("text").startswith("b1 · bass"))
     names = lambda: [cell["name"].cget("text") for cell in view.cells]  # noqa: E731
     assert names()[:3] == ["lpf", "rel", ""] and "amp" not in names()  # mixed, as in the code
-    assert view.row_labels[0].cget("text") == "knobs"
     app.tab.text.insert("end", "\nb1.room = 0.3")  # typed: to the end of the code's part
     app.tab.text.mark_set("insert", "1.3")
     app.tab._cursor_moved()
@@ -1654,8 +1687,7 @@ def test_a_player_started_by_another_line_is_dimmed_there(app):
     until(app, lambda: tab.elsewhere == frozenset())
 
 
-def test_more_room_for_code_toolbar_in_tabs_row_quiet_console_narrow_margin(app):
-    assert app.toolbar.winfo_manager() == "place"  # no row of its own
+def test_quiet_console_narrow_margin(app):
     app.clear_log()
     pump(app)
     assert app.log_hint.winfo_ismapped()
@@ -2008,12 +2040,25 @@ def test_fixed_controls_steer_players_wherever_the_cursor_is(app):
     player, param, value, movable, _kind, _colour, there = view.entries[0]
     assert (player, param.name, value, movable, there) == ("b1", "lpf", 800, True, True)
     assert view.entries[1][6] is False  # p9: no line of it
-    assert [label.cget("text") for label in view.row_labels] == ["row 1", "row 2"]  # no device
+    assert [label.cget("text") for label in view.row_labels] == ["", ""]  # no names
     assert view.entries[8][3] is False and view.entries[8][4] == "var"  # d1's amp is a var
     shot(app, "fixed_view")
     app._fx_move(0, 1200)  # the knob of b1's lpf
     pump(app)
     assert "lpf=1200" in tab.text.get("3.0", "3.end") and tab.cursor_line == 5
+    app._fx_swap(0, 1)  # b1.lpf and p9.room change over (dragged, or the menu)
+    pump(app)
+    assert tab.text.get("1.0", "1.end").startswith('jcctl.page(1, knobs=["p9.room", "b1.lpf"]')
+    assert view.entries[1][0] == "b1" and view.entries[1][1].name == "lpf"
+    view._grab(0, 1)  # dragged by its name onto the first place: back
+    cell = view.cells[0]["name"]
+
+    class Drop:
+        x_root, y_root = cell.winfo_rootx() + 2, cell.winfo_rooty() + 2
+
+    view._drop(Drop)
+    pump(app)
+    assert tab.text.get("1.0", "1.end").startswith('jcctl.page(1, knobs=["b1.lpf", "p9.room"]')
     app.device_fixed({"control": "knob", "slot": 1, "value": 0.0})  # a device's knob 1
     pump(app)
     assert "lpf=" in tab.text.get("3.0", "3.end") and "lpf=1200" not in tab.text.get("3.0", "3.end")
@@ -2315,7 +2360,7 @@ def test_controls_side_by_side_a_device_moves_a_column(app):
     pump(app)
     view = app.fixed_view
     assert [b["number"] for b in view.blocks] == [0, 1]  # both pages, side by side
-    assert [label.cget("text") for label in view.row_labels] == ["knobs", "faders"]  # the device's
+    assert [label.cget("text") for label in view.row_labels] == ["", ""]  # no names
     for _ in range(3):
         app._fx_device_turn(1)  # a column each
     pump(app)
@@ -2420,19 +2465,14 @@ def test_typing_in_fx_plays_no_notes(app):
     assert app.keyboard_window is window and window.window.focus_get() is window.canvas
 
 
-def test_the_browser_offers_midi_out(app):
+def test_the_synth_browser_shows_instruments_only(app):
     press(app, "F2")
     pump(app, 0.2)
     browser = app.browser
     browser.show_synths()
-    assert "MidiOut" in browser.synths.get_children()
-    browser.synths.selection_set("MidiOut")
-    pump(app)
-    assert "sends MIDI notes" in browser.synth_info.cget("text")
-    browser.preview_synth()
-    assert app.backend.previews == [] and "no preview" in app.status_msg.get()
-    browser.insert_synth()
-    assert "m1 >> MidiOut([0, 2, 4, 7], dur=1/2, oct=5, amp=0.8, channel=0)" in app.tab.get_text()
+    rows = browser.synths.get_children()
+    assert "pads" in rows
+    assert not {"MidiOut", "play", "audioin", "loop"} & set(rows)  # no sound to look for
 
 
 def test_player_and_controls_say_which_device_works_them(app):
@@ -2504,3 +2544,62 @@ def test_keyboard_and_looper_have_a_cue_switch(app):
     until(app, lambda: not keys.cue_switch.cued)
     keys.close()
     looper.close()
+
+
+def test_windows_stay_on_top_as_the_settings_say(app, monkeypatch):
+    """What a window asks the window manager (a headless one may not answer)."""
+    asked = []
+    original = tk.Wm.wm_attributes
+
+    def spy(window, *args):
+        if args and args[0] == "-topmost":
+            asked.append((window, *args))
+        return original(window, *args)
+
+    monkeypatch.setattr(tk.Wm, "attributes", spy)
+    app.settings["on_top"] = ["looper"]
+    looper = app.show_looper().window
+    app.show_browser()
+    browser = app.browser.window
+    assert asked == [(looper, "-topmost", True), (browser, "-topmost", False)]
+    asked.clear()
+    dialog = app.show_settings()
+    dialog.on_top["looper"].set(False)
+    dialog.on_top["browser"].set(True)
+    dialog.apply()
+    assert app.settings["on_top"] == ["browser"]
+    assert (looper, "-topmost", False) in asked and (browser, "-topmost", True) in asked
+    shot(app, "settings_on_top", dialog.window)
+    dialog.cancel()
+
+
+def test_the_player_views_pages_side_by_side_are_reached_by_the_page_bar(app):
+    app.root.geometry("1200x800")
+    names = [
+        "lpf",
+        "hpf",
+        "room",
+        "mix",
+        "echo",
+        "chop",
+        "shape",
+        "crush",
+        "bits",
+        "coarse",
+        "dist",
+        "formant",
+        "slide",
+    ]
+    many = ", ".join(f"{p}=0.2" for p in names)
+    type_text(app, f"b1 >> bass([0], {many})")
+    app.toggle_player_view()
+    view = app.player_view
+    until(app, lambda: view.title.cget("text").startswith("b1"))
+    pump(app, 0.3)
+    assert view.pages.left.winfo_ismapped()  # more than one page: the bar is there
+    view._turn(1)  # ▶: the view scrolls to page 2, the code stays
+    pump(app, 0.2)
+    assert view.pages.shown == 1 and view.canvas.xview()[0] > 0
+    view._go(0)  # its dot
+    pump(app, 0.2)
+    assert view.canvas.xview()[0] == 0

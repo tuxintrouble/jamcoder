@@ -82,7 +82,8 @@ def players_in(code: str, players: dict[str, str]) -> dict[str, str]:
     """Update {player: synth} the way running `code` roughly would."""
     players = dict(players)
     for name, synth in _PLAYER.findall(code):
-        players[name] = synth
+        if not name.startswith("_"):  # hidden, as the agent keeps them (previews)
+            players[name] = synth
     for name in _STOP.findall(code):
         players.pop(name, None)
     if re.search(r"\bClock\.clear\(", code):
@@ -122,6 +123,7 @@ class FakeBackend(Backend):
         self.recording: tuple[str, float] | None = None  # (path, start) of a sound recording
         self.bpm = bpm
         self.players: dict[str, str] = {}
+        self._before_stop: dict[str, str] = {}  # who played before the last stop all
         self.mix_levels: dict[str, dict] = {}  # the mixer view's columns: vol, pan
         self.now_values: dict[tuple, float] = {}  # player_values offline, for tests
         self.pages: list[tuple] = []  # the instrument pages sent, for tests
@@ -771,13 +773,26 @@ class FakeBackend(Backend):
                     _NOTE_NAMES.index(name[0]) + (1 if name.endswith("#") else 0) - flat
                 ) % 12
 
+    def _note_playing(self) -> None:
+        if self.players:
+            self._before_stop = dict(self.players)
+
+    def restart_players(self, on_done) -> None:
+        names = [n for n in self._before_stop if n not in self.players]
+        for name in names:
+            self.players[name] = self._before_stop[name]
+        self._post_controller()
+        self.post("call", {"fn": on_done, "arg": names})
+
     def stop_all(self) -> None:
+        self._note_playing()
         self.players = {}
         self.post("log", {"level": "normal", "text": "stop all (offline)"})
         self._post_controller()
 
     def panic(self) -> None:
         self.panics += 1
+        self._note_playing()
         self.players = {}
         self.post("log", {"level": "normal", "text": "panic (offline)"})
         self._post_controller()

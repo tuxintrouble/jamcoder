@@ -20,6 +20,7 @@ import tkinter as tk
 from collections.abc import Callable
 from tkinter import ttk
 
+from . import menu_guard
 from . import sample_edit as se
 from .audio_file import Sound
 from .theme import FONT_FAMILY, blend
@@ -418,7 +419,7 @@ class SampleWindow:
         back = tk.BooleanVar(value=self.cut.backs[k])
         menu.add_checkbutton(label="backwards", variable=back, command=lambda: self.flip_step(k))
         menu.add_command(label="– left out", command=lambda: self.set_step(k, None))
-        menu.tk_popup(event.x_root, event.y_root)
+        menu_guard.popup(menu, event.x_root, event.y_root)
 
     def _step_click(self, x: float, right: bool) -> None:
         """Right click on a step: left out, or back."""

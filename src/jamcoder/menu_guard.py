@@ -4,7 +4,8 @@ On X11 an open Tk menu holds a grab, so a click elsewhere closes it. Under
 Wayland (XWayland) that grab does not reach other programs: one switches to
 another window and the menu stays open on top of it. So when no window of
 JamCoder has the focus any more, every menu still open is closed, the way
-Tk closes it itself (`tk::MenuUnpost`, which also lets go of the grab).
+Tk closes it itself (`tk::MenuUnpost`, which also lets go of the grab); when
+the focus goes to another window of JamCoder, the menus of the others close.
 The open list of a ttk.Combobox (its popdown) is closed the same way, with
 `ttk::combobox::Unpost`.
 """
@@ -28,6 +29,13 @@ proc ::jamcoder_open_menus {w} {
         lappend out {*}[::jamcoder_open_menus $child]
     }
     return $out
+}
+proc ::jamcoder_owner {w} {
+    set top [winfo toplevel $w]
+    while {[winfo class $top] in {Menu ComboboxPopdown} && [winfo parent $top] ne ""} {
+        set top [winfo toplevel [winfo parent $top]]
+    }
+    return $top
 }
 proc ::jamcoder_open_popdowns {w} {
     set out {}
@@ -60,15 +68,26 @@ def open_lists(root: tk.Misc) -> list[str]:
         return []
 
 
-def close_open_menus(root: tk.Misc) -> int:
-    """Close every open menu and combobox list; returns how many were open."""
-    boxes = open_lists(root)
+def owner(root: tk.Misc, path: str) -> str:
+    """The window a menu, a list or a widget belongs to (a menu is a
+    window of its own: the one it was opened from)."""
+    try:
+        root.tk.eval(_OPEN_MENUS)
+        return str(root.tk.call("::jamcoder_owner", path))
+    except tk.TclError:
+        return ""
+
+
+def close_open_menus(root: tk.Misc, keep: str = "") -> int:
+    """Close every open menu and combobox list, but those of the window
+    `keep`; returns how many were closed."""
+    boxes = [b for b in open_lists(root) if not keep or owner(root, b) != keep]
     for box in boxes:
         try:
             root.tk.call("ttk::combobox::Unpost", box)
         except tk.TclError:
             pass  # gone already
-    menus = open_menus(root)
+    menus = [m for m in open_menus(root) if not keep or owner(root, m) != keep]
     for menu in menus:
         try:
             root.tk.call("tk::MenuUnpost", menu)
@@ -89,16 +108,42 @@ def has_focus(root: tk.Misc) -> bool:
 
 
 def install(root: tk.Tk) -> None:
-    """Watch the focus: once it has left the program, close the menus."""
+    """Watch the focus: once it has left the program, close the menus; once
+    it is in another of its windows, close those of the others."""
     pending: list[str] = []
 
     def check() -> None:
         pending.clear()
-        if not has_focus(root):
-            close_open_menus(root)
+        try:
+            focus = str(root.tk.call("focus"))
+        except tk.TclError:
+            focus = ""
+        close_open_menus(root, keep=owner(root, focus) if focus else "")
 
     def focus_out(event=None) -> None:
         if not pending:  # a burst of FocusOut events: one look is enough
             pending.append(root.after(CHECK_MS, check))
 
     root.bind_all("<FocusOut>", focus_out, add="+")
+
+
+def popup(menu: tk.Menu, x: int, y: int) -> None:
+    """Open a right-click menu at (x, y) that stays open when the button
+    comes up: a left click chooses, another click (left or right, on it or
+    elsewhere) closes it. Tk would take the release of the button that
+    opened it for a choice or, with the pointer on no entry yet (Wayland
+    sends no Enter for a menu that appears under it), for a click off it."""
+    opening = [True]
+
+    def release(event) -> str | None:
+        if opening[0]:
+            opening[0] = False
+            return "break"  # the release of the click that opened it
+        return None
+
+    def press(event) -> None:
+        opening[0] = False  # a new click: its release counts
+
+    menu.bind("<ButtonRelease-3>", release)
+    menu.bind("<ButtonPress>", press)
+    menu.tk_popup(x, y)

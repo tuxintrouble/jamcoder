@@ -10,7 +10,8 @@
 # 4. SuperCollider: on macOS with Homebrew; on Linux (apt, pacman) with
 #    sudo, after asking
 # 5. `jamcoder --setup`: Renardo's SuperCollider classes, the samples, MIDI,
-#    sc3-plugins; then the start menu entry
+#    sc3-plugins, the DX7 sounds from hexter (its license notice shown);
+#    then the start menu entry
 # Run it again to update; only SuperCollider on Linux needs root.
 set -eu
 

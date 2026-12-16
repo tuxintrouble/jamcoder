@@ -260,6 +260,18 @@ def checks(places: Places | None = None, wanted_sclang: str = "") -> list[Check]
             hint=sc3_hint(kind), optional=True,
         )
     )  # fmt: skip
+    from . import dx7, library
+
+    voices = dx7.has_hexter(library.config_dir())
+    out.append(
+        Check(
+            "dx7", "DX7 sounds for jc_fmsyn", voices,
+            "hexter's 426" if voices else "not downloaded",
+            fix="download" if not voices else "",
+            hint="Yamaha's DX7, TX7, FB-01 factory sounds, from hexter's repository "
+            "(the license notice comes along)", optional=True,
+        )
+    )  # fmt: skip
     return out
 
 
@@ -390,6 +402,10 @@ def fix(key: str, say: Say, places: Places | None = None) -> bool:
         if uv:
             return run([uv, "pip", "install", "--python", python, *packages], say)
         return run([python, "-m", "pip", "install", *packages], say)
+    if key == "dx7":
+        from . import dx7, library
+
+        return dx7.get_hexter(library.config_dir(), say)
     if key == "sc3_plugins":
         version = sc_version(sc.find_sclang())
         if version is None:
@@ -452,7 +468,7 @@ def report(found: list[Check]) -> list[str]:
     return lines
 
 
-ORDER = ("sclang", "renardo", "classes", "samples", "mido", "sc3_plugins")
+ORDER = ("sclang", "renardo", "classes", "samples", "mido", "sc3_plugins", "dx7")
 
 
 def main(put_right: bool = True, say: Say | None = None) -> int:

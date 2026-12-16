@@ -4,9 +4,11 @@
 # Alt+Enter       run the line
 # Ctrl+Alt+Enter  run the card at the next bar
 # Ctrl+.          stop all       Ctrl+Shift+.  panic
+# Ctrl+F10        start again what played before the last stop all or panic
 # Ctrl+Space      complete       Tab           template after  d1 >> synth
 #                 the list also opens by itself at the first letter: Tab takes an item
 # Ctrl+K          snippets       Ctrl+P        commands
+# Ctrl+Alt+N      new snippet from the selection
 # Alt+Up / Down   change the number (Shift: finer)
 # Ctrl+E          on a parameter (lpf=800): a slider, drag it or ↑ ↓ (Shift: finer)
 # Ctrl+M          mute player    Ctrl+Shift+M  solo player
@@ -34,6 +36,8 @@
 # Shift+F12 recording window: sound or video
 # Shift+F11       looper: opens it; again: record / stop (on the bar)
 # Shift+F8        sample editor: cut and slice the loop(…) line at the cursor, or a file
+# Ctrl+Alt+E      the editor for the player at the cursor: play("…") beat editor,
+#                 notes piano roll, loop(…) sample editor
 # Ctrl+Tab        next tab (Ctrl+Shift+Tab back)   Ctrl+1 … Ctrl+9  a tab directly
 
 # Launcher (Alt+1 … Alt+0, the pads of an APC mini, the grid with F8)

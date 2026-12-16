@@ -218,6 +218,7 @@ class PlayerViewPart:
             window.title("JamCoder · views")
             window.geometry(str(self.settings.get("views_geometry") or "1100x280"))
             window.protocol("WM_DELETE_WINDOW", self._close_control_views)
+            self.keep_on_top("views")
             for sequence, command in self._panel_keys():  # F6–F8 and the rest here too
                 window.bind(sequence, lambda e, c=command: (c(), "break")[1])
         return self._views_win
@@ -593,7 +594,6 @@ class PlayerViewPart:
         call, device_page, page_count, _synth, _effects = found
         layout = self._pv_arranged(tab, call)
         number = self._pv_screen_page(call.name, page_count)
-        view.set_mixed(self._pv_options().order == "code")
         view.focus = self._pv_at[1] if self._pv_at and self._pv_at[0] == call.name else ""
 
         line_texts: dict[int, str] = {}

@@ -64,3 +64,14 @@ def test_where_a_page_goes_in_the_text():
     assert fixed.change("", {}, fixed.Page(1, knobs=["d1.lpf"]))[:2] == (1, 0)
     emptied = fixed.Page(3, line=5, end_line=7)
     assert fixed.change(SET, pages, emptied) == (5, 7, "")  # the line goes
+
+
+def test_two_places_change_over():
+    page = fixed.Page(1)
+    page.knobs[0], page.knobs[1], page.faders[0] = "b1.lpf", "b1.room", "p1.atk"
+    assert fixed.swap(page, 0, 1)
+    assert page.knobs[:2] == ["b1.room", "b1.lpf"]
+    assert fixed.swap(page, 1, fixed.ROW + 1)  # to the other row, a free place
+    assert page.knobs[1] is None and page.faders[1] == "b1.lpf"
+    assert not fixed.swap(page, 5, 6)  # two free places
+    assert not fixed.swap(page, 0, 0) and not fixed.swap(page, 0, 99)

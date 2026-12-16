@@ -1,3 +1,4 @@
+import signal
 import socket
 import time
 
@@ -531,3 +532,24 @@ def test_player_values_for_the_knobs_that_follow(agent):
     answer = client.request("player_values", player="d1", attrs=["lpf", "room"])
     assert answer["ok"] is True and answer["values"] == {"lpf": 0.5, "room": 0.5}
     assert client.request("player_values", player="d1")["error"]["type"] == "ProtocolError"
+
+
+def test_usr1_writes_every_threads_stack():
+    """A hung Renardo: `kill -USR1` puts the stacks into its log."""
+    import os
+    import subprocess
+    import sys
+
+    code = (
+        "import sys, time; sys.path.insert(0, 'src'); import jamcoder_agent as a;"
+        " a._stacks_on_signal(); print('ready', flush=True); time.sleep(5)"
+    )
+    proc = subprocess.Popen(
+        [sys.executable, "-c", code], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+    )
+    assert proc.stdout.readline().strip() == "ready"
+    os.kill(proc.pid, signal.SIGUSR1)
+    time.sleep(0.2)
+    proc.kill()
+    _, err = proc.communicate()
+    assert "most recent call first" in err

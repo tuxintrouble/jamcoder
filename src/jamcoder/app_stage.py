@@ -53,6 +53,7 @@ class StagePart:
             ),
             on_close=self._record_window_closed,
         )  # fmt: skip
+        self.keep_on_top("record")
 
     def _record_state(self) -> tuple[str | None, float, str]:
         recorder = self.recorder

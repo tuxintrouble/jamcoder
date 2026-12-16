@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import tkinter as tk
 from collections.abc import Callable
+from fractions import Fraction
 
 from .highlight import START, tokenize_line
 from .language import Item
 from .snippets import search
-from .theme import DARK, FONT_FAMILY, UI_FONT_SIZE
+from .theme import DARK, FONT_FAMILY, UI_FONT_SIZE, blend
 
 MAX_ROWS = 10
 
@@ -333,3 +334,131 @@ class Palette:
             self.window.destroy()
             self.window = None
         return "break"
+
+
+NOTE_ROW = 14  # the note keyboard's rows, in pixels
+NOTE_KEY_W = 16  # its keys
+NOTE_W = 104
+BLACK_KEYS = (1, 3, 6, 8, 10)
+
+
+class NoteKeys:
+    """Note completion: a small keyboard on its side beside the cursor, a
+    key per semitone with the degree Renardo plays there. The notes of the
+    list so far are marked with their places in it; Up and Down choose a
+    key, Enter writes its degree. Like the completion list it never takes
+    the focus, and it is drawn in its colours."""
+
+    def __init__(self, text: tk.Text, theme: dict = DARK) -> None:
+        self.text = text
+        self.theme = theme
+        self.window: tk.Toplevel | None = None
+        self.canvas: tk.Canvas | None = None
+        self.rows: list = []  # the degree of each row, top first
+        self.row = 0  # the chosen one
+        self.steps: list = [0, 2, 4, 5, 7, 9, 11]
+
+    @property
+    def visible(self) -> bool:
+        return self.window is not None
+
+    @property
+    def selected(self):
+        return self.rows[self.row] if self.visible and self.rows else None
+
+    def show(self, notes, steps: list, root: float = 0.0, octave: int = 5) -> None:
+        """Open or redraw it for `notes` (note_complete.Notes) in a scale."""
+        from . import piano_edit as pe
+        from .note_complete import number
+
+        place = self.text.bbox("insert")
+        if place is None:
+            self.text.update_idletasks()
+            place = self.text.bbox("insert")
+        if place is None or not steps:
+            self.hide()
+            return
+        self.steps = steps
+        semis = [round(pe.semitone(d, steps)) for d in notes.used]
+        typed = number(notes.typed) if notes.typed not in ("", "-") else None
+        if typed is not None:
+            semis.append(round(pe.semitone(typed, steps)))
+        top = max(12, max(semis, default=0)) + 2
+        bottom = min(0, min(semis, default=0)) - 2
+        before = self.selected
+        self.rows = [pe.degree_at(s, steps) for s in range(top, bottom - 1, -1)]
+        want = typed if typed is not None else (
+            before if before is not None else (notes.used[-1] if notes.used else Fraction(0))
+        )  # fmt: skip
+        nearest = min(range(len(self.rows)), key=lambda k: abs(self.rows[k] - want))
+        self.row = nearest
+        if self.window is None:
+            self.window = tk.Toplevel(self.text)
+            self.window.wm_overrideredirect(True)
+            self.canvas = tk.Canvas(
+                self.window, bg=self.theme["panel"], highlightthickness=1,
+                highlightbackground=self.theme["scroll"], borderwidth=0,
+            )  # fmt: skip
+            self.canvas.pack()
+        self._notes, self._root, self._octave = notes, root, octave
+        self._draw()
+        height = len(self.rows) * NOTE_ROW + 2
+        x = self.text.winfo_rootx() + place[0] + 16  # the bbox at a line end is wide
+        middle = self.text.winfo_rooty() + place[1] + place[3] // 2
+        y = middle - (self.row * NOTE_ROW + NOTE_ROW // 2)  # the chosen key beside the line
+        screen = self.window.winfo_screenheight()
+        y = max(0, min(y, screen - height))
+        self.window.wm_geometry(f"+{x}+{y}")
+        self.window.lift()
+
+    def _draw(self) -> None:
+        from . import piano_edit as pe
+
+        canvas, theme, notes = self.canvas, self.theme, self._notes
+        canvas.delete("all")
+        canvas.configure(width=NOTE_W, height=len(self.rows) * NOTE_ROW)
+        places: dict = {}
+        for k, degree in enumerate(notes.used, 1):
+            places.setdefault(degree, []).append(str(k))
+        white = blend(theme["panel"], theme["fg"], 0.22)
+        faded = blend(theme["panel"], theme["fg"], 0.1)
+        black = theme["bg"]
+        small = (FONT_FAMILY, 8)
+        size = len(self.steps)
+        for k, degree in enumerate(self.rows):
+            y = k * NOTE_ROW
+            whole = degree.denominator == 1
+            semis = round(self._root + pe.semitone(degree, self.steps)) % 12
+            if k == self.row:
+                canvas.create_rectangle(0, y, NOTE_W, y + NOTE_ROW, fill=theme["select"], width=0)
+            key = white if whole else faded
+            canvas.create_rectangle(1, y, 1 + NOTE_KEY_W, y + NOTE_ROW, fill=key, width=0)
+            if semis in BLACK_KEYS:
+                canvas.create_rectangle(1, y + 1, 1 + NOTE_KEY_W * 0.6, y + NOTE_ROW - 1,
+                                        fill=black, width=0)  # fmt: skip
+            used = degree in places
+            colour = theme["fg"] if whole or used else theme["muted"]
+            font = (FONT_FAMILY, 9, "bold") if used else (FONT_FAMILY, 9)
+            canvas.create_text(NOTE_KEY_W + 6, y + NOTE_ROW / 2, anchor="w", font=font,
+                               text=pe.degree_text(degree), fill=colour)  # fmt: skip
+            if whole and degree % size == 0:  # the root: its note, quietly
+                name = pe.note_name_at(pe.semitone(degree, self.steps), self._root, self._octave)
+                canvas.create_text(NOTE_W - 3, y + NOTE_ROW / 2, anchor="e", font=small,
+                                   text=name, fill=theme["muted"])  # fmt: skip
+            if used:  # where in the list, 1 the first; a chord's own with a dot
+                mark = ",".join(places[degree][-3:])
+                if degree in notes.chord:
+                    mark = "•" + mark
+                canvas.create_text(NOTE_KEY_W + 32, y + NOTE_ROW / 2, anchor="w", font=small,
+                                   text=mark, fill=theme["muted"])  # fmt: skip
+
+    def move(self, step: int) -> None:
+        """Up (-1) or down (1) a key; Up is higher."""
+        if self.visible and self.rows:
+            self.row = max(0, min(len(self.rows) - 1, self.row + step))
+            self._draw()
+
+    def hide(self) -> None:
+        if self.window is not None:
+            self.window.destroy()
+            self.window = self.canvas = None

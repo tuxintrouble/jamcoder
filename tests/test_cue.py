@@ -146,3 +146,16 @@ def test_an_exit_made_by_another_hook_keeps_it_and_gets_the_cue_out():
     cued = exit_of(Player("a1", server).push_osc_to_server({"sus": 1}))
     assert cued[0] == "jamcoder_makesound_live" and cued[-2:] == ["out", 2]
     assert cued[1] == server.node  # the node the inner hook made
+
+
+def test_the_previews_go_to_the_cue_while_it_is_on_stops_and_all():
+    server, found, _errors, _sent = installed()
+    found.set(cue.PREVIEWS, True, playing=False)
+    cued = exit_of(Player(cue.PREVIEW, server).push_osc_to_server({"sus": 1}))
+    assert cued[0] == cue.EXIT
+    found.tidy({cue.PREVIEW})
+    found.tidy(set())  # the preview player stopped: the previews stay cued
+    assert cue.PREVIEWS in found.names
+    assert found.stop_all({}) == []  # a source, nothing to stop
+    found.set(cue.PREVIEWS, False, playing=False)
+    assert exit_of(Player(cue.PREVIEW, server).push_osc_to_server({"sus": 1}))[0] == "makeSound"

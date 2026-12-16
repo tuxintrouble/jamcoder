@@ -124,6 +124,23 @@ def place(pages: dict[int, Page], number: int, row: str, name: str) -> tuple[Pag
         at += 1
 
 
+def swap(page: Page, place: int, other: int) -> bool:
+    """Two places of a page change over (0 … ROW-1 the knobs, then the
+    faders); a free place takes the other's. False if nothing changed."""
+    total = 2 * ROW
+    if place == other or not (0 <= place < total and 0 <= other < total):
+        return False
+
+    def at(index: int) -> tuple[list[str | None], int]:
+        return (page.knobs if index < ROW else page.faders), index % ROW
+
+    (row_a, a), (row_b, b) = at(place), at(other)
+    if row_a[a] is None and row_b[b] is None:
+        return False
+    row_a[a], row_b[b] = row_b[b], row_a[a]
+    return True
+
+
 def change(text: str, pages: dict[int, Page], page: Page) -> tuple[int, int, str]:
     """How the text changes so that it holds `page` as it is now: (first
     line, last line, new text) replacing lines first … last (1-based,

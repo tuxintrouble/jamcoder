@@ -111,6 +111,8 @@ class PanelPart:
         pinned (F4) or the edge shows its panels; the OSC stream while it is
         on, unless the edge hides its panels and the pointer is elsewhere."""
         out: list[tk.Misc] = []
+        if edge == "right" and self.right_folded:  # the status row's arrow
+            return out
         if self.console_side == edge and (self.show_console.get() or self._hover(edge)):
             out.append(self.log_frame)
         hidden = self.auto_hide[edge].get() and not self._revealed[edge]
@@ -136,6 +138,7 @@ class PanelPart:
                 parent.forget(dock)
             if wanted:
                 self._restore_size(edge)
+        self.root.after_idle(self._place_fold_arrows)
 
     @staticmethod
     def _size_key(edge: str) -> str:
@@ -246,6 +249,7 @@ class PanelPart:
             self._drop_osc()
         if on and side == "window" and self.osc_window is None:
             self.osc_window = OscWindow(self.root, self.theme, self._osc_closed)
+            self.keep_on_top("osc")
             self.watch_osc(self.osc_window, True)
         elif on and side != "window" and self.osc_dock is None:
             self.osc_dock = OscView(self.docks[side], self.theme)
@@ -278,6 +282,8 @@ class PanelPart:
 
     def toggle_console(self) -> None:
         self.show_console.set(not self.show_console.get())
+        if self.show_console.get() and self.console_side == "right" and self.right_folded:
+            self.fold_right(False)  # F4 brings it back
         self._console_toggled()
 
     def _console_toggled(self) -> None:

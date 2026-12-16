@@ -9,7 +9,8 @@
 #    if PyPI fails
 # 4. SuperCollider with winget (one question from Windows for the rights)
 # 5. `jamcoder --setup`: Renardo's SuperCollider classes, the samples, MIDI,
-#    sc3-plugins; then the start menu entry
+#    sc3-plugins, the DX7 sounds from hexter (its license notice shown);
+#    then the start menu entry
 # Run it again to update.
 $ErrorActionPreference = "Stop"
 

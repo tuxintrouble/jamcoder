@@ -273,6 +273,51 @@ def sample_shot(app: App) -> None:
     window.window.destroy()
 
 
+def piano_shot(app: App) -> None:
+    """The piano roll: a bass line with a chord, an octave jump and pan."""
+    from jamcoder import piano_edit as pe
+    from jamcoder.piano_window import PianoWindow
+
+    nothing = lambda *a: None  # noqa: E731
+    window = PianoWindow(app.root, app.theme, nothing, nothing, nothing, nothing, cue=nothing)
+    code = (
+        "p1 >> pluck([0, 4, (2, 4), 7, 5, 4], dur=[1, 1/2, 1, 1/2, 1/2, 1/2], "
+        "sus=[1/2, 1/2, 1, 1/4, 1/2, 1/2], amp=[1, 0.6, 0.9, 0.7, 0.8, 0.6])"
+    )
+    roll = pe.parse(pe.find(code, 1))
+    window.show(roll, "p1", [0, 2, 4, 5, 7, 9, 11], 0, 5, "major")
+    window.window.geometry("760x360")
+    pump(app, 0.5)
+    shot(app, "piano_roll", window.window)
+    code = "p1 >> pluck([0, 1.5, 2, 4, (0, 4)], dur=[1/2, 1/2, 1, 1, 1])"
+    window.show(pe.parse(pe.find(code, 1)), "p1", [0, 2, 4, 5, 7, 9, 11], 0, 5, "major")
+    window.set_scales({"major": [0, 2, 4, 5, 7, 9, 11], "minor": [0, 2, 3, 5, 7, 8, 10],
+                       "chromatic": list(range(12))})  # fmt: skip
+    window.window.geometry("760x420")
+    pump(app, 0.3)
+    window._explain(pe.Fraction(3, 2))
+    pump(app, 0.2)
+    shot(app, "piano_keys", window.window)
+    window.window.destroy()
+
+
+def beat_shot(app: App) -> None:
+    """The beat editor: kick, snare, hi-hats split in two, a clap, the amp row."""
+    from jamcoder import beat_edit as be
+    from jamcoder.beat_window import BeatWindow
+
+    nothing = lambda *a: None  # noqa: E731
+    window = BeatWindow(app.root, app.theme, nothing, nothing, nothing, nothing, cue=nothing,
+                        pick=nothing)  # fmt: skip
+    beat = be.parse("<x...x.x.><..|o2|...|o2|.><[--].[--].[--].[--].><.......*>",
+                    {"amp": [1, 0.6, 0.9, 0.6, 1, 0.6, 0.9, 0.7]})  # fmt: skip
+    window.show(beat, 0.5, "d1")
+    window.window.geometry("760x230")
+    pump(app, 0.5)
+    shot(app, "beat_editor", window.window)
+    window.window.destroy()
+
+
 def arp_shot(app: App) -> None:
     """The keyboard with the arpeggiator on and a chord held."""
     window = app.keyboard_window
@@ -459,6 +504,8 @@ def main() -> None:
     looper_shot(app)
     record_shot(app)
     sample_shot(app)
+    beat_shot(app)
+    piano_shot(app)
 
     view_shots(app)
     grid_shots(app)

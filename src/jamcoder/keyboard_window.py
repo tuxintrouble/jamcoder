@@ -14,7 +14,7 @@ from tkinter import ttk
 
 from jamcoder_agent.controllers.arpeggio import PATTERNS, RATES, VELOCITIES
 
-from . import piano
+from . import menu_guard, piano, sounds
 from .combo_jump import TypeJump
 from .library import BLACK_KEYS
 from .looper_window import fx_problem
@@ -60,6 +60,8 @@ class KeyboardWindow:
         fx: str = "",
         regrid: Callable[[str], None] | None = None,
         cue: Callable[[], None] | None = None,
+        presets: Callable[[str], dict] | None = None,
+        chord: Callable[[], None] | None = None,
     ) -> None:
         """`dock`: a pane of the main window to sit in; without one it gets a
         window of its own. `arp(settings)`: the arpeggiator's settings changed
@@ -108,20 +110,37 @@ class KeyboardWindow:
         self.synth_box = ttk.Combobox(
             bar, textvariable=self.synth, values=synths, width=14, state="readonly"
         )
-        self.synth_box.pack(side=tk.LEFT, padx=(6, 14))
+        self.synth_box.pack(side=tk.LEFT, padx=(6, 4 if presets is not None else 14))
         self.synth_box.bind("<<ComboboxSelected>>", self._synth_chosen)
         # a letter jumps to the synths with it; on the closed box it plays no note
         TypeJump(self.synth_box, self.choose_synth)
+        Tooltip(self.synth_box, lambda: "+− preset, then synth", theme, (FONT_FAMILY, UI_FONT_SIZE))
+        self.presets = presets
+        self.preset = tk.StringVar(value="")
+        self._fx_base: str | None = None  # fx before the presets stepped through
+        if presets is not None and set_fx is not None:  # beside the synth: its sounds, into fx
+            self.preset_box = ttk.Combobox(
+                bar, textvariable=self.preset, width=9, state="readonly",
+                postcommand=self._preset_names,
+            )  # fmt: skip
+            self.preset_box.pack(side=tk.LEFT, padx=(0, 14), after=self.synth_box)
+            self.preset_box.bind("<<ComboboxSelected>>", self._preset_chosen)
+            Tooltip(self.preset_box, lambda: "preset: into fx · +− next, last", theme,
+                    (FONT_FAMILY, UI_FONT_SIZE))  # fmt: skip
+        ttk.Label(bar, text="velocity").pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Scale(bar, from_=1, to=127, variable=self.velocity, length=110).pack(side=tk.LEFT)
+        # the second row: how the keys play (where, how long, in which scale)
+        play_row = ttk.Frame(window, style="Panel.TFrame", padding=(8, 0, 8, 6))
+        play_row.pack(side=tk.TOP, fill=tk.X)
+        ttk.Label(play_row, textvariable=self.octave_text).pack(side=tk.LEFT)
         if set_hold is not None:
-            ttk.Label(bar, text="length").pack(side=tk.LEFT, padx=(0, 6))
+            ttk.Label(play_row, text="length").pack(side=tk.LEFT, padx=(14, 6))
             self.length_box = ttk.Combobox(
-                bar, textvariable=self.length, values=("key", "controls"), width=5, state="readonly"
-            )
-            self.length_box.pack(side=tk.LEFT, padx=(0, 14))
+                play_row, textvariable=self.length, values=("key", "controls"), width=8,
+                state="readonly",
+            )  # fmt: skip
+            self.length_box.pack(side=tk.LEFT)
             self.length_box.bind("<<ComboboxSelected>>", self._length_chosen)
-        ttk.Label(bar, textvariable=self.octave_text).pack(side=tk.LEFT)
-        ttk.Label(bar, text="velocity").pack(side=tk.LEFT, padx=(14, 6))
-        ttk.Scale(bar, from_=1, to=127, variable=self.velocity, length=120).pack(side=tk.LEFT)
         # main / cue: what is played heard in the hall or in the headphones only
         self.cue_switch = CueSwitch(bar, theme, cue) if cue is not None else None
         if self.cue_switch is not None:
@@ -150,33 +169,40 @@ class KeyboardWindow:
         self.view_bar = tk.Frame(bar, bg=theme["panel"]) if self.docked else None
         if self.view_bar is not None:
             self.view_bar.pack(side=tk.RIGHT)
-        rec = ttk.Frame(window, style="Panel.TFrame", padding=(8, 0, 8, 6))
-        rec.pack(side=tk.TOP, fill=tk.X)
-        self.root_box = ttk.Combobox(
-            rec, textvariable=self.root_text, values=piano.NAMES, width=3, state="readonly"
-        )
-        self.root_box.pack(side=tk.RIGHT)
-        self.root_box.bind("<<ComboboxSelected>>", self._root_chosen)
-        ttk.Label(rec, text="root").pack(side=tk.RIGHT, padx=(14, 6))
+        ttk.Label(play_row, text="scale").pack(side=tk.LEFT, padx=(14, 6))
         self.scale_box = ttk.Combobox(
-            rec, textvariable=self.scale_name, values=sorted(self.scales), width=16
+            play_row, textvariable=self.scale_name, values=sorted(self.scales), width=14
         )
         self.scale_box.configure(state="readonly")
-        self.scale_box.pack(side=tk.RIGHT)
+        self.scale_box.pack(side=tk.LEFT)
         self.scale_box.bind("<<ComboboxSelected>>", self._scale_chosen)
+        ttk.Label(play_row, text="root").pack(side=tk.LEFT, padx=(14, 6))
+        self.root_box = ttk.Combobox(
+            play_row, textvariable=self.root_text, values=piano.NAMES, width=3, state="readonly"
+        )
+        self.root_box.pack(side=tk.LEFT)
+        self.root_box.bind("<<ComboboxSelected>>", self._root_chosen)
         TypeJump(self.scale_box, lambda value: self._scale_chosen(focus=False))
         TypeJump(self.root_box, lambda value: self._root_chosen(focus=False))
-        ttk.Label(rec, text="scale").pack(side=tk.RIGHT, padx=(14, 6))
+        # the third row: recording, the arpeggiator, into the code
+        rec = ttk.Frame(window, style="Panel.TFrame", padding=(8, 0, 8, 6))
+        rec.pack(side=tk.TOP, fill=tk.X)
         self.set_fx = set_fx
+        found = sounds.keywords(fx)
+        if found and sounds.FIRST in found:  # a drum pattern that got in: no effect
+            fx = ", ".join(f"{k}={v}" for k, v in found.items() if k != sounds.FIRST)
         self.fx = tk.StringVar(value=fx)
         if set_fx is not None:  # as the looper's: heard live, then in the code
-            self.fx_entry = ttk.Entry(rec, textvariable=self.fx, width=22)
-            self.fx_entry.pack(side=tk.RIGHT)
-            self.fx_entry.bind("<Return>", lambda e: self._fx_changed(back=True))
-            self.fx_entry.bind("<FocusOut>", lambda e: self._fx_changed())
-            self.fx_label = tk.Label(rec, text="fx", bg=theme["panel"], fg=theme["fg"],
+            # under the keys, the whole width: effects are long
+            fx_row = ttk.Frame(window, style="Panel.TFrame", padding=(8, 6, 8, 6))
+            fx_row.pack(side=tk.BOTTOM, fill=tk.X)
+            self.fx_label = tk.Label(fx_row, text="fx", bg=theme["panel"], fg=theme["fg"],
                                      font=(FONT_FAMILY, UI_FONT_SIZE))  # fmt: skip
-            self.fx_label.pack(side=tk.RIGHT, padx=(14, 6))
+            self.fx_label.pack(side=tk.LEFT, padx=(0, 6))
+            self.fx_entry = ttk.Entry(fx_row, textvariable=self.fx, width=10)
+            self.fx_entry.pack(side=tk.LEFT, fill=tk.X, expand=True)
+            self.fx_entry.bind("<Return>", lambda e: self._fx_typed(back=True))
+            self.fx_entry.bind("<FocusOut>", lambda e: self._fx_typed())
             self._fx_sent = fx.strip()
             Tooltip(self.fx_entry, self._fx_help, theme, (FONT_FAMILY, UI_FONT_SIZE))
         if record is not None:
@@ -209,6 +235,13 @@ class KeyboardWindow:
                     takefocus=False,
                 ).pack(side=tk.LEFT, padx=(14, 0))
             ttk.Label(rec, textvariable=self.rec_state).pack(side=tk.LEFT, padx=(14, 0))
+        self.chord = chord
+        if chord is not None:  # the keys held: a chord in the code (Enter)
+            chord_button = ttk.Button(rec, text="chord → code", style="Small.TButton",
+                                      command=self._chord, takefocus=False)  # fmt: skip
+            chord_button.pack(side=tk.RIGHT, padx=(14, 0))
+            Tooltip(chord_button, "Enter: the keys held, a chord in the code", theme,
+                    (FONT_FAMILY, UI_FONT_SIZE))  # fmt: skip
 
         self.arp_row: ttk.Frame | None = None
         if arp is not None:
@@ -223,7 +256,7 @@ class KeyboardWindow:
             highlightthickness=0,
             takefocus=True,
         )
-        canvas.pack(padx=8, pady=(0, 8))
+        canvas.pack(padx=8, pady=(0, 2))
         self._items: dict[int, int] = {}
         self._first: int | None = None  # the lowest key drawn
         canvas.tag_bind("key", "<ButtonPress-1>", self._mouse_down)
@@ -235,7 +268,9 @@ class KeyboardWindow:
         keys.bind("<KeyPress>", lambda e: None if typing(e) else self._key_down(e))
         keys.bind("<KeyRelease>", lambda e: None if typing(e) else self._key_up(e))
         keys.bind("<Escape>", self._escape)
+        keys.bind("<Return>", lambda e: None if typing(e) else self._chord() or "break")
         self._show_octave()
+        self._stepping_keys()
         canvas.focus_set()
 
     # --- drawing -----------------------------------------------------------------
@@ -406,6 +441,10 @@ class KeyboardWindow:
 
     # --- the arpeggiator ---------------------------------------------------------
 
+    def _chord(self) -> None:
+        if self.chord is not None:
+            self.chord()
+
     def _escape(self, event) -> str:
         """In a text field: back to the piano; else the keyboard closes."""
         if typing(event):
@@ -426,6 +465,12 @@ class KeyboardWindow:
 
     def _fx_help(self) -> str:
         return fx_problem(self.fx.get()) or "heard live, then in the recorded code"
+
+    def _fx_typed(self, back: bool = False) -> None:
+        if self.fx.get().strip() != getattr(self, "_fx_sent", ""):
+            self._fx_base = None  # typed: the presets go onto this
+            self.preset.set("")
+        self._fx_changed(back)
 
     def _fx_changed(self, back: bool = False) -> None:
         text = self.fx.get().strip()
@@ -504,7 +549,7 @@ class KeyboardWindow:
         menu.add_command(label=f"forget {source}" if source else "forget",
                          command=lambda: self._learn(key, False),
                          state="normal" if source else "disabled")  # fmt: skip
-        menu.tk_popup(event.x_root, event.y_root)
+        menu_guard.popup(menu, event.x_root, event.y_root)
 
     def _learn(self, key: str, on: bool) -> None:
         if self.arp_learn is not None:
@@ -632,9 +677,111 @@ class KeyboardWindow:
             self.set_hold(self.length.get() == "key")
         self.canvas.focus_set()
 
-    def _synth_chosen(self, event=None) -> None:
+    def _preset_names(self) -> None:
+        names = list(self.presets(self.synth.get())) if self.presets else []
+        self.preset_box.configure(values=names or ["(none yet)"])
+
+    def _preset_chosen(self, event=None, back: bool = True) -> None:
+        """A preset's values into fx (not its oct: the keys play where they
+        are); the other values there stay. Presets one after another each
+        go onto the fx from before the first, not onto each other."""
+        sound = (self.presets(self.synth.get()) if self.presets else {}).get(self.preset.get())
+        if sound:
+            if self._fx_base is None:
+                self._fx_base = self.fx.get()
+            # not its oct (the keys play where they are), not a pattern
+            self.fx.set(sounds.merged(self._fx_base, sound, drop=("oct", sounds.FIRST)))
+            self._fx_changed()
+        if back:
+            self.canvas.focus_set()
+
+    def choose(self, synth: str, preset: str | None = None) -> None:
+        """Play this synth, with this preset's sound (the synth browser's
+        "→ keyboard")."""
+        self.synth.set(synth)
+        self._synth_chosen(back=False)
+        if preset:
+            self._preset_names()
+            self.preset.set(preset)
+            self._preset_chosen(back=False)
+        self.canvas.focus_set()
+
+    def _synth_chosen(self, event=None, back: bool = True) -> None:
         self.choose_synth(self.synth.get())
-        self.canvas.focus_set()  # the letters play again, not pick a synth
+        self.preset.set("")  # the presets are the synth's
+        self._fx_base = None
+        if back:
+            self.canvas.focus_set()  # the letters play again, not pick a synth
+
+    def _step_synth(self, step: int) -> str:
+        """+ / - in the synth or preset box: the next or the last synth."""
+        names = list(self.synth_box.cget("values"))
+        if names:
+            at = names.index(self.synth.get()) if self.synth.get() in names else -step
+            self.synth.set(names[(at + step) % len(names)])
+            self._synth_chosen(back=False)
+        return "break"
+
+    def _step_preset(self, step: int) -> str:
+        """+ / -: the next or the last preset; past the list's end the next
+        synth, at its first (-: the synth before, at its last); a synth
+        without presets is chosen alone."""
+        if not self.presets:
+            return "break"
+        # drum patterns and effects are presets too, but of no synth to play
+        synths = [s for s in self.synth_box.cget("values")
+                  if s not in sounds.PATTERN_SYNTHS and s != sounds.EFFECTS]  # fmt: skip
+        synth = self.synth.get()
+        names = list(self.presets(synth))
+        at = names.index(self.preset.get()) if self.preset.get() in names else None
+        if at is None:  # none chosen yet: the first (Up: the last)
+            at = -1 if step > 0 else len(names)
+        if 0 <= at + step < len(names):
+            self.preset.set(names[at + step])
+            self._preset_chosen(back=False)
+            return "break"
+        if not synths:
+            return "break"
+        here = synths.index(synth) if synth in synths else 0
+        other = synths[(here + step) % len(synths)]  # on to the next synth
+        found = list(self.presets(other))
+        base = self._fx_base  # the presets keep going onto the fx from before
+        if other != synth:
+            self.synth.set(other)
+            self._synth_chosen(back=False)
+        self._fx_base = base
+        if found:  # its first preset (Up: its last)
+            self.preset.set(found[0] if step > 0 else found[-1])
+            self._preset_chosen(back=False)
+        elif base is not None:  # none: the synth alone, with the fx from before
+            self.fx.set(base)
+            self._fx_changed()
+        return "break"
+
+    def _stepping_keys(self) -> None:
+        """+ and - anywhere in the window (not while typing in a field): the
+        next or the last preset, on into the next synth; without presets the
+        synths. A tag of its own on every widget, so the keys reach it docked
+        too, where the window is a frame."""
+        tag = f"jcstep{id(self)}"
+        for keys, step in ((("plus", "KP_Add"), 1), (("minus", "KP_Subtract"), -1)):
+            for key in keys:
+                self.window.bind_class(tag, f"<KeyPress-{key}>",
+                                       lambda e, s=step: self._plus_minus(e, s))  # fmt: skip
+        todo = [self.window]
+        while todo:
+            widget = todo.pop()
+            tags = widget.bindtags()
+            if tag not in tags:
+                widget.bindtags((tags[0], tag, *tags[1:]))
+            todo.extend(widget.winfo_children())
+
+    def _plus_minus(self, event, step: int) -> str | None:
+        if typing(event):
+            return None
+        if self.presets is not None and self.set_fx is not None:
+            return self._step_preset(step)
+        return self._step_synth(step)
 
     def close(self) -> None:
         """Let go of everything still held, then go."""

@@ -1,0 +1,3246 @@
+{
+ "abass": {
+  "method": "Wavetable/shaping",
+  "method2": "FM/PM",
+  "like": "Buchla wavefolder",
+  "certainty": "vague",
+  "role": "Bass",
+  "build": "Sine harmonics 1/2/4/8 + LFPulse, light FM, fold2/wrap2, LPF/HPF, tanh",
+  "note": "nearly borgan; 'bass' only from name",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "bass",
+   "wavefolder",
+   "buchla",
+   "west",
+   "coast"
+  ]
+ },
+ "acidbass": {
+  "method": "Subtractive",
+  "method2": "",
+  "like": "TB-303",
+  "certainty": "likely",
+  "role": "Bass",
+  "build": "LFPulse → RLPF with filter ADSR, glide by Lag",
+  "note": "no accent",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "acid",
+   "303",
+   "squelch",
+   "bass",
+   "techno"
+  ]
+ },
+ "alva": {
+  "method": "Sample/percussive",
+  "method2": "FM/PM",
+  "like": "TR-808 kick",
+  "certainty": "vague",
+  "role": "Percussion",
+  "build": "Sine with pitch env freq → 40 Hz, minus SinOscFB with own pitch env",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "kick",
+   "808",
+   "drum",
+   "hiphop"
+  ]
+ },
+ "ambi": {
+  "method": "FM/PM",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "Pad",
+  "build": "SinOsc, freq modulated by XLine × SinOsc, long swell envelope",
+  "note": "BHiPass computed but unused",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "ambient",
+   "pad",
+   "swell"
+  ]
+ },
+ "angel": {
+  "method": "Physical model",
+  "method2": "Noise",
+  "like": "",
+  "certainty": "",
+  "role": "Pad",
+  "build": "ClipNoise → Ringz (3 × freq) → RHPF",
+  "note": "nearly space",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "pad",
+   "airy",
+   "angelic",
+   "ambient"
+  ]
+ },
+ "angst": {
+  "method": "FM/PM",
+  "method2": "Noise",
+  "like": "",
+  "certainty": "",
+  "role": "Pad",
+  "build": "SinOsc FM with LFDNoise index + Dust-gated PinkNoise, 2 × GVerb, BLowPass4",
+  "note": "drone",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "drone",
+   "dark",
+   "ambient",
+   "horror"
+  ]
+ },
+ "arpy": {
+  "method": "Subtractive",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "Pluck/keys",
+  "build": "Impulse train → LPF 3 kHz, Env.perc",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "arp",
+   "pluck",
+   "short",
+   "bright"
+  ]
+ },
+ "bass": {
+  "method": "Oscillator",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "Bass",
+  "build": "LFTri + VarSaw + SinOscFB at freq/4, unfiltered",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "bass",
+   "sub",
+   "deep"
+  ]
+ },
+ "bassguitar": {
+  "method": "Physical model",
+  "method2": "",
+  "like": "Electric bass",
+  "certainty": "sure",
+  "role": "Bass",
+  "build": "Klank with 10 modes from string physics (pickup position, damping), RLPF, mute env",
+  "note": "same code as ebass",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "bass",
+   "guitar",
+   "electric",
+   "funk",
+   "rock"
+  ]
+ },
+ "bbass": {
+  "method": "Subtractive",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "Bass",
+  "build": "5 randomly detuned LFSaws → RLPF with LFOs, Splay",
+  "note": "like noisynth plus filter",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "bass",
+   "detuned",
+   "wide",
+   "fat"
+  ]
+ },
+ "bchaos": {
+  "method": "Chaotic/glitch",
+  "method2": "Noise",
+  "like": "",
+  "certainty": "",
+  "role": "FX/noise",
+  "build": "Hasher noise switched between Saw and LFCub, chaos amount by Line",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "chaos",
+   "glitch",
+   "sfx"
+  ]
+ },
+ "bell": {
+  "method": "Physical model",
+  "method2": "",
+  "like": "Bell",
+  "certainty": "likely",
+  "role": "Bell/mallet",
+  "build": "Klank with 15 bell partials (0.5, 1, 2, 2.49 …), impulse excitation",
+  "note": "partials also in gong and bellmod",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "bell",
+   "church",
+   "chime",
+   "metallic"
+  ]
+ },
+ "bellmod": {
+  "method": "Physical model",
+  "method2": "",
+  "like": "Bell, tubular bell, xylophone",
+  "certainty": "likely",
+  "role": "Bell/mallet",
+  "build": "three Klank banks (bell, bar modes, tubular bell), mix controls s1–s3",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "bell",
+   "tubular",
+   "xylophone",
+   "chime"
+  ]
+ },
+ "benoit": {
+  "method": "Subtractive",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "Lead",
+  "build": "3 Pulse + 1 LFTri a semitone apart (chord), RLPF with key tracking, tanh",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "lead",
+   "chord",
+   "dissonant",
+   "buzzy"
+  ]
+ },
+ "birdy": {
+  "method": "Chaotic/glitch",
+  "method2": "FM/PM",
+  "like": "Birdsong",
+  "certainty": "vague",
+  "role": "FX/noise",
+  "build": "SinOsc with random pitch envelope + LinCongN, Convolution, Formlet",
+  "note": "only name and random glissandi",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "bird",
+   "chirp",
+   "nature",
+   "sfx"
+  ]
+ },
+ "blip": {
+  "method": "AM/ring mod",
+  "method2": "Additive",
+  "like": "",
+  "certainty": "",
+  "role": "Pluck/keys",
+  "build": "LFCub + LFTri times Blip (harmonics = rate), XLine decay",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "blip",
+   "pluck",
+   "short"
+  ]
+ },
+ "blips": {
+  "method": "Additive",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "Lead",
+  "build": "two Blip oscillators (band-limited harmonics), Env.perc",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "lead",
+   "blip",
+   "bright"
+  ]
+ },
+ "bnoise": {
+  "method": "Noise",
+  "method2": "Chaotic/glitch",
+  "like": "",
+  "certainty": "",
+  "role": "FX/noise",
+  "build": "Brown and PinkNoise through BPF, sine-modulated, + Gendy4-driven sines, tanh",
+  "note": "",
+  "loaded": true,
+  "plugins": true,
+  "keywords": [
+   "noise",
+   "texture",
+   "sfx"
+  ]
+ },
+ "borgan": {
+  "method": "Wavetable/shaping",
+  "method2": "FM/PM",
+  "like": "Hammond (octave drawbars)",
+  "certainty": "vague",
+  "role": "Organ",
+  "build": "Sine 1/2/4/8 + LFPulse, light FM, fold2/wrap2, tanh",
+  "note": "nearly abass",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "organ",
+   "hammond",
+   "folded",
+   "gritty"
+  ]
+ },
+ "bounce": {
+  "method": "Additive",
+  "method2": "Sample/percussive",
+  "like": "",
+  "certainty": "",
+  "role": "Percussion",
+  "build": "Blip × CombN(Decay2(Impulse)): bouncing impulse rhythms",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "bounce",
+   "percussion",
+   "rhythmic",
+   "ball"
+  ]
+ },
+ "bphase": {
+  "method": "FM/PM",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "Pad",
+  "build": "nested PMOsc (modulator is itself a PMOsc), Env.linen",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "pad",
+   "fm",
+   "metallic"
+  ]
+ },
+ "brass": {
+  "method": "Subtractive",
+  "method2": "",
+  "like": "Synth brass",
+  "certainty": "likely",
+  "role": "Strings/winds",
+  "build": "2 Saws + Resonz sweep on attack (XLine 1→5), BPF, RLPF 1300 Hz",
+  "note": "git merge marker, probably fails to load",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "brass",
+   "horn",
+   "stab",
+   "funk"
+  ]
+ },
+ "brown": {
+  "method": "Noise",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "FX/noise",
+  "build": "BrownNoise only",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "noise",
+   "brown",
+   "rumble"
+  ]
+ },
+ "bug": {
+  "method": "AM/ring mod",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "FX/noise",
+  "build": "3 Pulse (width 0.09/0.16/0.25) × SinOsc (rate × 4)",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "bug",
+   "insect",
+   "buzz",
+   "sfx"
+  ]
+ },
+ "charm": {
+  "method": "Subtractive",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "Pluck/keys",
+  "build": "SinOsc + VarSaw (8 × freq) → LPF with sine cutoff, Env.perc",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "pluck",
+   "keys",
+   "bright",
+   "short"
+  ]
+ },
+ "chimebell": {
+  "method": "Physical model",
+  "method2": "",
+  "like": "Glockenspiel/tubular bell",
+  "certainty": "likely",
+  "role": "Bell/mallet",
+  "build": "WhiteNoise strike → DynKlank with 8 bar modes (1, 2, 2.803, 3.871 …)",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "chime",
+   "glockenspiel",
+   "bell",
+   "bright"
+  ]
+ },
+ "chipsy": {
+  "method": "Oscillator",
+  "method2": "",
+  "like": "Chiptune (NES/Game Boy)",
+  "certainty": "likely",
+  "role": "Lead",
+  "build": "2 squares (LFPulse 50 %), tanh",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "chiptune",
+   "8bit",
+   "nes",
+   "gameboy",
+   "retro",
+   "square"
+  ]
+ },
+ "click": {
+  "method": "Sample/percussive",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "Percussion",
+  "build": "Impulse → BLowPass + LFPar with short pitch envelope",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "click",
+   "percussion",
+   "tick"
+  ]
+ },
+ "clip": {
+  "method": "Noise",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "FX/noise",
+  "build": "ClipNoise only",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "noise",
+   "harsh",
+   "white",
+   "static"
+  ]
+ },
+ "cluster": {
+  "method": "FM/PM",
+  "method2": "Physical model",
+  "like": "",
+  "certainty": "",
+  "role": "FX/noise",
+  "build": "SinOsc, phase modulated by Spring × LFTri, CombN, tanh",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "sfx",
+   "cluster",
+   "metallic"
+  ]
+ },
+ "combs": {
+  "method": "Physical model",
+  "method2": "Noise",
+  "like": "",
+  "certainty": "",
+  "role": "Pad",
+  "build": "BrownNoise → CombL (vibrato) → CombN → RHPF/RLPF with filter sweep",
+  "note": "ambient, metallic per metadata",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "pad",
+   "ambient",
+   "metallic",
+   "texture"
+  ]
+ },
+ "creep": {
+  "method": "FM/PM",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "Pad",
+  "build": "PMOsc (ratio 2, index 10) with exponential swell",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "pad",
+   "creepy",
+   "swell"
+  ]
+ },
+ "crunch": {
+  "method": "Noise",
+  "method2": "Chaotic/glitch",
+  "like": "",
+  "certainty": "",
+  "role": "Percussion",
+  "build": "LFNoise0 with Crackle-driven rate, 0.1 s Env.perc",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "crunch",
+   "percussion",
+   "noise",
+   "snare"
+  ]
+ },
+ "cs80lead": {
+  "method": "Subtractive",
+  "method2": "",
+  "like": "Yamaha CS-80",
+  "certainty": "likely",
+  "role": "Lead",
+  "build": "2 detuned Saws, glide from ratio, vibrato, LPF with filter ADSR",
+  "note": "Vangelis-like",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "vangelis",
+   "bladerunner",
+   "lead",
+   "vintage",
+   "analog"
+  ]
+ },
+ "dab": {
+  "method": "Subtractive",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "Bass",
+  "build": "HPF Saw + VarSaw with pulse-width envelope, freq/4",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "bass",
+   "dub",
+   "sub"
+  ]
+ },
+ "dafbass": {
+  "method": "Wavetable/shaping",
+  "method2": "Additive",
+  "like": "",
+  "certainty": "",
+  "role": "Bass",
+  "build": "summed, distorted sine harmonics + distorted LFPulse",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "bass",
+   "distorted",
+   "gritty"
+  ]
+ },
+ "dbass": {
+  "method": "Oscillator",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "Bass",
+  "build": "VarSaw with width LFO (triangle ↔ saw), freq/4",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "bass",
+   "sub",
+   "moving"
+  ]
+ },
+ "dblbass": {
+  "method": "FM/PM",
+  "method2": "",
+  "like": "DX7 (4-operator stack)",
+  "certainty": "likely",
+  "role": "Bass",
+  "build": "4 sine operators in series (PM), 8× DelayN chorus, sub sine",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "bass",
+   "fm",
+   "dx7",
+   "chorus"
+  ]
+ },
+ "dirt": {
+  "method": "Oscillator",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "Bass",
+  "build": "LFSaw + VarSaw + SinOscFB at freq/4, Env.perc",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "bass",
+   "dirty",
+   "short"
+  ]
+ },
+ "donk": {
+  "method": "Physical model",
+  "method2": "",
+  "like": "Donk (hard house bass)",
+  "certainty": "vague",
+  "role": "Bass",
+  "build": "Impulse → Ringz (two tones 2 Hz apart)",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "donk",
+   "hardhouse",
+   "bass",
+   "bouncy"
+  ]
+ },
+ "donk1": {
+  "method": "Physical model",
+  "method2": "Wavetable/shaping",
+  "like": "Donk (hard house bass)",
+  "certainty": "vague",
+  "role": "Bass",
+  "build": "Impulse → Ringz with slide and vibrato, tanh",
+  "note": "nearly donk2",
+  "loaded": false,
+  "plugins": false,
+  "keywords": [
+   "donk",
+   "hardhouse",
+   "bass",
+   "bouncy"
+  ]
+ },
+ "donk2": {
+  "method": "Physical model",
+  "method2": "",
+  "like": "Donk (hard house bass)",
+  "certainty": "vague",
+  "role": "Bass",
+  "build": "like donk1 without tanh",
+  "note": "",
+  "loaded": false,
+  "plugins": false,
+  "keywords": [
+   "donk",
+   "hardhouse",
+   "bass",
+   "bouncy"
+  ]
+ },
+ "donkysub": {
+  "method": "Physical model",
+  "method2": "",
+  "like": "Donk (hard house bass)",
+  "certainty": "vague",
+  "role": "Bass",
+  "build": "Impulse → Ringz with slide/vibrato, Env.asr",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "donk",
+   "hardhouse",
+   "sub",
+   "bass"
+  ]
+ },
+ "donorgan": {
+  "method": "Additive",
+  "method2": "",
+  "like": "Combo organ",
+  "certainty": "vague",
+  "role": "Organ",
+  "build": "3 VarSaws at ≈1, 2, 3 × freq with vibrato",
+  "note": "RLPF computed but unused",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "organ",
+   "combo",
+   "60s"
+  ]
+ },
+ "dopple": {
+  "method": "Wavetable/shaping",
+  "method2": "Subtractive",
+  "like": "",
+  "certainty": "",
+  "role": "Lead",
+  "build": "3 detuned LFSaws, tanh(× 50), RLPF with sweep",
+  "note": "writes to buffer `buf` via RecordBuf",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "lead",
+   "distorted",
+   "saw"
+  ]
+ },
+ "drone": {
+  "method": "FM/PM",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "Pad",
+  "build": "two SinOscFB pairs crossfaded by LFNoise, FreeVerb2",
+  "note": "drone",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "drone",
+   "ambient",
+   "sustained"
+  ]
+ },
+ "dub": {
+  "method": "Oscillator",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "Bass",
+  "build": "LFTri + SinOscFB at freq/4, sine envelope",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "dub",
+   "bass",
+   "sub",
+   "reggae"
+  ]
+ },
+ "dust": {
+  "method": "Chaotic/glitch",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "FX/noise",
+  "build": "Dust impulses only",
+  "note": "",
+  "loaded": false,
+  "plugins": false,
+  "keywords": [
+   "dust",
+   "crackle",
+   "clicks"
+  ]
+ },
+ "dustv": {
+  "method": "Chaotic/glitch",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "FX/noise",
+  "build": "Dust / Blip → CombC, GVerb",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "dust",
+   "crackle",
+   "reverb",
+   "texture"
+  ]
+ },
+ "ebass": {
+  "method": "Physical model",
+  "method2": "",
+  "like": "Electric bass",
+  "certainty": "sure",
+  "role": "Bass",
+  "build": "Klank with 10 computed string modes, pickup model, RLPF, mute envelope",
+  "note": "same code as bassguitar",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "bass",
+   "guitar",
+   "electric",
+   "funk",
+   "rock"
+  ]
+ },
+ "ecello": {
+  "method": "Subtractive",
+  "method2": "",
+  "like": "Cello",
+  "certainty": "vague",
+  "role": "Strings/winds",
+  "build": "VarSaw (width by LFNoise) + SyncSaw, fade-in vibrato, RLPF, Decimator",
+  "note": "cello only from name and vibrato",
+  "loaded": true,
+  "plugins": true,
+  "keywords": [
+   "cello",
+   "strings",
+   "bowed",
+   "orchestral"
+  ]
+ },
+ "eeri": {
+  "method": "FM/PM",
+  "method2": "AM/ring mod",
+  "like": "",
+  "certainty": "",
+  "role": "FX/noise",
+  "build": "SinOsc with saw-modulated freq × SyncSaw, RLPF, CombL, GVerb",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "eerie",
+   "sfx",
+   "horror",
+   "spooky"
+  ]
+ },
+ "eoboe": {
+  "method": "Subtractive",
+  "method2": "",
+  "like": "Oboe",
+  "certainty": "vague",
+  "role": "Strings/winds",
+  "build": "VarSaw + SinOsc with vibrato, RLPF, Decimator",
+  "note": "oboe only from name",
+  "loaded": true,
+  "plugins": true,
+  "keywords": [
+   "oboe",
+   "woodwind",
+   "reed",
+   "orchestral"
+  ]
+ },
+ "epiano": {
+  "method": "Physical model",
+  "method2": "",
+  "like": "E-piano/hammered string",
+  "certainty": "vague",
+  "role": "Pluck/keys",
+  "build": "Noise hammer (Decay2) → 3 slightly detuned CombL strings, HPF",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "epiano",
+   "piano",
+   "keys",
+   "hammer"
+  ]
+ },
+ "faim": {
+  "method": "FM/PM",
+  "method2": "",
+  "like": "DX7 (6 operators)",
+  "certainty": "sure",
+  "role": "Pluck/keys",
+  "build": "6 sine operators with own envelopes (ratios 11, 6, 2, 1), BLowShelf, AmpComp",
+  "note": "nearly faim2",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "dx7",
+   "fm",
+   "keys",
+   "80s"
+  ]
+ },
+ "faim2": {
+  "method": "FM/PM",
+  "method2": "",
+  "like": "DX7 (6 operators)",
+  "certainty": "sure",
+  "role": "Pluck/keys",
+  "build": "like faim, ratio 8 instead of 6, param beef",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "dx7",
+   "fm",
+   "keys",
+   "80s"
+  ]
+ },
+ "fbass": {
+  "method": "Physical model",
+  "method2": "",
+  "like": "Plucked string (bass)",
+  "certainty": "likely",
+  "role": "Bass",
+  "build": "Excitation env → CombN (Karplus-Strong) → RLPF by level, compressor",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "bass",
+   "plucked",
+   "string",
+   "upright"
+  ]
+ },
+ "feel": {
+  "method": "Physical model",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "Pad",
+  "build": "Klank (modes 1, 2, 3, ≈3) excited by Impulse × Saw",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "pad",
+   "resonant",
+   "soft"
+  ]
+ },
+ "filthysaw": {
+  "method": "Subtractive",
+  "method2": "Wavetable/shaping",
+  "like": "",
+  "certainty": "",
+  "role": "Lead",
+  "build": "3 Pulse → RLPF, sin waveshaping with vibrato, + LFSaw, GVerb",
+  "note": "built-in kick/snare triggers (t_bd, t_sd)",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "lead",
+   "dirty",
+   "distorted",
+   "saw"
+  ]
+ },
+ "flute": {
+  "method": "Physical model",
+  "method2": "",
+  "like": "Flute",
+  "certainty": "sure",
+  "role": "Strings/winds",
+  "build": "Waveguide flute: breath noise, feedback via LocalIn/DelayC, cubic nonlinearity",
+  "note": "Perry Cook model (John E. Bower)",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "flute",
+   "woodwind",
+   "breath",
+   "orchestral"
+  ]
+ },
+ "fm": {
+  "method": "FM/PM",
+  "method2": "",
+  "like": "DX principle (2 operators)",
+  "certainty": "vague",
+  "role": "Lead",
+  "build": "Sine modulator → sine carrier (ratio 2), chorus of 7 CombL",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "fm",
+   "lead",
+   "dx"
+  ]
+ },
+ "fmbass": {
+  "method": "FM/PM",
+  "method2": "",
+  "like": "DX7 FM bass",
+  "certainty": "likely",
+  "role": "Bass",
+  "build": "SinOscFB modulator with perc envelope → sine carrier, sub sine",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "fm",
+   "bass",
+   "dx7",
+   "80s",
+   "slap"
+  ]
+ },
+ "fmrhodes": {
+  "method": "FM/PM",
+  "method2": "",
+  "like": "DX7 e-piano (Rhodes)",
+  "certainty": "sure",
+  "role": "Pluck/keys",
+  "build": "two 2-op pairs (ratios 0.5→1 and 9→1), decaying envelopes, tremolo",
+  "note": "nearly rhpiano",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "rhodes",
+   "epiano",
+   "dx7",
+   "keys",
+   "80s"
+  ]
+ },
+ "four": {
+  "method": "AM/ring mod",
+  "method2": "Subtractive",
+  "like": "",
+  "certainty": "",
+  "role": "Pad",
+  "build": "SinOsc × 4 detuned LFSaws, OnePole, LPF sweep, allpass, FreeVerb",
+  "note": "",
+  "loaded": false,
+  "plugins": false,
+  "keywords": [
+   "pad",
+   "ambient",
+   "sweep"
+  ]
+ },
+ "fuzz": {
+  "method": "FM/PM",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "Lead",
+  "build": "LFSaw, freq modulated by LFSaw.kr at pitch",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "fuzz",
+   "lead",
+   "distorted",
+   "buzzy"
+  ]
+ },
+ "garfield": {
+  "method": "Wavetable/shaping",
+  "method2": "FM/PM",
+  "like": "",
+  "certainty": "",
+  "role": "Lead",
+  "build": "SinOscFB → CrossoverDistortion, RLPF, CombN",
+  "note": "",
+  "loaded": true,
+  "plugins": true,
+  "keywords": [
+   "lead",
+   "distorted",
+   "gritty"
+  ]
+ },
+ "gaze": {
+  "method": "Wavetable/shaping",
+  "method2": "Subtractive",
+  "like": "Moog filter (MoogLadder)",
+  "certainty": "sure",
+  "role": "Pad",
+  "build": "VOsc over 90 random wavetables, 2 × MoogLadder with LFOs",
+  "note": "needs global buffers ~vbuf",
+  "loaded": false,
+  "plugins": true,
+  "keywords": [
+   "pad",
+   "wavetable",
+   "evolving",
+   "shoegaze"
+  ]
+ },
+ "glass": {
+  "method": "Physical model",
+  "method2": "",
+  "like": "Glass harp",
+  "certainty": "vague",
+  "role": "Bell/mallet",
+  "build": "PinkNoise × sine → Klank (modes 2, 4, 9, 16)",
+  "note": "glass only from name",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "glass",
+   "crystal",
+   "bell",
+   "ethereal"
+  ]
+ },
+ "glitchbass": {
+  "method": "Chaotic/glitch",
+  "method2": "Wavetable/shaping",
+  "like": "",
+  "certainty": "",
+  "role": "Bass",
+  "build": "tanh sine → AllpassC with random delays (TExpRand), GVerb, filter",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "glitch",
+   "bass",
+   "idm"
+  ]
+ },
+ "glitcher": {
+  "method": "Chaotic/glitch",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "FX/noise",
+  "build": "HenonN chaos drives sines, pulses, noise, impulses",
+  "note": "nearly virus",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "glitch",
+   "chaos",
+   "idm",
+   "sfx"
+  ]
+ },
+ "gong": {
+  "method": "Physical model",
+  "method2": "",
+  "like": "Gong",
+  "certainty": "vague",
+  "role": "Bell/mallet",
+  "build": "Klank with the 15 bell partials, SinOscFB excitation, HPF 440",
+  "note": "gong only from name, partials as bell",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "gong",
+   "asian",
+   "metallic",
+   "bell"
+  ]
+ },
+ "grat": {
+  "method": "Physical model",
+  "method2": "Noise",
+  "like": "",
+  "certainty": "",
+  "role": "Pad",
+  "build": "Feedback net: 6 CombN on chord tones (0, 7, 12, 15, 19, 24), WhiteNoise, RLPFD",
+  "note": "uses MouseButton.kr",
+  "loaded": true,
+  "plugins": true,
+  "keywords": [
+   "pad",
+   "chord",
+   "resonant",
+   "drone"
+  ]
+ },
+ "gray": {
+  "method": "Noise",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "FX/noise",
+  "build": "GrayNoise only",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "noise",
+   "gray",
+   "hiss",
+   "static"
+  ]
+ },
+ "growl": {
+  "method": "AM/ring mod",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "Bass",
+  "build": "SinOsc × slow Saw (ring mod)",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "growl",
+   "bass",
+   "dubstep"
+  ]
+ },
+ "gsynth": {
+  "method": "Sample/percussive",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "FX/noise",
+  "build": "PlayBuf plays buffer `buf` (rate, start position)",
+  "note": "sample player, no oscillator",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "sample",
+   "player",
+   "buffer",
+   "granular"
+  ]
+ },
+ "harp": {
+  "method": "Physical model",
+  "method2": "",
+  "like": "Harp/plucked string",
+  "certainty": "likely",
+  "role": "Pluck/keys",
+  "build": "PinkNoise → 2 × Pluck (root + octave)",
+  "note": "Karplus-Strong sure, harp from name",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "harp",
+   "pluck",
+   "string",
+   "celestial"
+  ]
+ },
+ "hnoise": {
+  "method": "Chaotic/glitch",
+  "method2": "Physical model",
+  "like": "",
+  "certainty": "",
+  "role": "FX/noise",
+  "build": "Henon2DN → PitchShift, several CombC, Saw layer, Decimator",
+  "note": "",
+  "loaded": true,
+  "plugins": true,
+  "keywords": [
+   "chaos",
+   "noise",
+   "glitch",
+   "sfx"
+  ]
+ },
+ "hoover": {
+  "method": "Oscillator",
+  "method2": "",
+  "like": "Hoover (Alpha Juno)",
+  "certainty": "vague",
+  "role": "Lead",
+  "build": "36 slightly detuned Saws with random delays, Splay, atan",
+  "note": "lacks the real hoover's pitch dip",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "hoover",
+   "rave",
+   "hardcore",
+   "90s",
+   "lead"
+  ]
+ },
+ "jbass": {
+  "method": "Oscillator",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "Bass",
+  "build": "LFTri at freq/4",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "bass",
+   "sub",
+   "soft"
+  ]
+ },
+ "jc_amsyn": {
+  "method": "Subtractive",
+  "method2": "AM/ring mod",
+  "like": "amsynth",
+  "certainty": "sure",
+  "role": "Lead",
+  "build": "2 oscillators (sync, ring mod) → 12/24 dB filter following the note, 2 ADSR, LFO, crunch",
+  "note": "JamCoder's; amsynth's factory sounds as presets",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "amsynth",
+   "analog",
+   "virtual",
+   "classic",
+   "presets",
+   "jamcoder"
+  ]
+ },
+ "jc_fmsyn": {
+  "method": "FM/PM",
+  "method2": "",
+  "like": "Yamaha DX7",
+  "certainty": "sure",
+  "role": "Pluck/keys",
+  "build": "6 operators, 32 algorithms, feedback, 4-rate envelopes, rate and level scaling, pitch envelope, LFO",
+  "note": "JamCoder's; voices from DX7 cartridges (Help > Check setup, Presets > Import DX7)",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "dx7",
+   "fm",
+   "yamaha",
+   "hexter",
+   "dexed",
+   "e-piano",
+   "bell",
+   "jamcoder"
+  ]
+ },
+ "kalimba": {
+  "method": "Additive",
+  "method2": "Physical model",
+  "like": "Kalimba",
+  "certainty": "likely",
+  "role": "Bell/mallet",
+  "build": "Sine with perc envelope + DynKlank click on fixed modes (240, 2020, 3151 Hz)",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "kalimba",
+   "thumb",
+   "piano",
+   "mallet",
+   "african"
+  ]
+ },
+ "karp": {
+  "method": "Physical model",
+  "method2": "Noise",
+  "like": "Plucked string (Karplus-Strong)",
+  "certainty": "sure",
+  "role": "Pluck/keys",
+  "build": "LFNoise0 burst → CombL",
+  "note": "delay ≈ 2/freq, sounds an octave lower",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "pluck",
+   "string",
+   "guitar",
+   "karplus"
+  ]
+ },
+ "keys": {
+  "method": "FM/PM",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "Pluck/keys",
+  "build": "SinOsc, FM by crossfade LFPar/LFTri, RHPF",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "keys",
+   "piano",
+   "soft"
+  ]
+ },
+ "klank": {
+  "method": "Physical model",
+  "method2": "Noise",
+  "like": "",
+  "certainty": "",
+  "role": "Pad",
+  "build": "ClipNoise → Klank (harmonic modes 1–4); loaded version adds Decimator",
+  "note": "Python version differs from the .scd",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "pad",
+   "resonant",
+   "metallic"
+  ]
+ },
+ "ladder": {
+  "method": "Subtractive",
+  "method2": "",
+  "like": "Moog (ladder filter)",
+  "certainty": "sure",
+  "role": "Lead",
+  "build": "LFSaw → MoogLadder, cutoff swept by LFCub",
+  "note": "",
+  "loaded": true,
+  "plugins": true,
+  "keywords": [
+   "moog",
+   "lead",
+   "sweep",
+   "analog",
+   "filter"
+  ]
+ },
+ "lapin": {
+  "method": "Physical model",
+  "method2": "Wavetable/shaping",
+  "like": "Distorted electric guitar",
+  "certainty": "vague",
+  "role": "Lead",
+  "build": "3 Pluck strings, repeated tanh (+32 dB), RLPF, CombN, allpass chain",
+  "note": "",
+  "loaded": true,
+  "plugins": true,
+  "keywords": [
+   "guitar",
+   "distorted",
+   "rock",
+   "metal"
+  ]
+ },
+ "laserbeam": {
+  "method": "Oscillator",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "FX/noise",
+  "build": "LFTri with fast pitch envelope (4 → 0.5 → 1)",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "laser",
+   "zap",
+   "sfx",
+   "pew"
+  ]
+ },
+ "latoo": {
+  "method": "Chaotic/glitch",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "FX/noise",
+  "build": "Latoocarfian2DN chaos oscillator",
+  "note": "ignores pitch",
+  "loaded": true,
+  "plugins": true,
+  "keywords": [
+   "chaos",
+   "noise",
+   "sfx"
+  ]
+ },
+ "lazer": {
+  "method": "Oscillator",
+  "method2": "FM/PM",
+  "like": "",
+  "certainty": "",
+  "role": "FX/noise",
+  "build": "VarSaw + LFSaw with jumping random frequency (LFNoise0 × Pulse)",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "laser",
+   "sfx",
+   "random"
+  ]
+ },
+ "lfnoise": {
+  "method": "Noise",
+  "method2": "Chaotic/glitch",
+  "like": "Vinyl crackle",
+  "certainty": "vague",
+  "role": "FX/noise",
+  "build": "Dust2 + Crackle + noise-modulated sine, Decimator",
+  "note": "",
+  "loaded": true,
+  "plugins": true,
+  "keywords": [
+   "vinyl",
+   "crackle",
+   "lofi",
+   "noise"
+  ]
+ },
+ "linesaw": {
+  "method": "Wavetable/shaping",
+  "method2": "",
+  "like": "Saw PWM (Juno-like)",
+  "certainty": "vague",
+  "role": "Pad",
+  "build": "Saw from phase math + 2 phase-shifted copies with LFOs",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "pad",
+   "juno",
+   "pwm",
+   "warm"
+  ]
+ },
+ "longsaw": {
+  "method": "Oscillator",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "Pad",
+  "build": "Saw, unfiltered, Env.linen",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "pad",
+   "saw",
+   "long",
+   "sustained"
+  ]
+ },
+ "marimba": {
+  "method": "Physical model",
+  "method2": "",
+  "like": "Marimba",
+  "certainty": "likely",
+  "role": "Bell/mallet",
+  "build": "PinkNoise → Klank (modes 0.5, 1, 4, 9), short perc envelope",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "marimba",
+   "mallet",
+   "wooden"
+  ]
+ },
+ "mhpad": {
+  "method": "Additive",
+  "method2": "Wavetable/shaping",
+  "like": "",
+  "certainty": "",
+  "role": "Pad",
+  "build": "two sines (one with vibrato), distort, tremolo",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "pad",
+   "warm",
+   "tremolo"
+  ]
+ },
+ "mhping": {
+  "method": "Additive",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "Pluck/keys",
+  "build": "two sines, one detuned by LFNoise2",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "ping",
+   "pluck",
+   "sine"
+  ]
+ },
+ "moogbass": {
+  "method": "Subtractive",
+  "method2": "Wavetable/shaping",
+  "like": "Minimoog bass",
+  "certainty": "sure",
+  "role": "Bass",
+  "build": "3 VarSaws (1, 1.001, 2) → MoogFF with filter envelope, glide, distort",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "moog",
+   "bass",
+   "analog",
+   "funk",
+   "fat"
+  ]
+ },
+ "moogpluck": {
+  "method": "Physical model",
+  "method2": "Subtractive",
+  "like": "Moog filter + plucked string",
+  "certainty": "likely",
+  "role": "Pluck/keys",
+  "build": "Pluck (Karplus) → MoogFF, mixed with LPF",
+  "note": "similar to mpluck, moogpluck2",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "pluck",
+   "moog",
+   "string"
+  ]
+ },
+ "moogpluck2": {
+  "method": "Physical model",
+  "method2": "Subtractive",
+  "like": "Moog filter + plucked string",
+  "certainty": "likely",
+  "role": "Pluck/keys",
+  "build": "PinkNoise → Pluck → MoogFF, XLine decay",
+  "note": "nearly mpluck",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "pluck",
+   "moog",
+   "string"
+  ]
+ },
+ "mpluck": {
+  "method": "Physical model",
+  "method2": "Subtractive",
+  "like": "Moog filter + plucked string",
+  "certainty": "likely",
+  "role": "Pluck/keys",
+  "build": "PinkNoise → Pluck → MoogFF, XLine decay",
+  "note": "nearly moogpluck2",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "pluck",
+   "moog",
+   "string"
+  ]
+ },
+ "noise": {
+  "method": "Noise",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "Percussion",
+  "build": "LFNoise0 at rate 2 × freq (stepped noise), Env.perc",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "noise",
+   "percussion",
+   "hihat",
+   "snare"
+  ]
+ },
+ "noisynth": {
+  "method": "Oscillator",
+  "method2": "",
+  "like": "Supersaw",
+  "certainty": "vague",
+  "role": "Pad",
+  "build": "12 randomly detuned LFSaws with LFO volume, Splay",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "pad",
+   "supersaw",
+   "detuned",
+   "wide",
+   "trance"
+  ]
+ },
+ "noquarter": {
+  "method": "Physical model",
+  "method2": "Subtractive",
+  "like": "",
+  "certainty": "",
+  "role": "Bass",
+  "build": "Pluck sub + VarSaw + sine sub + click, EQ, MoogFF, tanh",
+  "note": "nearly pbass",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "bass",
+   "plucked",
+   "punchy"
+  ]
+ },
+ "nylon": {
+  "method": "Oscillator",
+  "method2": "",
+  "like": "Nylon guitar",
+  "certainty": "vague",
+  "role": "Pluck/keys",
+  "build": "LFPulse + LFPar, very short attack",
+  "note": "guitar only from name",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "guitar",
+   "nylon",
+   "pluck",
+   "acoustic"
+  ]
+ },
+ "organ": {
+  "method": "Wavetable/shaping",
+  "method2": "Subtractive",
+  "like": "Moog filter (MoogFF)",
+  "certainty": "vague",
+  "role": "Organ",
+  "build": "VarSaw with vibrato vs. 6 triangle LFOs (comparator PWM), 2 × MoogFF, tanh",
+  "note": "git merge marker, probably fails to load",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "organ",
+   "moog",
+   "pwm"
+  ]
+ },
+ "organ2": {
+  "method": "Additive",
+  "method2": "",
+  "like": "Hammond (octave drawbars)",
+  "certainty": "likely",
+  "role": "Organ",
+  "build": "Sine at 1, 2, 4, 8 × freq + sub octave",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "organ",
+   "hammond",
+   "drawbar",
+   "church"
+  ]
+ },
+ "orient": {
+  "method": "Oscillator",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "Pluck/keys",
+  "build": "two LFPulse (width 0.25 / 0.1), Env.perc",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "pluck",
+   "oriental",
+   "nasal"
+  ]
+ },
+ "pads": {
+  "method": "FM/PM",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "Pad",
+  "build": "SinOsc, freq modulated by swept Pulse, two RHPF sweeps",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "pad",
+   "sweep",
+   "evolving"
+  ]
+ },
+ "pasha": {
+  "method": "Oscillator",
+  "method2": "",
+  "like": "PWM (Juno/SH-101)",
+  "certainty": "vague",
+  "role": "Lead",
+  "build": "Pulse with LFPar pulse-width modulation",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "pwm",
+   "lead",
+   "juno",
+   "analog"
+  ]
+ },
+ "pbass": {
+  "method": "Physical model",
+  "method2": "Subtractive",
+  "like": "Precision Bass",
+  "certainty": "vague",
+  "role": "Bass",
+  "build": "Pluck sub + VarSaw + sine sub + click, EQ chain, RLPF sweeps, MoogFF",
+  "note": "P-Bass only from name",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "bass",
+   "guitar",
+   "precision",
+   "funk",
+   "rock"
+  ]
+ },
+ "phazer": {
+  "method": "Subtractive",
+  "method2": "FM/PM",
+  "like": "Phaser effect",
+  "certainty": "likely",
+  "role": "Lead",
+  "build": "LFSaw with sine FM → 4 BAllPass, swept by LFO",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "phaser",
+   "lead",
+   "sweep",
+   "swirl"
+  ]
+ },
+ "piano": {
+  "method": "Sample/percussive",
+  "method2": "",
+  "like": "Piano (mda Piano)",
+  "certainty": "sure",
+  "role": "Pluck/keys",
+  "build": "MdaPiano (sample-based piano model)",
+  "note": "",
+  "loaded": true,
+  "plugins": true,
+  "keywords": [
+   "piano",
+   "acoustic",
+   "keys",
+   "classical"
+  ]
+ },
+ "pianovel": {
+  "method": "Sample/percussive",
+  "method2": "",
+  "like": "Piano (mda Piano)",
+  "certainty": "sure",
+  "role": "Pluck/keys",
+  "build": "MdaPiano with velocity, TwoPole",
+  "note": "",
+  "loaded": true,
+  "plugins": true,
+  "keywords": [
+   "piano",
+   "acoustic",
+   "keys",
+   "velocity"
+  ]
+ },
+ "pink": {
+  "method": "Noise",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "FX/noise",
+  "build": "PinkNoise only",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "noise",
+   "pink",
+   "hiss",
+   "soft"
+  ]
+ },
+ "play": {
+  "method": "Sample/percussive",
+  "method2": "",
+  "like": "drum machine",
+  "certainty": "",
+  "role": "Percussion",
+  "build": "plays samples, one character a sound: play(\"x-o-\"); its presets are drum patterns",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "drums",
+   "samples",
+   "beat",
+   "pattern",
+   "kit"
+  ]
+ },
+ "pluck": {
+  "method": "FM/PM",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "Pluck/keys",
+  "build": "two SinOsc, phase modulated by VarSaw (PM), XLine decay",
+  "note": "no Karplus-Strong despite the name",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "pluck",
+   "short",
+   "bright"
+  ]
+ },
+ "pmcrotal": {
+  "method": "FM/PM",
+  "method2": "",
+  "like": "Crotales",
+  "certainty": "vague",
+  "role": "Bell/mallet",
+  "build": "two PMOsc with inharmonic ratio, HPF",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "crotal",
+   "bell",
+   "metallic",
+   "cymbal"
+  ]
+ },
+ "ppad": {
+  "method": "Additive",
+  "method2": "Noise",
+  "like": "",
+  "certainty": "",
+  "role": "Pad",
+  "build": "two sines (one randomly detuned), tanh, + band-passed PinkNoise",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "pad",
+   "airy",
+   "breathy",
+   "ambient"
+  ]
+ },
+ "prayerbell": {
+  "method": "Physical model",
+  "method2": "",
+  "like": "Singing bowl/prayer bell",
+  "certainty": "sure",
+  "role": "Bell/mallet",
+  "build": "DynKlank with 12 measured partials (2424 Hz …), striker or noise 'singing'",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "bell",
+   "singing",
+   "bowl",
+   "meditation",
+   "tibetan"
+  ]
+ },
+ "prof": {
+  "method": "Subtractive",
+  "method2": "",
+  "like": "Prophet-5",
+  "certainty": "likely",
+  "role": "Pad",
+  "build": "2 Pulse with triangle PWM → RLPF",
+  "note": "multiplies oscillator by filter output; nearly prophet",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "prophet",
+   "pad",
+   "analog",
+   "vintage",
+   "warm"
+  ]
+ },
+ "prophet": {
+  "method": "Subtractive",
+  "method2": "",
+  "like": "Prophet-5",
+  "certainty": "likely",
+  "role": "Pad",
+  "build": "2 Pulse with triangle PWM → RLPF → BHiPass",
+  "note": "'Steal This Sound' patch by Mitchell Sigman",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "prophet",
+   "pad",
+   "analog",
+   "vintage",
+   "warm"
+  ]
+ },
+ "pulse": {
+  "method": "Oscillator",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "Lead",
+  "build": "Pulse, unfiltered",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "lead",
+   "square",
+   "basic"
+  ]
+ },
+ "quin": {
+  "method": "Physical model",
+  "method2": "AM/ring mod",
+  "like": "",
+  "certainty": "",
+  "role": "Pluck/keys",
+  "build": "Impulse train → Klank (modes 1, 2, 4) × LFSaw",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "pluck",
+   "resonant",
+   "metallic"
+  ]
+ },
+ "radio": {
+  "method": "Chaotic/glitch",
+  "method2": "Physical model",
+  "like": "Radio noise",
+  "certainty": "vague",
+  "role": "FX/noise",
+  "build": "Gendy5 → Resonz → CombN",
+  "note": "",
+  "loaded": true,
+  "plugins": true,
+  "keywords": [
+   "radio",
+   "static",
+   "noise",
+   "sfx"
+  ]
+ },
+ "rave": {
+  "method": "Chaotic/glitch",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "Lead",
+  "build": "Gendy1 between freq and 2 × freq",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "rave",
+   "lead",
+   "gritty"
+  ]
+ },
+ "razz": {
+  "method": "Subtractive",
+  "method2": "",
+  "like": "Synth brass",
+  "certainty": "vague",
+  "role": "Lead",
+  "build": "3 Saws with glide, BPF, RLPF 1300 Hz",
+  "note": "like brass without Resonz",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "brass",
+   "lead",
+   "buzzy",
+   "saw"
+  ]
+ },
+ "rhodes": {
+  "method": "Subtractive",
+  "method2": "",
+  "like": "Fender Rhodes",
+  "certainty": "vague",
+  "role": "Pluck/keys",
+  "build": "2 Pulse (root + 33.5 semitones), BLowPass4 with envelope",
+  "note": "Rhodes only from name",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "rhodes",
+   "electric",
+   "piano",
+   "keys",
+   "jazz"
+  ]
+ },
+ "rhpiano": {
+  "method": "FM/PM",
+  "method2": "",
+  "like": "DX7 e-piano (Rhodes)",
+  "certainty": "sure",
+  "role": "Pluck/keys",
+  "build": "two 2-op pairs (ratios 0.5→1 and 15→1), tremolo",
+  "note": "nearly fmrhodes",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "rhodes",
+   "epiano",
+   "dx7",
+   "keys",
+   "80s"
+  ]
+ },
+ "ripple": {
+  "method": "Oscillator",
+  "method2": "AM/ring mod",
+  "like": "",
+  "certainty": "",
+  "role": "Pad",
+  "build": "2 Pulse with sine tremolo",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "pad",
+   "tremolo",
+   "pulsing"
+  ]
+ },
+ "risseto": {
+  "method": "Subtractive",
+  "method2": "Additive",
+  "like": "Risset bell",
+  "certainty": "vague",
+  "role": "Bell/mallet",
+  "build": "11 Pulse on freq + Risset partials, own decay times, RLPF",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "bell",
+   "risset",
+   "metallic",
+   "chime"
+  ]
+ },
+ "rissetobell": {
+  "method": "Additive",
+  "method2": "",
+  "like": "Risset bell",
+  "certainty": "sure",
+  "role": "Bell/mallet",
+  "build": "11 sines with Risset's partial ratios, levels and decay times",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "bell",
+   "risset",
+   "metallic",
+   "chime"
+  ]
+ },
+ "rlead": {
+  "method": "Subtractive",
+  "method2": "",
+  "like": "Moog filter (MoogFF)",
+  "certainty": "likely",
+  "role": "Lead",
+  "build": "2 detuned LFSaws → MoogFF, cutoff from 3-step Demand sequence",
+  "note": "built-in filter sequencer",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "moog",
+   "lead",
+   "sequence",
+   "rhythmic"
+  ]
+ },
+ "rsaw": {
+  "method": "Subtractive",
+  "method2": "",
+  "like": "Analog poly (Juno/Jupiter)",
+  "certainty": "vague",
+  "role": "Pad",
+  "build": "4 detuned Saws → LPF with random cutoff (S&H)",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "juno",
+   "jupiter",
+   "pad",
+   "analog",
+   "poly"
+  ]
+ },
+ "rsin": {
+  "method": "FM/PM",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "Pad",
+  "build": "SinOscFB pairs crossfaded, FreeVerb2, BLowShelf",
+  "note": "drone",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "drone",
+   "ambient",
+   "sustained"
+  ]
+ },
+ "saw": {
+  "method": "Oscillator",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "Lead",
+  "build": "Saw, unfiltered",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "lead",
+   "saw",
+   "basic"
+  ]
+ },
+ "sawbass": {
+  "method": "Subtractive",
+  "method2": "Wavetable/shaping",
+  "like": "",
+  "certainty": "",
+  "role": "Bass",
+  "build": "4 Saws → RLPF with filter envelope, saturation formula, EQ",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "bass",
+   "saw",
+   "saturated",
+   "fat"
+  ]
+ },
+ "scatter": {
+  "method": "Oscillator",
+  "method2": "AM/ring mod",
+  "like": "",
+  "certainty": "",
+  "role": "FX/noise",
+  "build": "Saw + VarSaw, volume chopped by LFNoise0",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "glitch",
+   "stutter",
+   "chopped",
+   "sfx"
+  ]
+ },
+ "scrap": {
+  "method": "Oscillator",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "FX/noise",
+  "build": "outputs only a frequency curve (Line × vibrato) as signal",
+  "note": "broken (DC instead of tone)",
+  "loaded": false,
+  "plugins": false,
+  "keywords": [
+   "broken",
+   "silent",
+   "sfx"
+  ]
+ },
+ "scratch": {
+  "method": "Chaotic/glitch",
+  "method2": "FM/PM",
+  "like": "DJ scratch",
+  "certainty": "vague",
+  "role": "FX/noise",
+  "build": "SinOsc, freq × Crackle, vibrato",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "scratch",
+   "dj",
+   "turntable",
+   "hiphop"
+  ]
+ },
+ "shore": {
+  "method": "Noise",
+  "method2": "",
+  "like": "Surf",
+  "certainty": "vague",
+  "role": "FX/noise",
+  "build": "WhiteNoise + Dust → OnePole, FreqShift copies, Splay",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "surf",
+   "ocean",
+   "waves",
+   "beach",
+   "ambient"
+  ]
+ },
+ "sillyvoice": {
+  "method": "Subtractive",
+  "method2": "",
+  "like": "Voice (vowel formants)",
+  "certainty": "sure",
+  "role": "Lead",
+  "build": "Saw with vibrato → 5 formant banks (a, e, i, o, u), crossfadable",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "voice",
+   "vowel",
+   "formant",
+   "choir",
+   "talk"
+  ]
+ },
+ "sine": {
+  "method": "FM/PM",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "Lead",
+  "build": "SinOscFB (feedback param), Env.linen",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "sine",
+   "lead",
+   "pure",
+   "soft"
+  ]
+ },
+ "sinepad": {
+  "method": "Additive",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "Pad",
+  "build": "2 sines (2 Hz apart) → HPF 1000 Hz, Env.perc",
+  "note": "HPF thins low notes heavily",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "pad",
+   "sine",
+   "soft"
+  ]
+ },
+ "siren": {
+  "method": "Oscillator",
+  "method2": "FM/PM",
+  "like": "Siren",
+  "certainty": "vague",
+  "role": "FX/noise",
+  "build": "VarSaw + LFSaw with random FM, slide and vibrato",
+  "note": "built like lazer",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "siren",
+   "alarm",
+   "sfx"
+  ]
+ },
+ "sitar": {
+  "method": "Physical model",
+  "method2": "Noise",
+  "like": "Sitar",
+  "certainty": "vague",
+  "role": "Pluck/keys",
+  "build": "LFNoise0 burst → 2 slightly detuned CombL",
+  "note": "plucked string sure, sitar from name",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "sitar",
+   "indian",
+   "string",
+   "pluck"
+  ]
+ },
+ "snick": {
+  "method": "AM/ring mod",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "Percussion",
+  "build": "LFPar × slow Blip, Env.perc",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "click",
+   "percussion",
+   "snick"
+  ]
+ },
+ "soft": {
+  "method": "Physical model",
+  "method2": "",
+  "like": "Clarinet (odd harmonics)",
+  "certainty": "vague",
+  "role": "Pad",
+  "build": "LFNoise0 → Klank with modes 1, 3, 5, 7",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "pad",
+   "soft",
+   "clarinet",
+   "hollow"
+  ]
+ },
+ "soprano": {
+  "method": "Additive",
+  "method2": "FM/PM",
+  "like": "Soprano voice",
+  "certainty": "vague",
+  "role": "Lead",
+  "build": "SinOsc + SinOscFB at 3 × freq with vibrato",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "soprano",
+   "voice",
+   "vocal",
+   "choir"
+  ]
+ },
+ "sos": {
+  "method": "FM/PM",
+  "method2": "Noise",
+  "like": "",
+  "certainty": "",
+  "role": "FX/noise",
+  "build": "SinOscFB pairs at random freqs, FreeVerb2, + resonant BrownNoise",
+  "note": "ignores pitch",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "sfx",
+   "ambient",
+   "texture"
+  ]
+ },
+ "sosbell": {
+  "method": "Additive",
+  "method2": "",
+  "like": "Bell (Synth Secrets)",
+  "certainty": "likely",
+  "role": "Bell/mallet",
+  "build": "Ring (6 inharmonic sines) + strike + hum, each with own envelope",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "bell",
+   "church",
+   "metallic"
+  ]
+ },
+ "space": {
+  "method": "Physical model",
+  "method2": "Noise",
+  "like": "",
+  "certainty": "",
+  "role": "Pad",
+  "build": "ClipNoise + Impulse → Ringz → RHPF",
+  "note": "nearly angel",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "pad",
+   "space",
+   "ambient",
+   "airy"
+  ]
+ },
+ "spacesaw": {
+  "method": "Subtractive",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "Pad",
+  "build": "2 LFSaws with counter-LFO, mid/side RLPF filtered separately",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "pad",
+   "space",
+   "wide",
+   "stereo"
+  ]
+ },
+ "spark": {
+  "method": "Oscillator",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "Pluck/keys",
+  "build": "2 LFSaws phase-modulated by Saw (0.1 Hz), Line decay",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "pluck",
+   "spark",
+   "bright"
+  ]
+ },
+ "spick": {
+  "method": "Wavetable/shaping",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "Percussion",
+  "build": "LFPulse.distort + Impulse.tan, slide, vibrato",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "percussion",
+   "click",
+   "spiky"
+  ]
+ },
+ "sputter": {
+  "method": "Wavetable/shaping",
+  "method2": "Noise",
+  "like": "",
+  "certainty": "",
+  "role": "FX/noise",
+  "build": "PWM LFPulse, noise gate (Schmidt), delay resonance, logic combos (clip/wrap/×)",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "sputter",
+   "glitch",
+   "sfx",
+   "noisy"
+  ]
+ },
+ "square": {
+  "method": "Oscillator",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "Lead",
+  "build": "PulseDPW (square), unfiltered",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "lead",
+   "square",
+   "basic",
+   "chiptune"
+  ]
+ },
+ "squish": {
+  "method": "Physical model",
+  "method2": "Wavetable/shaping",
+  "like": "",
+  "certainty": "",
+  "role": "Percussion",
+  "build": "Pulse impulses → Ringz, cos waveshaping",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "percussion",
+   "squish",
+   "click"
+  ]
+ },
+ "ssaw": {
+  "method": "Oscillator",
+  "method2": "Subtractive",
+  "like": "Roland JP-8000 (supersaw)",
+  "certainty": "sure",
+  "role": "Lead",
+  "build": "7 Saws with Szabo detune curve, center/side gain, HPF at freq",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "supersaw",
+   "trance",
+   "edm",
+   "lead",
+   "jp8000"
+  ]
+ },
+ "star": {
+  "method": "Oscillator",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "Pluck/keys",
+  "build": "2 LFSaws with VarSaw phase modulation, XLine decay",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "pluck",
+   "star",
+   "bright"
+  ]
+ },
+ "stargazer": {
+  "method": "Wavetable/shaping",
+  "method2": "Subtractive",
+  "like": "Moog filter (MoogLadder)",
+  "certainty": "sure",
+  "role": "Pad",
+  "build": "like gaze, plus Decimator and sub oscillator",
+  "note": "needs ~vbuf",
+  "loaded": false,
+  "plugins": true,
+  "keywords": [
+   "pad",
+   "wavetable",
+   "evolving",
+   "shoegaze"
+  ]
+ },
+ "steeldrum": {
+  "method": "Physical model",
+  "method2": "Additive",
+  "like": "Steel drum",
+  "certainty": "likely",
+  "role": "Bell/mallet",
+  "build": "2 sines + DynKlank with 7 steelpan modes, comb-colored noise strike",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "steeldrum",
+   "caribbean",
+   "calypso",
+   "mallet"
+  ]
+ },
+ "strings": {
+  "method": "Physical model",
+  "method2": "Subtractive",
+  "like": "Strings",
+  "certainty": "vague",
+  "role": "Strings/winds",
+  "build": "SyncSaw + PinkNoise → CombL → Resonz, .abs",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "strings",
+   "orchestral",
+   "bowed"
+  ]
+ },
+ "subbass": {
+  "method": "AM/ring mod",
+  "method2": "Subtractive",
+  "like": "",
+  "certainty": "",
+  "role": "Bass",
+  "build": "LFPar × filtered Saw/Tri + SinOscFB (octave sync), freq/3",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "sub",
+   "bass",
+   "deep"
+  ]
+ },
+ "subbass2": {
+  "method": "AM/ring mod",
+  "method2": "Subtractive",
+  "like": "",
+  "certainty": "",
+  "role": "Bass",
+  "build": "LFPar × filtered LFPulse + LFCub, freq/2",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "sub",
+   "bass",
+   "deep"
+  ]
+ },
+ "supersaw": {
+  "method": "Oscillator",
+  "method2": "",
+  "like": "Roland JP-8000 (supersaw)",
+  "certainty": "likely",
+  "role": "Lead",
+  "build": "20 randomly detuned LFSaws",
+  "note": "without JP-8000 detune curve",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "supersaw",
+   "trance",
+   "edm",
+   "lead"
+  ]
+ },
+ "swell": {
+  "method": "Oscillator",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "Pad",
+  "build": "VarSaw with width LFO, octave doubling",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "pad",
+   "swell",
+   "soft"
+  ]
+ },
+ "tb303": {
+  "method": "Subtractive",
+  "method2": "",
+  "like": "TB-303",
+  "certainty": "sure",
+  "role": "Bass",
+  "build": "Saw or Pulse → RLPF with exponential filter envelope and resonance",
+  "note": "git merge marker, probably fails to load; no slide/accent",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "acid",
+   "303",
+   "squelch",
+   "bass",
+   "techno"
+  ]
+ },
+ "total": {
+  "method": "FM/PM",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "FX/noise",
+  "build": "triple-nested SinOscFB FM, FreqShift averaging",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "sfx",
+   "harsh",
+   "metallic"
+  ]
+ },
+ "tremsynth": {
+  "method": "AM/ring mod",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "Pad",
+  "build": "LFTri × sine tremolo",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "pad",
+   "tremolo",
+   "soft"
+  ]
+ },
+ "tribell": {
+  "method": "Subtractive",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "Bell/mallet",
+  "build": "Saw with vibrato + 2 LFTri an octave up → RHPF, perc envelope",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "bell",
+   "chime",
+   "bright"
+  ]
+ },
+ "tritri": {
+  "method": "AM/ring mod",
+  "method2": "Subtractive",
+  "like": "",
+  "certainty": "",
+  "role": "Pad",
+  "build": "LFTri × sine LFO → BLowPass4",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "pad",
+   "soft",
+   "triangle"
+  ]
+ },
+ "triwave": {
+  "method": "Subtractive",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "Pad",
+  "build": "Saw with vibrato + 2 LFTri (octave) → RHPF, Env.linen",
+  "note": "like tribell with long envelope",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "pad",
+   "soft",
+   "triangle"
+  ]
+ },
+ "tubularbell": {
+  "method": "Physical model",
+  "method2": "",
+  "like": "Tubular bell",
+  "certainty": "likely",
+  "role": "Bell/mallet",
+  "build": "GrayNoise strike → DynKlank (1.013, 1.512, 2.113 …)",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "tubular",
+   "bell",
+   "chime",
+   "church"
+  ]
+ },
+ "twang": {
+  "method": "Physical model",
+  "method2": "",
+  "like": "Plucked string",
+  "certainty": "vague",
+  "role": "Pluck/keys",
+  "build": "Impulse train → LPF → CombL",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "twang",
+   "pluck",
+   "string",
+   "guitar"
+  ]
+ },
+ "tworgan": {
+  "method": "Additive",
+  "method2": "",
+  "like": "Hammond (drawbars)",
+  "certainty": "sure",
+  "role": "Organ",
+  "build": "DynKlang with 9 drawbars (bass, qnt, fndmtl … sflute), vibrato",
+  "note": "bug: 1/12 and 1/7 instead of -12 and 7, sub and fifth near root",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "organ",
+   "hammond",
+   "drawbar",
+   "jazz",
+   "gospel"
+  ]
+ },
+ "tworgan2": {
+  "method": "Subtractive",
+  "method2": "",
+  "like": "Transistor organ (Vox/Farfisa)",
+  "certainty": "vague",
+  "role": "Organ",
+  "build": "2 LFPulse (50 % / 18 %) with vibrato → RLPF",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "organ",
+   "farfisa",
+   "vox",
+   "60s",
+   "combo"
+  ]
+ },
+ "tworgan3": {
+  "method": "Subtractive",
+  "method2": "",
+  "like": "Transistor organ (Vox/Farfisa)",
+  "certainty": "vague",
+  "role": "Organ",
+  "build": "like tworgan2 with BLowPass4",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "organ",
+   "farfisa",
+   "vox",
+   "60s",
+   "combo"
+  ]
+ },
+ "tworgan4": {
+  "method": "Subtractive",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "Organ",
+  "build": "2 Pulse (1 and 3 × freq) with LFO → BLowPass4, peak EQ",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "organ",
+   "reedy",
+   "combo"
+  ]
+ },
+ "varcell": {
+  "method": "Oscillator",
+  "method2": "Noise",
+  "like": "",
+  "certainty": "",
+  "role": "Pad",
+  "build": "Pulse (random width) and VarSaw with sine mod, + noise, randomly crossfaded",
+  "note": "same code as varicelle",
+  "loaded": false,
+  "plugins": false,
+  "keywords": [
+   "pad",
+   "noisy",
+   "evolving"
+  ]
+ },
+ "varicelle": {
+  "method": "Oscillator",
+  "method2": "Noise",
+  "like": "",
+  "certainty": "",
+  "role": "Pad",
+  "build": "Pulse (random width) and VarSaw with sine mod, + noise, randomly crossfaded",
+  "note": "same code as varcell",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "pad",
+   "noisy",
+   "evolving"
+  ]
+ },
+ "varsaw": {
+  "method": "Oscillator",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "Lead",
+  "build": "VarSaw (width = rate), slightly detuned",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "lead",
+   "saw",
+   "variable"
+  ]
+ },
+ "vibass": {
+  "method": "Additive",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "Bass",
+  "build": "2 sines, one gliding onto the root",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "bass",
+   "sine",
+   "sub",
+   "glide"
+  ]
+ },
+ "vinsine": {
+  "method": "Wavetable/shaping",
+  "method2": "Noise",
+  "like": "Vinyl record (noise, mains hum)",
+  "certainty": "vague",
+  "role": "Lead",
+  "build": "clipped LFTri with vibrato + PinkNoise + hum LFPar",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "vinyl",
+   "lofi",
+   "hum",
+   "dusty"
+  ]
+ },
+ "viola": {
+  "method": "FM/PM",
+  "method2": "",
+  "like": "Viola",
+  "certainty": "vague",
+  "role": "Strings/winds",
+  "build": "PMOsc (ratio ≈ 1, index 10) with delayed vibrato",
+  "note": "viola only from name and vibrato",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "viola",
+   "strings",
+   "bowed",
+   "orchestral"
+  ]
+ },
+ "virus": {
+  "method": "Chaotic/glitch",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "FX/noise",
+  "build": "HenonN chaos drives sines, pulses, noise, impulses",
+  "note": "not Access Virus; nearly glitcher",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "glitch",
+   "chaos",
+   "idm",
+   "sfx"
+  ]
+ },
+ "waves": {
+  "method": "FM/PM",
+  "method2": "Chaotic/glitch",
+  "like": "Ocean waves",
+  "certainty": "vague",
+  "role": "FX/noise",
+  "build": "Sine FM chain → 4 CombN, allpass, FreqShift",
+  "note": "SinOscFB/Gendy5 line overwritten (no effect)",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "waves",
+   "ocean",
+   "ambient",
+   "sfx"
+  ]
+ },
+ "windmaker": {
+  "method": "Noise",
+  "method2": "",
+  "like": "Wind",
+  "certainty": "likely",
+  "role": "FX/noise",
+  "build": "WhiteNoise → BLowPass4, slightly distorted",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "wind",
+   "storm",
+   "ambient",
+   "sfx"
+  ]
+ },
+ "wobble": {
+  "method": "AM/ring mod",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "Bass",
+  "build": "LFPulse + LFTri × sine LFO (volume, not filter)",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "wobble",
+   "bass",
+   "lfo",
+   "dubstep"
+  ]
+ },
+ "wobblebass": {
+  "method": "Subtractive",
+  "method2": "",
+  "like": "Dubstep wobble (Moog filter)",
+  "certainty": "sure",
+  "role": "Bass",
+  "build": "Pulse + Saw + noise → MoogVCF with LFO cutoff",
+  "note": "",
+  "loaded": true,
+  "plugins": true,
+  "keywords": [
+   "wobble",
+   "dubstep",
+   "bass",
+   "lfo"
+  ]
+ },
+ "wsaw": {
+  "method": "Wavetable/shaping",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "Lead",
+  "build": "3 detuned LFSaws, tanh(× 20), Splay",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "lead",
+   "distorted",
+   "saw",
+   "wide"
+  ]
+ },
+ "wsawbass": {
+  "method": "Subtractive",
+  "method2": "Wavetable/shaping",
+  "like": "",
+  "certainty": "",
+  "role": "Bass",
+  "build": "2 detuned VarSaws, distort, LPF, glide",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "bass",
+   "distorted",
+   "saw"
+  ]
+ },
+ "xylophone": {
+  "method": "Physical model",
+  "method2": "",
+  "like": "Xylophone",
+  "certainty": "likely",
+  "role": "Bell/mallet",
+  "build": "WhiteNoise strike → DynKlank (bar modes as chimebell)",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "xylophone",
+   "mallet",
+   "wooden"
+  ]
+ },
+ "zap": {
+  "method": "Oscillator",
+  "method2": "",
+  "like": "",
+  "certainty": "",
+  "role": "Percussion",
+  "build": "Saw + VarSaw with jittering frequency, very steep perc envelope",
+  "note": "",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "zap",
+   "percussion",
+   "click",
+   "short"
+  ]
+ }
+}

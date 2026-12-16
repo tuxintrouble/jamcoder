@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 
 from . import (
     bookmarks,
+    documents,
     library,
+    macros,
     prompts,
     snippets,
+    sounds,
 )
 from .browser import Browser
 from .editor import EditorTab
@@ -27,14 +31,17 @@ class PalettesPart:
     # --- browsers and help -------------------------------------------------------
 
     def _load_presets(self) -> None:
+        """Presets and macros from their files (built-in ones, then one's own)."""
         language = self.backend.language
         if hasattr(language, "presets"):
-            language.presets = library.load_presets(self.config_dir / "presets")
+            language.presets = sounds.load(self.config_dir / "presets")
+        language.macros = macros.load([macros.BUILTIN_DIR, self.macro_dir])
 
     def show_browser(self, tab: str | None = None) -> None:
         """The browser at a tab, or (F2) at the one it showed last."""
         if self.browser is None or not self.browser.open:
             self.browser = Browser(self, self.theme)
+            self.keep_on_top("browser")
         self.browser.show(tab or str(self.settings.get("browser_tab") or ""))
 
     def browser_tab_shown(self, tab: str) -> None:
@@ -88,21 +95,79 @@ class PalettesPart:
             tab.text.insert("insert", "\n\n")
         tab.insert_snippet(f"{name} >> {synth_code(synth)}{template}")
 
-    def save_preset(self, name: str) -> bool:
-        """Keep the player statement at the cursor as a preset of its synth."""
+    def save_preset(self, name: str | None = None, effects_only: bool = False) -> bool:
+        """Keep the sound of the player line at the cursor as a preset of its
+        synth: its keywords but notes and rhythm (sounds.py). `effects_only`:
+        its effects, a preset of any synth (`:name`)."""
         tab = self.tab
-        player = tab.player_at_cursor() if tab is not None else None
-        found = library.preset_from_statement(tab.statement(player).code) if player else None
-        if found is None:
+        code = tab.get_text() if tab is not None else ""
+        call = sounds.find(code, tab.cursor_line) if tab is not None else None
+        if call is None:
             self.say("put the cursor on a player line")
             return False
+        effects = getattr(self.backend.language, "effect_params", lambda: ())()
+        sound = sounds.of_line(code, call, set(effects))
+        synth = call.synth
+        if effects_only:
+            sound, synth = {k: v for k, v in sound.items() if k in effects}, sounds.EFFECTS
+        if not sound:
+            self.say("no effects in this line" if effects_only else "no sound in this line")
+            return False
+        if name is None:
+            title = "Save effects as :name" if effects_only else f"Save preset of {synth}"
+            name = prompts.ask_text(self.root, title, "name", self.theme, ok="save")
+        if not name or not name.strip():
+            return False
         try:
-            path = library.save_preset(self.config_dir / "presets", found[0], name, found[1])
+            name = sounds.save(self.config_dir / "presets", synth, name, sound)
         except OSError as exc:
             self._failed("preset not saved", exc)
             return False
         self._load_presets()
-        self.say(f"preset saved: {found[0]}/{path.stem}")
+        if self.browser is not None and self.browser.open:
+            self.browser.show_synths()
+        self.say(f"saved: :{name}" if effects_only else f"preset saved: {synth} ♪ {name}")
+        return True
+
+    def save_effects(self) -> bool:
+        return self.save_preset(effects_only=True)
+
+    def choose_preset(self) -> None:
+        """The presets of the line's synth in a palette; one picked replaces
+        the line's sound."""
+        tab = self.tab
+        call = sounds.find(tab.get_text(), tab.cursor_line) if tab is not None else None
+        if call is None:
+            self.say("put the cursor on a player line")
+            return
+        found = getattr(self.backend.language, "presets", {}).get(call.synth, {})
+        if not found:
+            self.say(f"no presets for {call.synth}: Code > Presets > Save preset…")
+            return
+        entries = [(f"{name}   {sounds.text(sound)}", sound) for name, sound in found.items()]
+        self._open_palette(f"Preset for {call.synth}", entries, self._put_sound)
+
+    def _put_sound(self, sound: dict) -> None:
+        if self.tab is not None:
+            self.tab.text.focus_set()
+            self.tab.put_sound(sound)
+
+    def synth_to_keyboard(self, synth: str, preset: str | None = None) -> None:
+        """The live keyboard (opened if need be) plays this synth and preset."""
+        window = self.show_keyboard()
+        if window is not None:
+            window.choose(synth, preset)
+            self.say(f"keyboard: {synth}{':' + preset if preset else ''}")
+
+    def put_preset(self, synth: str, name: str) -> bool:
+        """From the browser: into the player line at the cursor, if it plays
+        `synth`; False otherwise."""
+        tab = self.tab
+        call = sounds.find(tab.get_text(), tab.cursor_line) if tab is not None else None
+        sound = getattr(self.backend.language, "presets", {}).get(synth, {}).get(name)
+        if call is None or call.synth != synth or not sound:
+            return False
+        self._put_sound(sound)
         return True
 
     # --- completion and palettes ------------------------------------------------
@@ -307,6 +372,223 @@ class PalettesPart:
         tab = self.open_file(path)
         if tab is not None:
             self.say("snippet: ${1:text} is a tab stop, $0 the end; save to use it")
+        return tab
+
+    # --- macros -------------------------------------------------------------------
+
+    def macro_palette(self) -> None:
+        """All macros; one chosen is typed at the cursor, Tab does the rest."""
+        language = self.backend.language
+        entries = [(f"{f}   {d}", t) for f, t, d in getattr(language, "fixed_macros", list)()]
+        for name, sound in getattr(language, "presets", {}).get(sounds.EFFECTS, {}).items():
+            entries.append((f":{name}   {sounds.text(sound)}", f":{name}"))
+        entries += [(f":{m.trigger}   {m.description}", f":{m.head}") for m in language.macros]
+        self._open_palette("Macros", entries, self._type_macro)
+
+    def _type_macro(self, text: str) -> None:
+        if self.tab is not None:
+            self.tab.text.insert("insert", text)
+            self.tab.text.focus_set()
+
+    def new_macro(self, name: str | None = None) -> EditorTab | None:
+        """A macro file of one's own, opened: saving it is all it takes."""
+        if name is None:
+            name = prompts.ask_text(self.root, "New macro", "name", self.theme, ok="create")
+        if not name or not name.strip():
+            return None
+        try:
+            path = macros.create(self.macro_dir, name)
+        except OSError as exc:
+            self._failed("macro not created", exc)
+            return None
+        return self._open_macro(path)
+
+    def import_amsynth(self, dirs=None) -> int:
+        """amsynth's banks, where it is installed, as presets of `jc_amsyn`; how
+        many (0: none found)."""
+        from . import amsynth_import
+
+        files = amsynth_import.banks(dirs or amsynth_import.BANK_DIRS)
+        if not files:
+            self.say("amsynth: no banks found (is amsynth installed?)", error=True)
+            return 0
+        try:
+            _path, count = amsynth_import.write(self.config_dir / "presets", files)
+        except OSError as exc:
+            self._failed("amsynth banks not imported", exc)
+            return 0
+        self._load_presets()
+        if self.browser is not None and self.browser.open:
+            self.browser.show_synths()
+        self.say(f"jc_amsyn: {count} presets from {len(files)} banks · p1 >> jc_amsyn:name")
+        return count
+
+    def check_synths(self, again: bool = False) -> bool:
+        """Each synth with a .scd rendered offline and looked at (synth_check):
+        NaN, far too loud, direct current, no sound. Those checked before
+        come from the cache; `again` checks all anew. In a thread, at low
+        priority; the browser marks what it finds. False if it cannot run."""
+        from . import library, synth_check
+        from .backends.renardo import sclang as sc
+
+        if getattr(self, "_checking_synths", False):
+            return True
+        files = {name: path for name, path in
+                 (getattr(self.backend.language, "synth_files", None) or {}).items()
+                 if name not in library.NOT_INSTRUMENTS}  # fmt: skip
+        sclang = sc.find_sclang(str((self.settings.get("engine") or {}).get("sclang") or ""))
+        if not files or not sclang:
+            return False
+        self._checking_synths = True
+        post = self.backend.post
+
+        def run() -> None:
+            from . import setup_check
+
+            try:
+                if again:
+                    synth_check.forget(files)
+                version = self._sc_versions.get(sclang) if hasattr(self, "_sc_versions") else None
+                if version is None:
+                    version = setup_check.sc_version(sclang) or ""
+                    self._sc_versions = {sclang: version}
+                say = lambda text: post("log", {"level": "normal", "text": f"caw: {text}"})  # noqa: E731
+                found = synth_check.check(files, sclang, sc_version=version, say=say)
+            except Exception as exc:  # the check must never get in the way
+                post("log", {"level": "normal", "text": f"caw: synth check: {exc!r}"})
+                found = {}
+            post("call", {"fn": self._synths_checked, "arg": found})
+
+        threading.Thread(target=run, name="synth-check", daemon=True).start()
+        return True
+
+    def check_synths_again(self) -> None:
+        if self.check_synths(again=True):
+            self.say("checking all synths: about a minute, the log says when")
+        else:
+            self.say("synth check: needs the engine and SuperCollider", error=True)
+
+    def _synths_checked(self, found: dict) -> None:
+        self._checking_synths = False
+        self.synth_problems = {name: r for name, r in found.items() if r.problems}
+        if self.browser is not None and self.browser.open:
+            self.browser.show_synths()
+
+    def _keyboard_synth(self, name: str) -> None:
+        """The keyboard plays another synth; one the check found wrong with is said."""
+        self.backend.keyboard_synth(name)
+        warning = self.synth_warning(name)
+        if warning:
+            self.say(f"⚠ {warning}", error=True)
+
+    def synth_warning(self, name: str) -> str:
+        """`noquarter: NaN or Inf …` if the synth check found something."""
+        found = (getattr(self, "synth_problems", None) or {}).get(name)
+        return f"{name}: {found.text()}" if found is not None else ""
+
+    def _synth_tables(self) -> dict[int, list[float]]:
+        """What JamCoder's synths read from the server: the DX7 voices
+        (the engine asks at each start, from its own thread)."""
+        from . import dx7
+
+        voices = dx7.table(self.config_dir)
+        if not voices:  # jc_fmsyn would be silent; called in the backend's thread: no Tk here
+            hint = "caw: jc_fmsyn has no voices yet: Help > Check setup"
+            self.backend.post("log", {"level": "normal", "text": hint})
+        return {dx7.BUFFER: voices}
+
+    def import_dx7_folder(self) -> tuple[int, int]:
+        """DX7 cartridges in a folder of one's choice and below."""
+        from . import dialogs, dx7
+
+        start = next((d for d in dx7.CARTRIDGE_DIRS if d.is_dir()), Path.home())
+        folder = dialogs.open_directory(self.root, start, title="DX7 cartridges (.syx, .dx7)")
+        if not folder:
+            return 0, 0
+        return self.import_dx7(dx7.cartridges([Path(folder)]))
+
+    def import_dx7(self, files=None) -> tuple[int, int]:
+        """DX7 cartridges (.syx, .dx7) as voices of `jc_fmsyn`: `files`, or
+        those where hexter and Dexed keep theirs. (added, in all)"""
+        from . import dx7
+
+        if files is None:
+            files = dx7.cartridges()
+        if not files:
+            self.say("DX7: no cartridges found: Import DX7 folder…", error=True)
+            return 0, 0
+        try:
+            added, count = dx7.import_files(self.config_dir, files)
+        except OSError as exc:
+            self._failed("DX7 cartridges not imported", exc)
+            return 0, 0
+        self._load_presets()
+        self.backend.load_table(dx7.BUFFER, dx7.table(self.config_dir))
+        if self.browser is not None and self.browser.open:
+            self.browser.show_synths()
+        self.say(f"jc_fmsyn: {added} new voices, {count} in all · p1 >> jc_fmsyn:name")
+        return added, count
+
+    def edit_presets(self) -> None:
+        """Pick a synth (the cursor line's first) and open the file of its
+        own presets; for one with built-in presets only, a copy of them."""
+        found = getattr(self.backend.language, "presets", {})
+        tab = self.tab
+        call = sounds.find(tab.get_text(), tab.cursor_line) if tab is not None else None
+        synths = sorted(found)
+        if call is not None:  # the line's synth first, with presets yet or not
+            synths = [call.synth] + [s for s in synths if s != call.synth]
+        own = self.config_dir / "presets"
+        entries = []
+        for synth in synths:
+            names = ", ".join(found.get(synth, {})) or "none yet"
+            mine = (own / f"{synth}.json").exists()
+            label = f"{':' if synth == sounds.EFFECTS else ''}{synth}   {names}"
+            entries.append(
+                (
+                    label + ("" if mine or not found.get(synth) else "   (built-in: edits a copy)"),
+                    synth,
+                )
+            )
+        self._open_palette("Edit presets", entries, self._edit_presets)
+
+    def _edit_presets(self, synth: str) -> EditorTab | None:
+        try:
+            tab = self.open_file(sounds.own_file(self.config_dir / "presets", synth))
+        except OSError as exc:
+            self._failed("presets not opened", exc)
+            return None
+        if tab is not None:
+            self.say("presets: a name set to null hides a built-in one; save to use them")
+        return tab
+
+    def edit_macro(self) -> None:
+        """Pick a macro file and open it; a built-in one is copied first."""
+        own = self.macro_dir.resolve()
+        entries = []
+        for macro in macros.load([macros.BUILTIN_DIR, self.macro_dir]):
+            mine = macro.path is not None and macro.path.parent.resolve() == own
+            label = f":{macro.trigger}" + ("" if mine else "   (built-in: edits a copy)")
+            entries.append((label, macro))
+        presets = self.config_dir / "presets" / f"{sounds.EFFECTS}.json"
+        entries.append((":effects   (the file of your effects presets)", presets))
+        self._open_palette("Edit macro", entries, self._edit_macro)
+
+    def _edit_macro(self, macro) -> EditorTab | None:
+        try:
+            if isinstance(macro, Path):
+                if not macro.exists():
+                    documents.write_file(macro, "{}\n")
+                return self.open_file(macro)
+            return self._open_macro(macros.own_copy(macro, self.macro_dir))
+        except OSError as exc:
+            self._failed("macro not opened", exc)
+            return None
+
+    def _open_macro(self, path: Path) -> EditorTab | None:
+        tab = self.open_file(path)
+        if tab is not None:
+            self.say("macro: {name} in the trigger takes a value; save to use it")
         return tab
 
     def insert_banner(self, comment: str | None = None) -> None:

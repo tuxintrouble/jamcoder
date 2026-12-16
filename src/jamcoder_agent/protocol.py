@@ -10,6 +10,10 @@ import json
 from typing import Any
 
 PROTOCOL_VERSION = 1
+# Players whose name starts with "_" are the IDE's own: not in the players
+# list, no notes events. The preview players of the beat editor and the
+# piano roll send notes all the same: they show what plays.
+NOTED_HIDDEN = frozenset({"_jcbeat", "_jcroll"})
 MAX_LINE_BYTES = 4 * 1024 * 1024  # guard against runaway messages
 
 
@@ -53,11 +57,13 @@ REQUESTS: dict[str, tuple[str, ...]] = {
     "player_values": ("player", "attrs"),
     "player_action": ("player", "action"),
     "stop_all": (),
+    "restart_players": (),
     "cue": ("players", "on"),
     "cue_stop": (),
     "cue_config": ("out", "volume"),
     "load_synth": ("name", "code"),
     "load_synths": ("folder",),
+    "load_table": ("buf", "values", "offset", "total"),
     "cancel_exec": ("exec",),
     "panic": (),
     "shutdown": (),
@@ -130,6 +136,7 @@ EVENTS: dict[str, tuple[str, ...]] = {
     "recorded": ("notes", "bars", "beats_per_bar", "arp"),
     "midi_heard": ("port", "name", "text"),
     "synth_loaded": ("name", "ok", "message"),
+    "table_loaded": ("buf", "ok", "message"),
     "loop_record": ("state", "sample", "path", "beats", "start", "end", "bar", "late", "message"),
     "launch": ("pad", "track", "scene", "stop_all", "other", "device", "action"),
     "mixer": ("columns", "bound", "master"),
