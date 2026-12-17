@@ -759,7 +759,8 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
         if expand is None or self.plain:
             return False
         line, col = self._cursor()
-        found = expand(self._line_text(), col, getattr(self.host, "note_scale", None))
+        scale = getattr(self.host, "note_scale", None)
+        found = expand(self._line_text(), col, scale, self.get_text(), line)
         if found is None:
             return False
         self.popup.hide()
@@ -1328,10 +1329,10 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
             font=font,
             fill=dot if state else theme["gutter"],
         )
-        lit = {
+        lit = {  # S B M, as the mixer's strip: the two stops side by side
             "S": (state is None, theme["led_on"]),
-            "M": (bool(state and state.get("muted")), theme["warn"]),
             "R": (bool(state and state.get("stopping")), theme["led_on"]),
+            "M": (bool(state and state.get("muted")), theme["warn"]),
         }
         for i, (letter, (on, colour)) in enumerate(lit.items()):
             gutter.create_text(

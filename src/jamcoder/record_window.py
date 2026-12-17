@@ -1,4 +1,4 @@
-"""File > Recording… (Shift+F12 opens and closes it): the session
+"""File > Recording (Shift+F12 opens and closes it): the session
 recording in one window. Sound, or video of the projection, ● rec and
 ■ stop, how long it runs, and where the file goes: a folder and a name
 (empty: date and time).

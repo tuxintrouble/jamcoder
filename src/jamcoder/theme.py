@@ -132,6 +132,14 @@ def apply_widgets(style, theme: dict, font) -> None:
     style.map("TButton", bordercolor=[("active", theme["knob"])])
     style.map("TButton", focuscolor=hot, foreground=[("disabled", theme["muted"])])
     style.configure("Small.TButton", padding=(10, 3), width=0)
+    # a switch of two or three (the piano roll's degrees · keys): as the views' tabs,
+    # the one chosen filled, the others plain, no frame
+    style.configure("Switch.Toolbutton", background=theme["bg"], foreground=fg, borderwidth=0,
+                    relief="flat", padding=(8, 2), font=font)  # fmt: skip
+    style.map("Switch.Toolbutton",
+              background=[("selected", fg), ("active", theme["bg"])],
+              foreground=[("selected", theme["bg"]), ("disabled", theme["muted"])],
+              relief=[("selected", "flat")])  # fmt: skip
     accent = {k: theme["select"] for k in ("background", "bordercolor", "lightcolor", "darkcolor")}
     style.configure("Accent.TButton", focuscolor=theme["select"], **accent)
     bright = [("pressed", theme["flash"]), ("active", blend(theme["select"], fg, 0.15))]

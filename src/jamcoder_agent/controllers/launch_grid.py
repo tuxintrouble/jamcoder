@@ -789,7 +789,9 @@ class GridController:
                     self._out = mido.open_output(out_name) if out_name else None
                     self.connected, self.port_open = True, port
                     self.start_device()
+                    self._blank()
                     self._resend()
+                    self._light_buttons()
                     self._log(f"connected: {port}")
                     self.tell_mode()
                     while not stop.wait(2.0):
@@ -895,6 +897,21 @@ class GridController:
             out.send(mido.Message("sysex", data=list(data)))
         except Exception as exc:
             self._log(f"sysex: {exc!r}")
+
+    def _blank(self) -> None:
+        """Every pad and button dark: what an earlier session left lit goes
+        (the device keeps its lights while the program is gone)."""
+        for row in range(1, self.rows + 1):
+            for column in range(1, self.columns + 1):
+                self._light_pad(column, row, 0, 0)
+        buttons = [self.track(n) for n in range(1, self.tracks + 1)]
+        buttons += [self.scene(n) for n in range(1, self.scenes + 1)]
+        for message in buttons:
+            if message is not None:
+                kind = "control_change" if message[0] == "cc" else "note_on"
+                self._send(kind, 0, int(message[1]), 0)
+        with self._lock:
+            self.lit_buttons = {}
 
     def _resend(self) -> None:
         """All lights again, to a device that was just plugged in."""

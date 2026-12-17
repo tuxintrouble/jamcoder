@@ -12,6 +12,7 @@ from gui_helpers import gutter_click, gutter_texts, press, pump, shot, type_text
 
 from jamcoder import blocks, learn, library
 from jamcoder import player_params as pp
+from jamcoder import toolbar_items as tb
 from jamcoder.app import App
 from jamcoder.backends.fake import FakeBackend
 from jamcoder.blocks import find_block
@@ -153,13 +154,76 @@ def test_panic_button(app):
 def test_stop_and_replay_beside_panic(app):
     app.backend.execute("d1 >> play('x.o.')")
     pump(app)
-    app.transport_buttons["stop"].event_generate("<Button-1>")
+    click(app.tools_row.buttons["stop"])
     pump(app)
     assert app.status_msg.get() == "stop all" and app.backend.players == {}
-    app.transport_buttons["replay"].event_generate("<Button-1>")
+    click(app.tools_row.buttons["replay"])
     pump(app, 0.2)
     assert app.backend.players == {"d1": "play"} and app.status_msg.get() == "restart: d1"
     shot(app, "toolbar", app.toolbar)
+
+
+def click(widget):
+    """A press and release in place: a toolbar button's click (no drag)."""
+    widget.event_generate("<ButtonPress-1>", x=2, y=2)
+    widget.event_generate("<ButtonRelease-1>", x=2, y=2)
+
+
+def test_toolbar_groups_dragged_and_chosen_on_the_row(app):
+    bar = app.tools_row
+    assert list(bar.buttons)[:3] == ["browser", "inspect", "piano"]
+    assert {"run", "cue", "stop", "replay"} <= set(bar.buttons)
+    menus = app._toolbar_commands()  # the tooltips: where it is in the menus
+    assert menus["Browser"][4] == "Tools › Browser" and menus["Stop all"][4] == "Run › Stop all"
+    click(bar.buttons["browser"])
+    pump(app)
+    assert app.browser is not None and app.browser.window.winfo_exists()
+    # a drag: piano onto browser's left half goes before it
+    target = bar.buttons["browser"]
+    bar.drop(("item", "piano"), target, target.winfo_rootx() + 1)
+    assert bar.groups()[0].items == ["piano", "browser", "inspect"]
+    assert bar.groups()[1].items == ["beat", "sample"]
+    # a group dragged by its divider before the first group
+    bar.drop(("group", 2), bar.dividers[0], 0)
+    assert [g.name for g in bar.groups()][:3] == ["play", "look", "edit"]
+    labels = [e[1] for e in bar.menu_entries("beat", 2)]
+    assert labels[:3] == ["beat editor", "← move left", "move right →"]
+    assert "to group" in labels and "group: edit" in labels and "add" in labels
+    add = next(e for e in bar.menu_entries(None, 2) if e[1] == "add")[3]
+    next(e for e in add if e[1] == "mixer")[2]()
+    assert bar.groups()[2].items[-1] == "mixer" and "mixer" in bar.buttons
+    next(e for e in bar.menu_entries(None, 0) if e[1] == "move group right →")[2]()
+    assert [g.name for g in bar.groups()][:2] == ["look", "play"]
+    next(e for e in bar.menu_entries() if e[1] == "new group")[2]()
+    assert bar.groups()[-1].name == "group 1"
+    pump(app)
+    shot(app, "toolbar_groups", app.toolbar)
+    bar.reset()
+    assert "toolbar_groups" not in app.settings and "looper" in bar.buttons
+    app.set_toolbar(False)  # View > Toolbar off: the row keeps tabs, load and panic
+    assert bar.buttons == {} and app.settings["toolbar_off"] and app.panic_button.winfo_ismapped()
+    assert [e[1] for e in bar.menu_entries()] == ["show toolbar"]
+    bar.menu_entries()[0][2]()
+    assert app.show_toolbar.get() and "browser" in bar.buttons
+
+
+def test_toolbar_projection_closes_on_a_second_press_only(app):
+    bar = app.tools_row
+    bar.store(tb.put(bar.groups(), "projection", 0))
+    pump(app)
+
+    def press():
+        click(bar.buttons["projection"])
+
+    press()
+    pump(app)
+    assert app.projection is not None
+    press()
+    pump(app)
+    assert app.projection is not None and "again (F5)" in app.status_msg.get()
+    press()
+    pump(app)
+    assert app.projection is None
 
 
 def test_hover_help_inspector_and_error_hint(app):
@@ -194,10 +258,10 @@ def test_hover_help_inspector_and_error_hint(app):
 
 def test_tutorials_examples_and_cheat_sheet(app):
     assert [t.split(" · ")[0] for t, _ in learn.files("tutorials")] == [
-        str(n) for n in range(1, 14)
+        str(n) for n in range(1, 16)
     ]
     assert [t for t, _ in learn.files("tutorials")][:2] == ["1 · First sound", "2 · Drums"]
-    assert len(learn.files("examples")) == 7
+    assert len(learn.files("examples")) == 8
     app.lesson_palette("tutorials")
     pump(app)
     app.palette.entry.event_generate("<Return>")
@@ -645,7 +709,7 @@ def test_the_console_says_what_it_is_and_clears(app):
     assert label.cget("text") == "Console" and clear.cget("text") == "clear"
     app.log("hello\n")
     until(app, lambda: "hello" in app.logbox.get("1.0", "end"))
-    clear.invoke()
+    clear.event_generate("<Button-1>")
     assert app.logbox.get("1.0", "end").strip() == ""
 
 
@@ -1236,6 +1300,13 @@ def test_mixer_view_has_a_strip_per_column(app):
     app.toggle_player_view()  # folded to its head, and back as it was
     assert app.mixer_view is not None and app._views_folded
     app.toggle_player_view()
+    assert app.mixer_view is not None and not app._views_folded
+    app.fold_views(True)  # folded: a click on the lit tab opens it again
+    app.mixer_view.tabs["mixer"].event_generate("<Button-1>")
+    pump(app)
+    assert app.mixer_view is not None and not app._views_folded
+    app.mixer_view.tabs["mixer"].event_generate("<Button-1>")  # open: it stays
+    pump(app)
     assert app.mixer_view is not None and not app._views_folded
     app.switch_control_view()  # Shift+F6: in the order of F6, F7, Shift+F7, F8
     assert app.player_view is not None and app.mixer_view is None

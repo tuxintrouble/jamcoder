@@ -26,7 +26,7 @@ class StagePart:
 
     record_window: RecordWindow | None = None
 
-    # --- File > Recording…: the session recording in a window --------------------
+    # --- File > Recording: the session recording in a window --------------------
 
     def toggle_record_window(self) -> None:
         """Shift+F12: the window opens and closes; a recording runs on without it."""
@@ -113,7 +113,7 @@ class StagePart:
             self.projection.close()
         else:
             self._projection_asked = now
-            self.say("F5 again: close the projection")
+            self.say("again (F5): close the projection")
 
     def projection_fullscreen(self) -> None:
         """Fullscreen on and off; opens the projection if it is closed."""

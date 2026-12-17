@@ -37,6 +37,7 @@ from . import (
     session,
     setup_check,
     shared,
+    toolbar_items,
 )
 from . import theme as themes
 from .about import HOME, AboutDialog
@@ -75,6 +76,8 @@ from .settings_dialog import on_top as on_top_setting
 from .setup_window import SetupDialog
 from .theme import FONT_FAMILY, UI_FONT_SIZE, blend
 from .tkindex import at
+from .toolbar import Toolbar
+from .view_style import HEAD_FONT, VALUE_FONT
 from .widgets import Tooltip, hover_ring
 
 OSC_KEPT = 300  # OSC lines kept for the projection
@@ -242,6 +245,7 @@ class App(
         self.show_console = tk.BooleanVar(value=bool(self.settings.get("console", True)))
         # the players' buttons left of the line numbers (View menu)
         self.show_player_strip = tk.BooleanVar(value=bool(self.settings.get("player_strip", True)))
+        self.show_toolbar = tk.BooleanVar(value=not self.settings.get("toolbar_off", False))
         # the status row's ▸ at the right: the right dock folded away (console, OSC)
         self.right_folded = bool(self.settings.get("right_folded", False))
         self.console_place = tk.StringVar(
@@ -545,20 +549,15 @@ class App(
         panic.pack(side=tk.RIGHT, padx=(6, 14), pady=1)
         panic.bind("<Button-1>", lambda e: self.panic())
         self.panic_button = panic
-        # beside panic: stop all and start again what played before (Ctrl+F10)
-        self.transport_buttons = {}
-        for name, sign, tip, command in (
-            ("replay", "↻", "start again what played · Ctrl+F10", self.restart_players),
-            ("stop", "■", "stop all · Ctrl+.", self.stop_all),
-        ):
-            button = tk.Label(toolbar, text=sign, bg=theme["panel"], fg=theme["fg"],
-                              font=(FONT_FAMILY, UI_FONT_SIZE + 4), padx=6, pady=0,
-                              cursor="hand2")  # fmt: skip
-            button.pack(side=tk.RIGHT, padx=(6, 0), pady=1)
-            button.bind("<Button-1>", lambda e, c=command: c())
-            hover_ring(button, theme)
-            Tooltip(button, lambda t=tip: t, theme, ui_font)
-            self.transport_buttons[name] = button
+        # the toolbar: tools after the tab list, actions beside panic (toolbar.py)
+        tools = tk.Frame(toolbar, bg=theme["panel"])
+        tools.pack(side=tk.LEFT, padx=(2, 0))
+        actions = tk.Frame(toolbar, bg=theme["panel"])
+        actions.pack(side=tk.RIGHT, padx=(0, 2))
+        self.tools_row = Toolbar(tools, actions, theme, ui_font, self.settings,
+                                 self._toolbar_commands)  # fmt: skip
+        self.tools_row.on_hide = self.set_toolbar
+        toolbar.bind("<Button-3>", self.tools_row.menu)
         self.status_load = tk.StringVar(value="")  # the whole load as text, a tooltip
         self.meters = {}
         for name in ("SC", "RAM", "CPU"):  # right-aligned: from the right edge
@@ -687,10 +686,15 @@ class App(
         self.log_frame = log_frame = ttk.Frame(self._console_pane())
         bar = ttk.Frame(log_frame, style="Panel.TFrame", padding=(8, 4))  # says what this is
         bar.pack(side=tk.TOP, fill=tk.X)
-        ttk.Label(bar, text="Console", style="Muted.TLabel").pack(side=tk.LEFT)
-        ttk.Button(bar, text="clear", style="Small.TButton", command=self.clear_log).pack(
-            side=tk.RIGHT
+        # as the views' heads: the title bold, a small flat button
+        tk.Label(bar, text="Console", font=HEAD_FONT, bg=theme["panel"], fg=theme["fg"]).pack(
+            side=tk.LEFT
         )
+        clear = tk.Label(bar, text="clear", font=VALUE_FONT, bg=theme["bg"], fg=theme["fg"],
+                         padx=4, cursor="hand2")  # fmt: skip
+        clear.pack(side=tk.RIGHT)
+        clear.bind("<Button-1>", lambda e: self.clear_log())
+        Tooltip(clear, "View › Clear console", theme, VALUE_FONT)
         self.logbox = tk.Text(
             log_frame,
             height=8,
@@ -919,7 +923,7 @@ class App(
             arrow.lift()
 
     def _player_strip_toggled(self) -> None:
-        """View > Player switches in the margin: ○ S M R left of the line numbers, every tab."""
+        """View > Player switches in the margin: ○ S B M left of the line numbers, every tab."""
         shown = self.show_player_strip.get()
         for tab in self.tabs:
             tab.set_gutter(strip=shown)
@@ -1865,6 +1869,34 @@ class App(
         self.say(learn.title(path))
 
     # --- headless checks ----------------------------------------------------------
+
+    def set_toolbar(self, on: bool | None = None) -> None:
+        """The toolbar's buttons on or off (View > Toolbar); the row stays."""
+        on = self.show_toolbar.get() if on is None else on
+        self.show_toolbar.set(on)
+        self.tools_row.show(on)
+
+    def _toolbar_commands(self) -> dict[str, tuple]:
+        """The menu entries the toolbar can run, by label."""
+        labels = {item.label for item in toolbar_items.ITEMS}
+        found: dict[str, tuple] = {}
+
+        def walk(entries: list, path: str) -> None:
+            for entry in entries:
+                if entry is None:
+                    continue
+                if len(entry) == 2:  # a submenu
+                    walk(entry[1], f"{path} › {entry[0]}")
+                elif entry[0] in labels and entry[0] not in found:
+                    found[entry[0]] = (*entry, f"{path} › {entry[0]}")
+
+        for title, entries in self._commands():
+            walk(entries, title)
+        found["Console"] = ("Console", "F4", [], self.toggle_console, "View › Console")
+        if "Projection" in found:  # on stage: closing it wants a second press, as F5
+            found["Projection"] = (*found["Projection"][:3], self.projection_key,
+                                   found["Projection"][4])  # fmt: skip
+        return found
 
     def screenshot(self, path: str, widget=None) -> None:
         """Save the window (or another toplevel) as an image (needs ImageMagick's `import`)."""

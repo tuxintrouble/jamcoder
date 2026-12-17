@@ -127,6 +127,60 @@ def install(root: tk.Tk) -> None:
     root.bind_all("<FocusOut>", focus_out, add="+")
 
 
+LEAVE_MS = 400  # the pointer off a right-click menu this long: it closes
+POLL_MS = 100
+
+
+def close_on_leave(menu: tk.Menu) -> None:
+    """The menu (and its open submenus) closes once the pointer, having been
+    on it, is off it for LEAVE_MS: it would cover the window otherwise. The
+    pointer is polled, as Wayland sends no Enter for a menu under it."""
+    state = {"inside": False, "off": 0}
+
+    def on(widget: tk.Misc, x: int, y: int) -> bool:
+        try:
+            if not widget.winfo_ismapped():
+                return False
+            left, top = widget.winfo_rootx(), widget.winfo_rooty()
+            return (
+                left <= x < left + widget.winfo_width() and top <= y < top + widget.winfo_height()
+            )
+        except tk.TclError:
+            return False
+
+    def menus(widget: tk.Misc) -> list:
+        found = [widget]
+        for child in widget.winfo_children():
+            if isinstance(child, tk.Menu):
+                found += menus(child)
+        return found
+
+    def check() -> None:
+        try:
+            if not menu.winfo_exists() or not menu.winfo_ismapped():
+                if state["inside"]:
+                    return  # closed by a choice or a click
+                menu.after(POLL_MS, check)  # not shown yet
+                return
+            x, y = menu.winfo_pointerxy()
+        except tk.TclError:
+            return
+        if any(on(m, x, y) for m in menus(menu)):
+            state["inside"], state["off"] = True, 0
+        elif state["inside"]:
+            state["off"] += POLL_MS
+            if state["off"] >= LEAVE_MS:
+                try:
+                    menu.unpost()
+                    menu.tk.call("::tk::MenuUnpost", str(menu))
+                except tk.TclError:
+                    pass
+                return
+        menu.after(POLL_MS, check)
+
+    menu.after(POLL_MS, check)
+
+
 def popup(menu: tk.Menu, x: int, y: int) -> None:
     """Open a right-click menu at (x, y) that stays open when the button
     comes up: a left click chooses, another click (left or right, on it or

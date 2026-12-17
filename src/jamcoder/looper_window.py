@@ -19,7 +19,7 @@ from tkinter import ttk
 
 from .audio_file import Sound
 from .theme import FONT_FAMILY, blend
-from .widgets import CueSwitch
+from .widgets import CueSwitch, Tooltip
 
 LENGTHS = ("free", "1", "2", "4", "8", "16")  # bars
 GAIN_DB = (-24.0, 24.0)
@@ -123,9 +123,10 @@ class LooperWindow:
         self.fx_entry.pack(side=tk.LEFT, padx=(4, 8))
         self.fx_entry.bind("<Return>", lambda e: self._input_changed())
         self.fx_entry.bind("<FocusOut>", lambda e: self._input_changed())
-        self.fx_note = ttk.Label(effects, style="Muted.TLabel",
-                                 text="heard live, then in the loop's code")  # fmt: skip
+        # says only what is wrong; what the field does is its tooltip
+        self.fx_note = ttk.Label(effects, style="Muted.TLabel", text="")
         self.fx_note.pack(side=tk.LEFT)
+        Tooltip(self.fx_entry, "heard live, then in the loop's code", theme, (FONT_FAMILY, 9))
 
         row = ttk.Frame(window, style="Panel.TFrame", padding=(8, 2))
         row.pack(side=tk.TOP, fill=tk.X)
@@ -185,7 +186,7 @@ class LooperWindow:
 
     def _input_changed(self) -> None:
         problem = fx_problem(self.fx.get())
-        self.fx_note.configure(text=problem or "heard live, then in the loop's code")
+        self.fx_note.configure(text=problem or "")
         self.on_input(self.values())
 
     def _gain_moved(self) -> None:

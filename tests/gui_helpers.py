@@ -8,7 +8,7 @@ from pathlib import Path
 from jamcoder import session, shared
 
 SHOTS = os.environ.get("GUI_SHOTS")  # directory for screenshots, optional
-SET = Path(__file__).parents[1] / "examples" / "demo_set.py"
+SET = Path(__file__).parents[1] / "src" / "jamcoder" / "learn" / "examples" / "demo_set.py"
 
 
 def pump(app, seconds=0.1):

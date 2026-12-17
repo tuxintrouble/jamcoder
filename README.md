@@ -12,7 +12,7 @@
 
 **A live coding audio workstation.** It plays [Renardo](https://renardo.org/), the Python library for making music with code (the successor of FoxDot). JamCoder helps you learn Renardo, play it on stage and jam with friends.
 
-> **New to live coding?** The free book *Live Coding Music with Renardo and JamCoder* takes you from your first line of code to the stage: [Learn-Live-Coding-1.9.pdf](docs/pdf/Learn-Live-Coding-1.9.pdf) (English) · [Lerne-Live-Coding-1.9.pdf](docs/pdf/Lerne-Live-Coding-1.9.pdf) (Deutsch)
+> **New to live coding?** The free book *Live Coding Music with Renardo and JamCoder* takes you from your first line of code to the stage: [Learn-Live-Coding-2.0.pdf](docs/pdf/Learn-Live-Coding-2.0.pdf) (English) · [Lerne-Live-Coding-2.0.pdf](docs/pdf/Lerne-Live-Coding-2.0.pdf) (Deutsch)
 
 ![The JamCoder window](docs/images/window.png)
 
@@ -32,7 +32,7 @@ Type a line and press `Ctrl+Enter`: it plays. Change it, press again, and the mu
 
 ### Learn as you go
 
-Help > Tutorials walks you through thirteen short lessons, from the first sound through patterns, sound and the views to the clip launcher, controllers, MIDI instruments, your own samples and synths of your own. Examples (among them *Showcase*, a whole set) and a cheat sheet are in the same menu.
+Help > Tutorials walks you through fifteen short lessons, from the first sound through patterns, sound, samples and the views to the clip launcher, controllers, MIDI instruments, synths of your own, writing fast with presets and macros, and the stage. Examples (among them *Showcase*, a whole set) and a cheat sheet are in the same menu.
 
 ![Snippets](docs/images/snippets.png)
 
@@ -90,7 +90,7 @@ Play a MIDI keyboard (or the on-screen piano, `F9`) and record what you play str
 
 ![The launcher: scenes as headings in the code, the groove playing](docs/images/launcher_scenes.png)
 
-The launcher (`F8`) shows your set as a grid: every player is a column, every variation a row, lit while it plays. A click runs the block at the next bar; `# [scene chorus]` headings make rows into scenes. Mark a block with `# [1]` and `Alt+1` runs it too. An Akai APC mini mk2 (or, experimental, a Novation Launchpad X or Mini MK3) launches the same grid from its pads. Lesson 8 of the tutorials starts with it.
+The launcher (`F8`) shows your set as a grid: every player is a column, every variation a row, lit while it plays. A click runs the block at the next bar; `# [scene chorus]` headings make rows into scenes. Mark a block with `# [1]` and `Alt+1` runs it too. An Akai APC mini mk2 (or, experimental, a Novation Launchpad X or Mini MK3) launches the same grid from its pads. Lesson 9 of the tutorials starts with it.
 
 ### Loop and cut audio
 
@@ -170,8 +170,8 @@ JamCoder is developed on Linux and runs on Windows. macOS has not been tried yet
 
 | | |
 | --- | --- |
-| [Learn-Live-Coding-1.9.pdf](docs/pdf/Learn-Live-Coding-1.9.pdf) | **the book** *Live Coding Music with Renardo and JamCoder*, for beginners from about 15: the basics, sound design, recipes for techno, ambient, trance, jungle and synthwave, practising and performing |
-| [Lerne-Live-Coding-1.9.pdf](docs/pdf/Lerne-Live-Coding-1.9.pdf) | the same book in German (the original) |
+| [Learn-Live-Coding-2.0.pdf](docs/pdf/Learn-Live-Coding-2.0.pdf) | **the book** *Live Coding Music with Renardo and JamCoder*, for beginners from about 15: the basics, sound design, recipes for techno, ambient, trance, jungle and synthwave, practising and performing |
+| [Lerne-Live-Coding-2.0.pdf](docs/pdf/Lerne-Live-Coding-2.0.pdf) | the same book in German (the original) |
 | [User manual](docs/manual.md) ([PDF](docs/pdf/JamCoder-Manual.pdf)) | every part of the program and all its keys |
 | [Short tutorial](docs/tutorial.md) | the main ideas on a few pages |
 
@@ -183,7 +183,7 @@ JamCoder is written in Python with Tkinter. It starts Renardo as a subprocess an
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
-.venv/bin/python -m jamcoder --offline examples/demo_set.py    # without Renardo
+.venv/bin/python -m jamcoder --offline src/jamcoder/learn/examples/demo_set.py    # without Renardo
 .venv/bin/python -m pytest
 .venv/bin/ruff check src tests
 python3 scripts/make_release.py                                # dist/jamcoder-<version>.zip

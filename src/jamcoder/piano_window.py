@@ -121,8 +121,9 @@ class PianoWindow:
         self.mode_buttons = {}
         for mode in ("keys", "degrees"):  # from the right
             button = ttk.Radiobutton(bar, text=mode, value=mode, variable=self.mode,
-                                     style="Toolbutton", command=self._mode_changed)  # fmt: skip
-            button.pack(side=tk.RIGHT, padx=(4, 0))
+                                     style="Switch.Toolbutton",
+                                     command=self._mode_changed)  # fmt: skip
+            button.pack(side=tk.RIGHT, padx=(1, 0))  # side by side as the views' tabs
             self.mode_buttons[mode] = button
 
         self.canvas = canvas = tk.Canvas(window, bg=theme["bg"], highlightthickness=0,
@@ -138,6 +139,15 @@ class PianoWindow:
         for key, move in (("Left", (0, -1)), ("Right", (0, 1)), ("Up", (1, 0)), ("Down", (-1, 0))):
             canvas.bind(f"<{key}>", lambda e, m=move: self._move(*m))
         canvas.bind("<space>", lambda e: self._space())
+        # the note under the frame by keys, as by the mouse: Shift+← → its length,
+        # Alt+arrows move it (in time, a row up or down), Delete takes it out
+        for key, step in (("Left", -1), ("Right", 1)):
+            canvas.bind(f"<Shift-{key}>", lambda e, s=step: self._lengthen(s))
+            canvas.bind(f"<Alt-{key}>", lambda e, s=step: self._shift(0, s))
+        for key, rows in (("Up", 1), ("Down", -1)):
+            canvas.bind(f"<Alt-{key}>", lambda e, r=rows: self._shift(r, 0))
+        for key in ("<Delete>", "<BackSpace>"):
+            canvas.bind(key, lambda e: self._delete())
         canvas.bind("<Motion>", self._hover)
         for wheel in ("<Shift-MouseWheel>", "<Shift-Button-4>", "<Shift-Button-5>"):
             canvas.bind(wheel, self._wheel)
@@ -700,6 +710,48 @@ class PianoWindow:
         else:
             self.roll.add(start, degree, self.roll.grid)
         self._changed()
+        return "break"
+
+    def _focused(self) -> pe.Note | None:
+        degree, start = self._focus
+        return self.roll.at(start, degree)
+
+    def _lengthen(self, steps: int) -> str:
+        """Shift+← →: the note under the frame a grid step shorter or longer
+        (at least one step, not past the loop's end)."""
+        note = self._focused()
+        if note is not None:
+            grid = self.roll.grid
+            length = max(grid, min(note.length + steps * grid, self._span - note.start))
+            if length != note.length:
+                note.length = length
+                self._changed()
+        return "break"
+
+    def _shift(self, rows: int, steps: int) -> str:
+        """Alt+arrows: the note under the frame a grid step in time or a row
+        up or down; the frame goes with it."""
+        note = self._focused()
+        if note is None:
+            return "break"
+        row = self._row(note.degree)
+        if rows and row is not None and 0 <= row - rows < len(self._rows):
+            note.degree = self._rows[row - rows]
+            self._explain(note.degree)
+        grid = self.roll.grid
+        note.start = max(Fraction(0), min(note.start + steps * grid, self._span - note.length))
+        offset = self._focus[1] - note.start if not steps else Fraction(0)
+        self._focus = (note.degree, note.start + max(Fraction(0), offset))
+        self._changed()
+        self._seen(float(note.start))
+        return "break"
+
+    def _delete(self) -> str:
+        """Delete or Backspace: the note under the frame out."""
+        note = self._focused()
+        if note is not None:
+            self.roll.remove(note)
+            self._changed()
         return "break"
 
     # --- changes ---

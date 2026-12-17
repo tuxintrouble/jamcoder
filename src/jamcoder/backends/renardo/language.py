@@ -204,6 +204,17 @@ _MACRO = re.compile(r"\b\w+\s*>>\s*(\w+):([\w-]*)\Z")  # `p1 >> pluck:soft`: a p
 _SIGIL_WORD = re.compile(r"(?<![\w:]):([\w-]*)\Z")  # `:dub`, `:kn`: a macro typed
 _KNOB = re.compile(r"(\w+)\s*=\s*:knob\Z")  # `lpf=:knob`
 _IN_PLAYER = re.compile(r">>\s*\w+\s*\(")
+_COPY = re.compile(r"\b\w+\s*>>\s*:(\w+)\Z")  # `p2 >> :p1`: another player's call
+# `p1 >> pluck([0, 2]):rev4`: a variation every n beats (Player.every)
+EVERY = {
+    "rev": ('"reverse"', "the notes backwards"),
+    "shuf": ('"shuffle"', "the notes in another order"),
+    "rot": ('"rotate"', "the notes moved on by one"),
+    "mirror": ('"mirror"', "the notes mirrored"),
+    "stut": ('"stutter", 4', "one note four times"),
+    "jump": ('"jump"', "a step skipped"),
+}
+_EVERY = re.compile(r"\)(\s*):(" + "|".join(EVERY) + r")(\d+(?:\.\d+)?)?\Z")
 _PLAYER_CALL = re.compile(r"(\w+)\s*>>\s*(\w+)\s*\(")
 _WORD = re.compile(r"[^\W\d]\w*")
 _PLAYER_DEF = re.compile(r"^\s*([a-zA-Z]\w)\s*>>", re.MULTILINE)
@@ -262,6 +273,15 @@ def _open_parens(before: str) -> list[int]:
         elif char in ")]}" and stack:
             stack.pop()
     return [i for char, i in reversed(stack) if char == "("]
+
+
+def _blanked(text: str, line: int) -> list[str]:
+    """The document's lines with the cursor's empty: a macro typed there is
+    no Python, the statements around it still parse."""
+    lines = text.split("\n")
+    if 0 < line <= len(lines):
+        lines[line - 1] = ""
+    return lines
 
 
 def free_player(letter: str, text: str) -> str | None:
@@ -344,7 +364,8 @@ class RenardoLanguage(Language):
             return None
 
         if _MACRO.search(before) or _SYNTH.search(before) or _SIGIL_WORD.search(before):
-            return self._synth_names(before, prefix, start, col)
+            others = "\n".join(_blanked("\n".join(lines), line))
+            return self._synth_names(before, prefix, start, col, others)
 
         # A call may run over several lines: look at the block up to the cursor.
         first = line - 1
@@ -462,11 +483,13 @@ class RenardoLanguage(Language):
             return f"{info['type']} · {info['doc']}"
         return "" if default is None else f"default {default}"
 
-    def _synth_names(self, before: str, prefix: str, start: int, col: int) -> Completion | None:
+    def _synth_names(
+        self, before: str, prefix: str, start: int, col: int, text: str = ""
+    ) -> Completion | None:
         """After `>>` the synths; after `>> pluck:` its presets, one chosen
         becomes the call."""
         if _SIGIL_WORD.search(before):
-            return self._macro_names(before, col)
+            return self._macro_names(before, col, text)
         macro = _MACRO.search(before)
         if macro is None:
             names = [*sorted(self.synths), "MidiOut"]
@@ -721,7 +744,9 @@ class RenardoLanguage(Language):
 
     # --- macros -------------------------------------------------------------------
 
-    def expand(self, row: str, col: int, scale=None) -> Expansion | None:
+    def expand(
+        self, row: str, col: int, scale=None, text: str = "", line: int = 0
+    ) -> Expansion | None:
         """The macro before the cursor: `pluck:soft`, `lpf=:knob`, `:Am7` in
         a note list, `:dub` in a player call, then those of files."""
         before, after = row[:col], row[col:]
@@ -730,10 +755,12 @@ class RenardoLanguage(Language):
             self._knob_macro(before),
             self._chord_macro(before, after, scale),
             self._effects_macro(before, after),
+            self._copy_macro(before, text, line),
+            self._every_macro(before),
         ):
             if found is not None:
                 return found
-        return super().expand(row, col, scale)
+        return super().expand(row, col, scale, text, line)
 
     @staticmethod
     def fixed_macros() -> list[tuple[str, str, str]]:
@@ -743,6 +770,8 @@ class RenardoLanguage(Language):
             ("play:house", ":", "a drum pattern"),
             ("lpf=:knob", ":knob", "a controller knob: move one"),
             ("[0, :Am7", ":", "the chord in the line's scale"),
+            ("p2 >> :p1", ":", "another player's call"),
+            ("p1 >> pluck():rev4", ":", "a variation every n beats"),
         ]
 
     def _preset_macro(self, before: str, after: str) -> Expansion | None:
@@ -807,17 +836,68 @@ class RenardoLanguage(Language):
             and bool(re.search(r"[(,]\s*\Z", head))
         )
 
-    def _macro_names(self, before: str, col: int) -> Completion | None:
+    def _copy_macro(self, before: str, text: str, line: int) -> Expansion | None:
+        """`p2 >> :p1`: p1's call (with what follows it, `.every` …) after `>>`."""
+        match = _COPY.search(before)
+        call = match and self._call_of(match.group(1), text, line)
+        if not call:
+            return None
+        return Expansion(match.start(1) - 1, call + "$0")
+
+    def _call_of(self, name: str, text: str, line: int = 0) -> str:
+        """What follows `name >>` in its statement: the one last above `line`,
+        else the last one."""
+        lines = _blanked(text, line)
+        found = [p for p in self.players("\n".join(lines)) if p.name == name]
+        if not found:
+            return ""
+        above = [p for p in found if p.line < line]
+        player = (above or found)[-1]
+        source = "\n".join(lines[player.line - 1 : player.end_line])
+        return source.split(">>", 1)[1].strip() if ">>" in source else ""
+
+    @staticmethod
+    def _every_macro(before: str) -> Expansion | None:
+        """`p1 >> pluck([0, 2]):rev4`: `.every(4, "reverse")` behind the call."""
+        match = _EVERY.search(before)
+        if match is None or not _IN_PLAYER.search(before):
+            return None
+        if _open_call(before[: match.start() + 1]):  # the `)` closes no call of its own
+            return None
+        method = EVERY[match.group(2)][0]
+        beats = match.group(3) or "${1:4}"
+        return Expansion(match.start() + 1, f".every({beats}, {method})$0")
+
+    def line_values(self, text: str, line: int) -> dict[str, str]:
+        """`{player}` and `{synth}` of the player at or last above the cursor's
+        line, `{next_player}` a free name for its synth."""
+        above = [p for p in self.players("\n".join(_blanked(text, line))) if p.line < line]
+        if not above:
+            return {"next_player": self.player_name("", text)}
+        player = above[-1]
+        source = "\n".join(text.split("\n")[player.line - 1 : player.end_line])
+        synth = _PLAYER_CALL.search(source)
+        synth = synth.group(2) if synth else ""
+        values = {"player": player.name, "next_player": self.player_name(synth, text)}
+        return values | ({"synth": synth} if synth else {})
+
+    def _macro_names(self, before: str, col: int, text: str = "") -> Completion | None:
         """After `:`: the macros that fit there."""
         typed = _SIGIL_WORD.search(before).group(1)
         head = before[: len(before) - len(typed) - 1]
         items: list[Item] = []
+        if re.search(r"\b\w+\s*>>\s*\Z", head):  # `p2 >> :`: the players there are
+            names = dict.fromkeys(p.name for p in self.players(text))
+            items += [Item(f":{n}", n, self._call_of(n, text)[:60], kind="macro") for n in names]
+        if head.endswith(")") and _IN_PLAYER.search(head) and not _open_call(head):
+            items += [Item(f":{n}4", f"{n}", f"every 4 beats {d}", kind="macro")
+                      for n, (_m, d) in EVERY.items()]  # fmt: skip
         if re.search(r"\w\s*=\s*\Z", head):
             items.append(Item(":knob", "knob", "a controller knob: move one", kind="macro"))
         if self._argument_at(before):
             effects = self.presets.get(sounds.EFFECTS, {})
             items += [Item(f":{n}", n, sounds.text(e), kind="macro") for n, e in effects.items()]
-        if re.search(r"[=(,]\s*\Z", head):  # where a value goes
+        if re.search(r"[=(,]\s*\Z", head) or not head.strip():  # a value goes, a line starts
             items += [Item(f":{m.trigger}", m.head, m.description) for m in self.macros]
         low = typed.lower()
         items = [i for i in items if i.label[1:].lower().startswith(low)]

@@ -1,4 +1,4 @@
-# 9 · Keyboard: play live and record
+# 10 · Keyboard: play live and record
 #
 # Notes from keys sound at once, not 0.25 s later like a pattern: Renardo plans
 # patterns ahead, a key cannot wait. No keyboard at hand? F9 opens one on the
@@ -6,7 +6,7 @@
 # The status line says "keys: pluck · Keystation" while a keyboard plays.
 
 # Switch the keyboard on with a sound. A MIDI keyboard is found by itself
-# (another one: Tools > Settings > Devices, set it to "keyboard"). Play a few notes now.
+# (another one: Tools > Settings, page Devices, set it to "keyboard"). Play a few notes now.
 jckey.synth(pluck, amp=0.8)
 
 # Another sound, as with >> : what you leave out comes back to its default.
@@ -29,17 +29,8 @@ jckey.velocity = 0.5
 # How long Python takes per note (the sound card adds its own buffer).
 jckey.stats()
 
-# The keyboard's volume fader (CC 7) sets how loud the keyboard plays,
-# full until you move it. It can steer anything else instead, as a knob of
-# the nanoKONTROL2 would: here how loud the drums are, and the room.
-jckey.own_volume = False
-d1 >> play("x-o-", amp=jckey.volume.amp())
-
-jckey.set(room=jckey.volume.f(0, 1))
-
-# Any other knob by its CC number (jckey.cc(74)); move it and the settings
-# page Devices shows the number beside the keyboard's input.
-l1 >> pluck([0, 2, 4], dur=1/2, lpf=jckey.cc(74).hz(400, 6000))
+# The keyboard's volume fader sets how loud it plays. Its fader and knobs
+# can steer the players instead: lesson 11.
 
 # Record. Start a beat, then press Space in the keyboard window (F9)
 # or REC on the nanoKONTROL2: a click counts in up to the next bar.

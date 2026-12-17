@@ -36,5 +36,7 @@ p1 >> bass([0, 0, 3, 4], dur=1/2, shape=0.5)
 # Every keyword takes a pattern or a var, as the notes do.
 p1 >> pluck([0, 2, 4, 7], dur=1/4, lpf=linvar([500, 5000], 8), room=[0, 0.6])
 
-# F7 shows a knob for each keyword of the player at the cursor (lesson 7).
+# A whole sound by name: p1 >> pluck:soft and Tab (presets, lesson 14).
+
+# F7 shows a knob for each keyword of the player at the cursor (lesson 8).
 Clock.clear()

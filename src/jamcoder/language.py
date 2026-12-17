@@ -114,14 +114,22 @@ class Language:
         """(start column, snippet) to replace the text before the cursor on Tab."""
         return None
 
-    def expand(self, row: str, col: int, scale=None) -> Expansion | None:
+    def expand(
+        self, row: str, col: int, scale=None, text: str = "", line: int = 0
+    ) -> Expansion | None:
         """The macro before the cursor (`:lin200-4000/16`, Tab) or None.
-        `scale(name)`: (steps, root, octave) of a scale, for those that need it."""
+        `scale(name)`: (steps, root, octave) of a scale, for those that need it;
+        `text` and `line` (1-based): the document, for what a macro takes from it."""
         found = macros.match(self.macros, row[:col])
         if found is None:
             return None
         macro, start, values = found
-        return Expansion(start, macros.fill(macro.body, values))
+        return Expansion(start, macros.fill(macro.body, self.line_values(text, line) | values))
+
+    def line_values(self, text: str, line: int) -> dict[str, str]:
+        """What a macro file can name besides its trigger's fields
+        (`{player}`, `{synth}`, `{next_player}`): taken from the document."""
+        return {}
 
     def lint(self, text: str) -> list[Problem]:
         return []

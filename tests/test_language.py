@@ -624,6 +624,31 @@ def test_knob_chord_and_effects_macros(lang):
     assert [i.label for i in lang.complete(["p1 >> pluck([0], lpf=:"], 1, 22).items][0] == ":knob"
 
 
+def test_copy_and_every_macros(lang):
+    text = 'p1 >> pluck([0, 2], dur=1/2).every(4, "reverse")\np2 >> :p1'
+    found = lang.expand("p2 >> :p1", 9, text=text, line=2)
+    assert found.start == 6
+    assert found.snippet == 'pluck([0, 2], dur=1/2).every(4, "reverse")$0'
+    assert lang.expand("p2 >> :p9", 9, text=text, line=2) is None  # no such player
+    labels = lang.complete(["p1 >> pluck([0])", "p2 >> :"], 2, 7).items
+    assert [(i.label, i.detail) for i in labels] == [(":p1", "pluck([0])")]
+    found = lang.expand("p1 >> pluck([0, 2]) :rev8", 25)
+    assert found.start == 19 and found.snippet == '.every(8, "reverse")$0'
+    assert lang.expand("p1 >> pluck([0]):stut", 21).snippet == '.every(${1:4}, "stutter", 4)$0'
+    assert lang.expand("p1 >> pluck([0, :rev4", 21) is None  # inside the call
+    assert lang.expand("if f():rev4", 11) is None  # no player
+    labels = [i.label for i in lang.complete(["p1 >> pluck([0]):"], 1, 17).items]
+    assert labels[:2] == [":rev4", ":shuf4"]
+
+
+def test_macro_files_take_values_from_the_line_above(lang):
+    lang.macros = macros.load([macros.BUILTIN_DIR])
+    text = "p1 >> pluck([0, 2])\n:harm2"
+    found = lang.expand(":harm2", 6, text=text, line=2)
+    assert found.snippet == "p2 >> pluck(p1.pitch) + 2"
+    assert ":harm{steps}" in [i.label for i in lang.complete(["p1 >> pluck()", ":h"], 2, 2).items]
+
+
 def test_macro_files(lang, tmp_path):
     lang.macros = macros.load([macros.BUILTIN_DIR])
     assert lang.expand("p1 >> pluck([0], lpf=:lin200-4000/16", 36).snippet == (

@@ -124,6 +124,8 @@ class KeyboardWindow:
                 postcommand=self._preset_names,
             )  # fmt: skip
             self.preset_box.pack(side=tk.LEFT, padx=(0, 14), after=self.synth_box)
+            named = ttk.Label(bar, text="preset")  # named as the synth is
+            named.pack(side=tk.LEFT, padx=(6, 6), before=self.preset_box)
             self.preset_box.bind("<<ComboboxSelected>>", self._preset_chosen)
             Tooltip(self.preset_box, lambda: "preset: into fx · +− next, last", theme,
                     (FONT_FAMILY, UI_FONT_SIZE))  # fmt: skip

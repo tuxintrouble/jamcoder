@@ -189,6 +189,7 @@ def test_the_example_device_files_load(name):
 
     spec = df.load(Path(__file__).parent.parent / "examples" / "devices" / name)
     assert df.mapping(spec)["mixer"]["start"]
+    assert df.mapping(spec)["player"]  # the rows of Player, under their own key
 
 
 def test_broken_files_are_said_and_skipped_never_raised(tmp_path, capsys):

@@ -26,6 +26,13 @@ def apc(monkeypatch):
     apc_mini.ApcMini._active = None
 
 
+def test_connecting_darkens_every_pad_and_button_first(apc):
+    apc._blank()
+    pads = [m for m in apc.sent if m[0] == "note_on" and m[2] < 64]
+    assert len(pads) == 64 and all(m[3] == 0 for m in pads)
+    assert len(apc.sent) == 64 + apc.tracks + apc.scenes and apc.lit_buttons == {}
+
+
 def test_decode_numbers(apc):
     assert apc.decode("note_on", 0, 127) == ("pad", 1, 8, True)  # bottom left
     assert apc.decode("note_on", 63, 127) == ("pad", 8, 1, True)  # top right

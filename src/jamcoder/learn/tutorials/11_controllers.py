@@ -1,8 +1,8 @@
-# 10 · Controllers
+# 11 · Controllers
 #
 # A nanoKONTROL2 to mix, an APC mini to launch, a keyboard to play: they
 # run together, and none of them needs a line of code. Each one moves what
-# the views show (lessons 7 and 8). Then the other way: a knob of any
+# the views show (lessons 8 and 9). Then the other way: a knob of any
 # controller in your code.
 # Run the cards one by one (Ctrl+Enter).
 
@@ -25,7 +25,8 @@ jcmix.strips(d1, b1, p1)
 
 # On an APC mini the launcher's buttons are on the device: shift with the
 # four right buttons below (▲ ▼ ◀ ▶) shows the next 8 columns or rows, shift
-# with the first four chooses the mode: mixer, player, controls, launcher.
+# with the first four chooses the mode, as printed on them: Volume (mixer),
+# Pan (the mixer's faders on pan), Send (controls), Device (player).
 # The pads launch in every mode; the faders follow it.
 
 # Another controller as a device (faders, pads, a mode button)? Describe it
@@ -58,10 +59,15 @@ l4 >> pluck([0, 2, 4, 7], dur=1/2, room=jcmidi.cc(20).toggle().f(0, 0.8))
 # Two devices send the same number? Name the device (part of its name)
 # and, if needed, the channel: jcmidi.cc(74, "MiniLab", ch=2).
 
-# Devices steer each other's players: the keyboard's volume fader sets how
-# loud the pluck is (and no longer the keyboard).
+# Devices steer each other's players. The keyboard's volume fader (CC 7)
+# sets how loud the keyboard plays, full until you move it; here it sets
+# how loud the pluck is instead (and no longer the keyboard) ...
 jckey.own_volume = False
 p1 >> pluck([0, 2, 4, 7], dur=1/4, amp=jckey.volume.amp())
+
+# ... and any other knob of the keyboard by its CC number: the settings
+# page Devices shows it beside the keyboard's input when you move it.
+p1 >> pluck([0, 2, 4, 7], dur=1/4, lpf=jckey.cc(74).hz(400, 6000))
 
 # Not sure what a control sends? For 30 seconds the console (F4) names it.
 jcmidi.learn()

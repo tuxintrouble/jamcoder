@@ -87,7 +87,7 @@ def test_autosave_and_recovery(tmp_path):
     pump(app)
     app._autosave()
     assert len(list(autosave.iterdir())) == 2
-    assert SET.read_text().startswith("from")  # the real file is untouched
+    assert SET.read_text().startswith("# Demo set")  # the real file is untouched
 
     other_root = tk.Tk()  # a second IDE meanwhile leaves the first one's backup alone
     other = App(other_root, FakeBackend, autosave_dir=autosave, config_dir=tmp_path / "cfg2")

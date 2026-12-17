@@ -65,6 +65,29 @@ def test_a_note_goes_and_the_keys_set_one(app):
     window.close()
 
 
+def test_the_note_at_the_frame_by_keys_length_place_and_out(app):
+    type_text(app, "p1 >> pluck([0, 2], dur=1)")
+    app.open_piano_roll()
+    window = app.piano_window
+    grid = window.roll.grid
+    window._focus = (0, F(0))
+    window._lengthen(1)  # Shift+→: a step longer
+    first = next(n for n in window.roll.notes if n.start == 0)
+    assert first.length == F(1) + grid
+    window._lengthen(-1)  # Shift+←: back
+    assert first.length == F(1)
+    window._shift(1, 0)  # Alt+↑: a row up, the frame along
+    window._shift(0, 1)  # Alt+→: a step later
+    assert (first.degree, first.start) == (1, grid) and window._focus == (1, grid)
+    notes = lambda: sorted((n.start, n.degree) for n in window.roll.notes)  # noqa: E731
+    window.undo()  # each key is one step: back before the move in time
+    assert notes() == [(0, 1), (1, 2)]
+    window._focus = (2, F(1))
+    window._delete()  # Delete: the second note out
+    assert notes() == [(0, 1)]
+    window.close()
+
+
 def test_a_new_player_and_the_preview(app):
     type_text(app, "Clock.bpm = 120")
     app.open_piano_roll()

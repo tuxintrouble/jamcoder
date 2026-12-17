@@ -1058,7 +1058,7 @@ class SettingsDialog(_Form):
             "folder",
             self.line(
                 ttk.Entry(box, textvariable=self.record_folder, width=30),
-                ttk.Button(box, text="choose", style="Small.TButton", command=self._record_folder),
+                ttk.Button(box, text="choose…", style="Small.TButton", command=self._record_folder),
             ),
             f"empty: {capture.folder()}",
         )

@@ -44,7 +44,7 @@ def test_projection_hides_private_lines_and_m_shows_the_picture_alone(app):
     assert projection.mode_name == "code"
     press(app, "F5")  # on stage one press does not close it
     pump(app)
-    assert app.projection is projection and "F5 again" in app.status_msg.get()
+    assert app.projection is projection and "again (F5)" in app.status_msg.get()
     press(app, "F5")
     pump(app)
     assert app.projection is None

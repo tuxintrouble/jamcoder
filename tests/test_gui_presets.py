@@ -205,6 +205,16 @@ def test_dollar_macros_with_tab(app):
     else:  # no controller: the knob as code, its number to fill in
         assert tab.get_text() == "p1 >> pluck([0], lpf=jcmidi.cc(21).hz(200, 8000, default=8000))"
         assert selection(tab) == "21"
+    tab.end_snippet()
+    tab.set_text("p1 >> pluck([0, 2], dur=1/2)\np2 >> :p1")
+    tab.text.mark_set("insert", "2.end")
+    tab._tab()
+    pump(app)
+    assert tab.get_text().endswith("p2 >> pluck([0, 2], dur=1/2)")
+    tab.text.insert("insert", ":rev8")
+    tab._tab()
+    pump(app)
+    assert tab.get_text().endswith('p2 >> pluck([0, 2], dur=1/2).every(8, "reverse")')
 
 
 def test_a_drum_pattern_into_a_play_line(app):

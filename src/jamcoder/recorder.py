@@ -1,5 +1,5 @@
 """Recording sound or video: start, stop, show the time (Tk side); the
-window is record_window.py (File > Recording…, Shift+F12).
+window is record_window.py (File > Recording, Shift+F12).
 
 What is heard is written by the sound server (`Backend.record`); the video
 is the projection window, grabbed by ffmpeg (`capture`). Everything after

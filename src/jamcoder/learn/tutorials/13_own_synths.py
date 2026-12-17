@@ -21,7 +21,7 @@ p1 >> buzz([0, 2, 4, 7], dur=1/2, room=0.6, mix=0.3, lpf=1500)
 # Now change the sound while it plays. In buzz.scd, find the line
 #     osc = Saw.ar(freq) + SinOsc.ar(freq / 2, mul: 0.5);
 # and make it a square wave:
-#     osc = Pulse.ar(freq, 0.3) + SinOsc.ar(freq / 2, mul: 0.5);
+#     osc = Pulse.ar(freq, 0.5) + SinOsc.ar(freq / 2, mul: 0.5);
 # Ctrl+Enter there: the next notes have the new sound.
 # Type  Pul  and completion offers Pulse; inside its brackets the status
 # line shows what it takes (freq, width, mul, add) and F1 tells more.
@@ -43,6 +43,6 @@ p1 >> buzz([0, 2, 4, 7], dur=1/4, cutoff=linvar([1, 12], 8))
 p1 >> buzz([0, 3, 7], dur=1/2, cutoff=6)
 
 # Ideas: Renardo's own synths are .scd files too. In the browser (F2),
-# right click a synth > open file shows how it is built; Settings > Engine
-# > synths to read opens the folders: Renardo's synths, its effects, yours.
+# right click a synth > open file shows how it is built; Tools > Settings,
+# page Engine, synths to read opens the folders: Renardo's synths, its effects, yours.
 p1.stop()

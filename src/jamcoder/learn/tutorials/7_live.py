@@ -1,7 +1,7 @@
-# 6 · Playing live
+# 7 · Playing live
 #
-# The gutter shows every player: S stops or starts it, M mutes it,
-# B stops or starts it at the next bar.
+# The gutter shows every player: S stops or starts it, B stops or starts
+# it at the next bar, M mutes it.
 
 d1 >> play("x-o-")
 b1 >> bass([0, 0, 3, 4], dur=1/2)
@@ -24,6 +24,8 @@ b1.solo()
 
 b1.solo(0)
 
-# Ctrl+. stops all players. Ctrl+Shift+. is the panic key: it also
-# silences notes that hang.
+# Ctrl+Shift+Enter runs the whole tab. Ctrl+. stops all players,
+# Ctrl+Shift+. is the panic key: it also silences notes that hang.
+# Ctrl+F10 starts again what played before. Pre-listening in headphones,
+# recording and the projection: lesson 15.
 Clock.clear()

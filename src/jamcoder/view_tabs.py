@@ -34,12 +34,12 @@ def view_tabs(
             padx=PAD,
             bg=theme["fg"] if lit else theme["bg"],
             fg=theme["bg"] if lit else theme["fg"],
-            cursor="" if lit else "hand2",
+            cursor="hand2",
         )
         tab.pack(side="right", padx=(1, 0))
         Tooltip(tab, lambda n=name: f"{n} {KEYS[n]}", theme, font)
-        if not lit:
-            tab.bind("<Button-1>", lambda e, n=name: on_view(n))
+        # the lit one too: with the views folded it opens them again
+        tab.bind("<Button-1>", lambda e, n=name: on_view(n))
         tabs[name] = tab
     tk.Frame(head, bg=theme["panel"], width=PAD).pack(side="right")
     return tabs

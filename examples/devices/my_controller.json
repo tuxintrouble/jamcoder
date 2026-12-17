@@ -10,6 +10,6 @@
     "m":     {"type": "button", "cc": {"first": 48, "count": 8}}
   },
   "mixer": {"fader": "fader", "pan": "knob", "start": "s", "mute": "m"},
-  "instrument": {"rows": ["knob", "fader"]},
+  "player": {"rows": ["knob", "fader"]},
   "nav": {"mode": 46, "track_prev": 58, "track_next": 59, "page_prev": 61, "page_next": 62}
 }

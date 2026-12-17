@@ -129,7 +129,11 @@ def test_set_synths_invalidates():
 
 
 def test_real_set_tokenizes_cleanly():
-    lines = (Path(__file__).parents[1] / "examples" / "demo_set.py").read_text().split("\n")
+    lines = (
+        (Path(__file__).parents[1] / "src" / "jamcoder" / "learn" / "examples" / "demo_set.py")
+        .read_text()
+        .split("\n")
+    )
     changed = Highlighter(SYNTHS).update(lines)
     assert len(changed) == len(lines)
     for number, tokens in changed:

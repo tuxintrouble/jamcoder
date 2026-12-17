@@ -3,6 +3,11 @@
 # Lists are patterns. Renardo repeats them, each keyword on its own.
 # Alt+I on a pattern shows its first values.
 
+# While you type a note list a small keyboard opens beside the cursor:
+# each semitone with the number Renardo plays; ↑ ↓ and Enter write one.
+# Ctrl+Alt+I on a line opens the piano roll: notes on a grid, drag and
+# click, "apply" writes them back.
+
 # Three notes against two durations: the combination shifts.
 p1 >> pluck([0, 2, 4], dur=[1/2, 1/4])
 

@@ -367,7 +367,7 @@ class LauncherPart:
         """The launch tab's grid under the editor, without a device."""
         self._view_mode = "launcher"
         self.launcher_view = LauncherPanel(
-            self._view_parent(), self.theme, self._launch_event, self.show_control_view
+            self._view_parent(), self.theme, self._launch_event, self.view_tab
         )
         self.launcher_view.on_resize = lambda: self.fit_control_view(self.launcher_view)
         self.attach_master(self.launcher_view)

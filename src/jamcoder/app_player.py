@@ -66,6 +66,15 @@ class PlayerViewPart:
         else:
             self.show_control_view(name)
 
+    def view_tab(self, name: str) -> None:
+        """A tab in the views' head: another view, or the one shown opened
+        again when the views are folded to their head."""
+        if name == self._view_mode and self._control_view_shown():
+            if self._views_folded:
+                self.fold_views(False)
+            return
+        self.show_control_view(name)
+
     def toggle_views(self) -> None:
         """Ctrl+Alt+V: the view under the editor folds or unfolds; none: the last one."""
         self.toggle_view(self._view_mode or "mixer")
@@ -269,7 +278,7 @@ class PlayerViewPart:
         for child in bar.winfo_children():
             child.destroy()
         if not self._control_view_shown():
-            view_tabs(bar, self.theme, VALUE_FONT, "", self.show_control_view)
+            view_tabs(bar, self.theme, VALUE_FONT, "", self.view_tab)
 
     def _drop_views_window(self) -> None:
         window, self._views_win = self._views_win, None
@@ -347,7 +356,7 @@ class PlayerViewPart:
             self._pv_volume,
             self._pv_switch,
             self._pv_page,
-            self.show_control_view,
+            self.view_tab,
             self._pv_pan,
         )
         self.player_view.on_learn = self._pv_learn

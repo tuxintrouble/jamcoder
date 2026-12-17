@@ -33,7 +33,7 @@ class FixedViewPart:
     def _open_fixed_view(self) -> None:
         self._view_mode = "controls"
         self.fixed_view = FixedPanel(
-            self._view_parent(), self.theme, self._fx_move, self._fx_turn, self.show_control_view
+            self._view_parent(), self.theme, self._fx_move, self._fx_turn, self.view_tab
         )
         self.fixed_view.on_learn = self._fx_learn
         self.fixed_view.on_remove = self._fx_remove

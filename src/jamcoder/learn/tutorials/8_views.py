@@ -1,7 +1,7 @@
-# 7 · Mixer, Player and Controls
+# 8 · Mixer, Player and Controls
 #
 # Views under the editor, worked with the mouse (a controller can work
-# them too, lesson 10). F6 or Ctrl+Alt+M shows the mixer, F7 or Ctrl+Alt+P
+# them too, lesson 11). F6 or Ctrl+Alt+M shows the mixer, F7 or Ctrl+Alt+P
 # the player, Shift+F7 or Ctrl+Alt+C the controls; the same key again
 # folds the view to its head.
 # Run the cards one by one (Ctrl+Enter).

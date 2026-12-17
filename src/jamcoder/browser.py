@@ -218,7 +218,8 @@ class Browser:
 
     def _bar(self, frame: tk.Frame, kind: str, shown, play, insert, star, hint: str, more=()):
         """The row over every list, the same on each page: search,
-        favourites only, star, play, insert, a hint. Returns the search's
+        favourites only, star, play, insert; `hint`, what insert puts in, is
+        its tooltip, beside the key (no text on the bar). Returns the search's
         and the favourites switch's variables."""
         top = tk.Frame(frame, bg=self.theme["panel"])
         top.pack(fill=tk.X, pady=(0, 6))
@@ -255,12 +256,11 @@ class Browser:
             stop.state(["disabled"])
         put = self._button(top, "insert", insert)
         put.pack(side=tk.LEFT, padx=8)
-        Tooltip(put, "enter", self.theme, self.font)
+        Tooltip(put, f"enter · {hint}" if hint else "enter", self.theme, self.font)
         for text, command, tip in more:
             extra = self._button(top, text, command)
             extra.pack(side=tk.LEFT, padx=(0, 8))
             Tooltip(extra, tip, self.theme, self.font)
-        self._label(top, hint).pack(side=tk.LEFT)
         self.queries[kind], self.only[kind] = query, only
         return query, only
 
@@ -333,7 +333,7 @@ class Browser:
     def _build_samples(self, frame: tk.Frame) -> None:
         self.sample_query, self.favorites_only = self._bar(
             frame, "sample", self._show_chars, self.preview_sample, self.insert_sample,
-            self.toggle_favorite, "space: hear · enter: insert",
+            self.toggle_favorite, "play(…) at the cursor",
         )  # fmt: skip
         lists = tk.Frame(frame, bg=self.theme["panel"])
         lists.pack(fill=tk.BOTH, expand=True)
@@ -622,7 +622,9 @@ class Browser:
         groups.pack(side=tk.LEFT, padx=6)
         groups.bind("<<ComboboxSelected>>", lambda e: self.show_synths())
         self.preset_name = tk.StringVar(value="")
-        self._button(row, "save the cursor line's sound", self.save_preset).pack(side=tk.RIGHT)
+        save = self._button(row, "save preset", self.save_preset)
+        save.pack(side=tk.RIGHT)
+        Tooltip(save, "the cursor line's sound, under this name", self.theme, self.font)
         self._entry(row, self.preset_name, 14).pack(side=tk.RIGHT, padx=8)
         self._label(row, "preset").pack(side=tk.RIGHT)
         self.show_synths()
@@ -826,7 +828,7 @@ class Browser:
             frame, "effect", self.show_effects, None, self.insert_effect,
             lambda: self._favourite("effect", self._selected(self.effects),
                                     self.show_effects, self.effects),
-            "enter: insert name=default",
+            "name=default",
         )  # fmt: skip
         columns = {"★": 30, "effect": 110, "parameters": 230, "what it does": 350}
         self.effects = self._tree(frame, columns, height=16)
@@ -913,7 +915,7 @@ class Browser:
             frame, "scale", self._show_scales, None, self.insert_scale,
             lambda: self._favourite("scale", self._selected(self.scale_list),
                                     self._show_scales, self.scale_list),
-            "enter: Scale.default = …",
+            "Scale.default = …",
         )  # fmt: skip
         self.scale_list = self._tree(frame, {"★": 30, "scale": 180, "semitones": 450}, height=12)
         self.scale_list.pack(fill=tk.BOTH, expand=True)

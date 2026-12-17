@@ -45,7 +45,7 @@ class MixerViewPart:
             self._mix_player,
             self._mix_focus,
             lambda: self.fit_control_view(self.mixer_view),
-            self.show_control_view,
+            self.view_tab,
             self.learn_master,
             own_master=False,
         )

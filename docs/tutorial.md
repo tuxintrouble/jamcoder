@@ -20,10 +20,11 @@ All code here can be typed into JamCoder and run with `Ctrl+Enter`. JamCoder its
 12. [Values that change over time](#12-values-that-change-over-time)
 13. [Variations](#13-variations)
 14. [It is all Python](#14-it-is-all-python)
-15. [How a live set file is built](#15-how-a-live-set-file-is-built)
-16. [Playing a set](#16-playing-a-set)
-17. [Jamming together](#17-jamming-together)
-18. [Where to go from here](#18-where-to-go-from-here)
+15. [Writing faster: presets, macros, snippets](#15-writing-faster-presets-macros-snippets)
+16. [How a live set file is built](#16-how-a-live-set-file-is-built)
+17. [Playing a set](#17-playing-a-set)
+18. [Jamming together](#18-jamming-together)
+19. [Where to go from here](#19-where-to-go-from-here)
 
 ## 1. What live coding is
 
@@ -97,7 +98,7 @@ Clock.clear()                        # stop all players
 
 A convention helps reading a set at a glance: `d` for drums, `b` for bass, `p` for pads or plucks, `l` for leads, `k` for keys. JamCoder's completion suggests the next free name of each kind.
 
-In JamCoder every player line gets three switches in the margin: `S` stops or starts it, `M` mutes it, `B` stops or starts it at the next bar.
+In JamCoder every player line gets three switches in the margin: `S` stops or starts it, `B` stops or starts it at the next bar, `M` mutes it.
 
 ## 5. Notes, scales and octaves
 
@@ -227,6 +228,16 @@ d1 >> play("x   x   ")
 d2 >> play("  o   o ", amp=0.8)
 d3 >> play("-", dur=1/4, amp=0.5)
 ```
+
+Whole files, a drum loop or a vocal, play with `loop`: its name and how many beats it lasts. A second argument says from which beat it starts; a list plays slices of it:
+
+```python
+l1 >> loop("foxdot", dur=8)
+
+l1 >> loop("foxdot", P[0, 2, 4, 6], dur=2, sus=1)
+```
+
+`Shift+F8` shows a loop in the sample editor, with its beats, to cut and slice it. JamCoder brings a sample pack of its own beside Renardo's: `spack=1` plays the characters from it, `spack=[0, 1]` takes turns. `once(l1)` plays a loop or a sample a single time instead of again and again.
 
 Your own samples: add their folders in the settings (`Ctrl+,`, page *Samples & recording*).
 
@@ -376,7 +387,38 @@ Clock.future(16, drop)      # in 16 beats
 
 Two things to keep in mind. A player name such as `p1` exists from the start, so do not use these names for your own variables. And `print()` output appears in JamCoder's console (`F4`), which is handy for checking what a function did.
 
-## 15. How a live set file is built
+## 15. Writing faster: presets, macros, snippets
+
+On stage every keystroke counts. JamCoder turns a few letters into whole lines; `Tab` does it, `Ctrl+Z` takes it back in one step.
+
+**Presets** are sounds by name, the `:` right after the synth. `p1 >> pluck:soft` and `Tab` becomes the player with the preset's keywords written out, the notes to fill in first:
+
+```python
+# pluck:soft
+p1 >> pluck([0, 2, 4, 7], dur=1/2, amp=0.8, sus=2, lpf=1500, room=0.4, mix=0.3)
+```
+
+The drum patterns are the presets of `play`: `d1 >> play:house`. A sound you made yourself becomes one with a right click on its line, *Save preset…*.
+
+**Macros** start with `:` where a value goes, where Python can have no colon. Typing the `:` there lists those that fit:
+
+| You type | It becomes |
+| --- | --- |
+| `p1 >> pads([:C, :Am7` | the chords as degrees of the line's scale: `[(0, 2, 4), (5, 7, 9, 11)` |
+| `p1 >> pluck([0, 2], :dub` | effects for any synth: `echo=0.5, room=0.6, …` (also `:space`, `:lofi`, `:dirt`, `:dry`) |
+| `p2 >> :p1` | the call of `p1`, to change into a second player |
+| `p1 >> pluck([0, 2]):rev4` | `.every(4, "reverse")` (also `:shuf`, `:rot`, `:mirror`, `:stut`, `:jump`) |
+| `:harm2` under a player | a second voice that follows it two steps higher: `p2 >> pluck(p1.pitch) + 2` |
+| `lpf=:lin400-4000/16`, `dur=:e3/8` | `linvar([400, 4000], 16)`, `PDur(3, 8)` |
+| `lpf=:knob` | with a controller: move a knob, and it is written there |
+
+Your own macros are small files with a trigger (Code > Macros > *New macro…*).
+
+**Snippets** are templates for whole lines: `Ctrl+K` lists them (drums, a bass line, a chord progression, `every`, `follow`, a MIDI synth …), `Tab` goes from value to value. Select a few lines and `Ctrl+Alt+N`, and they are one of your own.
+
+While you type a note list, a small keyboard opens beside the cursor with the number Renardo plays for every semitone. For more than a few notes there are two editors: `Ctrl+Alt+D` on a `play("…")` line opens the **beat editor**, a grid of steps, one row per sample; `Ctrl+Alt+I` opens the **piano roll** for the notes of a line. Both play what you set while the set runs and write it back with *apply*.
+
+## 16. How a live set file is built
 
 A set is one Python file that you play from top to bottom, more or less. Most sets settle into the same shape:
 
@@ -428,7 +470,7 @@ JamCoder can start every new file with a header of your own (settings, page *Edi
 
 Lines with a comment that begins with `#!` are private: they do not appear in the projection. Use that for notes to yourself.
 
-## 16. Playing a set
+## 17. Playing a set
 
 A few habits that make a performance calmer:
 
@@ -439,10 +481,12 @@ A few habits that make a performance calmer:
 - **Know the two exits.** `Ctrl+.` stops all players. `Ctrl+Shift+.` (panic) also silences notes that hang.
 - **Save a scene** (`Ctrl+Alt+S`) before a risky rebuild. It is a snapshot of the whole text that you can bring back.
 - **A typo does no harm.** The line with the error is marked, and the music goes on as it was.
+- **Listen first.** With headphones on a second output, `Alt+Shift+Enter` runs a block into the cue: only you hear it. `Ctrl+Shift+H` then puts the player into the hall.
+- **Get back.** After a stop or panic, `Ctrl+F10` starts again what played, at the next bar.
 
-For hands-on control, the mixer (`F6`), Player (`F7`) and the controls (`Shift+F7`) put volume, mute and every parameter on faders and knobs, with the mouse or a MIDI controller such as the nanoKONTROL2 (lessons 7 and 10 of the built-in tutorials). Any other controller with knobs, faders, buttons or pads gets the same with a small device file (lesson 10). A keyboard can be played and recorded into the set (lesson 9), the launcher (`F8`, or the pads of an APC mini) starts your blocks as clips and whole scenes (lesson 8), a `MidiOut` player plays a hardware synth (lesson 11), and several devices work together (lesson 10). The looper (`Shift+F11`) records your audio input as a loop in time, and the sample editor (`Shift+F8`) cuts and slices it.
+For hands-on control, the mixer (`F6`), Player (`F7`) and the controls (`Shift+F7`) put volume, mute and every parameter on faders and knobs, with the mouse or a MIDI controller such as the nanoKONTROL2 (lessons 8 and 11 of the built-in tutorials). Any other controller with knobs, faders, buttons or pads gets the same with a small device file (lesson 11). A keyboard can be played and recorded into the set (lesson 10), the launcher (`F8`, or the pads of an APC mini) starts your blocks as clips and whole scenes (lesson 9), a `MidiOut` player plays a hardware synth (lesson 12), and several devices work together (lesson 11). The looper (`Shift+F11`) records your audio input as a loop in time, and the sample editor (`Shift+F8`) cuts and slices it; `a1 >> audioin(dur=4)` plays the input live, with effects. `Shift+F12` records the performance, sound or video, and `F5` shows the code big for the audience (lines with a `#!` comment stay private). Lessons 14 and 15 go through writing fast and the stage.
 
-## 17. Jamming together
+## 18. Jamming together
 
 In a session several people write in the same text. Everyone sees the cursors and edits of the others, and anyone can run a block.
 
@@ -465,7 +509,7 @@ Some agreements make a jam work musically:
 
 In the projection, every participant gets an area of their own, so the audience sees who is writing what.
 
-## 18. Where to go from here
+## 19. Where to go from here
 
 - **Help > Tutorials** in JamCoder: short lessons to play through.
 - **Help > Examples**: complete small pieces to take apart.

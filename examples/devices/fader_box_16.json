@@ -9,6 +9,6 @@
     "button": {"type": "button", "cc": {"first": 60, "count": 16}}
   },
   "mixer": {"fader": "fader", "pan": "knob", "start": "button"},
-  "instrument": {"rows": ["knob", "fader"]},
+  "player": {"rows": ["knob", "fader"]},
   "nav": {"mode": 100, "track_prev": 101, "track_next": 102, "page_next": 103}
 }

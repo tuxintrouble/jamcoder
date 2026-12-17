@@ -72,7 +72,7 @@ class BeatWindow:
         self._heads: list[tuple[tk.Frame, tk.Frame, tk.StringVar, tk.StringVar]] = []
         self._quiet = False  # the fields are being filled, not typed in
         self.window = window = tk.Toplevel(parent, bg=theme["panel"])
-        window.title("Beat – JamCoder")
+        window.title("Beat editor – JamCoder")
         window.minsize(MIN_W, 260)
         window.protocol("WM_DELETE_WINDOW", self.close)
         self.target = tk.StringVar(value="")

@@ -148,7 +148,7 @@ class CommandsPart:
                     ("Scenes…", "", [], self.scene_palette),
                     None,
                     (
-                        "Recording…",
+                        "Recording",
                         "Shift+F12 · Ctrl+Alt+R",
                         ["<Shift-F12>"],
                         self.toggle_record_window,
@@ -221,10 +221,16 @@ class CommandsPart:
                                 lambda: self._on_tab("move_lines", 1),
                             ),
                             (
-                                "Arguments one a line / on one",
+                                "Arguments one per line / on one line",
                                 "Ctrl+J",
                                 ["<Control-j>"],
                                 self.arguments_lines,
+                            ),
+                            (
+                                "Duplicate lines",
+                                "Ctrl+Shift+D",
+                                ["<Control-D>"],
+                                lambda: self._on_tab("duplicate_lines"),
                             ),
                             (
                                 "Delete lines",
@@ -235,12 +241,6 @@ class CommandsPart:
                         ],
                     ),
                     ("Duplicate block", "Ctrl+D", ["<Control-d>"], self.duplicate_block),
-                    (
-                        "Duplicate lines",
-                        "Ctrl+Shift+D",
-                        ["<Control-D>"],
-                        lambda: self._on_tab("duplicate_lines"),
-                    ),
                     ("Next block", "Ctrl+Down", ["<Control-Down>"], lambda: self.goto_block(1)),
                     ("Previous block", "Ctrl+Up", ["<Control-Up>"], lambda: self.goto_block(-1)),
                     None,
@@ -369,7 +369,7 @@ class CommandsPart:
                     None,
                     ("Projection", "F5", [], self.toggle_projection),  # the key: projection_key
                     (
-                        "Projection fullscreen",
+                        "Projection full screen",
                         "Shift+F5",
                         ["<Shift-F5>"],
                         self.projection_fullscreen,
@@ -432,7 +432,7 @@ class CommandsPart:
                     ("Examples…", "", [], lambda: self.lesson_palette("examples")),
                     ("Cheat sheet", "", [], lambda: self.open_lesson(learn.CHEATSHEET)),
                     None,
-                    ("Check setup…", "", [], self.show_setup),
+                    ("Check setup", "", [], self.show_setup),
                     ("Check synths again", "", [], self.check_synths_again),
                     ("JamCoder on GitHub", "", [], self.open_home),
                     ("About JamCoder", "", [], self.show_about),
@@ -481,6 +481,7 @@ class CommandsPart:
         view.add_separator()
         caps = self.backend.capabilities
         shows = [
+            ("Toolbar", "", self.show_toolbar, self.set_toolbar, True),
             ("Console", "F4 · Ctrl+Alt+J", self.show_console, self._console_toggled, True),
             ("OSC stream", "Shift+F4", self.osc_on, self._osc_toggled, True),
             (

@@ -1,4 +1,4 @@
-"""GUI tests, File > Recording… (FakeBackend: silence).
+"""GUI tests, File > Recording (FakeBackend: silence).
 
 Opt-in, they need a display:
 scripts/headless.sh .venv/bin/python -m pytest -m gui
