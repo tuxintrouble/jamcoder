@@ -19,6 +19,7 @@ from jamcoder_agent import looper
 from jamcoder_agent.controllers import apc_mini, arpeggio
 from jamcoder_agent.controllers.launchpad import LaunchpadMini, LaunchpadX
 from jamcoder_agent.controllers.live_play import SAMPLE_SYNTHS, counted, take
+from jamcoder_agent.protocol import FADER_UNITY
 
 from .. import inspector
 from .base import Backend, Capabilities, ExecResult
@@ -128,7 +129,11 @@ class FakeBackend(Backend):
         self.now_values: dict[tuple, float] = {}  # player_values offline, for tests
         self.pages: list[tuple] = []  # the instrument pages sent, for tests
         self.fixed_pages: list[dict] = []  # the fixed pages sent, for tests
-        self.master = {"level": 1.0, "pan": 0.0, "source": ""}  # the master fader, as the agent's
+        self.master = {
+            "level": FADER_UNITY,
+            "pan": 0.0,
+            "source": "",
+        }  # the master fader, as the agent's
         self.muted: set[str] = set()
         self.cued: set[str] = set()  # players, "@keyboard", "@input": in the headphones
         self.own_synths: list[str] = []  # loaded with load_synth, as a .scd would be
@@ -369,6 +374,10 @@ class FakeBackend(Backend):
             self.cued.discard(player)  # as the agent: a cued player that stops is not cued
         elif action == "mute":
             self.muted ^= {player}
+        elif action == "mute_on":
+            self.muted.add(player)
+        elif action == "mute_off":
+            self.muted.discard(player)
         elif action == "solo":
             self.solo = None if self.solo == player else player
         self._post_controller()
@@ -495,6 +504,11 @@ class FakeBackend(Backend):
         self.mix_members = {k: list(v) for k, v in (members or {}).items()}
         self._post_mixer()
 
+    def mixer_levels(self, levels: dict[str, tuple[float, float]]) -> None:
+        for name, (vol, pan) in levels.items():
+            self.mix_levels[name] = {"vol": vol, "pan": pan}
+        self._post_mixer()
+
     def keyboard_fx(self, fx: str) -> None:
         self.keyboard_effects = fx
         self.keyboard["fx"] = {}  # the fake hears nothing: it only names them
@@ -528,7 +542,7 @@ class FakeBackend(Backend):
         name = columns[strip - 1] if 0 < strip <= len(columns) else ""
         if not name:
             return
-        levels = self.mix_levels.setdefault(name, {"vol": 1.0, "pan": 0.0})
+        levels = self.mix_levels.setdefault(name, {"vol": FADER_UNITY, "pan": 0.0})
         if kind in levels and value is not None:
             levels[kind] = value
         elif kind in ("S", "R"):
@@ -549,7 +563,7 @@ class FakeBackend(Backend):
             if not name:
                 continue
             players = self.mix_members.get(name) or [name]
-            levels = self.mix_levels.get(name, {"vol": 1.0, "pan": 0.0})
+            levels = self.mix_levels.get(name, {"vol": FADER_UNITY, "pan": 0.0})
             playing = any(p in self.players for p in players)
             columns.append(
                 {"strip": number, "name": name, "players": players, **levels,

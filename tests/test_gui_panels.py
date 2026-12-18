@@ -478,7 +478,7 @@ def test_osc_stream_docks_beside_or_below_the_console(app, tmp_path):
     app.toggle_console()  # the stream alone takes the whole width
     until(app, lambda: list(bottom.panes()) == [str(view)])
     app.toggle_console()
-    app.set_theme("retro")  # built again, still on and in its place
+    app.set_theme("contrast")  # built again, still on and in its place
     until(app, lambda: app.osc_dock is not None and app.osc_dock.winfo_ismapped())
     assert len(app.docks["bottom"].panes()) == 2 and app.backend.osc_wanted
     press(app, "Shift-F4")  # off
@@ -752,10 +752,13 @@ def test_own_samples_stand_out_in_the_browser_and_loops_go_in_as_loop(app, tmp_p
 
 
 def test_synths_group_by_role_and_are_found_by_what_they_are(app):
+    from jamcoder.synth_check import Result
+
     app.show_browser("Synths")
     browser = app.browser
     until(app, lambda: browser.synths.get_children())
     assert browser.synths.set("acidbass", "role") == "Bass"
+    assert browser.synths.set("acidbass", "load") == "●○○"  # measured: synth_info.json
     assert "like TB-303" in browser.synths.set("acidbass", "sound")
     browser.synth_group.set("role")
     browser.show_synths()
@@ -766,10 +769,13 @@ def test_synths_group_by_role_and_are_found_by_what_they_are(app):
     assert browser.synths.get_children("§Bass") == ("acidbass",)
     browser.queries["synth"].set("wide")  # a preset's name: its synth, with it
     assert browser.synths.get_children("§Pad") == ("pads",)
-    assert browser.synths.get_children("pads") == ("pads/wide",)
+    assert browser.selected_synth() == ("pads", None) and browser._preset_names == ["wide"]
+    app._synths_checked({"mine": Result("mine", load=20.0)})  # one's own: the synth check
+    assert browser._load("mine") == 20.0
     tip = browser._synth_tip("acidbass")
+    assert "load: light" in tip
     assert "LFPulse" in tip and "sus=1" in tip  # how it is built, its parameters
-    assert browser._synth_tip("pads/wide").startswith("pads:wide\n")
+    assert browser._preset_tip("p0").startswith("pads:wide\n")
     browser.queries["synth"].set("")
     browser.window.update()
     shot(app, "browser_synth_groups", browser.window)
@@ -795,7 +801,8 @@ def test_synths_effects_and_scales_have_search_favourites_and_insert(app, tmp_pa
     browser.only["synth"].set(True)
     browser.show_synths()
     assert browser.synths.get_children() == ("pads",)
-    assert browser.synths.get_children("pads") == ("pads/wide", "pads/dark")  # its presets
+    assert browser._preset_names == ["wide", "dark"]  # its presets, below
+    assert browser.synths.set("pads", "presets") == "2"
     shot(app, "browser_synths", browser.window)
 
     app.show_browser("Effects")
@@ -1285,7 +1292,7 @@ def test_mixer_view_has_a_strip_per_column(app):
 
     view.strips[1]["fader"].set(0.5)
     until(app, lambda: view.columns[1]["vol"] == 0.5)
-    until(app, lambda: view.strips[1]["value"].cget("text") == "0.50\n-6.0 dB")
+    until(app, lambda: view.strips[1]["value"].cget("text") == "0.35\n-9.0 dB")
     view._press(1, "M")
     until(app, lambda: view.strips[0]["buttons"]["M"].cget("fg") == app.theme["led_on"])
     view._press(2, "S")  # b1 stops
@@ -1840,8 +1847,8 @@ def test_mixer_strips_show_their_players_levels(app):
     pump(app, 0.05)
     assert view.strips[0].meter.find_withtag("level")
     shot(app, "mixer_levels", view)
-    high = view.strips[0].bar._rms
-    until(app, lambda: view.strips[0].bar._rms < high - 0.1)  # no new value: it falls, slowly
+    high = view.strips[0].bar._bar
+    until(app, lambda: view.strips[0].bar._bar < high - 0.1)  # no new value: it falls, slowly
     app.show_control_view("mixer")  # away
     app.toggle_view("mixer")
     until(app, lambda: not app.backend.levels_wanted)
@@ -1868,7 +1875,7 @@ def test_the_mixer_has_a_master_at_the_right_always(app):
     master.fader.set(0.5)  # a drag: to the backend, back as its event
     until(app, lambda: app.backend.master["level"] == 0.5)
     pump(app)
-    assert "-6.0 dB" in master.value.cget("text")
+    assert "-9.0 dB" in master.value.cget("text")  # the fader half way
     app.levels_event({"@master": [1.0, 0.6]})  # loud: the peak in red
     pump(app)
     assert master.bar.canvas.find_withtag("level")
@@ -1906,8 +1913,8 @@ def test_the_meter_shows_its_zones_and_a_clip_lamp(app):
     app.levels_event({"@master": [1.0, 0.8]})  # 0 dB peak: clipping
     pump(app)
     colours = {bar.canvas.itemcget(i, "fill") for i in bar.canvas.find_withtag("level")}
-    assert {app.theme["ok"], app.theme["warn"], app.theme["error"]} <= colours
-    assert bar.canvas.itemcget(bar.lamp, "fill") == app.theme["error"]
+    assert {app.theme["meter_ok"], app.theme["meter_warn"], app.theme["meter_clip"]} <= colours
+    assert bar.canvas.itemcget(bar.lamp, "fill") == app.theme["meter_clip"]
     shot(app, "meter_zones", app.mixer_view)
 
 
@@ -1938,14 +1945,14 @@ def test_a_one_shot_pad_fires_at_once_on_every_press_also_in_toggle_mode(app):
 
 def test_the_views_keep_one_height_the_launcher_scrolls(app):
     app.root.geometry("1200x900")
-    rows = "\n\n".join(f'# [scene s{n}]\nk1 >> play("x{"-" * n}")' for n in range(1, 9))
+    rows = "\n\n".join(f'# [scene s{n}]\nk1 >> play("x{"-" * n}")' for n in range(1, 15))
     type_text(app, rows)
     app.show_control_view("mixer")
     pump(app, 0.3)
     high = app.mixer_view.winfo_height()
     app.show_control_view("launcher")
     view = app.launcher_view
-    until(app, lambda: len(view.scene_names) == 8)
+    until(app, lambda: len(view.scene_names) == 14)
     pump(app, 0.3)
     assert abs(view.winfo_height() - high) <= 2  # switching moves nothing
     assert view.yscroll.winfo_manager()  # more rows scroll
@@ -2149,6 +2156,8 @@ def test_fixed_controls_steer_players_wherever_the_cursor_is(app):
 
 
 def test_the_player_views_to_fixed_writes_the_page(app):
+    from jamcoder import fixed
+
     app.settings["controls_layout"] = "pages"  # a page at a time
     tab = app.tab
     tab.text.insert("1.0", "b1 >> bass([0], lpf=800)\n")
@@ -2160,8 +2169,10 @@ def test_the_player_views_to_fixed_writes_the_page(app):
     app._pv_to_fixed("atk", "faders")
     app._pv_to_fixed("lpf", "faders")  # already there: stays where it is
     pump(app)
-    assert tab.text.get("1.0", "1.end") == 'jcctl.page(1, knobs=["b1.lpf"], faders=["b1.atk"])'
-    assert tab.text.get("2.0", "2.end").startswith("b1 >> bass")
+    assert tab.get_text().rstrip("\n").split("\n") == [  # at the end, under its comment
+        "b1 >> bass([0], lpf=800)", "", fixed.COMMENT,
+        'jcctl.page(1, knobs=["b1.lpf"], faders=["b1.atk"])',
+    ]  # fmt: skip
     app.device_nav(
         {"action": "mode", "mode": "controls", "device": "nano"}
     )  # a device's mode button
@@ -2674,3 +2685,40 @@ def test_the_player_views_pages_side_by_side_are_reached_by_the_page_bar(app):
     view._go(0)  # its dot
     pump(app, 0.2)
     assert view.canvas.xview()[0] == 0
+
+
+def test_all_shows_the_synths_other_parameters_and_moving_one_writes_it(app):
+    type_text(app, "b1 >> bass([0, 2], rel=0.5)")
+    app.toggle_player_view()
+    view = app.player_view
+    until(app, lambda: view.title.cget("text").startswith("b1 · bass"))
+    names = lambda: [c["name"].cget("text") for c in view.cells if c["frame"].winfo_ismapped()]  # noqa: E731
+    until(app, lambda: "rel" in names())
+    assert "peak" not in names()
+    view.on_all()
+    until(app, lambda: {"rel", "atk", "peak"} <= set(names()))
+    assert view.all_button.cget("bg") == app.theme["fg"] and app.settings["pv_all"]
+    atk = next(c for c in view.cells if c["param"] == "atk")
+    rel = next(c for c in view.cells if c["param"] == "rel")
+    assert atk["knob"].untouched and not rel["knob"].untouched  # not in the line: dimmed
+    shot(app, "player_all", view)
+    atk["knob"].set(0.5)
+    until(app, lambda: "atk=" in app.tab.get_text())
+    until(app, lambda: not next(c for c in view.cells if c["param"] == "atk")["knob"].untouched)
+    view.on_all()
+    until(app, lambda: "peak" not in names() and "atk" in names())
+
+
+def test_unused_parameters_leave_the_line_in_one_step(app):
+    text = "k1 >> bass(\n    [0, 2],\n    fcut=1.4,\n    rel=0.5, osync=1,\n    omix=2,\n)"
+    type_text(app, text)
+    app.tab.text.mark_set("insert", "3.5")
+    app.remove_unheard()
+    assert app.tab.get_text() == "k1 >> bass(\n    [0, 2],\n    rel=0.5, \n)"
+    assert app.status_msg.get() == "k1: 3 unused removed"
+    app.tab.text.edit_undo()
+    assert app.tab.get_text() == text
+    app.tab.text.mark_set("insert", "1.0")
+    app.tab.set_text("k1 >> bass([0], rel=1)")
+    app.remove_unheard()
+    assert app.status_msg.get() == "k1: nothing unused"

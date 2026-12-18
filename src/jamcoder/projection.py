@@ -17,6 +17,7 @@ from tkinter import font as tkfont
 
 from . import camera, floating, icon, markdown_view, stage, videocopy
 from .theme import DARK, FONT_FAMILY, blend
+from .theme import load as load_theme
 from .tkindex import position
 
 TICK_MS = 33
@@ -64,7 +65,7 @@ class Projection:
         self, host, theme: dict = DARK, on_close=None, look: stage.Look | None = None
     ) -> None:
         self.host = host
-        self.theme = theme
+        self.theme = self.editor_theme = theme  # the projection may have a theme of its own
         self.on_close = on_close
         self.rows = ROWS_DEFAULT
         self.fullscreen = False
@@ -77,6 +78,8 @@ class Projection:
         self._seen_log: tuple | None = None  # what the log areas show
         self._seen_osc: tuple | None = None  # what the OSC areas show
         self._line_fonts: dict[str, tkfont.Font] = {}  # kept: Tk drops a font nobody holds
+        self._owned: set = set()  # in a session: whose name stands at their panel
+        self._names: dict = {}  # … and the names
         self._blocks: list[tuple] = []  # (tab key, lines, layout) of every code area drawn
         self._osc_wanted = False  # an area shows the OSC stream
         self._area_path = ""  # the picture of an "image" area
@@ -146,6 +149,7 @@ class Projection:
 
     def set_look(self, look: stage.Look) -> None:
         """Take new settings; works while the window is open."""
+        self._take_theme(look.theme)
         path, ours = stage.background_picture(look.image, self.theme["bg"], icon.ASSETS)
         slides = look.image.startswith(stage.SLIDES)
         if look.image != self.look.image or not slides:
@@ -166,6 +170,24 @@ class Projection:
             pass
         self._focus: int | None = None  # a launch or a control move shown, not the cursor
         self._seen = None
+
+    def _take_theme(self, name: str) -> None:
+        """The look's own theme, or the editor's; on a change all is drawn anew."""
+        theme = self.editor_theme
+        if name:
+            try:
+                theme = load_theme(name, getattr(self.host, "theme_dir", None))
+            except (OSError, ValueError, KeyError, TypeError):
+                theme = self.editor_theme
+        if theme == self.theme:
+            return
+        self.theme = theme
+        self.window.configure(bg=theme["bg"])
+        self.canvas.configure(bg=theme["bg"])
+        self._publics.clear()
+        self._picture = None  # our paper depends on the background colour
+        self._seen = self._seen_log = self._seen_osc = None
+        self._seen_clock = ""
 
     def _show_picture(self, path: str, ours: bool = False) -> None:
         if path != self._picture or (path and self._source is None):
@@ -449,6 +471,7 @@ class Projection:
             for t in shown:  # a text file: in the text colour, no syntax colours
                 if getattr(t, "plain", False):
                     publics[id(t)] = [line._replace(tokens=[]) for line in publics[id(t)]]
+            self._names = dict(people)
             self._draw_areas(areas, sources, publics, cursor, colour, everyone, caret, selection)
             self._draw_clock(clock, *size)
             self._draw_people(everyone, people, *size)
@@ -510,6 +533,7 @@ class Projection:
         canvas = self.canvas
         canvas.delete("code")
         self._blocks, self._layout, self.lines = [], None, []
+        self._owned = set()  # whose name stands at their panel
         self._draw_background(areas)
         by_key = {p.key: p for p in everyone}
         main = True
@@ -545,22 +569,33 @@ class Projection:
         canvas.tag_raise("logo")  # a logo in front: over everything
 
     def _draw_owner(self, box: stage.Box, person: stage.Person) -> None:
-        """Whose area it is: their short tag at the top right of the panel."""
+        """Whose area it is: their short tag in their colour and their name,
+        at the top left of the panel, in the margin over the code."""
         x, y, w, h = box
-        pad = max(8, int(min(w, h) * 0.03))
-        small = self._font(family=self.family, size=-max(10, int(min(w, h) * 0.035)), weight="bold")
-        self._line_fonts["owner"] = small
-        width = small.measure(person.short) + 12
-        height = small.metrics("linespace") + 2
-        right, top = x + w - pad, y + pad
+        pad = max(12, int(min(w, h) * 0.05))  # as the code's (_draw_code)
+        pixels = max(9, min(int(pad * 0.6), int(min(w, h) * 0.035)))
+        font = self._font(family=self.family, size=-pixels)
+        bold = self._font(family=self.family, size=-pixels, weight="bold")
+        self._line_fonts["owner"], self._line_fonts["owner_bold"] = font, bold
+        size = font.metrics("linespace")
+        left, middle = x + pad, y + pad / 2
+        width = bold.measure(person.short) + 10
+        tags = ("code", "cursor", "owner")
         self.canvas.create_rectangle(
-            right - width, top, right, top + height, fill=person.colour, width=0,
-            tags=("code", "cursor"),
+            left, middle - size / 2, left + width, middle + size / 2, fill=person.colour,
+            width=0, tags=tags,
         )  # fmt: skip
         self.canvas.create_text(
-            right - width / 2, top + height / 2, text=person.short, fill=self.theme["bg"],
-            font=small, tags=("code", "cursor"),
+            left + width / 2, middle, text=person.short, fill=self.theme["bg"], font=bold,
+            tags=tags,
         )  # fmt: skip
+        name = self._names.get(person.key, "")
+        if name:
+            self.canvas.create_text(
+                left + width + 6, middle, text=name, fill=self.theme["muted"], font=font,
+                anchor="w", tags=tags,
+            )  # fmt: skip
+        self._owned.add(person.key)
 
     def _markdown_key(self) -> tuple:
         """The Markdown file and when it changed: drawn again once it is saved."""
@@ -1180,8 +1215,9 @@ class Projection:
             canvas.tag_lower("lit", "text")
 
     def _draw_people(self, everyone: tuple, people, width: int, height: int) -> None:
-        """Who is in the session (bottom left): each short tag in its colour,
-        and the name it stands for."""
+        """Who is in the session and has no panel of their own (bottom left):
+        each short tag in its colour, and the name it stands for. The others'
+        stand at their panels (_draw_owner)."""
         canvas = self.canvas
         canvas.delete("people")
         if not everyone or "code" not in self.mode_name:
@@ -1193,6 +1229,8 @@ class Projection:
         self._people_fonts = (font, bold)
         size, x, y = font.metrics("linespace"), left, height - top // 2 - 4
         for person in everyone:
+            if person.key in self._owned:
+                continue
             w = bold.measure(person.short) + 10
             canvas.create_rectangle(
                 x, y - size / 2, x + w, y + size / 2, fill=person.colour, width=0, tags="people"

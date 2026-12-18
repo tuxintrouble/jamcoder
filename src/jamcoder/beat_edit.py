@@ -25,7 +25,7 @@ import math
 from dataclasses import dataclass, field
 
 from .blocks import find_block
-from .sample_edit import Arg, _column, _literal, _without
+from .sample_edit import Arg, _column, _literal, _without, last_in, no_blanks
 
 REST = "."
 RESTS = " ."
@@ -409,18 +409,16 @@ def write(text: str, call: PlayCall, beat: Beat) -> tuple[int, int, str]:
     if gone:  # one at a time: the commas of two side by side would overlap
         edits.append(_without(lines, call, gone[0]))  # type: ignore[arg-type]
     if added:
-        row, col = call.close
-        words = ", ".join(added)
-        before = lines[row - 1][:col].rstrip()
-        edits.append((row, col, col, f" {words}," if before.endswith(",") else f", {words}"))
+        edits.append(last_in(lines, call.close, ", ".join(added)))
     for row, a, b, new in sorted(edits, reverse=True):
         k = row - call.line
         body[k] = body[k][:a] + new + body[k][b:]
+    body = no_blanks(body, lines[call.line - 1 : call.end_line])
     if len(gone) > 1:  # the next one out, in the text as it is now
         lines[call.line - 1 : call.end_line] = body
         again = find("\n".join(lines), call.line)
         if again is not None:
-            return write("\n".join(lines), again, beat)
+            return call.line, call.end_line, write("\n".join(lines), again, beat)[2]
     return call.line, call.end_line, "\n".join(body)
 
 

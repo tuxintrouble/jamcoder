@@ -1,4 +1,4 @@
-# 15 · On stage: pre-listen, run, record, project
+# 15 · Playing the set: pre-listen, run, record, project
 #
 # Headphones on a second output of the sound card (Tools > Settings, page
 # Audio, cue output) let you try a player before the hall hears it.

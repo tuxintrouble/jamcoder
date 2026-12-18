@@ -12,7 +12,7 @@
 
 **A live coding audio workstation.** It plays [Renardo](https://renardo.org/), the Python library for making music with code (the successor of FoxDot). JamCoder helps you learn Renardo, play it on stage and jam with friends.
 
-> **New to live coding?** The free book *Live Coding Music with Renardo and JamCoder* takes you from your first line of code to the stage: [Learn-Live-Coding-2.1.pdf](docs/pdf/Learn-Live-Coding-2.1.pdf) (English) · [Lerne-Live-Coding-2.1.pdf](docs/pdf/Lerne-Live-Coding-2.1.pdf) (Deutsch)
+> **New to live coding?** The free book *Live Coding Music with Renardo and JamCoder* takes you from your first line of code to the stage: [Learn-Live-Coding-2.2.pdf](docs/pdf/Learn-Live-Coding-2.2.pdf) (English) · [Lerne-Live-Coding-2.2.pdf](docs/pdf/Lerne-Live-Coding-2.2.pdf) (Deutsch)
 
 ![The JamCoder window](docs/images/window.png)
 
@@ -40,13 +40,13 @@ Help > Tutorials walks you through fifteen short lessons, from the first sound t
 
 ![The browser](docs/images/browser.png)
 
-`F2` opens a browser for samples, synths, effects and scales. Click a sample to hear it, press `Space` to try a synth, double-click to put it into your code. On stage you will know your favourite sounds by heart; while you prepare a set, the browser is the quickest way to discover new ones.
+`F2` opens a browser for samples, synths, effects and scales. Press `Space` to hear a sample or a synth, `Enter` to put it into your code. Synths come with presets (some 2,700 for the analogue-style `jc_amsyn` alone, DX7 sounds for `jc_fmsyn`), and three dots say how hard each synth works your computer. On stage you will know your favourite sounds by heart; while you prepare a set, the browser is the quickest way to discover new ones.
 
 ### Help while you type
 
 ![Completion](docs/images/completion.png)
 
-Completion knows Renardo's synths, parameters, effects, samples and scales. `F1` explains the word under the cursor, and mistakes are marked and explained right in their line.
+Completion knows Renardo's synths, parameters, effects, samples and scales. While you type notes, small strokes show how high each one sounds. `F1` explains the word under the cursor, and mistakes are marked and explained right in their line.
 
 ### Tweak numbers while they play
 
@@ -70,13 +70,13 @@ The same window records this one together with the sound as a video, ready to sh
 
 ![Two JamCoders in one session](docs/images/session.png)
 
-One person hosts a session, the others join over the network. Everyone edits the same code at the same time, and each person's cursor shows up in their own colour. The music plays on the host's computer, so sessions are made for one room or one stage. To play from different places, the host can send the sound to the others with a tool like [SonoBus](https://sonobus.net/) (see the [manual](docs/manual.md#11-playing-together)).
+One person hosts a session and lets the others in over the network. Everyone edits the same code at the same time, and each person's cursor shows up in their own colour. The music plays on the host's computer, so sessions are made for one room or one stage. To play from different places, the host can send the sound to the others with a tool like [SonoBus](https://sonobus.net/) (see the [manual](docs/manual.md#11-playing-together)).
 
 ### MIDI controllers and keyboards
 
 ![The mixer](docs/images/view_mixer.png)
 
-The mixer (`F6`) gives every player a strip with fader, pan, level meter and mute; Player (`F7`) puts the parameters your code gives the player at the cursor on knobs, and turning one writes the number into the line; the controls (`Shift+F7`) keep the parameters you choose in place. They all work with the mouse, and a Korg nanoKONTROL2 works them out of the box; the views say which device works which of them.
+The mixer (`F6`) gives every player a strip with fader, pan, level meter and mute; Player (`F7`) puts the parameters your code gives the player at the cursor on knobs, and turning one writes the number into the line; the controls (`Shift+F7`) keep the parameters you choose in place. The mix and the controls are saved in the set itself, as lines of code. They all work with the mouse, and a Korg nanoKONTROL2 works them out of the box; the views say which device works which of them.
 
 **Bring your own controller.** Any other MIDI controller with knobs, faders, buttons or pads works too: a small device file says which numbers it sends and what they do ([Describe your own controller](docs/devices.md)).
 
@@ -170,8 +170,8 @@ JamCoder is developed on Linux and runs on Windows. macOS has not been tried yet
 
 | | |
 | --- | --- |
-| [Learn-Live-Coding-2.1.pdf](docs/pdf/Learn-Live-Coding-2.1.pdf) | **the book** *Live Coding Music with Renardo and JamCoder*, for beginners from about 15: the basics, sound design, recipes for techno, ambient, trance, jungle and synthwave, practising and performing |
-| [Lerne-Live-Coding-2.1.pdf](docs/pdf/Lerne-Live-Coding-2.1.pdf) | the same book in German (the original) |
+| [Learn-Live-Coding-2.2.pdf](docs/pdf/Learn-Live-Coding-2.2.pdf) | **the book** *Live Coding Music with Renardo and JamCoder*, for beginners from about 15: the basics, sound design, recipes for techno, ambient, trance, jungle and synthwave, practising and performing |
+| [Lerne-Live-Coding-2.2.pdf](docs/pdf/Lerne-Live-Coding-2.2.pdf) | the same book in German (the original) |
 | [User manual](docs/manual.md) ([PDF](docs/pdf/JamCoder-Manual.pdf)) | every part of the program and all its keys |
 | [Short tutorial](docs/tutorial.md) | the main ideas on a few pages |
 

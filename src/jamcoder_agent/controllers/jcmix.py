@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import threading
 
+from ..protocol import FADER_UNITY, fader_gain
 from . import mixer as _mixers
 from . import name_of
 from .mixer import MixerStrip
@@ -45,8 +46,9 @@ class Mix:
         for strip in self.strips:
             strip.tag, strip.code = "[mixer] strip", "jcmix"
         self.names: list[str] = [""] * strips
+        self._kept: dict[str, tuple[float, float]] = {}  # name: (vol, pan), column or not
         self.gain = 1.0  # every strip's volume times this (stays 1: the master is the output's)
-        self.master_level = 1.0  # the master fader, 0..1
+        self.master_level = FADER_UNITY  # the master fader's place, 0..1 (0 dB here)
         self.on_master = None  # the runtime's: scales the server's output (meters.py)
         self.master_pan = 0.0  # the output's balance, -1 .. 1
         self.on_master_pan = None  # the runtime's: pans the server's output
@@ -73,21 +75,46 @@ class Mix:
     # --- the columns -----------------------------------------------------------------
 
     def set_columns(self, names: list[str], players: list) -> None:
-        """The launcher's columns ("" for none) and their players or groups."""
+        """The launcher's columns ("" for none) and their players or groups.
+        A name keeps its level and pan when its column moves, or comes back."""
         count = len(self.strips)
         with self._lock:
+            for name, strip in zip(self.names, self.strips, strict=True):
+                if name and strip.live:
+                    self._kept[name] = (strip.vol.value, strip.pan.value)
             self.names = (list(names) + [""] * count)[:count]
             found = (list(players) + [None] * count)[:count]
-            for strip, player in zip(self.strips, found, strict=True):
+            for name, strip, player in zip(self.names, self.strips, found, strict=True):
                 if player is None:
                     strip.player, strip.group = None, []
                     strip.live = False
                 elif strip.player is not player:
-                    strip.live = False  # bound, the player keeps its volume
+                    strip.live = False
+                    strip.renew()  # the player before keeps its volume
                     strip.bind(player, by_code=False)
-                    strip.vol.value, strip.pan.value = 1.0, 0.0
+                    level = self._kept.get(name, (FADER_UNITY, 0.0))  # else as written
+                    strip.vol.value, strip.pan.value = level
                     strip.gain = self.gain
                     strip.update_amp()
+                    if name in self._kept and self.owner(strip) is None:
+                        self._live(strip)
+
+    def levels(self, levels: dict[str, tuple[float, float]]) -> None:
+        """{name: (vol, pan)}: the mix of a set. A name without a column gets
+        its level when the column comes."""
+        with self._lock:
+            for name, (vol, pan) in levels.items():
+                vol, pan = max(0.0, min(1.0, float(vol))), max(-1.0, min(1.0, float(pan)))
+                self._kept[name] = (vol, pan)
+                for index, column in enumerate(self.names):
+                    if column == name:
+                        self.set(index, "vol", vol)
+                        self.set(index, "pan", pan)
+
+    @staticmethod
+    def _live(strip: ViewStrip) -> None:
+        last = getattr(_mixers._player(), "_jc_last_proxy", {}).get(id(strip.player))
+        strip.go_live(getattr(last, "kwargs", None))
 
     # --- input from the view ---------------------------------------------------------
 
@@ -98,8 +125,7 @@ class Mix:
         if owner is not None:
             return owner
         if not strip.live:
-            last = getattr(_mixers._player(), "_jc_last_proxy", {}).get(id(strip.player))
-            strip.go_live(getattr(last, "kwargs", None))
+            self._live(strip)
         return strip
 
     def set(self, index: int, kind: str, value: float) -> None:
@@ -121,7 +147,7 @@ class Mix:
         hook = self.on_master
         if hook is not None:
             try:
-                hook(self.master_level)
+                hook(fader_gain(self.master_level))
             except Exception as exc:  # the sound goes on as it was
                 print(f"[jcmix] master: {exc!r}", flush=True)
 

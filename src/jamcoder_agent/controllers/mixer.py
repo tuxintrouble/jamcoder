@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import weakref
 
+from ..protocol import FADER_UNITY, fader_gain
 from . import members, name_of
 
 _mixers: weakref.WeakSet = weakref.WeakSet()  # controllers with strips
@@ -109,7 +110,9 @@ class MixerStrip:
     tag = "[strip]"  # how the log names its device
     code = "ctrl"  # how the log names it in code: ctrl[3].bind(...)
 
-    def __init__(self, index: int, start_vol: float = 0.8, var=None, controls=("amp", "pan")):
+    def __init__(
+        self, index: int, start_vol: float = FADER_UNITY, var=None, controls=("amp", "pan")
+    ):
         """`var` makes the values (a TimeVar with .value); `controls`: what
         it sets on its player, "amp" (amplify) and "pan"."""
         if var is None:
@@ -121,14 +124,20 @@ class MixerStrip:
         self.number = index + 1  # 1-based, as jcmix[number]
         # The nanoKONTROL2 does not report its fader positions at startup,
         # hence an audible start value instead of 0.
-        self.vol = self._var(float(start_vol))  # Fader: 0.0 .. 1.0
+        self.vol = self._var(float(start_vol))  # the fader's place 0 .. 1, see fader_gain
         self.pan = self._var(0.0)  # knob: -1.0 .. +1.0
         self.mute = self._var(False)
-        self.amp = self._var(float(start_vol))  # volume incl. mute
+        self.amp = self._var(fader_gain(start_vol))  # volume incl. mute
         self.player = None
         self.by_code = False  # bound in code (jcmix[3].bind), not by following the text
         self.group: list[MixerStrip] = []  # bound to a Group: a channel per player
         self._pending_until = None  # bar at which a start/stop is pending
+
+    def renew(self):
+        """New values, so that the player bound before keeps the old ones and
+        no longer follows this strip."""
+        self.vol, self.pan = self._var(self.vol.value), self._var(self.pan.value)
+        self.mute, self.amp = self._var(self.mute.value), self._var(self.amp.value)
 
     def bind(self, player, by_code=True):
         """Binds the strip to a player or a Group (S, M, R, fader and knob
@@ -171,7 +180,7 @@ class MixerStrip:
             player.pan = self.pan
 
     def update_amp(self):
-        self.amp.value = 0.0 if self.mute.value else float(self.vol.value) * self.gain
+        self.amp.value = 0.0 if self.mute.value else fader_gain(self.vol.value) * self.gain
 
     # ---- State --------------------------------------------------------------
 

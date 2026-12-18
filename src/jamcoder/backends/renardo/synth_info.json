@@ -15,7 +15,8 @@
    "buchla",
    "west",
    "coast"
-  ]
+  ],
+  "load": 12.3
  },
  "acidbass": {
   "method": "Subtractive",
@@ -33,7 +34,8 @@
    "squelch",
    "bass",
    "techno"
-  ]
+  ],
+  "load": 2.0
  },
  "alva": {
   "method": "Sample/percussive",
@@ -50,7 +52,8 @@
    "808",
    "drum",
    "hiphop"
-  ]
+  ],
+  "load": 2.3
  },
  "ambi": {
   "method": "FM/PM",
@@ -66,7 +69,8 @@
    "ambient",
    "pad",
    "swell"
-  ]
+  ],
+  "load": 0.5
  },
  "angel": {
   "method": "Physical model",
@@ -83,7 +87,8 @@
    "airy",
    "angelic",
    "ambient"
-  ]
+  ],
+  "load": 2.1
  },
  "angst": {
   "method": "FM/PM",
@@ -100,7 +105,8 @@
    "dark",
    "ambient",
    "horror"
-  ]
+  ],
+  "load": 18.4
  },
  "arpy": {
   "method": "Subtractive",
@@ -117,7 +123,8 @@
    "pluck",
    "short",
    "bright"
-  ]
+  ],
+  "load": 1.1
  },
  "bass": {
   "method": "Oscillator",
@@ -133,7 +140,8 @@
    "bass",
    "sub",
    "deep"
-  ]
+  ],
+  "load": 3.4
  },
  "bassguitar": {
   "method": "Physical model",
@@ -151,7 +159,8 @@
    "electric",
    "funk",
    "rock"
-  ]
+  ],
+  "load": 10.0
  },
  "bbass": {
   "method": "Subtractive",
@@ -168,7 +177,8 @@
    "detuned",
    "wide",
    "fat"
-  ]
+  ],
+  "load": 11.4
  },
  "bchaos": {
   "method": "Chaotic/glitch",
@@ -184,7 +194,8 @@
    "chaos",
    "glitch",
    "sfx"
-  ]
+  ],
+  "load": 5.4
  },
  "bell": {
   "method": "Physical model",
@@ -201,7 +212,8 @@
    "church",
    "chime",
    "metallic"
-  ]
+  ],
+  "load": 3.9
  },
  "bellmod": {
   "method": "Physical model",
@@ -218,7 +230,8 @@
    "tubular",
    "xylophone",
    "chime"
-  ]
+  ],
+  "load": 8.4
  },
  "benoit": {
   "method": "Subtractive",
@@ -235,7 +248,8 @@
    "chord",
    "dissonant",
    "buzzy"
-  ]
+  ],
+  "load": 8.3
  },
  "birdy": {
   "method": "Chaotic/glitch",
@@ -252,7 +266,8 @@
    "chirp",
    "nature",
    "sfx"
-  ]
+  ],
+  "load": 5.5
  },
  "blip": {
   "method": "AM/ring mod",
@@ -268,7 +283,8 @@
    "blip",
    "pluck",
    "short"
-  ]
+  ],
+  "load": 2.8
  },
  "blips": {
   "method": "Additive",
@@ -284,7 +300,8 @@
    "lead",
    "blip",
    "bright"
-  ]
+  ],
+  "load": 2.9
  },
  "bnoise": {
   "method": "Noise",
@@ -300,7 +317,8 @@
    "noise",
    "texture",
    "sfx"
-  ]
+  ],
+  "load": 32.6
  },
  "borgan": {
   "method": "Wavetable/shaping",
@@ -317,7 +335,8 @@
    "hammond",
    "folded",
    "gritty"
-  ]
+  ],
+  "load": 10.6
  },
  "bounce": {
   "method": "Additive",
@@ -334,7 +353,8 @@
    "percussion",
    "rhythmic",
    "ball"
-  ]
+  ],
+  "load": 3.4
  },
  "bphase": {
   "method": "FM/PM",
@@ -350,7 +370,8 @@
    "pad",
    "fm",
    "metallic"
-  ]
+  ],
+  "load": 1.6
  },
  "brass": {
   "method": "Subtractive",
@@ -383,7 +404,8 @@
    "noise",
    "brown",
    "rumble"
-  ]
+  ],
+  "load": 0.0
  },
  "bug": {
   "method": "AM/ring mod",
@@ -400,7 +422,8 @@
    "insect",
    "buzz",
    "sfx"
-  ]
+  ],
+  "load": 3.3
  },
  "charm": {
   "method": "Subtractive",
@@ -417,7 +440,8 @@
    "keys",
    "bright",
    "short"
-  ]
+  ],
+  "load": 2.7
  },
  "chimebell": {
   "method": "Physical model",
@@ -434,7 +458,8 @@
    "glockenspiel",
    "bell",
    "bright"
-  ]
+  ],
+  "load": 7.5
  },
  "chipsy": {
   "method": "Oscillator",
@@ -453,7 +478,8 @@
    "gameboy",
    "retro",
    "square"
-  ]
+  ],
+  "load": 0.6
  },
  "click": {
   "method": "Sample/percussive",
@@ -469,7 +495,8 @@
    "click",
    "percussion",
    "tick"
-  ]
+  ],
+  "load": 2.6
  },
  "clip": {
   "method": "Noise",
@@ -486,7 +513,8 @@
    "harsh",
    "white",
    "static"
-  ]
+  ],
+  "load": 0.3
  },
  "cluster": {
   "method": "FM/PM",
@@ -502,7 +530,8 @@
    "sfx",
    "cluster",
    "metallic"
-  ]
+  ],
+  "load": 6.8
  },
  "combs": {
   "method": "Physical model",
@@ -519,7 +548,8 @@
    "ambient",
    "metallic",
    "texture"
-  ]
+  ],
+  "load": 7.6
  },
  "creep": {
   "method": "FM/PM",
@@ -535,7 +565,8 @@
    "pad",
    "creepy",
    "swell"
-  ]
+  ],
+  "load": 1.1
  },
  "crunch": {
   "method": "Noise",
@@ -552,7 +583,8 @@
    "percussion",
    "noise",
    "snare"
-  ]
+  ],
+  "load": 0.5
  },
  "cs80lead": {
   "method": "Subtractive",
@@ -570,7 +602,8 @@
    "lead",
    "vintage",
    "analog"
-  ]
+  ],
+  "load": 3.6
  },
  "dab": {
   "method": "Subtractive",
@@ -586,7 +619,8 @@
    "bass",
    "dub",
    "sub"
-  ]
+  ],
+  "load": 2.8
  },
  "dafbass": {
   "method": "Wavetable/shaping",
@@ -602,7 +636,8 @@
    "bass",
    "distorted",
    "gritty"
-  ]
+  ],
+  "load": 3.0
  },
  "dbass": {
   "method": "Oscillator",
@@ -618,7 +653,8 @@
    "bass",
    "sub",
    "moving"
-  ]
+  ],
+  "load": 1.0
  },
  "dblbass": {
   "method": "FM/PM",
@@ -635,7 +671,8 @@
    "fm",
    "dx7",
    "chorus"
-  ]
+  ],
+  "load": 0.0
  },
  "dirt": {
   "method": "Oscillator",
@@ -651,7 +688,8 @@
    "bass",
    "dirty",
    "short"
-  ]
+  ],
+  "load": 2.8
  },
  "donk": {
   "method": "Physical model",
@@ -668,7 +706,8 @@
    "hardhouse",
    "bass",
    "bouncy"
-  ]
+  ],
+  "load": 1.2
  },
  "donk1": {
   "method": "Physical model",
@@ -685,7 +724,8 @@
    "hardhouse",
    "bass",
    "bouncy"
-  ]
+  ],
+  "load": 1.8
  },
  "donk2": {
   "method": "Physical model",
@@ -702,7 +742,8 @@
    "hardhouse",
    "bass",
    "bouncy"
-  ]
+  ],
+  "load": 1.0
  },
  "donkysub": {
   "method": "Physical model",
@@ -719,7 +760,8 @@
    "hardhouse",
    "sub",
    "bass"
-  ]
+  ],
+  "load": 1.3
  },
  "donorgan": {
   "method": "Additive",
@@ -735,7 +777,8 @@
    "organ",
    "combo",
    "60s"
-  ]
+  ],
+  "load": 1.5
  },
  "dopple": {
   "method": "Wavetable/shaping",
@@ -767,7 +810,8 @@
    "drone",
    "ambient",
    "sustained"
-  ]
+  ],
+  "load": 13.8
  },
  "dub": {
   "method": "Oscillator",
@@ -784,7 +828,8 @@
    "bass",
    "sub",
    "reggae"
-  ]
+  ],
+  "load": 2.7
  },
  "dust": {
   "method": "Chaotic/glitch",
@@ -800,7 +845,8 @@
    "dust",
    "crackle",
    "clicks"
-  ]
+  ],
+  "load": 0.7
  },
  "dustv": {
   "method": "Chaotic/glitch",
@@ -817,7 +863,8 @@
    "crackle",
    "reverb",
    "texture"
-  ]
+  ],
+  "load": 12.0
  },
  "ebass": {
   "method": "Physical model",
@@ -835,7 +882,8 @@
    "electric",
    "funk",
    "rock"
-  ]
+  ],
+  "load": 11.9
  },
  "ecello": {
   "method": "Subtractive",
@@ -852,7 +900,8 @@
    "strings",
    "bowed",
    "orchestral"
-  ]
+  ],
+  "load": 7.6
  },
  "eeri": {
   "method": "FM/PM",
@@ -869,7 +918,8 @@
    "sfx",
    "horror",
    "spooky"
-  ]
+  ],
+  "load": 10.4
  },
  "eoboe": {
   "method": "Subtractive",
@@ -886,7 +936,8 @@
    "woodwind",
    "reed",
    "orchestral"
-  ]
+  ],
+  "load": 8.6
  },
  "epiano": {
   "method": "Physical model",
@@ -903,7 +954,8 @@
    "piano",
    "keys",
    "hammer"
-  ]
+  ],
+  "load": 3.3
  },
  "faim": {
   "method": "FM/PM",
@@ -920,7 +972,8 @@
    "fm",
    "keys",
    "80s"
-  ]
+  ],
+  "load": 11.4
  },
  "faim2": {
   "method": "FM/PM",
@@ -937,7 +990,8 @@
    "fm",
    "keys",
    "80s"
-  ]
+  ],
+  "load": 10.9
  },
  "fbass": {
   "method": "Physical model",
@@ -954,7 +1008,8 @@
    "plucked",
    "string",
    "upright"
-  ]
+  ],
+  "load": 4.6
  },
  "feel": {
   "method": "Physical model",
@@ -970,7 +1025,8 @@
    "pad",
    "resonant",
    "soft"
-  ]
+  ],
+  "load": 2.6
  },
  "filthysaw": {
   "method": "Subtractive",
@@ -987,7 +1043,8 @@
    "dirty",
    "distorted",
    "saw"
-  ]
+  ],
+  "load": 21.6
  },
  "flute": {
   "method": "Physical model",
@@ -1004,7 +1061,8 @@
    "woodwind",
    "breath",
    "orchestral"
-  ]
+  ],
+  "load": 3.5
  },
  "fm": {
   "method": "FM/PM",
@@ -1020,7 +1078,8 @@
    "fm",
    "lead",
    "dx"
-  ]
+  ],
+  "load": 11.8
  },
  "fmbass": {
   "method": "FM/PM",
@@ -1038,7 +1097,8 @@
    "dx7",
    "80s",
    "slap"
-  ]
+  ],
+  "load": 3.6
  },
  "fmrhodes": {
   "method": "FM/PM",
@@ -1056,7 +1116,8 @@
    "dx7",
    "keys",
    "80s"
-  ]
+  ],
+  "load": 3.0
  },
  "four": {
   "method": "AM/ring mod",
@@ -1072,7 +1133,8 @@
    "pad",
    "ambient",
    "sweep"
-  ]
+  ],
+  "load": 33.6
  },
  "fuzz": {
   "method": "FM/PM",
@@ -1089,7 +1151,8 @@
    "lead",
    "distorted",
    "buzzy"
-  ]
+  ],
+  "load": 0.6
  },
  "garfield": {
   "method": "Wavetable/shaping",
@@ -1105,7 +1168,8 @@
    "lead",
    "distorted",
    "gritty"
-  ]
+  ],
+  "load": 4.4
  },
  "gaze": {
   "method": "Wavetable/shaping",
@@ -1122,7 +1186,8 @@
    "wavetable",
    "evolving",
    "shoegaze"
-  ]
+  ],
+  "load": 18.7
  },
  "glass": {
   "method": "Physical model",
@@ -1139,7 +1204,8 @@
    "crystal",
    "bell",
    "ethereal"
-  ]
+  ],
+  "load": 2.9
  },
  "glitchbass": {
   "method": "Chaotic/glitch",
@@ -1155,7 +1221,8 @@
    "glitch",
    "bass",
    "idm"
-  ]
+  ],
+  "load": 19.0
  },
  "glitcher": {
   "method": "Chaotic/glitch",
@@ -1172,7 +1239,8 @@
    "chaos",
    "idm",
    "sfx"
-  ]
+  ],
+  "load": 22.2
  },
  "gong": {
   "method": "Physical model",
@@ -1189,7 +1257,8 @@
    "asian",
    "metallic",
    "bell"
-  ]
+  ],
+  "load": 5.2
  },
  "grat": {
   "method": "Physical model",
@@ -1206,7 +1275,8 @@
    "chord",
    "resonant",
    "drone"
-  ]
+  ],
+  "load": 15.5
  },
  "gray": {
   "method": "Noise",
@@ -1223,7 +1293,8 @@
    "gray",
    "hiss",
    "static"
-  ]
+  ],
+  "load": 0.3
  },
  "growl": {
   "method": "AM/ring mod",
@@ -1239,7 +1310,8 @@
    "growl",
    "bass",
    "dubstep"
-  ]
+  ],
+  "load": 1.2
  },
  "gsynth": {
   "method": "Sample/percussive",
@@ -1256,7 +1328,8 @@
    "player",
    "buffer",
    "granular"
-  ]
+  ],
+  "load": 0.6
  },
  "harp": {
   "method": "Physical model",
@@ -1273,7 +1346,8 @@
    "pluck",
    "string",
    "celestial"
-  ]
+  ],
+  "load": 4.8
  },
  "hnoise": {
   "method": "Chaotic/glitch",
@@ -1290,7 +1364,8 @@
    "noise",
    "glitch",
    "sfx"
-  ]
+  ],
+  "load": 55.8
  },
  "hoover": {
   "method": "Oscillator",
@@ -1308,7 +1383,8 @@
    "hardcore",
    "90s",
    "lead"
-  ]
+  ],
+  "load": 52.3
  },
  "jbass": {
   "method": "Oscillator",
@@ -1324,7 +1400,8 @@
    "bass",
    "sub",
    "soft"
-  ]
+  ],
+  "load": 1.1
  },
  "jc_amsyn": {
   "method": "Subtractive",
@@ -1343,7 +1420,8 @@
    "classic",
    "presets",
    "jamcoder"
-  ]
+  ],
+  "load": 12.6
  },
  "jc_fmsyn": {
   "method": "FM/PM",
@@ -1364,7 +1442,8 @@
    "e-piano",
    "bell",
    "jamcoder"
-  ]
+  ],
+  "load": 50.8
  },
  "kalimba": {
   "method": "Additive",
@@ -1382,7 +1461,8 @@
    "piano",
    "mallet",
    "african"
-  ]
+  ],
+  "load": 3.1
  },
  "karp": {
   "method": "Physical model",
@@ -1399,7 +1479,8 @@
    "string",
    "guitar",
    "karplus"
-  ]
+  ],
+  "load": 0.9
  },
  "keys": {
   "method": "FM/PM",
@@ -1415,7 +1496,8 @@
    "keys",
    "piano",
    "soft"
-  ]
+  ],
+  "load": 2.9
  },
  "klank": {
   "method": "Physical model",
@@ -1431,7 +1513,8 @@
    "pad",
    "resonant",
    "metallic"
-  ]
+  ],
+  "load": 1.5
  },
  "ladder": {
   "method": "Subtractive",
@@ -1449,7 +1532,8 @@
    "sweep",
    "analog",
    "filter"
-  ]
+  ],
+  "load": 4.6
  },
  "lapin": {
   "method": "Physical model",
@@ -1466,7 +1550,8 @@
    "distorted",
    "rock",
    "metal"
-  ]
+  ],
+  "load": 64.0
  },
  "laserbeam": {
   "method": "Oscillator",
@@ -1483,7 +1568,8 @@
    "zap",
    "sfx",
    "pew"
-  ]
+  ],
+  "load": 0.8
  },
  "latoo": {
   "method": "Chaotic/glitch",
@@ -1499,7 +1585,8 @@
    "chaos",
    "noise",
    "sfx"
-  ]
+  ],
+  "load": 8.5
  },
  "lazer": {
   "method": "Oscillator",
@@ -1515,7 +1602,8 @@
    "laser",
    "sfx",
    "random"
-  ]
+  ],
+  "load": 2.3
  },
  "lfnoise": {
   "method": "Noise",
@@ -1532,7 +1620,8 @@
    "crackle",
    "lofi",
    "noise"
-  ]
+  ],
+  "load": 2.8
  },
  "linesaw": {
   "method": "Wavetable/shaping",
@@ -1549,7 +1638,8 @@
    "juno",
    "pwm",
    "warm"
-  ]
+  ],
+  "load": 12.2
  },
  "longsaw": {
   "method": "Oscillator",
@@ -1566,7 +1656,8 @@
    "saw",
    "long",
    "sustained"
-  ]
+  ],
+  "load": 1.6
  },
  "marimba": {
   "method": "Physical model",
@@ -1582,7 +1673,8 @@
    "marimba",
    "mallet",
    "wooden"
-  ]
+  ],
+  "load": 3.4
  },
  "mhpad": {
   "method": "Additive",
@@ -1598,7 +1690,8 @@
    "pad",
    "warm",
    "tremolo"
-  ]
+  ],
+  "load": 2.7
  },
  "mhping": {
   "method": "Additive",
@@ -1614,7 +1707,8 @@
    "ping",
    "pluck",
    "sine"
-  ]
+  ],
+  "load": 2.0
  },
  "moogbass": {
   "method": "Subtractive",
@@ -1632,7 +1726,8 @@
    "analog",
    "funk",
    "fat"
-  ]
+  ],
+  "load": 3.2
  },
  "moogpluck": {
   "method": "Physical model",
@@ -1648,7 +1743,8 @@
    "pluck",
    "moog",
    "string"
-  ]
+  ],
+  "load": 8.6
  },
  "moogpluck2": {
   "method": "Physical model",
@@ -1664,7 +1760,8 @@
    "pluck",
    "moog",
    "string"
-  ]
+  ],
+  "load": 8.1
  },
  "mpluck": {
   "method": "Physical model",
@@ -1680,7 +1777,8 @@
    "pluck",
    "moog",
    "string"
-  ]
+  ],
+  "load": 8.4
  },
  "noise": {
   "method": "Noise",
@@ -1697,7 +1795,8 @@
    "percussion",
    "hihat",
    "snare"
-  ]
+  ],
+  "load": 0.5
  },
  "noisynth": {
   "method": "Oscillator",
@@ -1715,7 +1814,8 @@
    "detuned",
    "wide",
    "trance"
-  ]
+  ],
+  "load": 10.5
  },
  "noquarter": {
   "method": "Physical model",
@@ -1731,7 +1831,8 @@
    "bass",
    "plucked",
    "punchy"
-  ]
+  ],
+  "load": 21.3
  },
  "nylon": {
   "method": "Oscillator",
@@ -1748,7 +1849,8 @@
    "nylon",
    "pluck",
    "acoustic"
-  ]
+  ],
+  "load": 1.6
  },
  "organ": {
   "method": "Wavetable/shaping",
@@ -1781,7 +1883,8 @@
    "hammond",
    "drawbar",
    "church"
-  ]
+  ],
+  "load": 2.0
  },
  "orient": {
   "method": "Oscillator",
@@ -1797,7 +1900,8 @@
    "pluck",
    "oriental",
    "nasal"
-  ]
+  ],
+  "load": 1.3
  },
  "pads": {
   "method": "FM/PM",
@@ -1813,7 +1917,8 @@
    "pad",
    "sweep",
    "evolving"
-  ]
+  ],
+  "load": 3.9
  },
  "pasha": {
   "method": "Oscillator",
@@ -1830,7 +1935,8 @@
    "lead",
    "juno",
    "analog"
-  ]
+  ],
+  "load": 2.9
  },
  "pbass": {
   "method": "Physical model",
@@ -1848,7 +1954,8 @@
    "precision",
    "funk",
    "rock"
-  ]
+  ],
+  "load": 21.4
  },
  "phazer": {
   "method": "Subtractive",
@@ -1865,7 +1972,8 @@
    "lead",
    "sweep",
    "swirl"
-  ]
+  ],
+  "load": 3.7
  },
  "piano": {
   "method": "Sample/percussive",
@@ -1882,7 +1990,8 @@
    "acoustic",
    "keys",
    "classical"
-  ]
+  ],
+  "load": 1.2
  },
  "pianovel": {
   "method": "Sample/percussive",
@@ -1899,7 +2008,8 @@
    "acoustic",
    "keys",
    "velocity"
-  ]
+  ],
+  "load": 3.5
  },
  "pink": {
   "method": "Noise",
@@ -1916,7 +2026,8 @@
    "pink",
    "hiss",
    "soft"
-  ]
+  ],
+  "load": 1.6
  },
  "play": {
   "method": "Sample/percussive",
@@ -1950,7 +2061,8 @@
    "pluck",
    "short",
    "bright"
-  ]
+  ],
+  "load": 2.9
  },
  "pmcrotal": {
   "method": "FM/PM",
@@ -1967,7 +2079,8 @@
    "bell",
    "metallic",
    "cymbal"
-  ]
+  ],
+  "load": 3.1
  },
  "ppad": {
   "method": "Additive",
@@ -1984,7 +2097,8 @@
    "airy",
    "breathy",
    "ambient"
-  ]
+  ],
+  "load": 6.2
  },
  "prayerbell": {
   "method": "Physical model",
@@ -2002,7 +2116,8 @@
    "bowl",
    "meditation",
    "tibetan"
-  ]
+  ],
+  "load": 22.5
  },
  "prof": {
   "method": "Subtractive",
@@ -2020,7 +2135,8 @@
    "analog",
    "vintage",
    "warm"
-  ]
+  ],
+  "load": 3.5
  },
  "prophet": {
   "method": "Subtractive",
@@ -2038,7 +2154,8 @@
    "analog",
    "vintage",
    "warm"
-  ]
+  ],
+  "load": 3.6
  },
  "pulse": {
   "method": "Oscillator",
@@ -2054,7 +2171,8 @@
    "lead",
    "square",
    "basic"
-  ]
+  ],
+  "load": 2.0
  },
  "quin": {
   "method": "Physical model",
@@ -2070,7 +2188,8 @@
    "pluck",
    "resonant",
    "metallic"
-  ]
+  ],
+  "load": 3.7
  },
  "radio": {
   "method": "Chaotic/glitch",
@@ -2087,7 +2206,8 @@
    "static",
    "noise",
    "sfx"
-  ]
+  ],
+  "load": 2.4
  },
  "rave": {
   "method": "Chaotic/glitch",
@@ -2103,7 +2223,8 @@
    "rave",
    "lead",
    "gritty"
-  ]
+  ],
+  "load": 4.9
  },
  "razz": {
   "method": "Subtractive",
@@ -2120,7 +2241,8 @@
    "lead",
    "buzzy",
    "saw"
-  ]
+  ],
+  "load": 5.2
  },
  "rhodes": {
   "method": "Subtractive",
@@ -2138,7 +2260,8 @@
    "piano",
    "keys",
    "jazz"
-  ]
+  ],
+  "load": 5.7
  },
  "rhpiano": {
   "method": "FM/PM",
@@ -2156,7 +2279,8 @@
    "dx7",
    "keys",
    "80s"
-  ]
+  ],
+  "load": 2.0
  },
  "ripple": {
   "method": "Oscillator",
@@ -2172,7 +2296,8 @@
    "pad",
    "tremolo",
    "pulsing"
-  ]
+  ],
+  "load": 3.2
  },
  "risseto": {
   "method": "Subtractive",
@@ -2189,7 +2314,8 @@
    "risset",
    "metallic",
    "chime"
-  ]
+  ],
+  "load": 20.3
  },
  "rissetobell": {
   "method": "Additive",
@@ -2206,7 +2332,8 @@
    "risset",
    "metallic",
    "chime"
-  ]
+  ],
+  "load": 5.9
  },
  "rlead": {
   "method": "Subtractive",
@@ -2223,7 +2350,8 @@
    "lead",
    "sequence",
    "rhythmic"
-  ]
+  ],
+  "load": 9.1
  },
  "rsaw": {
   "method": "Subtractive",
@@ -2241,7 +2369,8 @@
    "pad",
    "analog",
    "poly"
-  ]
+  ],
+  "load": 6.2
  },
  "rsin": {
   "method": "FM/PM",
@@ -2257,7 +2386,8 @@
    "drone",
    "ambient",
    "sustained"
-  ]
+  ],
+  "load": 22.0
  },
  "saw": {
   "method": "Oscillator",
@@ -2273,7 +2403,8 @@
    "lead",
    "saw",
    "basic"
-  ]
+  ],
+  "load": 1.4
  },
  "sawbass": {
   "method": "Subtractive",
@@ -2290,7 +2421,8 @@
    "saw",
    "saturated",
    "fat"
-  ]
+  ],
+  "load": 5.1
  },
  "scatter": {
   "method": "Oscillator",
@@ -2307,7 +2439,8 @@
    "stutter",
    "chopped",
    "sfx"
-  ]
+  ],
+  "load": 2.1
  },
  "scrap": {
   "method": "Oscillator",
@@ -2323,7 +2456,8 @@
    "broken",
    "silent",
    "sfx"
-  ]
+  ],
+  "load": 0.8
  },
  "scratch": {
   "method": "Chaotic/glitch",
@@ -2340,7 +2474,8 @@
    "dj",
    "turntable",
    "hiphop"
-  ]
+  ],
+  "load": 1.0
  },
  "shore": {
   "method": "Noise",
@@ -2358,7 +2493,8 @@
    "waves",
    "beach",
    "ambient"
-  ]
+  ],
+  "load": 10.3
  },
  "sillyvoice": {
   "method": "Subtractive",
@@ -2376,7 +2512,8 @@
    "formant",
    "choir",
    "talk"
-  ]
+  ],
+  "load": 12.7
  },
  "sine": {
   "method": "FM/PM",
@@ -2393,7 +2530,8 @@
    "lead",
    "pure",
    "soft"
-  ]
+  ],
+  "load": 2.0
  },
  "sinepad": {
   "method": "Additive",
@@ -2409,7 +2547,8 @@
    "pad",
    "sine",
    "soft"
-  ]
+  ],
+  "load": 1.4
  },
  "siren": {
   "method": "Oscillator",
@@ -2425,7 +2564,8 @@
    "siren",
    "alarm",
    "sfx"
-  ]
+  ],
+  "load": 2.8
  },
  "sitar": {
   "method": "Physical model",
@@ -2442,7 +2582,8 @@
    "indian",
    "string",
    "pluck"
-  ]
+  ],
+  "load": 1.3
  },
  "snick": {
   "method": "AM/ring mod",
@@ -2458,7 +2599,8 @@
    "click",
    "percussion",
    "snick"
-  ]
+  ],
+  "load": 1.2
  },
  "soft": {
   "method": "Physical model",
@@ -2475,7 +2617,8 @@
    "soft",
    "clarinet",
    "hollow"
-  ]
+  ],
+  "load": 1.2
  },
  "soprano": {
   "method": "Additive",
@@ -2492,7 +2635,8 @@
    "voice",
    "vocal",
    "choir"
-  ]
+  ],
+  "load": 2.1
  },
  "sos": {
   "method": "FM/PM",
@@ -2508,7 +2652,8 @@
    "sfx",
    "ambient",
    "texture"
-  ]
+  ],
+  "load": 13.7
  },
  "sosbell": {
   "method": "Additive",
@@ -2541,7 +2686,8 @@
    "space",
    "ambient",
    "airy"
-  ]
+  ],
+  "load": 3.7
  },
  "spacesaw": {
   "method": "Subtractive",
@@ -2558,7 +2704,8 @@
    "space",
    "wide",
    "stereo"
-  ]
+  ],
+  "load": 6.5
  },
  "spark": {
   "method": "Oscillator",
@@ -2574,7 +2721,8 @@
    "pluck",
    "spark",
    "bright"
-  ]
+  ],
+  "load": 1.9
  },
  "spick": {
   "method": "Wavetable/shaping",
@@ -2590,7 +2738,8 @@
    "percussion",
    "click",
    "spiky"
-  ]
+  ],
+  "load": 1.3
  },
  "sputter": {
   "method": "Wavetable/shaping",
@@ -2607,7 +2756,8 @@
    "glitch",
    "sfx",
    "noisy"
-  ]
+  ],
+  "load": 13.3
  },
  "square": {
   "method": "Oscillator",
@@ -2624,7 +2774,8 @@
    "square",
    "basic",
    "chiptune"
-  ]
+  ],
+  "load": 1.1
  },
  "squish": {
   "method": "Physical model",
@@ -2640,7 +2791,8 @@
    "percussion",
    "squish",
    "click"
-  ]
+  ],
+  "load": 2.2
  },
  "ssaw": {
   "method": "Oscillator",
@@ -2658,7 +2810,8 @@
    "edm",
    "lead",
    "jp8000"
-  ]
+  ],
+  "load": 14.6
  },
  "star": {
   "method": "Oscillator",
@@ -2674,7 +2827,8 @@
    "pluck",
    "star",
    "bright"
-  ]
+  ],
+  "load": 1.6
  },
  "stargazer": {
   "method": "Wavetable/shaping",
@@ -2691,7 +2845,8 @@
    "wavetable",
    "evolving",
    "shoegaze"
-  ]
+  ],
+  "load": 37.8
  },
  "steeldrum": {
   "method": "Physical model",
@@ -2708,7 +2863,8 @@
    "caribbean",
    "calypso",
    "mallet"
-  ]
+  ],
+  "load": 10.3
  },
  "strings": {
   "method": "Physical model",
@@ -2724,7 +2880,8 @@
    "strings",
    "orchestral",
    "bowed"
-  ]
+  ],
+  "load": 3.0
  },
  "subbass": {
   "method": "AM/ring mod",
@@ -2740,7 +2897,8 @@
    "sub",
    "bass",
    "deep"
-  ]
+  ],
+  "load": 7.2
  },
  "subbass2": {
   "method": "AM/ring mod",
@@ -2756,7 +2914,8 @@
    "sub",
    "bass",
    "deep"
-  ]
+  ],
+  "load": 2.8
  },
  "supersaw": {
   "method": "Oscillator",
@@ -2773,7 +2932,8 @@
    "trance",
    "edm",
    "lead"
-  ]
+  ],
+  "load": 9.7
  },
  "swell": {
   "method": "Oscillator",
@@ -2789,7 +2949,8 @@
    "pad",
    "swell",
    "soft"
-  ]
+  ],
+  "load": 1.0
  },
  "tb303": {
   "method": "Subtractive",
@@ -2823,7 +2984,8 @@
    "sfx",
    "harsh",
    "metallic"
-  ]
+  ],
+  "load": 40.4
  },
  "tremsynth": {
   "method": "AM/ring mod",
@@ -2839,7 +3001,8 @@
    "pad",
    "tremolo",
    "soft"
-  ]
+  ],
+  "load": 0.9
  },
  "tribell": {
   "method": "Subtractive",
@@ -2855,7 +3018,8 @@
    "bell",
    "chime",
    "bright"
-  ]
+  ],
+  "load": 3.2
  },
  "tritri": {
   "method": "AM/ring mod",
@@ -2871,7 +3035,8 @@
    "pad",
    "soft",
    "triangle"
-  ]
+  ],
+  "load": 4.0
  },
  "triwave": {
   "method": "Subtractive",
@@ -2887,7 +3052,8 @@
    "pad",
    "soft",
    "triangle"
-  ]
+  ],
+  "load": 3.1
  },
  "tubularbell": {
   "method": "Physical model",
@@ -2904,7 +3070,8 @@
    "bell",
    "chime",
    "church"
-  ]
+  ],
+  "load": 6.6
  },
  "twang": {
   "method": "Physical model",
@@ -2921,7 +3088,8 @@
    "pluck",
    "string",
    "guitar"
-  ]
+  ],
+  "load": 2.6
  },
  "tworgan": {
   "method": "Additive",
@@ -2939,7 +3107,8 @@
    "drawbar",
    "jazz",
    "gospel"
-  ]
+  ],
+  "load": 3.6
  },
  "tworgan2": {
   "method": "Subtractive",
@@ -2957,7 +3126,8 @@
    "vox",
    "60s",
    "combo"
-  ]
+  ],
+  "load": 2.7
  },
  "tworgan3": {
   "method": "Subtractive",
@@ -2975,7 +3145,8 @@
    "vox",
    "60s",
    "combo"
-  ]
+  ],
+  "load": 3.6
  },
  "tworgan4": {
   "method": "Subtractive",
@@ -2991,7 +3162,8 @@
    "organ",
    "reedy",
    "combo"
-  ]
+  ],
+  "load": 5.1
  },
  "varcell": {
   "method": "Oscillator",
@@ -3023,7 +3195,8 @@
    "pad",
    "noisy",
    "evolving"
-  ]
+  ],
+  "load": 4.6
  },
  "varsaw": {
   "method": "Oscillator",
@@ -3039,7 +3212,8 @@
    "lead",
    "saw",
    "variable"
-  ]
+  ],
+  "load": 0.0
  },
  "vibass": {
   "method": "Additive",
@@ -3056,7 +3230,8 @@
    "sine",
    "sub",
    "glide"
-  ]
+  ],
+  "load": 0.1
  },
  "vinsine": {
   "method": "Wavetable/shaping",
@@ -3073,7 +3248,8 @@
    "lofi",
    "hum",
    "dusty"
-  ]
+  ],
+  "load": 1.4
  },
  "viola": {
   "method": "FM/PM",
@@ -3090,7 +3266,8 @@
    "strings",
    "bowed",
    "orchestral"
-  ]
+  ],
+  "load": 0.1
  },
  "virus": {
   "method": "Chaotic/glitch",
@@ -3107,7 +3284,8 @@
    "chaos",
    "idm",
    "sfx"
-  ]
+  ],
+  "load": 37.0
  },
  "waves": {
   "method": "FM/PM",
@@ -3124,7 +3302,8 @@
    "ocean",
    "ambient",
    "sfx"
-  ]
+  ],
+  "load": 21.3
  },
  "windmaker": {
   "method": "Noise",
@@ -3141,7 +3320,8 @@
    "storm",
    "ambient",
    "sfx"
-  ]
+  ],
+  "load": 1.3
  },
  "wobble": {
   "method": "AM/ring mod",
@@ -3158,7 +3338,8 @@
    "bass",
    "lfo",
    "dubstep"
-  ]
+  ],
+  "load": 0.3
  },
  "wobblebass": {
   "method": "Subtractive",
@@ -3175,7 +3356,8 @@
    "dubstep",
    "bass",
    "lfo"
-  ]
+  ],
+  "load": 15.5
  },
  "wsaw": {
   "method": "Wavetable/shaping",
@@ -3192,7 +3374,8 @@
    "distorted",
    "saw",
    "wide"
-  ]
+  ],
+  "load": 1.3
  },
  "wsawbass": {
   "method": "Subtractive",
@@ -3208,7 +3391,8 @@
    "bass",
    "distorted",
    "saw"
-  ]
+  ],
+  "load": 1.1
  },
  "xylophone": {
   "method": "Physical model",
@@ -3224,7 +3408,8 @@
    "xylophone",
    "mallet",
    "wooden"
-  ]
+  ],
+  "load": 5.6
  },
  "zap": {
   "method": "Oscillator",
@@ -3241,6 +3426,7 @@
    "percussion",
    "click",
    "short"
-  ]
+  ],
+  "load": 1.0
  }
 }

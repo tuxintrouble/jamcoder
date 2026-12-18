@@ -9,9 +9,8 @@ import os
 import threading
 import time
 from pathlib import Path
-from tkinter import filedialog
 
-from . import audio_file, capture, recording
+from . import audio_file, capture, dialogs, recording
 from . import sample_edit as se
 from .blocks import Block, find_block
 from .sample_window import SampleWindow
@@ -28,6 +27,8 @@ class SampleEditorPart:
     _sample_target: tuple | None = None
 
     def open_sample_editor(self) -> None:
+        if self.not_as_guest("sample editor"):
+            return
         tab = self.tab
         call = se.find(tab.get_text(), tab.cursor_line) if tab is not None else None
         if call is None:
@@ -38,14 +39,17 @@ class SampleEditorPart:
 
     def open_sample_file(self) -> None:
         """A sound file from disk; *apply* makes a new player of it."""
+        if self.not_as_guest("sample editor"):
+            return
         start = self.backend.sample_pack() or str(Path.home())
         parent = self.sample_window.window if self.sample_window else self.root
-        path = filedialog.askopenfilename(parent=parent, title="Open a sound", initialdir=start,
-                                          filetypes=SOUND_TYPES)  # fmt: skip
+        path = dialogs.open_file(parent, start, SOUND_TYPES, "Open a sound")
         if path:
             self.open_sample_path(path)
 
     def open_sample_path(self, path: str) -> None:
+        if self.not_as_guest("sample editor"):
+            return
         name = se.name_for(path, [self.backend.sample_pack()])
         self._sample_found(self.tab, None, path, name)
 
@@ -230,12 +234,14 @@ class SampleEditorPart:
         source = Path(self._sample_target[3])
         pack = self.backend.sample_pack()
         folder = source.parent if os.access(source.parent, os.W_OK) else Path(pack or Path.home())
-        path = filedialog.asksaveasfilename(
-            parent=self.sample_window.window, title="Save the cut", initialdir=str(folder),
-            initialfile=f"{source.stem}_{'trim' if cut.slices <= 1 else 'cut'}.wav",
-            defaultextension=".wav",
-            filetypes=[("WAV", "*.wav")],
-        )  # fmt: skip
+        path = dialogs.save_file(
+            self.sample_window.window,
+            str(folder),
+            f"{source.stem}_{'trim' if cut.slices <= 1 else 'cut'}.wav",
+            [("WAV", "*.wav")],
+            extension=".wav",
+            title="Save the cut",
+        )  # fmt: skip, the desktop's own dialog, as everywhere
         if path:
             self.save_sample_cut(cut, path)
 

@@ -890,3 +890,24 @@ def test_the_projection_dims_what_only_the_headphones_hear(app):
     until(app, lambda: colours("p1") == {syntax})
     assert colours("d1") == {blend(syntax, app.projection.theme["bg"], stage.CUE_DIM)}
     shot(app, "projection_cue", app.projection.window)
+
+
+def test_the_projection_can_take_a_theme_of_its_own(app):
+    from jamcoder import theme as themes
+
+    app.toggle_projection()
+    pump(app, 0.3)
+    dark_bg = app.theme["bg"]
+    assert app.projection.canvas.cget("bg") == dark_bg
+    dialog = app.projection_settings()
+    assert "light" in dialog.theme_names
+    dialog.look_theme.set("light")
+    pump(app, 0.5)
+    assert app.settings["projection"]["theme"] == "light"
+    assert app.projection.canvas.cget("bg") == themes.load("light")["bg"]
+    assert app.theme["bg"] == dark_bg  # the editor keeps its own
+    dialog.look_theme.set("")
+    pump(app, 0.5)
+    assert app.projection.canvas.cget("bg") == dark_bg
+    dialog.close()
+    app.toggle_projection()

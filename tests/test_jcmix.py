@@ -8,6 +8,7 @@ from helpers import Var
 
 from jamcoder_agent import controllers, protocol
 from jamcoder_agent.controllers import apc_mini, jcmix
+from jamcoder_agent.protocol import FADER_UNITY, fader_gain
 
 
 @pytest.fixture
@@ -26,7 +27,7 @@ def test_a_strip_leaves_its_player_alone_until_it_moves(mix):
     assert mix.snapshot()[1]["strip"] == 3
     mix.set(0, "vol", 0.5)
     mix.set(0, "pan", -2)  # clamped
-    assert d1.attr["amplify"] is mix.strips[0].amp and mix.strips[0].amp.value == 0.5
+    assert d1.attr["amplify"] is mix.strips[0].amp and mix.strips[0].amp.value == fader_gain(0.5)
     assert d1.attr["pan"].value == -1.0 and "amplify" not in b1.attr
     first = mix.snapshot()[0]
     assert first["vol"] == 0.5 and first["device"] == ""
@@ -49,7 +50,7 @@ def test_a_new_column_starts_untouched(mix):
     mix.set_columns(["d1"], [d1])
     mix.set(0, "vol", 0.2)
     mix.set_columns(["b1"], [b1])
-    assert not mix.strips[0].live and mix.snapshot()[0]["vol"] == 1.0
+    assert not mix.strips[0].live and mix.snapshot()[0]["vol"] == FADER_UNITY
     assert mix.mixer_strips() == []
 
 
@@ -97,3 +98,37 @@ def test_a_strip_a_device_mixes_is_the_devices_and_presses_go_there(mix, monkeyp
     assert pressed == [("device", "S"), ("device", "R"), ("view", "S")]
     mix.strips[0].live = True
     assert mix.mixer_strips() == []  # a strip a device owns is not hooked twice
+
+
+def test_a_player_keeps_its_level_when_its_column_moves(mix):
+    b1, p1 = Player(), Player()
+    mix.set_columns(["b1"], [b1])
+    mix.set(0, "vol", 0.4)
+    mix.set(0, "pan", 0.5)
+    mix.set_columns(["p1", "b1"], [p1, b1])  # a player typed above it
+    assert b1.attr["amplify"] is mix.strips[1].amp
+    assert b1.attr["amplify"].value == fader_gain(0.4) and b1.attr["pan"].value == 0.5
+    mix.set(0, "vol", 0.1)  # p1's fader moves p1 only
+    assert b1.attr["amplify"].value == fader_gain(0.4)
+    mix.set_columns(["p1"], [p1])  # gone from the text: as it was
+    mix.set(0, "vol", 0.9)
+    assert b1.attr["amplify"].value == fader_gain(0.4)
+    mix.set_columns(["p1", "b1"], [p1, b1])
+    assert mix.snapshot()[1]["vol"] == 0.4
+
+
+def test_the_levels_of_a_set_come_by_name_also_before_the_column(mix):
+    b1, p1 = Player(), Player()
+    mix.set_columns(["b1"], [b1])
+    mix.levels({"b1": (0.5, -0.2), "p1": (2, 0.0)})  # clamped
+    assert b1.attr["amplify"].value == fader_gain(0.5) and b1.attr["pan"].value == -0.2
+    mix.set_columns(["b1", "p1"], [b1, p1])
+    assert p1.attr["amplify"].value == fader_gain(1.0)
+
+
+def test_the_mix_line_runs_in_code():
+    from jamcoder_agent.controllers.views import JcMix
+
+    JcMix().levels(b1=-3, d1=(None, 0.3), mute=["d2"])
+    with pytest.raises(ValueError):
+        JcMix().levels(b1="loud")

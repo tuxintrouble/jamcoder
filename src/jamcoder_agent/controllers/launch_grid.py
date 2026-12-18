@@ -45,12 +45,13 @@ from __future__ import annotations
 import threading
 from typing import Any
 
+from ..protocol import FADER_UNITY
 from . import devices, find_port, hide, mixer, name_of, show
 from .mixer import MixerStrip
 
 _mixers = mixer  # the module, where a parameter `mixer` hides its name
 
-START_VOLUME = 0.8
+START_VOLUME = FADER_UNITY  # the fader's place of 0 dB
 
 # The lights of the launcher's states, in the palette both Akai's APC mini
 # mk2 and Novation's Launchpads use: (velocity = colour, channel = how it
@@ -243,7 +244,7 @@ class GridController:
         self.lit_buttons: dict[tuple, int] = {}  # on the device
         self.offset = [0, 0]  # the first column and row the device shows (0-based)
         self.step = "page"  # its arrows move a page ("page") or a column / row ("column")
-        self.master_level = 1.0
+        self.master_level = FADER_UNITY
         # a strip per column of every page, for what is bound to it and for
         # starting and stopping; the volume is the shared mixer's (jcmix.py),
         # so the faders, the IDE's mixer view and other devices move the same

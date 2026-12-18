@@ -143,6 +143,7 @@ class RenardoBackend(Backend):
         self.cue_channels = CUE_CHANNELS[0]
         self.cue_volume = CUE_VOLUMES[0]
         self.cue_device = ""  # Linux: a pair of playback ports (jack_ports.Pair.label)
+        self.out_device = ""  # … and the main output's; "": the desktop's
         self.startup = ""  # code run once a Renardo this IDE started is ready
         self.midi_roles: dict[str, str] = {}  # port key -> role (controllers/roles.py)
         self.midi_ports: list[str] = []  # what the agent saw last
@@ -242,10 +243,14 @@ class RenardoBackend(Backend):
                 ("your synths", str(paths.synth_dir()))]  # fmt: skip
 
     def _audio_device_options(self) -> list[Option]:
-        """The sound card SuperCollider plays to; not with JACK (Linux):
-        there JACK connects it, SuperCollider has no list."""
+        """The sound card SuperCollider plays to. On Linux SuperCollider has
+        no list: PipeWire connects it, changed while it plays."""
         if jack():
-            return []
+            return [
+                Option("out_device", "audio device", "pick", "",
+                       "empty: the desktop's; changes while the music plays",
+                       self._port_pairs(self.out_device), page="audio")
+            ]  # fmt: skip
         devices = self._audio_devices()
         return [
             Option("audio_device", "audio device", "pick", "",
@@ -260,13 +265,36 @@ class RenardoBackend(Backend):
         """Linux: the cue on any sound card, connected by pw-link."""
         if not jack():
             return []
-        labels = [pair.label for pair in jack_ports.list_pairs()]
-        if self.cue_device and self.cue_device not in labels:
-            labels.append(self.cue_device)
         return [
             Option("cue_device", "cue device", "pick", "",
-                   "empty: where JACK connects them", tuple(labels), page="audio")
+                   "empty: where JACK connects them", self._port_pairs(self.cue_device),
+                   page="audio")
         ]  # fmt: skip
+
+    @staticmethod
+    def _port_pairs(chosen: str) -> tuple[str, ...]:
+        """The playback pairs there are, and the chosen one if it is away."""
+        labels = [pair.label for pair in jack_ports.list_pairs()]
+        return tuple(labels + [chosen] if chosen and chosen not in labels else labels)
+
+    def _connect_main(self) -> None:
+        """The main output to the chosen card. SuperCollider connects itself
+        to the desktop's when it starts, maybe after us: so once more."""
+        wanted, said, again = self.out_device, "", False
+        for _ in range(CUE_CONNECT_TRIES):
+            if self.out_device != wanted:  # another was chosen meanwhile
+                return
+            said = jack_ports.connect(0, wanted, "main")
+            if again or "is not there" in said:
+                break
+            again = "could not" not in said
+            if self._stop.wait(2.0):
+                break
+        self._log(said)
+
+    def _main_config(self) -> None:
+        if jack():
+            threading.Thread(target=self._connect_main, name="main-device", daemon=True).start()
 
     def _cue_config(self) -> None:
         self._client.request(
@@ -387,6 +415,9 @@ class RenardoBackend(Backend):
         self.cue_device = str(values.get("cue_device") or "")
         if cue != (self.cue_channels, self.cue_volume, self.cue_device) and self._client.connected:
             self._cue_config()
+        out, self.out_device = self.out_device, str(values.get("out_device") or "")
+        if out != self.out_device and self._client.connected:
+            self._main_config()
         roles = dict(values["midi_roles"])
         before, self.midi_roles = self.midi_roles, roles
         if self.midi_roles != before and self._client.connected:
@@ -553,6 +584,8 @@ class RenardoBackend(Backend):
         # SuperCollider's own as Renardo's; it sends no note for a muted player
         self._client.request("midi_out", self._report)
         self._cue_config()
+        if self.out_device:
+            self._main_config()
         self._load_own_synths()
         return True
 
@@ -989,6 +1022,10 @@ class RenardoBackend(Backend):
     def mixer_columns(self, columns: list[str], members: dict | None = None) -> None:
         named = {"members": {k: list(v) for k, v in members.items()}} if members else {}
         self._client.request("mixer_columns", self._report, columns=columns, **named)
+
+    def mixer_levels(self, levels: dict[str, tuple[float, float]]) -> None:
+        named = {name: list(level) for name, level in levels.items()}
+        self._client.request("mixer_levels", self._report, levels=named)
 
     def device_steps(self, launcher: str, mixer: str) -> None:
         self._client.request("device_steps", self._report, launcher=launcher, mixer=mixer)

@@ -9,7 +9,7 @@ from __future__ import annotations
 import tkinter as tk
 from collections.abc import Callable
 
-from .theme import FONT_FAMILY
+from .theme import FONT_FAMILY, UI_FONT_FAMILY
 from .view_style import PAD
 from .widgets import Tooltip
 
@@ -25,6 +25,8 @@ def view_tabs(
 ) -> dict[str, tk.Label]:
     """Packs the tabs at the right of `head`; the one shown is lit. {view: its tab}."""
     tabs: dict[str, tk.Label] = {}
+    if isinstance(font, tuple):  # words, not values: the UI font at that size
+        font = (UI_FONT_FAMILY, *font[1:])
     for name in reversed(VIEWS):
         lit = name == current
         tab = tk.Label(

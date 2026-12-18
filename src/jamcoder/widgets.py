@@ -8,7 +8,7 @@ import tkinter as tk
 from collections.abc import Callable
 
 from .popups import place_popup
-from .theme import FONT_FAMILY, UI_FONT_SIZE, blend
+from .theme import UI_FONT_FAMILY, UI_FONT_SIZE, blend
 
 KNOB_SIZE = 40
 FADER_W, FADER_H = 28, 104
@@ -318,7 +318,9 @@ class CueSwitch:
             cursor="hand2",
         )
         self.canvas.bind("<Button-1>", lambda e: self.toggle())
-        Tooltip(self.canvas, lambda: "cue / main (headphones)", theme, (FONT_FAMILY, UI_FONT_SIZE))
+        Tooltip(
+            self.canvas, lambda: "cue / main (headphones)", theme, (UI_FONT_FAMILY, UI_FONT_SIZE)
+        )
         self._draw()
 
     def pack(self, **options) -> None:

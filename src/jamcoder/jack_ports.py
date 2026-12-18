@@ -1,10 +1,10 @@
-"""Linux: the cue output on any sound card, through PipeWire (or JACK).
+"""Linux: the main and the cue output on any sound card, through PipeWire.
 
 SuperCollider is a JACK client there with many outputs (`SuperCollider:out_1`
-…); PipeWire connects them to the devices' playback ports. The cue pair
-(out_3/out_4 by default) is connected here to the pair chosen in the
-settings, with `pw-link` (or `jack_connect`). Pure functions for the lists,
-thin wrappers for the commands; nothing here raises.
+…); PipeWire connects them to the devices' playback ports. The main pair
+(out_1/out_2) and the cue pair (out_3/out_4 by default) are connected here to
+the pairs chosen in the settings, with `pw-link`, while the music plays. Pure
+functions for the lists, thin wrappers for the commands; nothing here raises.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ TIMEOUT = 5.0
 
 @dataclass(frozen=True)
 class Pair:
-    """Two playback ports of one device: where the cue can go."""
+    """Two playback ports of one device: where main or cue can go."""
 
     node: str  # alsa_output.usb-Focusrite_Scarlett_2i4_USB-00.analog-surround-40
     left: str  # playback_RL
@@ -119,16 +119,25 @@ def list_pairs() -> list[Pair]:
     return pairs(done.stdout, names)
 
 
-def connect(channel: int, label: str) -> str:
-    """Connect SuperCollider's cue pair to the pair called `label` (one of
-    list_pairs()), and nowhere else. Returns what was done, for the log."""
-    found = next((p for p in list_pairs() if p.label == label), None)
+def default_pair(found: list[Pair]) -> Pair | None:
+    """The first pair of the desktop's own output device."""
+    done = _run(["pactl", "get-default-sink"]) if shutil.which("pactl") else None
+    node = done.stdout.strip() if done is not None and done.returncode == 0 else ""
+    return next((p for p in found if p.node == node), None)
+
+
+def connect(channel: int, label: str, what: str = "cue") -> str:
+    """Connect SuperCollider's pair from `channel` on to the pair called
+    `label` (one of list_pairs(); "": the desktop's own device), and nowhere
+    else. `what` names it in the answer: what was done, for the log."""
+    there = list_pairs()
+    found = next((p for p in there if p.label == label), None) if label else default_pair(there)
     if found is None:
-        return f"cue: {label} is not there"
+        return f"{what}: {label or 'the default device'} is not there"
     ours = outputs(channel)
     listing = _run(["pw-link", "-l"])
     if listing is not None and listing.returncode == 0:
-        for port in ours:  # a cue in two places at once would confuse
+        for port in ours:  # in two places at once would confuse
             for target in links_from(listing.stdout, port):
                 _run(["pw-link", "-d", port, target])
     failed = []
@@ -137,5 +146,5 @@ def connect(channel: int, label: str) -> str:
         if done is None or (done.returncode != 0 and "File exists" not in (done.stderr or "")):
             failed.append(target)
     if failed:
-        return f"cue: could not connect {', '.join(failed)} (is SuperCollider running?)"
-    return f"cue: {ours[0]}/{ours[1].rsplit('_', 1)[1]} → {label}"
+        return f"{what}: could not connect {', '.join(failed)} (is SuperCollider running?)"
+    return f"{what}: {ours[0]}/{ours[1].rsplit('_', 1)[1]} → {found.label}"

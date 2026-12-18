@@ -12,6 +12,7 @@ from . import (
     prompts,
     scenes,
     stage,
+    theme_dialog,
 )
 from . import theme as themes
 from .blocks import find_block
@@ -30,12 +31,16 @@ class StagePart:
 
     def toggle_record_window(self) -> None:
         """Shift+F12: the window opens and closes; a recording runs on without it."""
+        if self.not_as_guest("recording"):
+            return
         if self.record_window is not None:
             self.record_window.close()
         else:
             self.open_record_window()
 
     def open_record_window(self) -> None:
+        if self.not_as_guest("recording"):
+            return
         if self.record_window is not None:
             self.record_window.window.deiconify()
             self.record_window.window.lift()
@@ -143,6 +148,7 @@ class StagePart:
                 tabs=lambda: [t.document.name for t in self.tabs],
                 presets=self.settings.get("projection_presets"),
                 save_presets=self._save_look_presets,
+                theme_names=themes.names(self.theme_dir),
             )
         return self.projection_dialog
 
@@ -171,6 +177,27 @@ class StagePart:
         if self.projection is not None:
             self.projection.set_look(look)
         self._save_settings_soon()  # a slider sends this for every step
+
+    def show_theme_maker(self, state: dict | None = None) -> None:
+        """Tools › Theme…: a theme from a few colours (theme_dialog.py)."""
+        if state is None:
+            name = self.theme_name.get()
+            state = theme_dialog.new_state(
+                theme_dialog.recipe_of(name, self.theme_dir),
+                theme_dialog.starting_name(name, self.theme_dir),
+                name,
+                stage.own_picture(stage.look_from(self.settings.get("projection")).image),
+            )
+        self.theme_maker = theme_dialog.ThemeMaker(
+            self.root, self.theme, self.theme_dir, self._theme_made, state
+        )
+
+    def _theme_made(self, name: str, state: dict) -> None:
+        """The maker applied, saved or took back a theme: switch to it, and
+        open the maker again unless it is done (the switch closes it)."""
+        self.set_theme(name)
+        if not state.get("done"):
+            self.show_theme_maker(state)
 
     def set_theme(self, name: str) -> None:
         """Switch colours by building the window again; the sound is not touched.

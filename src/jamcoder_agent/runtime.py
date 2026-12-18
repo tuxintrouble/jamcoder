@@ -38,6 +38,7 @@ from . import (
     synthcheck,
 )
 from .controllers.live_play import SAMPLE_SYNTHS
+from .protocol import FADER_UNITY
 
 ATTR_REPR_LIMIT = 80
 
@@ -1109,15 +1110,18 @@ class RenardoRuntime:
         return started
 
     def player_action(self, name: str, action: str) -> None:
-        """stop, stop_at_bar, mute (toggle) or solo (toggle)."""
+        """stop, stop_at_bar, mute (toggle), mute_on, mute_off or solo (toggle)."""
         player = self._player(name)
         if action == "stop":
             player.stop()
         elif action == "stop_at_bar":
             player.stop(1)
-        elif action == "mute":
+        elif action in ("mute", "mute_on", "mute_off"):
             with self._mute_lock:
-                if self._is_muted(name, player):
+                muted = self._is_muted(name, player)
+                if muted == (action == "mute_on") and action != "mute":
+                    return  # as it should be
+                if muted:
                     player.amplify = self._muted.pop(name)[0]
                 else:
                     before = player.__dict__.get("attr", {}).get("amplify", 1)
@@ -1709,6 +1713,10 @@ class RenardoRuntime:
         found = [self._column(name, (members or {}).get(name)) for name in names]
         self._the_mix().set_columns(names, found)
 
+    def mixer_levels(self, levels: dict[str, Any]) -> None:
+        """{name: [place 0 … 1, pan]} of the set's mix line."""
+        self._the_mix().levels({str(n): (float(v[0]), float(v[1])) for n, v in levels.items()})
+
     def device_steps(self, steps: dict) -> None:
         """What the devices' arrows and bank buttons move: {"launcher": "page"
         or "column", "mixer": the same}."""
@@ -1729,7 +1737,7 @@ class RenardoRuntime:
     def mixer_master(self) -> dict[str, Any]:
         """The master fader: its level and the control that moves it ("" none)."""
         mix = getattr(self, "_mix", None)
-        level = 1.0 if mix is None else float(mix.master_level)
+        level = FADER_UNITY if mix is None else float(mix.master_level)
         pan = 0.0 if mix is None else float(mix.master_pan)
         return {"level": round(level, 4), "pan": round(pan, 4),
                 "source": getattr(self, "_master_code", "")}  # fmt: skip

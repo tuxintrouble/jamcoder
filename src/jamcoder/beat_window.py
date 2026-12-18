@@ -30,7 +30,7 @@ from .widgets import CueSwitch, Tooltip
 
 HEAD_W = 58  # the character and … (a sample from the browser)
 TAIL_W = 64  # the sample's number and ✕
-ROW_H = 22
+ROW_H = 30  # room for the fields beside the grid
 TOP_H = 16  # the step numbers
 CELL_MIN, CELL_MAX = 10, 26
 GAP = 2  # between two cells, each side
@@ -73,7 +73,7 @@ class BeatWindow:
         self._quiet = False  # the fields are being filled, not typed in
         self.window = window = tk.Toplevel(parent, bg=theme["panel"])
         window.title("Beat editor – JamCoder")
-        window.minsize(MIN_W, 260)
+        window.minsize(MIN_W, 300)
         window.protocol("WM_DELETE_WINDOW", self.close)
         self.target = tk.StringVar(value="")
         self.steps = tk.StringVar(value="8")
@@ -131,7 +131,7 @@ class BeatWindow:
         self.lanes.set(["amp"])
 
         foot = ttk.Frame(window, style="Panel.TFrame", padding=(8, 4))
-        foot.pack(side=tk.TOP, fill=tk.X)
+        foot.pack(side=tk.BOTTOM, fill=tk.X, before=canvas)  # a low window cuts the grid, not it
         ttk.Label(foot, textvariable=self.code, style="Muted.TLabel").pack(side=tk.LEFT)
         ttk.Button(foot, text="apply", style="Small.TButton", command=self.apply).pack(
             side=tk.RIGHT
@@ -197,7 +197,7 @@ class BeatWindow:
             char = tk.StringVar(value=track.char)
             number = tk.StringVar(value=str(track.sample))
             entry = ttk.Entry(left, textvariable=char, width=2, justify="center",
-                              font=(FONT_FAMILY, 10))  # fmt: skip
+                              style="Compact.TEntry", font=(FONT_FAMILY, 10))  # fmt: skip
             entry.pack(side=tk.LEFT)
             if self._pick is not None:
                 more = tk.Label(left, text="…", bg=theme["bg"], fg=theme["muted"],
@@ -207,7 +207,7 @@ class BeatWindow:
                 Tooltip(more, lambda: "a sample from the browser", theme,
                         (FONT_FAMILY, UI_FONT_SIZE))  # fmt: skip
             field = ttk.Entry(right, textvariable=number, width=3, justify="center",
-                              font=(FONT_FAMILY, 9))  # fmt: skip
+                              style="Compact.TEntry", font=(FONT_FAMILY, 9))  # fmt: skip
             field.pack(side=tk.LEFT, padx=(0, 4))
             tip = (FONT_FAMILY, UI_FONT_SIZE)
             Tooltip(field, lambda: "sample number in its folder · |x2|", theme, tip)

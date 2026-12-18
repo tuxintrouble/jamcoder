@@ -3,6 +3,7 @@
 - `jcmix`: the mixer. `jcmix.strips(d1, b1, drums)` or `jcmix[3].bind(drums)`
   say which player or group is on which strip, for the view and every device
   that mixes (a device with the role Mixer, the faders of an APC mini).
+  `jcmix.levels(b1=-3, mute=["d2"])` is the saved mix, read by the IDE.
 - `jcpar`: the player view. `jcpar.focus(b1)`, `jcpar.page(2)`.
 - `jcctl`: the fixed controls. `jcctl.page(1, knobs=["b1.lpf"], faders=[…])`
   is a page of them; the IDE reads these lines from the text (fixed.py),
@@ -74,6 +75,15 @@ class JcMix:
         with self._lock:
             for number, target in enumerate(targets, start=1):
                 self._put(number, target)
+        return self
+
+    def levels(self, mute=(), **levels):
+        """The mix the set was saved with: faders in dB or (dB, pan). The IDE
+        writes and reads this line (mix_line.py); running it only checks it."""
+        for name, level in levels.items():
+            for value in level if isinstance(level, tuple) else (level,):
+                if value is not None and not isinstance(value, int | float):
+                    raise ValueError(f"{name}: dB, (dB, pan) or None, not {level!r}")
         return self
 
     def clear(self):

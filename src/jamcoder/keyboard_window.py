@@ -15,6 +15,7 @@ from tkinter import ttk
 from jamcoder_agent.controllers.arpeggio import PATTERNS, RATES, VELOCITIES
 
 from . import menu_guard, piano, sounds
+from . import theme as themes
 from .combo_jump import TypeJump
 from .library import BLACK_KEYS
 from .looper_window import fx_problem
@@ -282,9 +283,10 @@ class KeyboardWindow:
         if note in self.mine or note in self.remote:
             return theme["knob"]
         inside = piano.in_scale(note, self.steps, self.key_root)
+        white, black = themes.keys(theme)
         if note % 12 in BLACK_KEYS:  # dark on dark would not show a fade
-            return blend(theme["bg"], theme["fg"], IN_SCALE_BLACK) if inside else theme["bg"]
-        return theme["fg"] if inside else blend(theme["fg"], theme["panel"], OUT_OF_SCALE)
+            return blend(black, white, IN_SCALE_BLACK) if inside else black
+        return white if inside else themes.faded_white(theme, OUT_OF_SCALE)
 
     def _paint(self, note: int) -> None:
         """The key's colour, and while it is held its Renardo degree on it."""
@@ -404,7 +406,7 @@ class KeyboardWindow:
                 box[3] - 10,
                 text=letter,
                 font=(FONT_FAMILY, 8),
-                fill=theme["fg"] if black else theme["bg"],
+                fill=themes.keys(theme)[0 if black else 1],
                 tags="label",
             )
 
@@ -522,7 +524,7 @@ class KeyboardWindow:
                 side=tk.RIGHT
             )
         more = ttk.Menubutton(row, text="⋯", style="Small.TButton", takefocus=False)
-        more.pack(side=tk.RIGHT, padx=(0, 6))
+        more.pack(side=tk.RIGHT, padx=(12, 6))
         self.arp_menu = menu = tk.Menu(more, tearoff=False, bg=theme["panel"], fg=theme["fg"])
         more.configure(menu=menu)
         menu.add_command(label="→ code:", state="disabled")

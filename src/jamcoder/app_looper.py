@@ -33,7 +33,9 @@ class LooperPart:
     def _loop_values(self) -> dict:
         return {key: self.settings.get(key, value) for key, value in LOOP_SETTINGS.items()}
 
-    def show_looper(self) -> LooperWindow:
+    def show_looper(self) -> LooperWindow | None:
+        if self.not_as_guest("looper"):
+            return None
         if self.looper_window is None:
             self.looper_window = LooperWindow(
                 self.root, self.theme, self._loop_values(), self._loop_input, self.loop_rec,
@@ -93,6 +95,8 @@ class LooperPart:
     def loop_rec(self, slot: tuple[int, int] | None = None) -> None:
         """Record a take; `slot` (column, row): its player goes to that
         place of the launcher (a free pad pressed in rec arm)."""
+        if self.not_as_guest("looper"):
+            return
         if self._loop_state:
             self.say("loop: one take at a time")
             return

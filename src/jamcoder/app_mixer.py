@@ -12,9 +12,11 @@ from __future__ import annotations
 import time
 import tkinter as tk
 
+from . import mix_line
 from .mixer_panel import MixerPanel, master_column
 
 MIXER_TICK_MS = 200  # how often the columns are looked at
+MIX_TICKS = 4  # so many ticks a moved fader stays, then the set counts as changed
 LEVEL_FRESH = 0.3  # seconds a player's level counts without a new one: then silence
 STEPS_AGAIN_SECONDS = 5.0  # the devices hear what their arrows move this often
 
@@ -41,7 +43,7 @@ class MixerViewPart:
         self.mixer_view = MixerPanel(
             self._view_parent(),
             self.theme,
-            self.backend.mixer_input,
+            self.mixer_input,
             self._mix_player,
             self._mix_focus,
             lambda: self.fit_control_view(self.mixer_view),
@@ -63,11 +65,28 @@ class MixerViewPart:
     def show_mixer(self, columns: list, master: dict | None = None) -> None:
         """The backend's `mixer` event."""
         self._mix_columns = list(columns)
+        self._mix_heard()
         if isinstance(master, dict):
             self._mix_master = master
             self._show_master()
         self.mixer_players_changed()
         self.player_view_follow()  # its volume fader is the player's strip
+
+    def mixer_input(self, strip: int, kind: str, value: float | None = None) -> None:
+        """A strip moved on screen: the mixer's, for a guest the host's. Over
+        the network the strip goes by its name: the numbers may differ there."""
+        if not self._guest():
+            if kind in ("vol", "pan"):  # moved by hand: that counts, not the saved mix
+                names = (c["name"] for c in self._mix_columns or [] if c.get("strip") == strip)
+                self._mix_hand = self._mix_hand | {(self.tab, name) for name in names}
+            self.backend.mixer_input(strip, kind, value)
+            return
+        column = next((c for c in self._mix_columns or [] if c.get("strip") == strip), None)
+        name = str(column["name"]) if column is not None else ""
+        if name or kind.startswith("master"):
+            self.link.send(
+                {"t": "do", "action": "mixer", "args": {"name": name, "kind": kind, "value": value}}
+            )
 
     _master_box: tk.Frame | None = None  # the one master of the views, and its strip
     _master_one = None
@@ -89,9 +108,9 @@ class MixerViewPart:
             self._master_one = master_column(
                 box,
                 self.theme,
-                lambda unit: self.backend.mixer_input(0, "master", unit),
+                lambda unit: self.mixer_input(0, "master", unit),
                 self.learn_master,
-                lambda pan: self.backend.mixer_input(0, "master_pan", pan),
+                lambda pan: self.mixer_input(0, "master_pan", pan),
             )
         view.master_strip = self._master_one
         self._show_master()
@@ -166,6 +185,8 @@ class MixerViewPart:
     def learn_master(self, on: bool) -> None:
         """The master's right click: the next control moved moves the master
         (True), or none does (False). Kept in the settings for the next start."""
+        if self.not_as_guest("MIDI learn"):
+            return
         if not on:
             self.settings["master_source"] = ""
             self.backend.master_source("")
@@ -230,6 +251,7 @@ class MixerViewPart:
                 if sent != self._mix_sent:
                     self._mix_sent = sent
                     self.backend.mixer_columns(list(grid.columns), members)
+                self._mix_follow(tab)
             # the devices' arrows and bank buttons: a page or a column (again now and
             # then: a Renardo started anew or a device plugged in hears it too)
             steps = (self.settings.get("launcher_step") or "column",
@@ -244,6 +266,8 @@ class MixerViewPart:
             wanted = any(view is not None for view in views)  # the master's meter too
             if self._views_folded and self.looper_window is None:
                 wanted = False  # folded to its head: no meter in sight
+            if self.link is not None and self.link.is_host and self.members:
+                wanted = True  # the guests' meters are the host's
             if wanted != getattr(self, "_levels_wanted", False):
                 self._levels_wanted = wanted
                 self.backend.watch_levels(wanted)
@@ -251,6 +275,125 @@ class MixerViewPart:
         except Exception as exc:  # the mixer must not stop the window
             self.log(f"caw: mixer: {exc!r}")
         self.root.after(MIXER_TICK_MS, self._mixer_tick)
+
+    # --- the mix of the set (mix_line.py) ------------------------------------------------
+
+    _mix_tab = None  # the tab whose mix the strips have
+    _mix_done: set = set()  # its names that have their level; the others still wait
+    _mix_hand: set = set()  # (tab, strip moved) and (tab, "mute", player) by hand before that
+    _mix_differs: int = 0  # ticks the mix is not the line's
+
+    _ran_in: dict = {}  # {player: the tab that ran it last}
+
+    def mix_lost(self) -> None:
+        """The runtime is gone, its levels with it: the next one gets the set's."""
+        self._mix_tab, self._mix_columns = None, None
+        self._own_muted = frozenset()
+        self.session_names()
+
+    def _mix_of(self, tab) -> bool:
+        """The tab's mix, from its line the first time and when the line was
+        edited. False: the tab has none, or its line is half typed."""
+        if self._guest() or tab.plain or tab.language is not self.backend.language:
+            return False
+        found = mix_line.parse(tab.get_text())
+        if found is None:
+            return False
+        line = mix_line.canonical(found)
+        if line != getattr(tab, "mix_text", None):
+            first = not hasattr(tab, "mix_text")
+            tab.mix_text = line
+            if first or found.line:  # a line taken out moves no fader
+                tab.mix, tab.mix_mute = dict(found.levels), set(found.mute)
+                if tab is self._mix_tab:
+                    self._mix_done, self._mix_hand = set(), set()
+        return True
+
+    def _mix_players(self, name: str) -> list[str]:
+        column = next((c for c in self._mix_columns or [] if c["name"] == name), None)
+        return list((column or {}).get("players") or [name])
+
+    def _is_muted(self, player: str) -> bool:
+        state = self.player_states.get(player)
+        return player in self.muted_names or bool(state and state.get("muted"))
+
+    def _mix_heard(self) -> None:
+        """The strips as they are now are the tab's mix, once they have it."""
+        tab = self._mix_tab
+        if tab is None or tab not in self.tabs or self._guest():
+            return
+        for column in self._mix_columns or []:
+            if column["name"] in self._mix_done:
+                tab.mix[column["name"]] = (float(column["vol"]), float(column["pan"]))
+                for player in column.get("players") or [column["name"]]:
+                    (tab.mix_mute.add if self._is_muted(player) else tab.mix_mute.discard)(player)
+
+    def _mix_follow(self, tab) -> None:
+        """Every tick: the strips get the levels of the tab shown, each once.
+        A player another tab plays is left alone until this one runs it."""
+        if tab is not self._mix_tab:
+            self._mix_heard()  # the mix of the tab before, as it was left
+            self._mix_tab, self._mix_done, self._mix_differs = None, set(), 0
+            self._mix_hand = {item for item in self._mix_hand if item[0] is tab}
+            if not self._mix_of(tab):
+                return
+            self._mix_tab = tab
+        elif not self._mix_of(tab):
+            return
+        self._mix_heard()
+        levels = {}
+        for column in self._mix_columns or []:
+            name = column["name"]
+            players = self._mix_players(name)
+            if name in self._mix_done or any(
+                p in self.player_states and self._ran_in.get(p) is not tab for p in players
+            ):
+                continue
+            self._mix_done.add(name)
+            wanted = tab.mix.get(name, mix_line.AS_WRITTEN)
+            if wanted != (column["vol"], column["pan"]) and (tab, name) not in self._mix_hand:
+                levels[name] = wanted
+            for player in players:
+                want = player in tab.mix_mute
+                by_hand = (tab, "mute", player) in self._mix_hand
+                if self._is_muted(player) != want and not by_hand:
+                    self.backend.player_action(player, "mute_on" if want else "mute_off")
+        if levels:
+            self.backend.mixer_levels(levels)
+            self._mix_differs = 0
+            return
+        # a fader moved: unsaved, as an edit is (not while levels are on their way)
+        text = tab.get_text()
+        differs = self._mix_text(tab, text) != tab.mix_text
+        self._mix_differs = self._mix_differs + 1 if differs else 0
+        if self._mix_differs == MIX_TICKS and tab.document.path and not tab.document.dirty:
+            tab.document.dirty = True
+            self._tab_edited(tab)
+
+    @staticmethod
+    def _mix_text(tab, text: str) -> str:
+        """The line for the tab's mix now, without names the text lost."""
+        there = mix_line.named(text, mix_line.parse(text) or mix_line.Mix())
+        levels = {n: v for n, v in sorted(tab.mix.items()) if n in there}
+        return mix_line.render(levels, {n for n in tab.mix_mute if n in there})
+
+    def write_mix(self, tab) -> None:
+        """Before a set is saved: its mix into its line."""
+        if not self._mix_of(tab):
+            return
+        if tab is self._mix_tab:
+            self._mix_heard()
+        text = tab.get_text()
+        line = self._mix_text(tab, text)
+        if line == tab.mix_text:
+            return  # also a line laid out by hand stays as it is
+        edit = mix_line.change(text, mix_line.parse(text), line)
+        tab.mix_text = line
+        if edit is not None:
+            cursor = tab.text.index("insert")
+            tab.replace_ranges([edit[:2]], edit[2])
+            tab.text.mark_set("insert", cursor)
+            tab.flush_local()  # or it counts as an edit after the save
 
     def levels_event(self, levels: dict) -> None:
         """The agent's `levels`: {player: [peak, rms]}."""
@@ -280,6 +423,9 @@ class MixerViewPart:
                 view.master_strip.bar.show(*master[:2])
 
     def _mix_player(self, name: str, action: str) -> None:
+        if action == "cue" and self._guest():
+            self.say("cue: the host's sound")
+            return
         if action == "cue":  # at the next bar if it plays
             cued = name in self.cued_names
             self.backend.cue([name], not cued)

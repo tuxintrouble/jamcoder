@@ -94,6 +94,7 @@ class Look:
     slide_fade: float = 1.0  # beats the change takes; 0 = a cut
     # per code area, in layout order: the name of the tab it shows; "" = the current one
     code_tabs: tuple[str, ...] = ()
+    theme: str = ""  # a theme of its own (its name); "" = the editor's
 
     def as_dict(self) -> dict:
         return asdict(self)
@@ -131,6 +132,7 @@ def look_from(data) -> Look:
     elif data.get("camera") == "off" and "camera" in leaves(panels):
         panels = with_kinds(panels, [k if k != "camera" else "empty" for k in leaves(panels)])
     return Look(
+        theme=str(data.get("theme") or "").strip(),
         text=data.get("text") if data.get("text") in TEXT_MODES else default.text,
         text_colour=colour if _COLOUR.match(colour) else "",
         cycle_seconds=number("cycle_seconds", 1, 600),
@@ -257,6 +259,13 @@ def background_picture(image: str, background: str, assets) -> tuple[str, bool]:
         return "", False
     name = name if name in WALLPAPERS else WALLPAPERS[0]
     return str(Path(assets) / wallpaper_file(name)), name in WITH_LOGO
+
+
+def own_picture(image: str) -> str:
+    """A Look.image that is a picture file of one's own, else ""."""
+    if not image or image in (NO_IMAGE, CAMERA) or image.startswith((OURS, SLIDES)):
+        return ""
+    return image if Path(image).is_file() else ""
 
 
 def camera_place(look) -> str:

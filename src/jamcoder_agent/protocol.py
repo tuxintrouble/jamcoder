@@ -87,6 +87,7 @@ REQUESTS: dict[str, tuple[str, ...]] = {
     "loop_input": ("on", "channel", "stereo", "gain", "monitor", "fx"),
     "launcher": ("columns", "lights", "device", "members", "buttons", "dim"),
     "mixer_columns": ("columns", "members"),
+    "mixer_levels": ("levels",),
     "device_steps": ("launcher", "mixer"),
     "mixer_input": ("strip", "kind", "value"),
     "instrument_page": ("player", "values", "mode", "page"),
@@ -259,3 +260,36 @@ def event(name: str, /, **fields: Any) -> dict[str, Any]:
     if name not in EVENT_NAMES:
         raise ProtocolError(f"unknown event: {name}")
     return {"type": "event", "event": name, **fields}
+
+
+# --- a mixer strip's fader: its place (0 … 1) and the volume it gives ------------
+
+FADER_UNITY = 0.8  # the place of 0 dB: the player as written; above it louder
+FADER_TOP_DB = 6.0  # dB at the top
+FADER_KNEE = 0.25  # below this place the volume fades straight down to silence
+
+
+def _fader_db(unit: float) -> float:
+    return (unit - FADER_UNITY) / (1 - FADER_UNITY) * FADER_TOP_DB
+
+
+def fader_gain(unit: float) -> float:
+    """The volume (amplify) of a strip's fader at `unit`: 0 dB at FADER_UNITY,
+    +6 dB at the top, even steps in dB down to the knee, then straight to 0,
+    as a mixing desk's fader."""
+    unit = max(0.0, min(1.0, float(unit)))
+    if unit >= FADER_KNEE:
+        return 10 ** (_fader_db(unit) / 20)
+    return unit / FADER_KNEE * 10 ** (_fader_db(FADER_KNEE) / 20)
+
+
+def fader_unit(gain: float) -> float:
+    """The place of the fader for a volume, fader_gain backwards."""
+    import math
+
+    knee = fader_gain(FADER_KNEE)
+    gain = max(0.0, float(gain))
+    if gain <= knee:
+        return gain / knee * FADER_KNEE
+    unit = FADER_UNITY + 20 * math.log10(gain) / FADER_TOP_DB * (1 - FADER_UNITY)
+    return max(0.0, min(1.0, unit))

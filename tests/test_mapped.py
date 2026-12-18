@@ -8,6 +8,7 @@ from helpers import Var
 from test_controls import controls  # noqa: F401 - the fixture, with stand-ins for Renardo
 
 from jamcoder_agent.controllers import device_files, jcmix, mapped, roles
+from jamcoder_agent.protocol import FADER_UNITY
 
 NANO = device_files.mapping(device_files.load(mapped.DEVICES / "korg_nanokontrol2.json"))
 
@@ -239,7 +240,7 @@ def test_a_device_with_16_columns_turns_banks_of_16(heard):
     }  # fmt: skip
     box.handle(15, 127)  # fader 16 of bank 2: strip 32, at 1.0 already, caught at once
     box.handle(15, 64)
-    assert mix.strips[31].vol.value == 64 / 127 and mix.strips[15].vol.value == 1.0
+    assert mix.strips[31].vol.value == 64 / 127 and mix.strips[15].vol.value == FADER_UNITY
     box.handle(58, 127)
     box.handle(58, 127)
     assert box.bank == 3  # 64 strips: four banks of 16, round

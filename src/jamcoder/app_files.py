@@ -58,7 +58,8 @@ class FilesPart:
         )
         tab.auto_complete = self._complete_after()
         tab.auto_pair = bool(self.settings.get("auto_pair", True))
-        tab.note_keys = bool(self.settings.get("note_keys", True))
+        tab.note_heights = bool(self.settings.get("note_heights", True))
+        tab.note_result = str(self.settings.get("note_result") or "layer")
         tab.set_ruler(ruler(self.settings.get("ruler", 80)))
         tab.set_gutter(self.show_player_strip.get(), bool(self.settings.get("line_numbers", True)))
         tab.history = scenes.History()
@@ -208,6 +209,39 @@ class FilesPart:
             self.log(f"caw: unsaved changes found for {path.name} (File > Restore autosave)")
         return tab
 
+    def _remember_tabs(self) -> None:
+        """The open files and the one in front, for the next start. A guest's
+        shared tab and tabs never saved are no files: left out."""
+        files = [t for t in self.tabs if t.document.path and t is not self.session_tab]
+        self.settings["open_tabs"] = [str(t.document.path) for t in files]
+        self.settings["open_tab"] = str(self.tab.document.path) if self.tab in files else ""
+
+    def open_at_start(self, names: list[str], reopen: bool = True) -> None:
+        """The last time's tabs, then the files asked for, in front of them."""
+        if reopen:
+            self.reopen_tabs()
+        for name in names:
+            self.open_file(Path(name))
+
+    def reopen_tabs(self) -> None:
+        """The files of the last time again (settings, *reopen tabs*); one
+        that is gone is named in the console."""
+        paths = self.settings.get("open_tabs")
+        if not self.settings.get("reopen_tabs", True) or not isinstance(paths, list):
+            return
+        recent = self.settings.get("recent_files")  # nothing new was opened: their order stays
+        for path in map(Path, map(str, paths)):
+            if path.is_file():
+                self.open_file(path)
+            else:
+                self.log(f"caw: not reopened, gone: {path}\n")
+        front = str(self.settings.get("open_tab") or "")
+        for tab in self.tabs:
+            if front and str(tab.document.path) == front:
+                self.notebook.select(tab)
+        if recent is not None:
+            self.settings["recent_files"] = recent
+
     def _note_recent(self, path: Path) -> None:
         recent = documents.recent_files(self.settings.get("recent_files"), str(path))
         if recent != self.settings.get("recent_files"):
@@ -293,6 +327,7 @@ class FilesPart:
         return answer == "overwrite"
 
     def _write(self, tab: EditorTab, path: Path) -> bool:
+        self.write_mix(tab)
         try:
             document = tab.document
             documents.write_file(path, tab.get_text(), document.encoding, document.newline)
@@ -390,6 +425,8 @@ class FilesPart:
         self.font_size = documents.clamp_font(size)
         for tab in self.tabs:
             tab.set_font_size(self.font_size)
+        self.settings["editor_font_size"] = self.font_size  # kept for the next start
+        self._save_settings()
         self.say(f"font {self.font_size}")
 
     def _set_synths(self, synths: list[dict]) -> None:

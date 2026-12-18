@@ -34,11 +34,11 @@ def pad_look(state: str, colour: str, back: str, error: str, phase: bool) -> tup
     if state == "playing":
         return tint, "#000000"
     if state == "partly":
-        return mix(tint, back, 0.75), "#000000"
+        return mix(tint, back, 0.85), "#000000"
     if state == "starting":
-        return (tint if phase else mix(tint, back, 0.25)), "#000000"
+        return (tint if phase else mix(tint, back, 0.4)), "#000000"
     if state == "stopping":
-        return (mix(tint, back, 0.55) if phase else back), "#000000"
+        return (mix(tint, back, 0.7) if phase else back), "#000000"
     if state == "clip":
-        return mix(tint, back, 0.45), "#000000"
+        return mix(tint, back, 0.65), "#000000"
     return back, "#606060"

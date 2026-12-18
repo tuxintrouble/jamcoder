@@ -7,11 +7,11 @@ from __future__ import annotations
 from . import launcher, track_colours
 from .blocks import Block, find_block
 from .editor import EditorTab
+from .editor_shared import CLIP_MARK
 from .launcher_panel import LauncherPanel
 
 GRID_KINDS = ("grid",)  # pad controllers (launch_grid.py)
 LAUNCH_TICK_MS = 120  # how often the grid's lights are worked out
-CLIP_MARK = "clip:"  # a Tk mark per player: the block it ran last
 
 
 class LauncherPart:
@@ -342,6 +342,7 @@ class LauncherPart:
             text = tab.get_text()
             for player in tab.current_players():  # not the last lint's: it may be behind
                 if block.first_line <= player.line <= block.last_line:
+                    self._ran_in = {**self._ran_in, player.name: tab}  # its mix counts (mixer)
                     found = find_block(text, player.line)
                     if found is not None:
                         tab.text.mark_set(CLIP_MARK + player.name, f"{found.first_line}.0")

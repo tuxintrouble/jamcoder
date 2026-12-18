@@ -12,6 +12,8 @@ its colour.
 
 Colours are names, so that pad controllers can light them too (their
 palettes know these names, see jamcoder_agent/controllers/launch_grid.py).
+On screen they are PALETTE, as on the device, in every theme: they are
+content, not looks.
 """
 
 from __future__ import annotations
@@ -37,6 +39,9 @@ PALETTE = {
     "pink": "#f2779f",
     "white": "#d8d8d8",
 }
+SCREEN = PALETTE  # on screen as on the devices' pads, whatever the theme
+
+
 ALIASES = {
     "violet": "purple",
     "rose": "pink",
@@ -83,8 +88,9 @@ def colour_name(word: str) -> str | None:
 
 
 def hex_of(colour: str, default: str = "") -> str:
-    """#rrggbb of a colour name ("" or an unknown name: `default`)."""
-    return PALETTE.get(colour_name(colour) or "", default) if colour else default
+    """#rrggbb of a colour name as a mark on screen ("" or an unknown name:
+    `default`)."""
+    return SCREEN.get(colour_name(colour) or "", default) if colour else default
 
 
 @lru_cache(maxsize=8)

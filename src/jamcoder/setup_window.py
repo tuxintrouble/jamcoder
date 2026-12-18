@@ -11,7 +11,7 @@ from collections.abc import Callable
 from tkinter import ttk
 
 from . import setup_check
-from .theme import FONT_FAMILY, UI_FONT_SIZE
+from .theme import UI_FONT_FAMILY, UI_FONT_SIZE
 
 POLL_MS = 60
 MARKS = {"ok": "✓", "missing": "✗", "optional": "–"}
@@ -47,7 +47,7 @@ class SetupDialog:
         self.rows.pack(fill=tk.X, pady=(10, 8))
         self.log = tk.Text(
             window, height=8, width=78, bg=theme["bg"], fg=theme["muted"], bd=0,
-            highlightthickness=0, padx=8, pady=6, font=(FONT_FAMILY, UI_FONT_SIZE), wrap="word",
+            highlightthickness=0, padx=8, pady=6, font=(UI_FONT_FAMILY, UI_FONT_SIZE), wrap="word",
         )  # fmt: skip
         self.log.pack(fill=tk.BOTH, expand=True)
         self.log.configure(state="disabled")
@@ -116,7 +116,7 @@ class SetupDialog:
             colour = {"ok": theme["ok"], "missing": theme["error"], "optional": theme["muted"]}
             tk.Label(
                 self.rows, text=MARKS[state], fg=colour[state], bg=theme["panel"],
-                font=(FONT_FAMILY, UI_FONT_SIZE, "bold"),
+                font=(UI_FONT_FAMILY, UI_FONT_SIZE, "bold"),
             ).grid(row=row * 2, column=0, sticky="nw", padx=(0, 8))  # fmt: skip
             ttk.Label(self.rows, text=item.label, style="Heading.TLabel").grid(
                 row=row * 2, column=1, sticky="w", padx=(0, 14)

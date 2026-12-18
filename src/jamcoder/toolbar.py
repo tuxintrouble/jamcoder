@@ -108,9 +108,15 @@ class Toolbar:
         _label, keys, _seqs, command, path = entry
         button = tk.Canvas(frame, width=size, height=size, bg=theme["panel"],
                            highlightthickness=0, cursor="hand2")  # fmt: skip
-        icons.draw(button, item.icon, size, theme["fg"], theme["error"])
+        # calm as the rest of the bar (muted, the red dot too); under the
+        # mouse in the text colour and with its red
+        icons.draw(button, item.icon, size, theme["muted"], theme["muted"])
         button.pack(side=tk.LEFT, padx=(0, 5), pady=1)
         hover_ring(button, theme)
+        button.bind("<Enter>", lambda e, b=button, i=item.icon: icons.draw(
+            b, i, size, theme["fg"], theme["error"]), add="+")  # fmt: skip
+        button.bind("<Leave>", lambda e, b=button, i=item.icon: icons.draw(
+            b, i, size, theme["muted"], theme["muted"]), add="+")  # fmt: skip
         Tooltip(button, f"{path} · {keys}" if keys else path, theme, self.font)
         button.bind("<ButtonPress-1>", lambda e, k=key: self._press(e, ("item", k)))
         button.bind("<B1-Motion>", self._motion)

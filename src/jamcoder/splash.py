@@ -9,7 +9,7 @@ import time
 import tkinter as tk
 
 from . import __version__, icon
-from .theme import FONT_FAMILY
+from .theme import UI_FONT_FAMILY
 
 WIDTH, HEIGHT, RADIUS = 520, 250, 26
 MIN_SECONDS = 3.0  # shown at least this long, or it only flickers
@@ -191,14 +191,14 @@ class Splash:
         )
         canvas.create_rectangle(209, 160, 209 + 44, 164, fill=AMBER, width=0)
         self._status = canvas.create_text(
-            32, HEIGHT - 26, text="starting", fill=MUTED, font=(FONT_FAMILY, -13), anchor="w"
+            32, HEIGHT - 26, text="starting", fill=MUTED, font=(UI_FONT_FAMILY, -13), anchor="w"
         )
         canvas.create_text(
             WIDTH - 32,
             HEIGHT - 26,
             text=__version__,
             fill=MUTED,
-            font=(FONT_FAMILY, -13),
+            font=(UI_FONT_FAMILY, -13),
             anchor="e",
         )
         window.bind("<Button-1>", lambda e: self.close())

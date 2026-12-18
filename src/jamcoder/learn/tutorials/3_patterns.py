@@ -3,8 +3,8 @@
 # Lists are patterns. Renardo repeats them, each keyword on its own.
 # Alt+I on a pattern shows its first values.
 
-# While you type a note list a small keyboard opens beside the cursor:
-# each semitone with the number Renardo plays; ↑ ↓ and Enter write one.
+# While you type a note list a small stroke at each number shows how
+# high the note sounds; the notes of a chord stand over each other.
 # Ctrl+Alt+I on a line opens the piano roll: notes on a grid, drag and
 # click, "apply" writes them back.
 
@@ -14,7 +14,8 @@ p1 >> pluck([0, 2, 4], dur=[1/2, 1/4])
 # A list inside a list alternates; a tuple is a chord.
 p1 >> pluck([0, [2, 3], (4, 6)], dur=1/2)
 
-# P[...] is a pattern you can calculate with.
+# P[...] is a pattern you can calculate with. With the cursor in it the
+# notes you typed are pale, what it plays lies over them: 0 3 4 1 2 5.
 p1 >> pluck(P[0, 2, 4] + [0, 1], dur=1/2)
 
 # Ready-made patterns: PDur spreads 3 hits over 8 steps.

@@ -7,7 +7,7 @@ from pathlib import Path
 from tkinter import ttk
 
 from . import __author__, __license__, __version__, icon
-from .theme import FONT_FAMILY, UI_FONT_SIZE
+from .theme import FONT_FAMILY, UI_FONT_FAMILY, UI_FONT_SIZE
 
 YEAR = 2026
 LICENCE_NAME = "GNU General Public License, version 3 or later"
@@ -18,6 +18,15 @@ NOTICE = (
 )
 URL = "https://www.gnu.org/licenses/gpl-3.0.html"
 HOME = "https://github.com/tuxintrouble/jamcoder"  # source, releases, questions
+MANUAL = "docs/pdf/JamCoder-Manual.pdf"  # in the project folder and on GitHub
+
+
+def manual(root: Path = Path(__file__).parents[2]) -> Path | None:
+    """The manual beside the source; None where only the package is installed."""
+    path = root / MANUAL
+    return path if path.is_file() else None
+
+
 # What JamCoder runs or uses without containing it. Programs it starts:
 PROGRAMS = (
     ("Renardo", "CC BY-SA 4.0"),
@@ -87,7 +96,7 @@ class AboutDialog:
             text=f"live coding audio workstation\n{copyright_line()}",
             bg=panel,
             fg=muted,
-            font=(FONT_FAMILY, UI_FONT_SIZE),
+            font=(UI_FONT_FAMILY, UI_FONT_SIZE),
             justify="left",
             anchor="w",
         ).grid(row=1, column=1, columnspan=2, sticky="nw", pady=(0, 12))
@@ -105,7 +114,7 @@ class AboutDialog:
             text=NOTICE,
             bg=panel,
             fg=muted,
-            font=(FONT_FAMILY, UI_FONT_SIZE),
+            font=(UI_FONT_FAMILY, UI_FONT_SIZE),
             wraplength=430,
             justify="left",
         ).grid(row=row, column=1, columnspan=2, sticky="w", pady=(12, 0))

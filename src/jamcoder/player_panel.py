@@ -66,6 +66,7 @@ class PlayerPanel(tk.Frame):
         self.on_pan = on_pan or (lambda pan: None)
         self.on_learn: Callable[[str], None] | None = None  # right click, *learn*
         self.on_sort: Callable[[], None] | None = None  # the head's *sort*
+        self.on_all: Callable[[], None] | None = None  # the head's *all*
         self.on_fix: Callable[[str, str], None] | None = None  # *to controls*: (name, row)
         self.on_remove: Callable[[str], None] | None = None  # *remove*: out of the line
         self.on_add: Callable[[], None] | None = None  # the head's "+"
@@ -128,6 +129,11 @@ class PlayerPanel(tk.Frame):
         sort = self._button(head, "as in code", lambda: self.on_sort and self.on_sort())
         sort.pack(side="right", padx=(0, PAD))
         Tooltip(sort, lambda: "the controls in the code's order again", theme, self.font)
+        every = self._button(head, "all", lambda: self.on_all and self.on_all())
+        every.pack(side="left", padx=(PAD, 0))  # beside the title: the middle is the fold arrow's
+        Tooltip(every, lambda: "every parameter of the synth, also what the line does not name "
+                               "(dimmed); moving one writes it", theme, self.font)  # fmt: skip
+        self.all_button = every
 
         body = tk.Frame(self, bg=theme["panel"])
         body.pack(fill="both", expand=True, pady=(HALF, 0))
@@ -406,6 +412,13 @@ class PlayerPanel(tk.Frame):
         if self._blink_job is None:
             self.phase = True
 
+    def set_all(self, on: bool) -> None:
+        """*all* lit while the synth's other parameters are shown too."""
+        theme = self.theme
+        self.all_button.configure(
+            bg=theme["fg"] if on else theme["bg"], fg=theme["bg"] if on else theme["fg"]
+        )
+
     def _show_cell(self, index: int, cell: dict, entry) -> None:
         cell["param"] = entry[0].name if entry is not None else ""
         if entry is None:  # an empty place takes no room: the controls sit together
@@ -419,7 +432,8 @@ class PlayerPanel(tk.Frame):
             self.locked[param.name] = (index, param, kind)
         cell["name"].configure(text=param.name[:NAME_CHARS])
         cell["value"].configure(text=pp.text(value) if movable else kind)
-        cell["knob"].show(None if value is None else param.unit(value), untouched=not movable)
+        cell["knob"].show(None if value is None else param.unit(value),
+                          untouched=not movable or kind == pp.UNSET)  # fmt: skip
 
     def pickup(self, control: str, slot: int) -> None:
         """A device's control (fader or knob, slot 1-8) took its value over."""

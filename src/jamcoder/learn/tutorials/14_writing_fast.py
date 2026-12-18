@@ -49,8 +49,9 @@ d2 >> play("o", dur=PDur(3, 8), amp=0.7)
 # Typing : where a value goes lists every macro that fits; Code > Macros
 # shows them all, "New macro…" makes your own (a small file).
 
-# Notes: while you type a note list, a small keyboard opens beside the
-# cursor, every semitone with the number Renardo plays; ↑ ↓ and Enter.
+# Notes: while you type a note list, a small stroke at each number shows
+# how high the note sounds, chords one over the other. In P[0, 2, 4] + 2
+# what plays lies over the notes typed, which turn pale.
 
 # Snippets: Ctrl+K inserts one (drums, bassline, every, external synth …),
 # Tab goes from value to value. Select lines and Ctrl+Alt+N: your own.

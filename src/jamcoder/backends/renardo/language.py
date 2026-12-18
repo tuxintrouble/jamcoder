@@ -35,6 +35,41 @@ HELP_PRESETS = 12  # a synth's help lists at most this many of its presets
 
 # Player keywords that every synth takes, most used first.
 COMMON = ("dur", "amp", "oct", "sus", "pan", "delay", "blur", "amplify", "scale", "root")
+# every player takes these, whatever its synth (renardo_lib/Players.py: keywords,
+# envelope_keywords, base_attributes, alias)
+PLAYER_KEYWORDS = frozenset(
+    [
+        "degree",
+        "oct",
+        "freq",
+        "dur",
+        "delay",
+        "buf",
+        "blur",
+        "amplify",
+        "scale",
+        "bpm",
+        "sample",
+        "spack",
+        "env",
+        "atk",
+        "decay",
+        "rel",
+        "legato",
+        "curve",
+        "gain",
+        "sus",
+        "fmod",
+        "pan",
+        "rate",
+        "amp",
+        "midinote",
+        "channel",
+        "pitch",
+        "char",
+        "root",
+    ]
+)
 PLAYER_LETTERS = {"d": "drums", "b": "bass", "p": "pads", "l": "lead", "k": "keys"}
 TEMPLATES = {
     "play": '("${1:x-o-}", dur=${2:1/2}, amp=${3:0.8}, sample=${4:0})',
@@ -117,6 +152,7 @@ VIEW_CALLS = {
     "jcmix": {
         "strips": "strips(d1, b1, drums): which player is on which strip",
         "clear": "no strip bound: all follow the text",
+        "levels": "levels(b1=-3): the saved mix, in dB; JamCoder writes it",
     },
     "jcmix[]": {"bind": "bind(drums): this strip is a player or group", "unbind": "free again"},
     "jcpar": {"focus": "focus(b1): show this player", "page": "page(2): turn to a page"},
@@ -307,6 +343,9 @@ CONTROLLER_ATTRS = {
 }
 
 
+_DOTTED = re.compile(r"\b(Clock|Scale|Root|jcmix|jcpar|jcctl|jclaunch|jcmidi)(\[\s*\d+\s*\])?\.\Z")
+
+
 class RenardoLanguage(Language):
     def __init__(self) -> None:
         super().__init__(name="renardo")
@@ -333,6 +372,7 @@ class RenardoLanguage(Language):
         self.synths = {s["name"]: dict(s.get("args") or {}) for s in synths}
         self.synth_files = {s["name"]: str(s["file"]) for s in synths if s.get("file")}
         self._synth_params = {s["name"]: list(s.get("params") or []) for s in synths}
+        self._lint_key = None  # the check knows the synths' parameters
 
     def set_attributes(
         self, attributes: list[str], effects: dict[str, dict], names: list[str] | None = None
@@ -343,6 +383,7 @@ class RenardoLanguage(Language):
         if names:
             self.renardo_names = frozenset(names) | RENARDO_NAMES
         self.effects = {name: dict(args or {}) for name, args in effects.items()}
+        self._lint_key = None
 
     def effect_params(self) -> list[str]:
         seen: dict[str, None] = {}
@@ -387,9 +428,8 @@ class RenardoLanguage(Language):
                 return self._bounce(context[call[0] + 1 :], "\n".join(lines), prefix, start)
             return None
 
-        found = self._dotted(head, prefix, start)
-        if found is not None:
-            return found
+        if _DOTTED.search(head):  # Scale.  Clock.: only what they have, never other words
+            return self._dotted(head, prefix, start)
 
         if _CONTROL_DOT.search(head):  # jcmidi.cc(21).  jckey.volume.  apf[1].
             # a pad is there to be pressed; a knob to be read
@@ -429,12 +469,10 @@ class RenardoLanguage(Language):
         ]
         return Completion(start, items) if items else None
 
-    def _dotted(self, head: str, prefix: str, start: int):
+    def _dotted(self, head: str, prefix: str, start: int) -> Completion | None:
         """What Clock., Scale. and Root. have (renardo_lib's TempoClock,
         Scale and Root): Clock.bpm, Scale.minor, Root.default."""
-        dotted = re.search(
-            r"\b(Clock|Scale|Root|jcmix|jcpar|jcctl|jclaunch|jcmidi)(\[\s*\d+\s*\])?\.\Z", head
-        )
+        dotted = _DOTTED.search(head)
         if dotted is None:
             return None
         name = dotted.group(1) + ("[]" if dotted.group(2) else "")
@@ -1009,6 +1047,20 @@ class RenardoLanguage(Language):
             return found
         return [[name, value] for name, value in self.synths.get(synth, {}).items()]
 
+    def unheard(self, call: PlayerCall) -> list[str]:
+        return self._unheard(call.synth, call.values)
+
+    def _unheard(self, synth: str, names) -> list[str]:
+        """Those of `names` that nothing hears. Only where the synth's own
+        arguments (its file) and Renardo's effects are known, else none."""
+        own = getattr(self, "_synth_params", {}).get(synth)
+        if not own or not self.effects or synth in NOT_SYNTHDEFS | STRING_SYNTHS:
+            return []
+        heard = {str(p[0]) for p in own} | set(self.synths.get(synth, {}))
+        heard |= PLAYER_KEYWORDS | set(self.attributes) | set(self.params)
+        heard |= set(self.effects) | {n for args in self.effects.values() for n in args}
+        return [name for name in names if name not in heard]
+
     def player_call(self, text: str, line: int) -> PlayerCall | None:
         for first_line, source in _blocks(text):
             last = first_line + source.count("\n")
@@ -1233,6 +1285,13 @@ class RenardoLanguage(Language):
                     and synth not in NOT_SYNTHDEFS | STRING_SYNTHS
                 ):
                     add(call.func, f"unknown synth {synth}")
+                self._check_unheard(call, synth, add)
+
+    def _check_unheard(self, call: ast.Call, synth: str, add) -> None:
+        unheard = set(self._unheard(synth, [k.arg for k in call.keywords if k.arg]))
+        for keyword in call.keywords:
+            if keyword.arg in unheard and keyword.arg != "att":  # told above
+                add(keyword, f"{keyword.arg}: not in {synth}")
 
 
 # player targets that are no SynthDef, so no synth list has them:

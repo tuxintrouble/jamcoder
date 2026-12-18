@@ -12,7 +12,7 @@ from tkinter import ttk
 from typing import TYPE_CHECKING
 
 from . import finding
-from .theme import FONT_FAMILY, UI_FONT_SIZE
+from .theme import UI_FONT_FAMILY, UI_FONT_SIZE
 from .tkindex import offset
 from .widgets import Tooltip
 
@@ -47,7 +47,7 @@ class FindBar:
         )
         word = ttk.Checkbutton(frame, text="word", variable=self.word, command=self.update)
         word.grid(row=0, column=5, padx=(8, 0))
-        Tooltip(word, lambda: "whole word: d1, not d12", tab.theme, (FONT_FAMILY, UI_FONT_SIZE))
+        Tooltip(word, lambda: "whole word: d1, not d12", tab.theme, (UI_FONT_FAMILY, UI_FONT_SIZE))
         ttk.Label(frame, textvariable=self.count, width=10).grid(row=0, column=6, padx=8)
         ttk.Button(frame, text="×", width=2, style="Small.TButton", command=self.close).grid(
             row=0, column=7

@@ -74,3 +74,31 @@ def test_own_file_starts_as_a_copy_of_the_built_in_ones(tmp_path):
     assert json.loads(path.read_text()) == sounds.load(None)["pluck"]
     path.write_text("{}")
     assert sounds.own_file(tmp_path, "pluck").read_text() == "{}"  # there: left as it is
+
+
+def test_keywords_on_lines_of_their_own_leave_no_blank_line():
+    body = "    [(-2, 0, 2)],\n    dur=4,\n    amp=[1,\n         0],\n    mix=0.4\n"
+    code = f"k1 >> pluck(\n{body})\nx = 1"
+    call = sounds.find(code, 1)
+    assert sounds.of_line(code, call) == {"amp": "[1, 0]", "mix": "0.4"}
+    first, last, new, close = sounds.without(code, 1, {"amp"})
+    assert (first, last) == (1, 7)  # the lines replaced, though the new ones are fewer
+    assert new == "k1 >> pluck(\n    [(-2, 0, 2)],\n    dur=4,\n    mix=0.4,\n)" and close == (5, 0)
+    new = sounds.without(code, 1, {"mix", "amp"})[2]
+    assert new == "k1 >> pluck(\n    [(-2, 0, 2)],\n    dur=4,\n)"
+    assert sounds.own_lines("    dur=4,", {"amp": "1", "pan": "0"}) == (
+        "    amp=${1:1},\n    pan=${2:0},\n"
+    )
+
+
+def test_the_other_editors_write_such_calls_too():
+    from jamcoder import sample_edit as se
+
+    lines = ["d1 >> play(", '    "x-o-",', "    dur=1,  # slow", ")"]
+    row, start, end, new = se.last_in(lines, (4, 0), "pan=1")
+    assert (row, lines[row - 1][:start] + new + lines[row - 1][end:]) == (
+        3, "    dur=1, pan=1,  # slow",
+    )  # fmt: skip
+    assert se.last_in(["f(x=1)"], (1, 5), "y=2") == (1, 5, 5, ", y=2")
+    assert se.last_in(["f()"], (1, 2), "y=2") == (1, 2, 2, "y=2")
+    assert se.no_blanks(["a", "  ", ""], ["a", "  x=1,", ""]) == ["a", ""]

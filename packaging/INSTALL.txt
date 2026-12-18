@@ -1,7 +1,7 @@
 JamCoder
 ========
 
-A live coding DAW. It plays Renardo.
+A live coding audio workstation. It plays Renardo.
 
 
 1. Install Renardo first

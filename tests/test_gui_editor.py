@@ -897,7 +897,7 @@ def test_settings_are_under_tools_the_engine_under_run(app):
         return [menu.entrycget(i, "label") for i in range(menu.index("end") + 1)
                 if menu.type(i) not in ("separator", "cascade")]  # fmt: skip
 
-    assert labels("Tools")[-2:] == ["Settings…", "Projection settings…"]
+    assert labels("Tools")[-3:] == ["Settings…", "Theme…", "Projection settings…"]
     assert labels("Run")[-2:] == ["Restart engine", "Keep engine running on quit"]
     assert "Settings" not in titles and "Engine" not in titles
 

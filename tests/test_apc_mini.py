@@ -5,6 +5,7 @@ from helpers import Player, Var
 
 from jamcoder_agent import controllers, protocol
 from jamcoder_agent.controllers import apc_mini, jcmix, launch_grid, launchpad
+from jamcoder_agent.protocol import FADER_UNITY, fader_gain
 
 
 @pytest.fixture(autouse=True)
@@ -102,11 +103,11 @@ def test_faders_set_the_columns_volume(apc):
     apc.set_columns(["d1", "b1"], [d1, b1])
     assert "amplify" not in d1.attr  # the shared mixer's strips: nothing till moved
     apc.set_control("fader", 1, 0.5)  # nobody moved it yet: at once
-    assert d1.attr["amplify"] is apc.amps[0] and apc.amps[0].value == 0.5
+    assert d1.attr["amplify"] is apc.amps[0] and apc.amps[0].value == fader_gain(0.5)
     assert apc.shared is jcmix.shared() and apc.shared.names[:2] == ["d1", "b1"]
     apc.set_control("fader", 9, 0.5)  # master: the output's, no column's amplify
-    assert apc.shared.master_level == 0.5 and apc.amps[0].value == 0.5
-    assert apc.snapshot()["faders"][:2] == [0.5, 1.0]
+    assert apc.shared.master_level == 0.5 and apc.amps[0].value == fader_gain(0.5)
+    assert apc.snapshot()["faders"][:2] == [0.5, FADER_UNITY]  # b1: 0 dB
     assert apc.snapshot()["columns"][:3] == ["d1", "b1", ""]
 
 
@@ -120,9 +121,9 @@ def test_a_fader_catches_a_strip_the_view_moved(apc, monkeypatch):
     apc.set_control("fader", 1, 0.2)
     apc.shared.set(0, "vol", 0.8)  # the mixer view
     apc.set_control("fader", 1, 0.3)  # far from 0.8: not yet
-    assert apc.amps[0].value == 0.8 and heard == []
+    assert apc.amps[0].value == fader_gain(0.8) and heard == []
     apc.set_control("fader", 1, 0.81)  # caught, and it lights up on screen
-    assert apc.amps[0].value == 0.81
+    assert apc.amps[0].value == fader_gain(0.81)
     assert heard == [{"event": "pickup", "device": "APC mini mk2", "mode": "mixer",
                       "control": "fader", "slot": 1}]  # fmt: skip
 
@@ -272,9 +273,9 @@ def test_a_group_column_from_the_text_has_its_fader_and_the_master(apc):
     amp = apc.amps[1]
     apc.set_control("fader", 2, 0.5)
     assert d1.attr["amplify"] is amp and d2.attr["amplify"] is amp
-    assert amp.value == 0.5
+    assert amp.value == fader_gain(0.5)
     apc.set_control("fader", 9, 0.25)  # master: the output's
-    assert amp.value == 0.5 and apc.shared.master_level == 0.25
+    assert amp.value == fader_gain(0.5) and apc.shared.master_level == 0.25
 
 
 def test_pages_of_eight_columns_and_rows(apc):
@@ -313,10 +314,10 @@ def test_pages_of_eight_columns_and_rows(apc):
     apc.press("shift", False)
     assert apc.offset == [8, 0] and apc.heard[-1]["pad"] == [10, 1] and apc.heard[-1]["other"]
     apc.set_control("fader", 2, 0.5)  # fader 2 is column 10 now
-    assert apc.amps[9].value == 0.5 and apc.amps[1].value != 0.5
+    assert apc.amps[9].value == fader_gain(0.5) and apc.amps[1].value != fader_gain(0.5)
     assert apc.snapshot()["faders"][1] == 0.5 and apc.snapshot()["offset"] == [8, 0]
     apc.set_control("fader", 9, 0.75)  # the master: every page, the output's
-    assert apc.amps[9].value == 0.5 and apc.shared.master_level == 0.75
+    assert apc.amps[9].value == fader_gain(0.5) and apc.shared.master_level == 0.75
 
 
 def test_without_a_mixer_the_faders_are_free_and_learnable():

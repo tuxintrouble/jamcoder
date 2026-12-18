@@ -18,7 +18,7 @@ from . import piano_edit as pe
 from . import sample_edit as se
 from .blocks import find_block, line_at, whole
 from .keys import breaking
-from .theme import FONT_FAMILY, UI_FONT_SIZE
+from .theme import UI_FONT_FAMILY, UI_FONT_SIZE
 from .widgets import entry_keys
 
 PANIC_KEYS = ("<Control-Shift-period>", "<Control-colon>", "<Control-greater>")
@@ -40,7 +40,8 @@ def context_labels(
     the piano roll opens)."""
     out: list[str | None] = [*CONTEXT_RUN, None]
     if player:
-        out += [*CONTEXT_PLAYER, None, "Preset for this line…", "Save preset…", None]
+        out += [*CONTEXT_PLAYER, None, "Preset for this line…", "Save preset…"]
+        out += ["Remove unused parameters", None]
     out += list(CONTEXT_CODE)
     if sample:
         out.append("Sample editor")
@@ -283,6 +284,7 @@ class CommandsPart:
                             ("Edit macro…", "", [], self.edit_macro),
                         ],
                     ),
+                    ("Remove unused parameters", "", [], self.remove_unheard),
                     (
                         "Presets",
                         [
@@ -419,6 +421,7 @@ class CommandsPart:
                     ),
                     None,
                     ("Settings…", "Ctrl+,", ["<Control-comma>"], self.show_settings),
+                    ("Theme…", "", [], self.show_theme_maker),
                     ("Projection settings…", "", [], self.projection_settings),
                 ],
             ),
@@ -434,6 +437,7 @@ class CommandsPart:
                     None,
                     ("Check setup", "", [], self.show_setup),
                     ("Check synths again", "", [], self.check_synths_again),
+                    ("JamCoder manual", "", [], self.open_manual),
                     ("JamCoder on GitHub", "", [], self.open_home),
                     ("About JamCoder", "", [], self.show_about),
                 ],
@@ -448,7 +452,7 @@ class CommandsPart:
             "activebackground": theme["select"],
             "activeforeground": theme["fg"],
             "borderwidth": 0,
-            "font": (FONT_FAMILY, UI_FONT_SIZE),
+            "font": (UI_FONT_FAMILY, UI_FONT_SIZE),
         }
         menubar = tk.Menu(self.root, **colors)
         self._bindings: list[tuple[str, object]] = []
@@ -551,6 +555,7 @@ class CommandsPart:
         together = tk.Menu(menubar, tearoff=False, **colors)
         together.add_command(label="Host session", command=self.host_dialog)
         together.add_command(label="Join session…", command=self.join_dialog)
+        together.add_command(label="Remove guest…", command=self.remove_guest)
         together.add_command(label="Leave session", command=self.leave_session)
         menubar.add_cascade(label="Session", menu=together)
         menubar.add_cascade(label="Help", menu=menus["Help"])
@@ -631,7 +636,7 @@ class CommandsPart:
             activebackground=theme["select"],
             activeforeground=theme["fg"],
             borderwidth=0,
-            font=(FONT_FAMILY, UI_FONT_SIZE),
+            font=(UI_FONT_FAMILY, UI_FONT_SIZE),
         )
         for item in find_commands(self._commands(), labels):
             if item is None:

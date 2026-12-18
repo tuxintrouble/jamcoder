@@ -12,13 +12,14 @@ from fractions import Fraction
 
 from jamcoder_agent.protocol import NOTED_HIDDEN
 
+from . import pattern_eval, recording
 from . import piano_edit as pe
-from . import recording
 from .blocks import Block
 from .piano_window import PianoWindow
 
 PLAYER_PREFIX = "p"  # a new player: p1, p2, …
 SYNTH = "pluck"  # a new player's synth
+RESULTS_KEPT = 64  # note expressions the runtime worked out, kept
 PREVIEW = "_jcroll"  # the hidden player of ▶; its notes are sent (the playhead)
 assert PREVIEW in NOTED_HIDDEN
 
@@ -67,7 +68,7 @@ class PianoRollPart:
         self.say(f"piano roll: {player or 'new player'}")
 
     def note_scale(self, name: str | None = None) -> tuple[list, float, int]:
-        """(semitones, root, octave) for the note keyboard of the editor: the
+        """(semitones, root, octave) for the note heights of the editor: the
         clock's scale, or the one the line names (if the runtime said its
         steps)."""
         state = self._clock_state
@@ -80,6 +81,32 @@ class PianoRollPart:
         except (TypeError, ValueError):
             root = 0.0
         return list(steps), root, 5
+
+    def note_result(self, code: str, on_done) -> None:
+        """What a note expression plays: worked out here if it can be, else
+        asked of the runtime (only what is safe to run while typing). Kept
+        for the next key, so that typing does not ask again and again."""
+        found = pattern_eval.offline(code)
+        if found is not None:
+            on_done(found)
+            return
+        kept = self._results = getattr(self, "_results", None) or {}
+        if code in kept and not (kept[code] and kept[code].random):
+            on_done(kept[code])
+            return
+        backend = self.backend
+        runtime = self._guest() or getattr(backend, "connected", False)  # a guest asks the host
+        if not pattern_eval.safe(code) or not runtime:
+            on_done(None)
+            return
+        if len(kept) > RESULTS_KEPT:
+            kept.clear()
+
+        def got(reply: dict) -> None:
+            kept[code] = pattern_eval.from_runtime(reply, code)
+            on_done(kept[code])
+
+        self.runtime_ask("inspect", got, code=code)
 
     def _piano_scale(self, call: pe.MelodyCall | None) -> tuple[list | None, float, int, str]:
         """(semitones of the line's scale, root, octave, the scale's name) for

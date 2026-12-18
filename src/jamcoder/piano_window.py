@@ -23,6 +23,7 @@ from fractions import Fraction
 from tkinter import ttk
 
 from . import piano_edit as pe
+from . import theme as themes
 from .history import History
 from .keyboard_window import IN_SCALE_BLACK, OUT_OF_SCALE  # the keyboard's colours
 from .param_lanes import LANE_H, Lanes
@@ -373,15 +374,16 @@ class PianoWindow:
             semis = round(self.root + pe.semitone(degree, self.scale)) % 12
             whole = degree.denominator == 1  # in the scale
             held = degree in self.pressed
-            faded = blend(theme["fg"], theme["panel"], OUT_OF_SCALE)
+            ivory, ebony = themes.keys(theme)
+            faded = themes.faded_white(theme, OUT_OF_SCALE)
             if semis in BLACK:  # the white keys' ends beside it, then the black key
                 canvas.create_rectangle(2, y, 2 + KEYBOARD_W, y + ROW_H, fill=faded, outline="")
-                lighter = blend(theme["bg"], theme["fg"], IN_SCALE_BLACK)
-                fill = theme["knob"] if held else (lighter if whole else theme["bg"])
+                lighter = blend(ebony, ivory, IN_SCALE_BLACK)
+                fill = theme["knob"] if held else (lighter if whole else ebony)
                 canvas.create_rectangle(2, y + 1, 2 + KEYBOARD_W * 0.62, y + ROW_H - 1,
                                         fill=fill, outline="")  # fmt: skip
             else:
-                fill = theme["knob"] if held else (theme["fg"] if whole else faded)
+                fill = theme["knob"] if held else (ivory if whole else faded)
                 canvas.create_rectangle(2, y, 2 + KEYBOARD_W, y + ROW_H, fill=fill, outline="")
             if whole and degree % size == 0:  # the root's mark, at the key's back
                 canvas.create_rectangle(3, y + ROW_H / 2 - 3, 6, y + ROW_H / 2 + 3,

@@ -20,7 +20,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -52,6 +52,8 @@ class Result:
     name: str
     problems: list[str] = field(default_factory=list)
     detail: str = ""
+    load: float | None = None  # synth_load: for those asked for
+    weighed: bool = False  # whether that was tried
 
     def text(self) -> str:
         """`NaN or Inf: silences the output (C2)`: for a tooltip."""
@@ -87,7 +89,8 @@ def known(files: dict[str, str], sc_version: str) -> dict[str, Result]:
         entry = cache.get(name)
         if isinstance(entry, dict) and entry.get("hash") == digest(Path(path), sc_version):
             problems = list(entry.get("problems") or [])
-            out[name] = Result(name, problems, str(entry.get("detail", "")))
+            out[name] = Result(name, problems, str(entry.get("detail", "")),
+                               entry.get("load"), "load" in entry)  # fmt: skip
     return out
 
 
@@ -107,7 +110,7 @@ def save_cache(files: dict[str, str], sc_version: str, results: dict[str, Result
                 "hash": digest(Path(files[name]), sc_version),
                 "problems": result.problems,
                 "detail": result.detail,
-            }
+            } | ({"load": result.load} if result.weighed else {})
     documents.write_file(cache_path(), json.dumps(cache, indent=1, sort_keys=True) + "\n")
 
 
@@ -254,11 +257,15 @@ def analyse(name: str, values: array.array, channels: int = 2) -> Result:
 
 def check(files: dict[str, str], sclang: str | None = None, scsynth: str | None = None,
           sc_version: str = "", say: Callable[[str], None] = lambda text: None,
-          workers: int = 2) -> dict[str, Result]:  # fmt: skip
+          workers: int = 2, weigh: Collection[str] = ()) -> dict[str, Result]:  # fmt: skip
     """Check these synths ({name: .scd}) not checked yet; all results
-    (known ones too). Takes a few seconds a synth, in this thread."""
+    (known ones too). Those in `weigh` get their load measured as well.
+    Takes a few seconds a synth, in this thread."""
+    from . import synth_load
+
     results = known(files, sc_version)
-    todo = {name: path for name, path in files.items() if name not in results}
+    todo = {name: path for name, path in files.items()
+            if name not in results or (name in weigh and not results[name].weighed)}  # fmt: skip
     sclang = sclang or shutil.which("sclang")
     scsynth = scsynth or _scsynth_beside(sclang)
     if not todo or not sclang or not scsynth:
@@ -283,6 +290,11 @@ def check(files: dict[str, str], sclang: str | None = None, scsynth: str | None 
         with ThreadPoolExecutor(max_workers=workers) as pool:
             for result in pool.map(one, sorted(built)):
                 fresh[result.name] = result
+        sound = [n for n in sorted(built) if n in weigh and "crash" not in fresh[n].problems]
+        loads = synth_load.measure(scsynth, work, sound)
+        for name in fresh:
+            if name in weigh:
+                fresh[name].load, fresh[name].weighed = loads.get(name), True
     save_cache(files, sc_version, fresh)
     results.update(fresh)
     bad = sorted(n for n, r in fresh.items() if r.problems)

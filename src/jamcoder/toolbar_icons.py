@@ -3,7 +3,8 @@ theme's colours, the same on every system (no font has to have a sign).
 
 Each icon is drawn in a box of 16 × 16 units; `draw` scales it to the
 canvas. `fg` is the line colour, `accent` the one sign that is not
-(the red of recording)."""
+(the red of recording). The toolbar draws them muted at rest and in the
+text colour, with the red, under the mouse."""
 
 from __future__ import annotations
 

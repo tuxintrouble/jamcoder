@@ -12,6 +12,8 @@ from __future__ import annotations
 import re
 import tkinter as tk
 
+from jamcoder_agent.protocol import FADER_UNITY
+
 from . import device_colours, launcher
 from . import player_params as pp
 from .editor import EditorTab
@@ -361,6 +363,8 @@ class PlayerViewPart:
         )
         self.player_view.on_learn = self._pv_learn
         self.player_view.on_sort = self.sort_controls
+        self.player_view.on_all = self.toggle_pv_all
+        self.player_view.set_all(bool(self.settings.get("pv_all")))
         self.player_view.on_fix = self._pv_to_fixed
         self.player_view.on_remove = self._pv_remove
         self.player_view.on_add = self._pv_add
@@ -421,9 +425,10 @@ class PlayerViewPart:
         kept = self._pv_kept = self._pv_kept if self._pv_kept is not None else {}
         key = (call.name, call.synth)
         catalogue = self._pv_layout(tab, call.synth)
-        done = pp.arrange(
-            catalogue, self._pv_code_names(tab, call.name), self._pv_options(), kept.get(key)
-        )
+        names = self._pv_code_names(tab, call.name)
+        if self.settings.get("pv_all"):  # the synth's other parameters too, behind the code's
+            names += [p.name for p in catalogue.synth if p.name not in names]
+        done = pp.arrange(catalogue, names, self._pv_options(), kept.get(key))
         kept[key] = done.kept
         return done
 
@@ -431,6 +436,18 @@ class PlayerViewPart:
         """Sort the player view's controls anew, as the code is now."""
         self._pv_kept = {}
         self.say("controls sorted as in the code")
+        self.player_view_follow()
+
+    def toggle_pv_all(self) -> None:
+        """The synth's parameters the line does not name shown too, or not;
+        moving one writes it into the line. Kept for the next start."""
+        on = not self.settings.get("pv_all")
+        self.settings["pv_all"] = on
+        self._save_settings_soon()
+        self._pv_kept = {}  # the code's first again, then the rest
+        if self.player_view is not None:
+            self.player_view.set_all(on)
+        self.say("every parameter of the synth" if on else "the code's parameters")
         self.player_view_follow()
 
     @staticmethod
@@ -606,10 +623,11 @@ class PlayerViewPart:
         view.focus = self._pv_at[1] if self._pv_at and self._pv_at[0] == call.name else ""
 
         line_texts: dict[int, str] = {}
+        coded = set(self._pv_code_names(tab, call.name))
 
         def entry(param):
             value, movable = pp.current(call, param)
-            kind = ""
+            kind = "" if param.name in coded else pp.UNSET
             if not movable:
                 line, start, end = call.values[param.name][1]
                 if line not in line_texts:
@@ -664,7 +682,8 @@ class PlayerViewPart:
             return
         self._pv_asking = True
         name, attrs = self._pv_follow
-        self.backend.player_values(name, attrs, lambda values: self._pv_heard(name, values))
+        self.runtime_ask("player_values", lambda values: self._pv_heard(name, values),
+                         player=name, attrs=list(attrs))  # fmt: skip
 
     def _pv_heard(self, name: str, values: dict) -> None:
         """Shown when the sound is heard: Renardo works a note out ahead."""
@@ -722,12 +741,51 @@ class PlayerViewPart:
         call = self._pv_call(tab)
         if call is None or name not in call.values:
             return
+        if not self._cut_param(tab, call, name):
+            self.say(f"{name}: not on one line")
+            return
+        tab.text.edit_separator()
+        self.say(f"{call.name}.{name} removed")
+        self.player_view_follow()
+
+    def remove_unheard(self) -> None:
+        """Code > Remove unused parameters: what neither the synth of the line
+        nor an effect knows (the synth was changed) out of it, one undo step."""
+        tab = self.tab
+        if tab is None:
+            return
+        line = int(tab.text.index("insert").split(".")[0])
+        call = tab.language.player_call(tab.get_text(), line)
+        if call is None:
+            self.say("no player in this line")
+            return
+        names, kept = tab.language.unheard(call), []
+        if not names:
+            self.say(f"{call.name}: nothing unused")
+            return
+        tab.text.edit_separator()
+        tab.text.configure(autoseparators=False)
+        try:
+            for name in names:  # read anew each time: the places move
+                now = tab.language.player_call(tab.get_text(), call.line)
+                if now is None or not self._cut_param(tab, now, name):
+                    kept.append(name)
+        finally:
+            tab.text.configure(autoseparators=True)
+        tab.text.edit_separator()
+        gone = len(names) - len(kept)
+        rest = f", not on one line: {', '.join(kept)}" if kept else ""
+        self.say(f"{call.name}: {gone} unused removed{rest}")
+        self.player_view_follow()
+
+    @staticmethod
+    def _cut_param(tab: EditorTab, call, name: str) -> bool:
+        """`name=…` out of the statement `call`; False if its value spans lines."""
         line, start, end = call.values[name][1]
         text = tab.text.get(f"{line}.0", f"{line}.end")
         start, end = pp.span_of(text, start, end)
         if start is None:
-            self.say(f"{name}: not on one line")
-            return
+            return False
         left = text[:start] + text[end:]
         above = tab.text.get(f"{line - 1}.0", f"{line - 1}.end").rstrip() if line > 1 else ""
         if not left.strip():  # a line of its own: it goes
@@ -736,9 +794,7 @@ class PlayerViewPart:
             tab.text.delete(f"{line - 1}.{len(above) - 1}", f"{line}.{end}")
         else:
             tab.text.delete(f"{line}.{start}", f"{line}.{end}")
-        tab.text.edit_separator()
-        self.say(f"{call.name}.{name} removed")
-        self.player_view_follow()
+        return True
 
     def _write_param(self, tab: EditorTab, call, name: str, value: float) -> None:
         """`name=value` into the player statement `call` (the number replaced
@@ -797,7 +853,7 @@ class PlayerViewPart:
 
     def _pv_mixer_volume(self, name: str) -> float | None:
         column = self._pv_column(name)
-        return float(column.get("vol", 1)) if column is not None else None
+        return float(column.get("vol", FADER_UNITY)) if column is not None else None
 
     def _pv_indent(self, tab: EditorTab, call) -> str | None:
         """How a new parameter is indented on a line of its own (setting
@@ -819,7 +875,7 @@ class PlayerViewPart:
         column = self._pv_column(call.name) if call is not None else None
         if column is not None:
             column["pan"] = pan
-            self.backend.mixer_input(int(column["strip"]), "pan", pan)
+            self.mixer_input(int(column["strip"]), "pan", pan)
 
     def _pv_volume(self, unit: float) -> None:
         """The volume fader (slot 1): the player's strip of the mixer, its
@@ -830,7 +886,7 @@ class PlayerViewPart:
             self.say(f"{call.name}: no mixer strip" if call is not None else "no player")
             return
         column["vol"] = unit  # shown at once; the mixer event confirms it
-        self.backend.mixer_input(int(column["strip"]), "vol", unit)
+        self.mixer_input(int(column["strip"]), "vol", unit)
 
     def _pv_switch(self, letter: str) -> None:
         """The strip's buttons: S stop / start now, R at the bar, M mute, solo."""

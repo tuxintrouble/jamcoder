@@ -486,7 +486,7 @@ def test_cue_settings_go_to_the_agent_and_to_pipewire(tmp_path, monkeypatch):
     monkeypatch.setattr(jack_ports, "list_pairs", lambda: [pair])
     linked = []
     monkeypatch.setattr(
-        jack_ports, "connect", lambda out, label: linked.append((out, label)) or "ok"
+        jack_ports, "connect", lambda out, label, what="cue": linked.append((out, label)) or "ok"
     )
     backend = RenardoBackend(
         lambda name, payload: None, executable="/x/renardo", state_dir=tmp_path
@@ -503,6 +503,16 @@ def test_cue_settings_go_to_the_agent_and_to_pipewire(tmp_path, monkeypatch):
             thread.join(5)
     assert ("cue_config", {"out": 4, "volume": 0.5}) in sent
     assert linked == [(4, "usb-Card FL/FR")]
+    # the main output changes card while it plays, and back to the desktop's
+    assert options["out_device"].choices == ("usb-Card FL/FR",)
+    monkeypatch.setattr(backend._stop, "wait", lambda seconds: False)
+    for chosen in ("usb-Card FL/FR", ""):
+        linked.clear()
+        backend.configure({"out_device": chosen})
+        for thread in threading.enumerate():
+            if thread.name == "main-device":
+                thread.join(5)
+        assert linked == [(0, chosen)] * 2  # twice: SuperCollider may connect itself after us
     backend.cue(["d1"], None)
     backend.cue_stop()
     assert sent[-2:] == [("cue", {"players": ["d1"], "on": None}), ("cue_stop", {})]

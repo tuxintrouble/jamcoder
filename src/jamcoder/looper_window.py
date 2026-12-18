@@ -18,7 +18,7 @@ from collections.abc import Callable
 from tkinter import ttk
 
 from .audio_file import Sound
-from .theme import FONT_FAMILY, blend
+from .theme import FONT_FAMILY, UI_FONT_FAMILY, blend
 from .widgets import CueSwitch, Tooltip
 
 LENGTHS = ("free", "1", "2", "4", "8", "16")  # bars
@@ -126,7 +126,7 @@ class LooperWindow:
         # says only what is wrong; what the field does is its tooltip
         self.fx_note = ttk.Label(effects, style="Muted.TLabel", text="")
         self.fx_note.pack(side=tk.LEFT)
-        Tooltip(self.fx_entry, "heard live, then in the loop's code", theme, (FONT_FAMILY, 9))
+        Tooltip(self.fx_entry, "heard live, then in the loop's code", theme, (UI_FONT_FAMILY, 9))
 
         row = ttk.Frame(window, style="Panel.TFrame", padding=(8, 2))
         row.pack(side=tk.TOP, fill=tk.X)
@@ -234,7 +234,8 @@ class LooperWindow:
         take, sound = self.take, self.sound
         if not take or sound is None:
             canvas.create_text(8, WAVE_H / 2, anchor="w", fill=theme["muted"],
-                               text="the last take shows here", font=(FONT_FAMILY, 9))  # fmt: skip
+                               text="the last take shows here",
+                               font=(UI_FONT_FAMILY, 9))  # fmt: skip
             return
         width = max(1, canvas.winfo_width())
         beats, bar = float(take.get("beats") or 1), float(take.get("bar") or 4)

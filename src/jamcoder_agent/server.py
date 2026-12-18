@@ -590,6 +590,10 @@ class AgentServer:
         )
         return protocol.result_ok(msg_id)
 
+    def on_mixer_levels(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
+        self.runtime.mixer_levels(message.get("levels") or {})
+        return protocol.result_ok(msg_id)
+
     def on_device_steps(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
         self.runtime.device_steps(
             {

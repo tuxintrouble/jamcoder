@@ -145,9 +145,9 @@ def of_line(code: str, call: pe.MelodyCall, effects=()) -> dict[str, str]:
             continue
         line, start = call.key_at[key]
         arg = call.keywords[key]
-        if arg.line != line:  # a value over several lines: as one
-            parts = [lines[line - 1][start:]] + lines[line : arg.line - 1]
-            parts.append(lines[arg.line - 1][: arg.end])
+        if arg.end_line != line:  # a value over several lines: as one
+            parts = [lines[line - 1][start:]] + lines[line : arg.end_line - 1]
+            parts.append(lines[arg.end_line - 1][: arg.end])
             raw = " ".join(p.strip() for p in parts)
         else:
             raw = lines[line - 1][start : arg.end]
@@ -165,13 +165,27 @@ def without(
     if call is None:
         return None
     first, last = call.line, call.end_line
+    until = last  # the new text may have fewer lines
     lines = code.split("\n")
     while True:  # one keyword at a time: their commas would overlap
         gone = [k for k in call.keywords if k in names]
         if not gone:
             break
-        row, start, end, _ = pe._without(lines, call, gone[-1])
+        key = gone[-1]
+        row, start = call.key_at[key]
+        arg = call.keywords[key]
+        if arg.end_line != row:  # a value over several lines: as one
+            bottom = arg.end_line
+            lines[row - 1 : bottom] = [lines[row - 1][:start] + lines[bottom - 1][arg.end :]]
+            last -= bottom - row
+            tail = re.match(r"\s*,[ \t]*", lines[row - 1][start:])
+            end = start + (tail.end() if tail else 0)
+        else:
+            row, start, end, _ = pe._without(lines, call, key)
         lines[row - 1] = lines[row - 1][:start] + lines[row - 1][end:]
+        if not lines[row - 1].strip():  # it had the line to itself: a blank one ends a block
+            del lines[row - 1]
+            last -= 1
         call = find("\n".join(lines), line)
         if call is None:
             return None
@@ -183,7 +197,23 @@ def without(
             call = find("\n".join(lines), line)
             if call is None:
                 return None
-    return first, last, "\n".join(lines[first - 1 : last]), call.close
+    end = call.close
+    ends = [(a.end_line, a.end) for a in (call.degrees, *call.keywords.values()) if a is not None]
+    if ends and not lines[end[0] - 1][: end[1]].strip():  # `)` alone: a comma before it
+        row, col = max(ends)
+        if not lines[row - 1][col:].lstrip().startswith(","):
+            lines[row - 1] = lines[row - 1][:col] + "," + lines[row - 1][col:]
+    return first, until, "\n".join(lines[first - 1 : last]), end
+
+
+def own_lines(above: str, sound: dict[str, str]) -> str:
+    """The keywords (tab stops, as `snippet`) for a `)` that stands alone:
+    a line each, indented as the line `above` it."""
+    indent = re.match(r"\s*", above).group()
+    if above.rstrip().endswith("("):
+        indent += "    "
+    parts = [snippet({k: v}, n) for n, (k, v) in enumerate(sound.items(), 1)]
+    return "".join(f"{indent}{part},\n" for part in parts)
 
 
 def joined(before: str) -> str:

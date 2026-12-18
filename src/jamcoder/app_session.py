@@ -4,18 +4,23 @@ the sound, the others join (see `session` for the network side)."""
 from __future__ import annotations
 
 import getpass
+import socket
 import sys
 import tkinter as tk
 
 from . import (
     collab,
     documents,
+    guest_guard,
+    mixer_takeover,
+    piece_time,
     prompts,
     session,
     shared,
     stage,
 )
 from .backends.base import ExecResult
+from .blocks import Block
 from .editor import EditorTab
 from .tkindex import offset, position
 
@@ -24,6 +29,17 @@ SESSION_TICK_MS = 150
 
 class SessionPart:
     """Mixed into `App`; uses its tabs, backend, status line and settings."""
+
+    _own_muted: frozenset | set = frozenset()  # as this IDE's runtime says
+    _own_cued: frozenset | set = frozenset()
+    _host_muted: frozenset | set = frozenset()  # … and as a guest, the host's
+    _host_cued: frozenset | set = frozenset()
+    host_waiting: frozenset | set = frozenset()  # players that wait for the bar at the host
+    _marks_sent: dict | None = None  # last run marks sent to members
+    _mixer_heard: dict | None = None  # the own runtime's last `mixer` event
+    _away: dict | None = None  # a guest's own tabs: {ref: (tab, block, mark, quantize)}
+    _host_mixer: dict | None = None  # as a guest: the host's last `mixer`
+    _knocking: list = []  # as the host: (member, name) that want in, the first asked now
 
     @property
     def user_name(self) -> str:
@@ -40,6 +56,50 @@ class SessionPart:
         in every tab, and its own runtime is left alone."""
         return self.link is not None and not self.link.is_host and self.session_tab is not None
 
+    def runtime_ask(self, what: str, on_done, **args) -> None:
+        """`inspect` (code) or `player_values` (player, attrs) of the runtime
+        that has the sound: one's own, for a guest the host's."""
+        if not self._guest():
+            if what == "inspect":
+                self.backend.inspect(args["code"], on_done)
+            else:
+                self.backend.player_values(args["player"], args["attrs"], on_done)
+            return
+        self._asked_ref = getattr(self, "_asked_ref", 0) + 1
+        self._asked = {**(getattr(self, "_asked", None) or {}), self._asked_ref: on_done}
+        self.link.send({"t": "ask", "what": what, "args": args, "ref": self._asked_ref})
+
+    def _answer_for(self, sender: int, message: dict) -> None:
+        """As the host: a guest wants something worked out by the runtime here."""
+        link, ref = self.link, message.get("ref")
+        args = message.get("args") if isinstance(message.get("args"), dict) else {}
+
+        def answer(result) -> None:
+            if self.link is link:
+                link.send({"t": "answer", "ref": ref, "result": result}, to=sender)
+
+        try:
+            if message.get("what") == "inspect":
+                code = str(args["code"])
+                blocked = guest_guard.problem(code)
+                if blocked is not None:
+                    answer({"error": f"{blocked[0]}: not for guests"})
+                else:
+                    self.backend.inspect(code, answer)
+            elif message.get("what") == "player_values":
+                attrs = [str(a) for a in args["attrs"]]
+                self.backend.player_values(str(args["player"]), attrs, answer)
+        except (KeyError, TypeError):
+            answer({"error": "bad request"})
+
+    def not_as_guest(self, what: str) -> bool:
+        """True (and says so) while a guest: what needs a sound or files of
+        one's own stays with the host's computer (docs/entscheidungen.md)."""
+        if not self._guest():
+            return False
+        self.say(f"{what}: not as guest")
+        return True
+
     def _states(self, tab: EditorTab | None) -> dict[str, dict]:
         return self.host_players if self._guest(tab) else self.player_states
 
@@ -49,10 +109,99 @@ class SessionPart:
 
     def _sound(self, tab: EditorTab | None, method: str, /, **args) -> None:
         """A sound action for a tab: at the host if the tab is a guest's session tab."""
+        if method == "player_action" and args.get("action") == "mute":
+            self._mix_hand = self._mix_hand | {(self.tab, "mute", args.get("player"))}
         if self._guest(tab):
             self.link.send({"t": "do", "action": method, "args": args})
         else:
             getattr(self.backend, method)(**args)
+
+    # --- what the host shows its guests ------------------------------------------------
+
+    def session_names(self) -> None:
+        """Who is muted and cued: a guest sees the host's players, but the
+        cue switches of its own keyboard, looper and previews ("@…")."""
+        if self._guest():
+            own = {name for name in self._own_cued if name.startswith("@")}
+            there = {name for name in self._host_cued if not name.startswith("@")}
+            self.muted_names, self.cued_names = set(self._host_muted), own | there
+        else:
+            self.muted_names, self.cued_names = set(self._own_muted), set(self._own_cued)
+
+    def players_message(self) -> dict:
+        return {
+            "t": "players",
+            "players": list(self.player_states.values()),
+            "muted": sorted(self._own_muted),
+            "cued": sorted(self._own_cued),
+        }
+
+    def session_notes(self, payload: dict) -> list[dict]:
+        """The own runtime's notes, as they are to light up here; a host
+        passes them on, a guest keeps only its editors' previews ("_…")."""
+        items = payload.get("items") or []
+        if self.link is None:
+            return items
+        if self._guest():
+            return [i for i in items if str(i.get("player")).startswith("_")]
+        if self.link.is_host and self.members:
+            seen = [i for i in items if not str(i.get("player")).startswith("_")]
+            if seen:
+                self.link.send({"t": "notes", "items": seen, "latency": payload.get("latency")})
+        return items
+
+    def session_mixer(self, payload: dict) -> bool:
+        """The own runtime's mixer: shown here (True) and passed on by a
+        host; a guest shows the host's, and what its hardware faders move
+        in its own goes to the host (soft takeover: mixer_takeover)."""
+        before, self._mixer_heard = self._mixer_heard, payload
+        if self._guest():
+            own, host = mixer_takeover.values(before), mixer_takeover.values(self._host_mixer)
+            for name, kind, value in self._takeover.moves(
+                own, mixer_takeover.values(payload), host
+            ):
+                self.link.send(
+                    {"t": "do", "action": "mixer",
+                     "args": {"name": name, "kind": kind, "value": value}}
+                )  # fmt: skip
+            return False
+        if self.link is not None and self.link.is_host:
+            self.link.send({"t": "mixer", **payload})
+        return True
+
+    def send_run_marks(self, to: int | None = None) -> None:
+        """As the host: which lines run, wait and failed, when that changed
+        (`to`: to one member, in any case)."""
+        link, tab = self.link, self.session_tab
+        if link is None or not link.is_host or tab is None or tab not in self.tabs:
+            return
+        tab.flush_local()  # line numbers of a text the others have
+        waiting = {n for owner, _, names in self._waiting.values() if owner is tab for n in names}
+        marks = {"t": "marks", **tab.run_marks(), "waiting": sorted(waiting)}
+        if to is not None:
+            link.send(marks, to=to)
+        elif marks != self._marks_sent:
+            self._marks_sent = marks
+            link.send(marks)
+
+    def _run_away(self, tab: EditorTab, block: Block, quantize: str) -> int:
+        """A guest runs a block of a tab the host does not have: its marks are
+        kept here. The number comes back with the result."""
+        mark = self._mark_run(tab, block, quantize)
+        self._away = self._away or {}
+        self._away[self._run_id] = (tab, block, mark, quantize)
+        return self._run_id
+
+    def _came_back(self, message: dict) -> None:
+        sent = (self._away or {}).pop(message.get("ref"), None)
+        if sent is None:
+            return
+        result = ExecResult(
+            ok=not message.get("error_type"),
+            error_type=message.get("error_type"),
+            line=message.get("line"),
+        )
+        self._block_done(*sent, result)
 
     def _tell_host(self, action: str) -> None:
         if self.link is not None and not self.link.is_host and self.session_tab is not None:
@@ -76,6 +225,8 @@ class SessionPart:
         if self.host_session() is not None:
             address = f"{session.local_address()}:{self.link.port} {self.link.token}".strip()
             self.log(f"session: others join with  {address}")
+            self.log(f"session: this computer's name is {socket.gethostname()}")
+            self.log("session: guests run Python here with your rights: only people you trust")
             self.say(f"hosting: {address}")
 
     def join_dialog(self) -> None:
@@ -107,8 +258,8 @@ class SessionPart:
         tab = self.tab
         if tab is None or not self._can_share():
             return None
-        token = None if self.settings.get("session_token", True) else ""
-        link = session.Host(None, name or self.user_name, token)
+        link = session.Host(None, name or self.user_name)  # always with a token
+        self._knocking = []
         link.post = self._session_post(link)
         if port is None:
             port = int(self.settings.get("session_port") or session.DEFAULT_PORT)
@@ -120,6 +271,7 @@ class SessionPart:
         text = shared.SharedText()
         text.local(collab.Change(0, 0, tab.get_text()))
         self._players_sent = None  # members get the list when they join
+        self._marks_sent = None
         self._session_start(link, text, tab)
         return link
 
@@ -133,6 +285,7 @@ class SessionPart:
 
     def _session_start(self, link, text: shared.SharedText, tab: EditorTab) -> None:
         self.link, self.shared, self.session_tab = link, text, tab
+        self._takeover, self._host_mixer = mixer_takeover.Takeover(), None
         text.on_remote = lambda changes: tab.apply_remote(changes, self._update_from)
         text.on_update = lambda data: link.send({"t": "update", "data": session.encode(data)})
         tab.author_id = link.id
@@ -159,9 +312,21 @@ class SessionPart:
         self.link, self.shared, self.session_tab = None, None, None
         self.members, self.cursors, self.host_players = {}, {}, {}
         self.selections = {}
+        self._host_muted = self._host_cued = self.host_waiting = frozenset()
         link.close()
+        self.session_names()
         self._show_role()
         self._players_changed()
+        if not link.is_host:  # nothing of the host's lights up any more
+            for owner, block, mark, _ in (self._away or {}).values():
+                if owner in self.tabs:
+                    first = owner.block_line(mark, block.first_line)
+                    owner.set_pending(first, first + block.last_line - block.first_line, False)
+            self._away = None
+            if tab is not None and tab in self.tabs:
+                tab.set_run_marks({})
+            # the own mixer again
+            self.post("mixer", self._mixer_heard or {"columns": [], "master": {"level": 1.0}})
         if tab is not None and tab in self.tabs:
             tab.on_edit = None
             tab.set_peers([])
@@ -181,6 +346,7 @@ class SessionPart:
             if (cursor, selected) != self._sent_cursor:
                 self._sent_cursor = (cursor, selected)
                 link.send({"t": "aware", "name": link.name, "cursor": cursor, "sel": selected})
+            self.send_run_marks()
         except tk.TclError:
             return  # the tab is gone; leave_session cleans up
         finally:
@@ -252,6 +418,12 @@ class SessionPart:
             # who wrote what so far; what nobody is known for came with the host
             tab.authors.fill(len(tab.get_text()), message.get("authors"), session.HOST_ID)
             self._show_peers()
+            for window in (self.keyboard_window, self.looper_window, self.record_window):
+                if window is not None:  # not as a guest: see not_as_guest
+                    try:
+                        window.close()
+                    except tk.TclError:
+                        pass
             self.say(f"joined: {', '.join(self.members.values())}")
             return
         if kind == "closed":
@@ -261,18 +433,7 @@ class SessionPart:
         if tab is None or tab not in self.tabs:
             return
         if kind == "hello":  # only the host gets this
-            peers = [{"id": link.id, "name": link.name}]
-            peers += [{"id": m, "name": name} for m, name in self.members.items()]
-            self.members[sender] = str(message.get("name"))
-            link.welcome(sender, peers, self.shared.state(), tab.authors.runs())
-            link.relay(
-                {"t": "aware", "id": sender, "name": self.members[sender], "cursor": 0}, sender
-            )
-            self._sent_cursor = None  # the new member wants to know where we are
-            players = {"t": "players", "players": list(self.player_states.values())}
-            link.send(players, to=sender)
-            self._show_peers()
-            self.say(f"{self.members[sender]} joined")
+            self._knock(sender, str(message.get("name")))
             return
         if link.is_host and kind in ("update", "aware", "flash", "bye"):
             link.relay(message, skip=sender)
@@ -299,14 +460,42 @@ class SessionPart:
             self._exec_for(sender, message)
         elif kind == "do" and link.is_host:
             self._do_for(sender, message)
+        elif kind == "ask" and link.is_host:
+            self._answer_for(sender, message)
+        elif kind == "answer" and not link.is_host:
+            on_done = (getattr(self, "_asked", None) or {}).pop(message.get("ref"), None)
+            if on_done is not None:
+                on_done(message.get("result") or {})
+        elif kind == "levels" and not link.is_host:
+            self.levels_event(message.get("levels") or {})
         elif kind == "clock" and not link.is_host:
             self.status_clock.set(documents.clock_text(message.get("clock") or {}))
+            self.status_piece.set(piece_time.text(message.get("piece") or {}))
         elif kind == "players" and not link.is_host:
             self.host_players = {str(p["name"]): p for p in message.get("players") or []}
+            self._host_muted = set(message.get("muted") or [])
+            self._host_cued = set(message.get("cued") or [])
+            self.session_names()
+            self.player_view_follow()
+            self.mixer_players_changed()
             self._players_changed()
+        elif kind == "notes" and not link.is_host:
+            items = message.get("items") or []
+            delay = int(float(message.get("latency") or 0) * 1000)  # heard then
+            self.root.after(delay, lambda: self._notes(items) if self.link is link else None)
+        elif kind == "marks" and not link.is_host:
+            tab.set_run_marks(message)
+            self.host_waiting = set(message.get("waiting") or [])
+        elif kind == "mixer" and not link.is_host:
+            self._host_mixer = message
+            self.mixer_bound(message.get("bound") or {})
+            self.show_mixer(message.get("columns") or [], message.get("master"))
+            self._strips_of(message.get("columns") or [])
         elif kind == "result":
+            self._came_back(message)
             self.say(str(message.get("text") or ""), error=bool(message.get("error")))
         elif kind == "bye":
+            self._knocking = [k for k in self._knocking if k[0] != sender]
             name = self.members.pop(sender, None)
             self.cursors.pop(sender, None)
             self.selections.pop(sender, None)
@@ -314,25 +503,112 @@ class SessionPart:
             if name:
                 self.say(f"{name} left")
 
-    def _exec_for(self, sender: int, message: dict) -> None:
-        """A member ran a block: it plays here, and everyone sees it flash."""
+    def _knock(self, member: int, name: str) -> None:
+        """Someone with the token wants in. A guest runs code here with this
+        computer's rights: the host lets each in (setting "session_ask")."""
+        if not self.settings.get("session_ask", True):
+            self._let_in(member, name)
+            return
+        self._knocking.append((member, name))
+        if len(self._knocking) == 1:  # one question at a time
+            self.root.after(0, self._ask_in)
+
+    def _ask_in(self) -> None:
+        if not self._knocking or self.link is None or not self.link.is_host:
+            self._knocking.clear()
+            return
+        member, name = self._knocking[0]
+        answer = prompts.choose(
+            self.root, "Session", f"{name} wants to join and run code on this computer.",
+            ["let in", "not now"], self.theme,
+        )  # fmt: skip
+        if self._knocking[:1] == [(member, name)]:
+            self._knocking.pop(0)
         link = self.link
+        if link is not None and link.is_host:
+            if answer == "let in":
+                self._let_in(member, name)
+            else:
+                link.refuse(member)
+                self.say(f"{name}: not let in")
+        if self._knocking:
+            self.root.after(0, self._ask_in)
+
+    def _let_in(self, member: int, name: str) -> None:
+        link, tab = self.link, self.session_tab
+        if link is None or tab is None or tab not in self.tabs:
+            return
+        peers = [{"id": link.id, "name": link.name}]
+        peers += [{"id": m, "name": n} for m, n in self.members.items()]
+        self.members[member] = name
+        link.welcome(member, peers, self.shared.state(), tab.authors.runs())
+        link.relay({"t": "aware", "id": member, "name": name, "cursor": 0}, member)
+        self._sent_cursor = None  # the new member wants to know where we are
+        link.send(self.players_message(), to=member)
+        self.send_run_marks(to=member)
+        if self._mixer_heard is not None:
+            link.send({"t": "mixer", **self._mixer_heard}, to=member)
+        self._show_peers()
+        self.say(f"{name} joined")
+
+    def remove_guest(self) -> None:
+        """Send someone out of the session this IDE hosts."""
+        link = self.link
+        if link is None or not link.is_host or not self.members:
+            self.say("nobody to remove")
+            return
+        names = {name: member for member, name in self.members.items()}
+        chosen = prompts.choose(self.root, "Remove guest", "Who leaves?", list(names), self.theme)
+        if chosen in names and self.link is link:
+            link.refuse(names[chosen], "removed by the host")
+            self._collab("bye", {"t": "bye", "id": names[chosen]})
+
+    def _exec_for(self, sender: int, message: dict) -> None:
+        """A member ran a block: it plays here, and everyone sees it flash,
+        wait for the bar, light up and fail, as a block of the host's own."""
+        link, tab = self.link, self.session_tab
         code = str(message.get("code") or "")
         first = int(message.get("first_line") or 1)
         last = int(message.get("last_line") or first)
         name = self.members.get(sender, "?")
-        if not message.get("private"):  # a block of the shared text: all see it flash
+        private = bool(message.get("private"))
+        if not private:  # a block of the shared text: all see it flash
             self._collab("flash", {"id": sender, "first_line": first, "last_line": last})
 
         def done(result: ExecResult) -> None:
             text = "ok" if result.ok else f"{result.error_type}: {result.message}"
-            if not result.ok:
+            cancelled = result.error_type == "Cancelled"
+            if cancelled:
+                text = "cancelled"
+            elif not result.ok:
                 self.log(f"{name}: {result.traceback or text}")
             if self.link is link:
-                link.send({"t": "result", "text": text, "error": not result.ok}, to=sender)
+                answer = {"t": "result", "text": text, "error": not result.ok and not cancelled}
+                if private:
+                    answer |= {"ref": message.get("ref"), "line": result.line}
+                    answer["error_type"] = None if result.ok else result.error_type or "Error"
+                link.send(answer, to=sender)
+
+        def shared_done(mark: str, result: ExecResult) -> None:
+            self._block_done(tab, block, mark, quantize, result, see=False)
+            done(result)
 
         quantize = "bar" if message.get("quantize") == "bar" else "now"
-        self.backend.execute(code, first, quantize=quantize, on_done=done)
+        blocked = guest_guard.problem(code)
+        if blocked is not None:  # a hurdle, not a sandbox: see guest_guard
+            word, line = blocked
+            self.log(f"session: {name}'s line {first + line - 1} not run: it uses {word}")
+            if not private:
+                tab.clear_errors(first, last)
+                tab.mark_error(first + line - 1, see=False)
+            done(ExecResult(False, "Blocked", f"{word}: not for guests", line))
+            return
+        if private:
+            self.piece.change()
+            self.backend.execute(code, first, quantize=quantize, on_done=done)
+        else:
+            block = Block(first, last, code)
+            self._play_block(tab, block, code, quantize, shared_done)
         self.say(f"{name} ran line {first}")
 
     def _do_for(self, sender: int, message: dict) -> None:
@@ -348,6 +624,12 @@ class SessionPart:
                 self.backend.set_attr(str(args["player"]), str(args["attr"]), float(args["value"]))
             elif action == "set_value":
                 self.backend.set_value(str(args["target"]), float(args["value"]))
+            elif action == "mixer":
+                self._mixer_for(str(args.get("name") or ""), str(args["kind"]), args.get("value"))
+            elif action == "cancel":
+                players = [str(n) for n in args["players"]]
+                if self.cancel_waiting(self.session_tab, players):
+                    self.say(f"{name}: {' '.join(players)} start cancelled")
             elif action in ("stop_all", "panic"):
                 getattr(self.backend, action)()
                 self.say(f"{name}: {action.replace('_', ' ')}")
@@ -356,3 +638,13 @@ class SessionPart:
                 self.say(f"{name}: restart players")
         except (KeyError, TypeError, ValueError):
             self.log(f"session: bad request from {name}: {action}")
+
+    def _mixer_for(self, name: str, kind: str, value) -> None:
+        """A member moved the mixer: the strip called `name`, or the master."""
+        value = None if value is None else float(value)
+        if kind in ("master", "master_pan"):
+            self.backend.mixer_input(0, kind, value)
+            return
+        column = next((c for c in self._mix_columns or [] if c.get("name") == name), None)
+        if column is not None and kind in ("vol", "pan", "S", "R"):
+            self.backend.mixer_input(int(column["strip"]), kind, value)

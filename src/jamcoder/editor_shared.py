@@ -9,6 +9,9 @@ from . import collab
 from .theme import FONT_FAMILY, blend
 from .tkindex import offset
 
+CLIP_MARK = "clip:"  # a Tk mark per player: the block it ran last
+STARTED_MARK = "started:"  # … and the line its notes light up in
+
 
 class SharedPart:
     """Mixed into `EditorTab`; uses its text widget and `collab` state."""
@@ -35,6 +38,41 @@ class SharedPart:
             self._moved_by(change, author)
         self.text.edit_separator()
         self._cursor_moved()
+
+    def run_marks(self) -> dict:
+        """What running has left in the text, by line number: the host tells
+        its guests, whose code runs there (see set_run_marks)."""
+        text = self.text
+
+        def spans(tag: str) -> list[list[int]]:
+            """(first line, the line after the last) of each range."""
+            at = [tuple(map(int, str(i).split("."))) for i in text.tag_ranges(tag)]
+            return [[a, b + bool(col)] for (a, _), (b, col) in zip(at[::2], at[1::2], strict=True)]
+
+        out = {"clips": {}, "started": {}}
+        for mark in text.mark_names():
+            for kind, prefix in (("clips", CLIP_MARK), ("started", STARTED_MARK)):
+                if mark.startswith(prefix):
+                    out[kind][mark[len(prefix) :]] = int(text.index(mark).split(".")[0])
+        out["errors"] = [first for first, _ in spans("error")]
+        return {**out, "pending": spans("pending")}
+
+    def set_run_marks(self, marks: dict) -> None:
+        """Show the host's `run_marks` here in place of what was there."""
+        text = self.text
+        for kind, prefix in (("clips", CLIP_MARK), ("started", STARTED_MARK)):
+            lines = marks.get(kind) or {}
+            for mark in text.mark_names():
+                if mark.startswith(prefix) and mark[len(prefix) :] not in lines:
+                    text.mark_unset(mark)
+            for name, line in lines.items():
+                text.mark_set(prefix + str(name), f"{int(line)}.0")
+        text.tag_remove("error", "1.0", "end")
+        for line in marks.get("errors") or []:
+            self.mark_error(int(line), see=False)
+        text.tag_remove("pending", "1.0", "end")
+        for first, last in marks.get("pending") or []:
+            text.tag_add("pending", f"{int(first)}.0", f"{int(last)}.0")
 
     def _moved_by(self, change: collab.Change, author: int | None) -> None:
         for number, (peer, label) in list(self.peers.items()):

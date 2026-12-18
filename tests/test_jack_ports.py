@@ -73,9 +73,11 @@ def test_connect_moves_the_cue_pair_to_the_chosen_device(monkeypatch):
         ran.append(args)
         if args == ["pw-link", "-i"]:
             return Done(INPUTS)
-        if args[0] == "pactl":
+        if args == ["pactl", "list", "sinks"]:
             assert env["LC_ALL"] == "C"  # its keys in English
             return Done(SINKS)
+        if args == ["pactl", "get-default-sink"]:
+            return Done("alsa_output.pci-0000_00_1f.3.analog-stereo\n")
         if args == ["pw-link", "-l"]:
             return Done("SuperCollider:out_3\n  |-> old:playback_FL\n")
         return Done()
@@ -91,3 +93,10 @@ def test_connect_moves_the_cue_pair_to_the_chosen_device(monkeypatch):
     ]
     assert said.startswith("cue: SuperCollider:out_3/4")
     assert jp.connect(2, "not there").endswith("is not there")
+    # the main output, without a choice: the desktop's own device
+    said = jp.connect(0, "", "main")
+    assert said == "main: SuperCollider:out_1/2 → Built-in Audio Analog Stereo FL/FR"
+    assert ran[-1][1:] == [
+        "SuperCollider:out_2",
+        "alsa_output.pci-0000_00_1f.3.analog-stereo:playback_FR",
+    ]

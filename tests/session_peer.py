@@ -22,7 +22,7 @@ from jamcoder.backends.fake import FakeBackend
 def main() -> None:
     name = sys.argv[1]
     home = Path(tempfile.mkdtemp(prefix=f"jamcoder-{name}-"))
-    library.save_settings(home / "config", {"name": name, "splash": False})
+    library.save_settings(home / "config", {"name": name, "splash": False, "session_ask": False})
     root = tk.Tk()
     root.geometry("900x600+0+0")
     app = App(root, FakeBackend, autosave_dir=home / "autosave", config_dir=home / "config")

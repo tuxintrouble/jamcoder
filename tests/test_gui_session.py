@@ -57,7 +57,11 @@ def test_shared_editing_two_tabs_stay_equal(app):
 
 
 @pytest.mark.skipif(not shared.AVAILABLE, reason="pycrdt not installed")
-def test_host_a_session_member_edits_and_runs_code(app):
+def test_host_a_session_member_edits_and_runs_code(app, monkeypatch):
+    asked = []
+    monkeypatch.setattr(
+        "jamcoder.prompts.choose", lambda *a, **k: asked.append(a[2]) or "let in"
+    )  # the host lets her in
     type_text(app, "d1 >> play('x-o-')  # schön\n")
     host = app.host_session(port=0, name="Seb", bind="127.0.0.1")
     tab = app.tab
@@ -66,6 +70,7 @@ def test_host_a_session_member_edits_and_runs_code(app):
         ada.link.start("127.0.0.1", host.port, host.token)
         pump(app, 0.4)
         ada.sync()
+        assert asked == ["Ada wants to join and run code on this computer."]
         assert ada.text.value == "d1 >> play('x-o-')  # schön\n" and ada.link.id == 2
         assert app.members == {2: "Ada"} and app.status_msg.get() == "Ada joined"
 
@@ -98,10 +103,11 @@ def test_host_a_session_member_edits_and_runs_code(app):
         app.toggle_projection()
         pump(app, 0.3)
         canvas = app.projection.canvas
-        people = canvas.find_withtag("people")
-        names = [canvas.itemcget(i, "text") for i in people if canvas.type(i) == "text"]
+        owners = canvas.find_withtag("owner")  # at the top of each one's panel
+        names = [canvas.itemcget(i, "text") for i in owners if canvas.type(i) == "text"]
         assert names == ["Se", "Seb", "Ad", "Ada"]  # each short tag and whom it means
-        colours = {canvas.itemcget(i, "fill") for i in canvas.find_withtag("people")}
+        assert not canvas.find_withtag("people")  # no list at the bottom any more
+        colours = {canvas.itemcget(i, "fill") for i in owners}
         assert {collab.colour_for(1), collab.colour_for(2)} <= colours
         # at both cursors their tags, in the picture as in the editor
         tags = [
@@ -206,8 +212,10 @@ def test_join_a_session_and_send_code_to_the_host(app):
         # everything that makes sound in this tab goes to the host, nothing plays here
         assert app.status_session.get() == "guest of Seb"
         assert app.status_conn.get() == "sound: host"  # not "offline": the host plays
-        host.send({"t": "clock", "clock": {"bpm": 97, "beat": 0, "bar": 5}}, to=2)
+        host.send({"t": "clock", "clock": {"bpm": 97, "beat": 0, "bar": 5},
+                   "piece": {"bars": 32, "seconds": 64, "since": 8}}, to=2)  # fmt: skip
         until(app, lambda: app.status_clock.get().startswith("97 BPM  bar 5"))
+        assert app.status_piece.get() == "32 bars  1:04  Δ 8"  # the host's too
         host.send({"t": "players", "players": [{"name": "d1", "synth": "play"}]}, to=2)
         pump(app, 0.3)
         events.clear()
@@ -321,6 +329,16 @@ def test_projection_gives_everyone_in_a_session_a_panel(app, monkeypatch):
         if canvas.type(i) == "text"
     ]
     assert tags.count("Se") == 2 and tags.count("Ad") == 2  # the panel's owner and the cursor
+    named = {
+        canvas.itemcget(i, "text"): canvas.bbox(i)
+        for i in canvas.find_withtag("owner")
+        if canvas.type(i) == "text"
+    }
+    first_code = min(canvas.bbox(i)[1] for i in canvas.find_withtag("text"))
+    width = canvas.winfo_width()
+    assert named["Seb"][0] < width / 2 < named["Ada"][0]  # each at the own panel
+    assert named["Seb"][3] <= first_code and named["Ada"][3] <= first_code  # over the code
+    assert not canvas.find_withtag("people")
     pale = blend(collab.colour_for(2), app.theme["bg"], 0.7)
     marked = [i for i in canvas.find_withtag("code") if canvas.itemcget(i, "fill") == pale]
     assert len(marked) == 2  # her selection: two lines
@@ -349,3 +367,131 @@ def test_own_selection_stays_when_someone_else_selects(app):
     a.text.event_generate("<<Copy>>")
     pump(app)
     assert app.root.clipboard_get() == "d1 >>"  # copying still works
+
+
+@pytest.mark.skipif(not shared.AVAILABLE, reason="pycrdt not installed")
+def test_the_host_decides_who_comes_in_and_who_goes(app, monkeypatch):
+    answers = ["not now", "let in", "Eve"]
+    monkeypatch.setattr("jamcoder.prompts.choose", lambda *a, **k: answers.pop(0))
+    host = app.host_session(port=0, name="Seb", bind="127.0.0.1")
+
+    def closed(peer):
+        return [p["text"] for kind, p in peer.events if kind == "closed"]
+
+    eve = Peer("Eve")
+    try:
+        eve.link.start("127.0.0.1", host.port, host.token)
+        until(app, lambda: closed(eve))
+        assert closed(eve) == ["not let in"] and app.members == {}
+        eve = Peer("Eve")
+        eve.link.start("127.0.0.1", host.port, host.token)
+        until(app, lambda: app.members == {3: "Eve"})
+        app.remove_guest()
+        until(app, lambda: closed(eve))
+        assert closed(eve) == ["removed by the host"] and app.members == {}
+    finally:
+        app.leave_session()
+
+
+def test_a_guests_block_that_reaches_the_computer_does_not_run(app):
+    type_text(app, "import os\nos.system('ls')\n")
+    host = app.host_session(port=0, name="Seb", bind="127.0.0.1")
+    sent = []
+    host.send = lambda message, to=None: sent.append(message)
+    try:
+        app._exec_for(2, {"code": "x = 1\nos.system('ls')", "first_line": 1, "last_line": 2})
+        pump(app, 0.2)
+        (result,) = [m for m in sent if m["t"] == "result"]
+        assert result["error"] and "os: not for guests" in result["text"]
+        assert [str(i) for i in app.tab.text.tag_ranges("error")] == ["2.0", "2.15"]
+        assert "not run: it uses os" in app.logbox.get("1.0", "end")
+        assert not app.backend.executed  # nothing ran
+    finally:
+        app.leave_session()
+
+
+@pytest.mark.skipif(not shared.AVAILABLE, reason="pycrdt not installed")
+def test_a_guest_has_no_looper_keyboard_or_recording(app):
+    host = session.Host(lambda kind, payload: None, "Seb", token="tok")
+    host.start(port=0, bind="127.0.0.1")
+    app.show_keyboard()
+    assert app.keyboard_window is not None
+    text = shared.SharedText()
+    try:
+        app.join_session("127.0.0.1", host.port, "tok", name="Bea")
+        until(app, lambda: host._waiting)
+        host.welcome(2, [{"id": 1, "name": "Seb"}], text.state())
+        until(app, lambda: app.session_tab is not None)
+        pump(app, 0.1)
+        assert app.keyboard_window is None or not app.keyboard_window.window.winfo_exists()
+        for action, what in (
+            (app.show_keyboard, "keyboard"),
+            (app.show_looper, "looper"),
+            (app.toggle_record_window, "recording"),
+            (app.midi_learn, "MIDI learn"),
+            (app.open_sample_file, "sample editor"),
+        ):
+            action()
+            assert app.status_msg.get() == f"{what}: not as guest"
+        assert app.looper_window is None and app.record_window is None
+    finally:
+        host.close()
+        app.leave_session()
+    assert app.show_keyboard() is not None  # all back after the session
+
+
+@pytest.mark.skipif(not shared.AVAILABLE, reason="pycrdt not installed")
+def test_a_guest_asks_the_host_and_its_faders_take_over_softly(app):
+    events = []
+    host = session.Host(lambda kind, payload: events.append((kind, payload)), "Seb", token="tok")
+    host.start(port=0, bind="127.0.0.1")
+    try:
+        app.join_session("127.0.0.1", host.port, "tok", name="Bea")
+        until(app, lambda: host._waiting)
+        host.welcome(2, [{"id": 1, "name": "Seb"}], shared.SharedText().state())
+        until(app, lambda: app.session_tab is not None)
+        # Alt+I and the player view's values are worked out at the host
+        got = []
+        app.runtime_ask("inspect", got.append, code="P[0, 2] + PRand(3)")
+        until(app, lambda: any(kind == "ask" for kind, _ in events))
+        (ask,) = [p for kind, p in events if kind == "ask"]
+        assert ask["what"] == "inspect" and ask["args"] == {"code": "P[0, 2] + PRand(3)"}
+        host.send({"t": "answer", "ref": ask["ref"], "result": {"values": [1, 2]}}, to=2)
+        until(app, lambda: got)
+        assert got == [{"values": [1, 2]}]
+        # the host's meters
+        host.send({"t": "levels", "levels": {"bass": [0.5, 0.3]}}, to=2)
+        until(app, lambda: "bass" in getattr(app, "_levels", {}))
+        # a hardware fader: the guest's own mixer moves, the host's follows once caught
+        column = {"name": "bass", "strip": 1, "vol": 0.8, "pan": 0.0}
+        host.send({"t": "mixer", "columns": [column], "master": {"level": 0.8}}, to=2)
+        until(app, lambda: app._host_mixer is not None)
+        own = {"columns": [{**column, "vol": 0.1}], "master": {"level": 0.8}}
+        app.session_mixer(own)
+        app.session_mixer({**own, "columns": [{**column, "vol": 0.3}]})  # far from 0.8
+        app.session_mixer({**own, "columns": [{**column, "vol": 0.79}]})  # caught
+        until(app, lambda: any(kind == "do" for kind, _ in events))
+        moves = [p["args"] for kind, p in events if kind == "do"]
+        assert moves == [{"name": "bass", "kind": "vol", "value": 0.79}]
+    finally:
+        host.close()
+        app.leave_session()
+
+
+@pytest.mark.skipif(not shared.AVAILABLE, reason="pycrdt not installed")
+def test_the_host_answers_a_guest_and_passes_its_meters_on(app):
+    host = app.host_session(port=0, name="Seb", bind="127.0.0.1")
+    sent = []
+    host.send = lambda message, to=None: sent.append((message, to))
+    app.members = {2: "Bea"}
+    try:
+        app._answer_for(2, {"what": "inspect", "args": {"code": "os.getcwd()"}, "ref": 7})
+        app._answer_for(2, {"what": "inspect", "args": {"code": "[1, 2]"}, "ref": 8})
+        pump(app, 0.2)
+        answers = {m["ref"]: m["result"] for m, to in sent if m["t"] == "answer" and to == 2}
+        assert answers[7] == {"error": "os: not for guests"} and "error" not in answers[8]
+        app.post("levels", {"levels": {"bass": [0.4, 0.2]}})
+        until(app, lambda: any(m["t"] == "levels" for m, _ in sent))
+    finally:
+        app.members = {}
+        app.leave_session()

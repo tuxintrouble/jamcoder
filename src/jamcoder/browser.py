@@ -12,18 +12,18 @@ from collections.abc import Callable
 from pathlib import Path
 from tkinter import ttk
 
-from . import library, menu_guard, reveal, sounds
+from . import library, menu_guard, reveal, sounds, synth_load
+from . import theme as themes
 from .keys import breaking
 from .library import (
     NOT_INSTRUMENTS,
-    OPEN_PRESETS,
     SYNTH_GROUPS,
     synth_about,
     synth_group_of,
     synth_search,
     synth_summary,
 )
-from .theme import DARK, FONT_FAMILY, UI_FONT_SIZE
+from .theme import DARK, UI_FONT_FAMILY, UI_FONT_SIZE
 from .widgets import CueSwitch, RowTip, Tooltip
 
 PREVIEWS = "@preview"  # what the cue switch cues: every preview (jamcoder_agent.cue)
@@ -35,7 +35,7 @@ KEY_W, KEY_H = 26, 80
 
 def style_trees(root: tk.Misc, theme: dict) -> None:
     style = ttk.Style(root)
-    font = (FONT_FAMILY, UI_FONT_SIZE)
+    font = (UI_FONT_FAMILY, UI_FONT_SIZE)
     style.configure(
         "Treeview",
         background=theme["bg"],
@@ -93,7 +93,7 @@ class Browser:
         self.favorites = library.Favorites(host.config_dir / "favorites.json")
         self.queries: dict[str, tk.StringVar] = {}  # per page: the search
         self.only: dict[str, tk.BooleanVar] = {}  # per page: favourites only
-        self.font = (FONT_FAMILY, UI_FONT_SIZE)
+        self.font = (UI_FONT_FAMILY, UI_FONT_SIZE)
         style_trees(host.root, theme)
         self.window = window = tk.Toplevel(host.root, bg=theme["panel"])
         window.title("Browser – JamCoder")
@@ -344,7 +344,7 @@ class Browser:
         # one's own samples (bounced, from one's own folders): accent colour, italic
         for tree in (self.chars, self.files):
             tree.tag_configure(
-                "own", foreground=self.theme["knob"], font=(FONT_FAMILY, UI_FONT_SIZE, "italic")
+                "own", foreground=self.theme["knob"], font=(UI_FONT_FAMILY, UI_FONT_SIZE, "italic")
             )
         self._keys: list[str] = []  # the keys of the rows in self.chars
         self.chars.bind("<<TreeviewSelect>>", lambda e: self._show_files())
@@ -401,7 +401,7 @@ class Browser:
         self.sample_info.configure(text="")
         self.wave.create_text(
             12, WAVE_H / 2, anchor="w", text="choose a file · space plays it · enter inserts it",
-            fill=self.theme["gutter"], font=(FONT_FAMILY, UI_FONT_SIZE),
+            fill=self.theme["gutter"], font=(UI_FONT_FAMILY, UI_FONT_SIZE),
         )  # fmt: skip
 
     def selected_char(self) -> str | None:
@@ -589,17 +589,30 @@ class Browser:
             "",  # the buttons say it: space plays, enter inserts, k to the keys
             more=[("→ keys", self.synth_to_keyboard, "the live keyboard plays it · k")],
         )  # fmt: skip
-        self.synths = self._tree(frame, {"★": 30, "synth": 150, "role": 100, "sound": 400},
-                                 height=12)  # fmt: skip
-        self.synths.configure(show="tree headings")  # presets fold under their synth
-        self.synths.column("#0", width=44, stretch=False)
+        lists = tk.Frame(frame, bg=self.theme["panel"])
+        lists.pack(fill=tk.BOTH, expand=True)
+        self.synths = self._tree(lists, {"★": 30, "synth": 150, "role": 100, "load": 50,
+                                         "presets": 70, "sound": 330}, height=10)  # fmt: skip
+        self.synths.column("#0", width=24, stretch=False)  # shown for the groups only
         self.synths.tag_configure("problem", foreground=self.theme["error"])
         self.synths.tag_configure("head", foreground=self.theme["knob"],
-                                  font=(FONT_FAMILY, UI_FONT_SIZE, "bold"))  # fmt: skip
+                                  font=(UI_FONT_FAMILY, UI_FONT_SIZE, "bold"))  # fmt: skip
         self.synths.pack(fill=tk.BOTH, expand=True)
+        # the presets of the synth chosen above, as a character's files
+        self.presets = self._tree(lists, {"preset": 180, "sound": 560}, height=6)
+        self.presets.pack(fill=tk.BOTH, expand=True, pady=(6, 0))
+        self._presets_of = ""  # the synth whose presets are listed
+        self._preset_names: list[str] = []  # those of the rows
         RowTip(self.synths, self._synth_tip, self.theme, self.font)
+        RowTip(self.presets, self._preset_tip, self.theme, self.font)
         self.synths.bind("<<TreeviewSelect>>", lambda e: self._show_synth())
-        self.synths.bind("<Double-Button-1>", lambda e: self.insert_synth())
+        for tree in (self.synths, self.presets):
+            tree.bind("<Double-Button-1>", lambda e: self.insert_synth())
+        self.synths.bind("<Right>", self._to_presets)
+        self.presets.bind("<Left>", breaking(self._to_synths))
+        # back in the upper list the synth itself is meant, not its preset
+        self.synths.bind("<FocusIn>", lambda e: self._no_preset(), add=True)
+        self.synths.bind("<ButtonPress-1>", lambda e: self._no_preset(), add=True)
         self._synth_menu = self._menu(
             ("open file", self.open_synth_file), ("open folder", self.open_synth_folder)
         )
@@ -609,8 +622,10 @@ class Browser:
         right = ("<Button-3>", "<Button-2>") if sys.platform == "darwin" else ("<Button-3>",)
         for button in right:
             self.synths.bind(button, self._synth_context)
-        self._list_keys(self.synths, self.preview_synth, self.insert_synth)
-        self.synths.bind("<k>", breaking(self.synth_to_keyboard))
+            self.presets.bind(button, self._preset_context)
+        for tree in (self.synths, self.presets):
+            self._list_keys(tree, self.preview_synth, self.insert_synth)
+            tree.bind("<k>", breaking(self.synth_to_keyboard))
         self.synth_info = self._label(frame, wraplength=720)
         self.synth_info.pack(fill=tk.X, pady=6)
         row = tk.Frame(frame, bg=self.theme["panel"])
@@ -630,10 +645,10 @@ class Browser:
         self.show_synths()
 
     def show_synths(self) -> None:
-        """Synths (grouped by role, method or model, or not), each with its
-        presets folded under it (rows named synth/preset). A search finds
-        names, roles, kinds, models and words; or a preset's name, then that
-        synth shows with those of its presets that match."""
+        """Synths (grouped by role, method or model, or not), below them the
+        presets of the one chosen. A search finds names, roles, kinds, models
+        and words; or a preset's name: then its synth, and of the presets
+        those that match."""
         if "synth" not in self.queries:  # not built yet
             return
         tree = self.synths
@@ -647,15 +662,13 @@ class Browser:
         query = self.queries["synth"].get().strip().lower()
         texts = {name: synth_search(name, infos.get(name, {}), args[name]) for name in args}
         found = self._names("synth", texts)
-        shown_presets: dict[str, list[str]] = {}
         for name in args:
-            presets = list(self.language.presets.get(name, {}))
-            if name in found:
-                shown_presets[name] = presets
-            elif (hits := [p for p in presets if query and query in p.lower()]) and (
-                not self.only["synth"].get() or self.favorites.has_name("synth", name)
+            if (
+                query
+                and name not in found
+                and any(query in p.lower() for p in self.language.presets.get(name, {}))
+                and (not self.only["synth"].get() or self.favorites.has_name("synth", name))
             ):
-                shown_presets[name] = hits
                 found.append(name)
         group = self.synth_group.get() if hasattr(self, "synth_group") else "name"
         field = SYNTH_GROUPS.get(group)
@@ -663,6 +676,7 @@ class Browser:
             found.sort(key=lambda n: (synth_group_of(infos.get(n, {}), field), n))
         selected = self._selected(tree)
         tree.delete(*tree.get_children())
+        tree.configure(show="tree headings" if field else "headings")
         heading = None
         for name in found:
             info = infos.get(name, {})
@@ -672,42 +686,87 @@ class Browser:
                 if value != heading:
                     heading = value
                     tree.insert("", "end", iid=f"§{value}", text="", open=True,
-                                values=("", value.lstrip("~"), "", ""), tags=("head",))  # fmt: skip
+                                values=("", value.lstrip("~")), tags=("head",))  # fmt: skip
                 parent = f"§{heading}"
             summary = synth_summary(info) if info else args[name]
             problem = self._problem(name)
             if problem:  # the synth check found something (synth_check.py)
                 summary = f"⚠ {problem.split(' (')[0]} · {summary}"
-            presets = shown_presets.get(name, [])
-            row = (self._star("synth", name), name, info.get("role", ""), summary)
-            fold = bool(query) or len(presets) <= OPEN_PRESETS
-            tree.insert(parent, "end", iid=name, open=fold, values=row,
+            count = len(self.language.presets.get(name, {})) or ""
+            row = (self._star("synth", name), name, info.get("role", ""),
+                   synth_load.dots(self._load(name)), count, summary)  # fmt: skip
+            tree.insert(parent, "end", iid=name, values=row,
                         tags=("problem",) if problem else ())  # fmt: skip
-            for preset in presets:
-                sound = self.language.presets[name][preset]
-                tree.insert(name, "end", iid=f"{name}/{preset}",
-                            values=("", f"♪ {preset}", "", sounds.text(sound)))  # fmt: skip
         if selected and tree.exists(selected):
             tree.selection_set(selected)
             tree.see(selected)
         self._first(tree)
+        self.show_presets()
 
-    def _synth_tip(self, row: str) -> str:
-        """The tooltip of a row: how the synth is built and its parameters;
-        a preset's whole sound."""
-        if row.startswith("§"):
+    def show_presets(self) -> None:
+        """Below: the presets of the synth chosen; with a search those whose
+        name matches, all if none does (it found the synth)."""
+        row = self._selected(self.synths) or ""
+        synth = "" if row.startswith("§") else row
+        kept = self._preset() if synth == self._presets_of else None
+        presets = self.language.presets.get(synth, {}) if synth else {}
+        query = self.queries["synth"].get().strip().lower()
+        names = [n for n in presets if query and query in n.lower()] or list(presets)
+        self._presets_of, self._preset_names = synth, names
+        rows = [(f"p{n}", (name, sounds.text(presets[name]))) for n, name in enumerate(names)]
+        self._fill(self.presets, rows)
+        if kept in names:
+            self.choose_preset(kept)
+
+    def choose_preset(self, name: str) -> None:
+        row = f"p{self._preset_names.index(name)}"
+        self.presets.selection_set(row)
+        self.presets.focus(row)
+        self.presets.see(row)
+
+    def _preset(self) -> str | None:
+        row = self._selected(self.presets)
+        return self._preset_names[int(row[1:])] if row else None
+
+    def _no_preset(self) -> None:
+        self.presets.selection_set(())
+
+    def _to_presets(self, event=None) -> str | None:
+        """→ on a synth: to its presets; on a group's heading it unfolds."""
+        if not self._preset_names:
+            return None
+        self._focus_list(self.presets)
+        return "break"
+
+    def _to_synths(self) -> None:
+        self._focus_list(self.synths)
+
+    def _preset_tip(self, row: str) -> str:
+        """A preset's whole sound."""
+        name = self._preset_names[int(row[1:])]
+        sound = self.language.presets.get(self._presets_of, {}).get(name)
+        return f"{self._presets_of}:{name}\n{sounds.text(sound)}" if sound else ""
+
+    def _synth_tip(self, name: str) -> str:
+        """The tooltip of a row: how the synth is built and its parameters."""
+        if name.startswith("§"):
             return ""
-        name, _, preset = row.partition("/")
-        if preset:
-            sound = self.language.presets.get(name, {}).get(preset)
-            return f"{name}:{preset}\n{sounds.text(sound)}" if sound else ""
         info = (getattr(self.language, "synth_info", {}) or {}).get(name, {})
         args = ", ".join(f"{k}={v}" for k, v in self.language.synths.get(name, {}).items())
         count = len(self.language.presets.get(name, {}))
         problem = self._problem(name)
-        lines = [f"⚠ {problem}" if problem else "", synth_about(info), args,
+        load = synth_load.about(self._load(name), self._file_of(name))
+        lines = [f"⚠ {problem}" if problem else "", synth_about(info), load, args,
                  f"{count} presets" if count else ""]  # fmt: skip
         return "\n".join(line for line in lines if line)
+
+    def _load(self, name: str) -> float | None:
+        """Its load: from synth_info.json, one's own from the synth check."""
+        info = (getattr(self.language, "synth_info", {}) or {}).get(name, {})
+        return info.get("load", (getattr(self.host, "synth_loads", None) or {}).get(name))
+
+    def _file_of(self, name: str) -> str:
+        return str(getattr(self.language, "synth_files", {}).get(name, ""))
 
     def _problem(self, name: str) -> str:
         """What the synth check found wrong with the synth; "" if nothing."""
@@ -718,8 +777,7 @@ class Browser:
         row = self._selected(self.synths)
         if row is None or row.startswith("§"):  # a group's heading
             return None
-        name, _, preset = row.partition("/")
-        return name, preset or None
+        return row, self._preset() if row == self._presets_of else None
 
     def _synth_context(self, event) -> str:
         """Right click: the synth under the pointer is chosen, then the menu
@@ -728,14 +786,18 @@ class Browser:
         if row:
             self.synths.selection_set(row)
             self.synths.focus(row)
-        found = self.selected_synth()
-        if found is not None and found[1]:
-            menu_guard.popup(self._preset_menu, event.x_root, event.y_root)
-            return "break"
         state = "normal" if self.synth_file() else "disabled"
         for entry in (0, 1):
             self._synth_menu.entryconfigure(entry, state=state)
         menu_guard.popup(self._synth_menu, event.x_root, event.y_root)
+        return "break"
+
+    def _preset_context(self, event) -> str:
+        row = self.presets.identify_row(event.y)
+        if row:
+            self.presets.selection_set(row)
+            self.presets.focus(row)
+            menu_guard.popup(self._preset_menu, event.x_root, event.y_root)
         return "break"
 
     def edit_presets(self) -> None:
@@ -757,8 +819,7 @@ class Browser:
         """The .scd file of the synth chosen; "" without one (play, a synth
         made in Python, an offline backend)."""
         found = self.selected_synth()
-        files = getattr(self.language, "synth_files", {})
-        return str(files.get(found[0], "")) if found is not None else ""
+        return self._file_of(found[0]) if found is not None else ""
 
     def _failed(self, what: str):
         host = self.host
@@ -777,6 +838,8 @@ class Browser:
         self._open(self.synth_file(), reveal.show)
 
     def _show_synth(self) -> None:
+        if (self._selected(self.synths) or "") != self._presets_of:
+            self.show_presets()
         found = self.selected_synth()
         if found is not None:
             # two lines: what it is and how it is built (the rest: the tooltip)
@@ -958,7 +1021,7 @@ class Browser:
                     continue
                 on = semitone % 12 in lit
                 width, height = (KEY_W * 0.6, KEY_H * 0.6) if black else (KEY_W, KEY_H)
-                fill = theme["knob"] if on else (theme["bg"] if black else theme["fg"])
+                fill = theme["knob"] if on else themes.keys(theme)[1 if black else 0]
                 keys.create_rectangle(
                     1 + x * KEY_W,
                     1,

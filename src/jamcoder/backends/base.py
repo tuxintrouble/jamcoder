@@ -309,6 +309,10 @@ class Backend(ABC):
         `members` as for `launcher`. The `mixer` event shows them."""
         return
 
+    def mixer_levels(self, levels: dict[str, tuple[float, float]]) -> None:
+        """The faders and pans of a set's mix: {player or group: (0 … 1, -1 … 1)}."""
+        return
+
     def keyboard_fx(self, fx: str) -> None:
         """Live effects for the keyboard, as code ("lpf=800, room=0.4"; "": none)."""
         return

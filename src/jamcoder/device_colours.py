@@ -8,7 +8,8 @@ colours already named."""
 
 from __future__ import annotations
 
-from .track_colours import PALETTE, colour_name
+from .track_colours import SCREEN as PALETTE
+from .track_colours import colour_name
 
 DEFAULT = ("orange", "sky", "magenta", "lime", "yellow", "mint")
 

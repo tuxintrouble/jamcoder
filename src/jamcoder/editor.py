@@ -16,7 +16,17 @@ from collections.abc import Callable
 from tkinter import font as tkfont
 from tkinter import ttk
 
-from . import arg_lines, bookmarks, collab, editing, indent, note_complete, snippets, sounds
+from . import (
+    arg_lines,
+    bookmarks,
+    collab,
+    editing,
+    indent,
+    note_complete,
+    pattern_eval,
+    snippets,
+    sounds,
+)
 from .blocks import Block, find_block
 from .documents import Document
 from .editor_live import InlineSlider, LivePart
@@ -25,7 +35,8 @@ from .find_bar import FindBar
 from .highlight import TAGS, Highlighter
 from .keys import breaking
 from .language import AUTO_CHARS, Language, PlayerLine, Problem, in_string, opens_by_itself
-from .popups import CompletionPopup, HelpPopup, NoteKeys
+from .piano_edit import semitone
+from .popups import CompletionPopup, HelpPopup, NoteHeights, NoteMark
 from .theme import DARK, FONT_FAMILY, blend
 from .tkindex import at, offset, position
 
@@ -63,6 +74,15 @@ class Host:
     def tab_learn(self, tab) -> bool:
         """MIDI learn at the tab's cursor; False: there is nothing to learn from."""
         return False
+
+    def note_scale(self, name: str | None = None) -> tuple[list, float, int]:
+        """(semitones of the scale, root, octave) for the note heights."""
+        return [0, 2, 4, 5, 7, 9, 11], 0.0, 5
+
+    def note_result(self, code: str, on_done) -> None:
+        """What the note expression `code` plays (pattern_eval.Result or None),
+        to `on_done`, now or later."""
+        on_done(pattern_eval.offline(code))
 
 
 CONTROL = 0x4  # the Ctrl bit in a Tk event's state
@@ -112,7 +132,10 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
         self.host = host or Host()
         self.find: FindBar | None = None  # made with the first Ctrl+F
         self.auto_complete = AUTO_CHARS  # letters before the list opens by itself; 0: never
-        self.note_keys = True  # note completion: a keyboard beside a note list being typed
+        self.note_heights = True  # each note's height at its number while a list is typed
+        self._heights_job: str | None = None
+        self.note_result = "layer"  # where an expression's result goes: layer, behind
+        self._result_for: tuple | None = None  # the expression asked for last
         self.auto_pair = True  # ( [ { " ' come with their partner
         self._marks_job: str | None = None  # the matching bracket and the same words, soon
         self._typed: tuple[int, float] | None = None  # kind of the last typed character, when
@@ -214,7 +237,7 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
         )
         self.ruler.bind("<Button-1>", self._ruler_clicked)
         self.popup = CompletionPopup(self.text, theme)
-        self.keys_popup = NoteKeys(self.text, theme)
+        self.heights = NoteHeights(self.text, theme)
         self.help = HelpPopup(self.text, theme)
         # an empty editor says how to go on; the first letter takes it away
         self.hint = tk.Label(
@@ -282,7 +305,14 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
     def destroy(self) -> None:
         """Take the timers along: one that fires after the widgets are gone
         raises in Tk's event loop."""
-        jobs = ("_gutter_job", "_live_job", "_lint_job", "_highlight_job", "_hover_job")
+        jobs = (
+            "_gutter_job",
+            "_live_job",
+            "_lint_job",
+            "_highlight_job",
+            "_hover_job",
+            "_heights_job",
+        )
         timers = [getattr(self, name, None) for name in jobs]
         timers += [timer for _ranges, timer in self._lit.values()]
         for timer in timers:
@@ -578,6 +608,7 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
     def _on_scroll(self, first: str, last: str) -> None:
         self.scroll.set(first, last)
         self._draw_gutter()
+        self._heights_moved()
         if self.peers:
             self._place_peers()
 
@@ -619,20 +650,18 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
 
     def _hide_popups(self) -> None:
         self.popup.hide()
-        self.keys_popup.hide()
+        self.heights.hide()
 
     def _clicked(self, event=None) -> None:
         self.popup.hide()
         self.end_snippet()
         self._cursor_moved()
-        self.note_keys_follow()
+        self.note_heights_follow()
 
     def _key_released(self, event) -> None:
         self._cursor_moved()
-        if event.keysym not in ("Up", "Down", "Return", "KP_Enter", "Escape", "Tab") and (
-            event.keysym not in _MODIFIER_KEYS
-        ):
-            self.note_keys_follow()
+        if event.keysym != "Escape" and event.keysym not in _MODIFIER_KEYS:
+            self.note_heights_follow()
         if event.keysym in _MOVE_KEYS:
             self.popup.hide()
         elif (
@@ -806,8 +835,15 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
             text.replace(f"{first}.0", f"{last}.end", new)
             self.highlighter.touch(first, last)
             text.mark_set("insert", at(*close))
+        elif text.get("insert") == "(":  # not readable: nothing goes before the bracket
+            return
         if sound:  # a drum pattern alone: nothing more to add
             before = text.get("insert linestart", "insert")
+            if found is not None and not before.strip() and line < self._cursor()[0]:
+                above = text.get("insert -1l linestart", "insert -1l lineend")
+                text.mark_set("insert", "insert linestart")  # the `)` stands alone
+                self.insert_snippet(sounds.own_lines(above, sound), separate=False)
+                return
             self.insert_snippet(sounds.joined(before) + sounds.snippet(sound), separate=False)
 
     @contextlib.contextmanager
@@ -832,46 +868,93 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
         if self.popup.visible:
             self.popup.move(step)
             return "break"
-        if self.keys_popup.visible:
-            self.keys_popup.move(step)
-            return "break"
         return None  # the normal cursor movement
 
-    # --- note completion --------------------------------------------------------------
+    # --- the heights of a note list being typed ------------------------------------
 
-    def note_keys_follow(self) -> None:
-        """Open, redraw or close the note keyboard for the place of the cursor."""
-        if not self.note_keys or self.plain:
-            self.keys_popup.hide()
+    def note_heights_follow(self) -> None:
+        """Draw the notes of the list the cursor is in, or take them away. In
+        an expression (`P[0, 2, 4] + [0, 1]`) the notes typed are pale and
+        what it plays is shown too: over them if it is as long, else as a
+        layer over the notes typed, or behind the line (setting "note_result")."""
+        if not self.note_heights or self.plain:
+            self.heights.hide()
             return
-        line, col = self._cursor()
+        line, _col = self._cursor()
         first = max(1, line - 20)
         before = self.text.get(f"{first}.0", "insert")
         after = note_complete.statement_after(self.text.get("insert", f"{line + 20}.0 lineend"))
-        notes = note_complete.context(before, after)
-        if notes is None:
-            self.keys_popup.hide()
+        found = note_complete.argument(before, after)
+        text = before + after
+        spots = note_complete.numbers(text, *found.base) if found and found.base else []
+        if not spots:
+            self.heights.hide()
             return
-        steps, root, octave = self.host.note_scale(notes.scale)
-        if notes.root is not None:
-            root = notes.root
-        if notes.octave is not None:
-            octave = notes.octave
-        self.keys_popup.show(notes, steps, root, octave)
+        steps, _root, _octave = self.host.note_scale(note_complete.scale_name(before, after))
 
-    def accept_note(self) -> str:
-        """Enter on the note keyboard: the chosen degree in place of the
-        number being typed."""
-        from .piano_edit import degree_text
+        def at(offset: int) -> tuple[int, int]:
+            begin = text.rfind("\n", 0, offset) + 1
+            return first + text.count("\n", 0, offset), offset - begin
 
-        degree = self.keys_popup.selected
-        if degree is None:
-            return "break"
-        line, col = self._cursor()
-        typed = re.search(r"-?[\d./]*\Z", self._line_text()[:col]).group()
-        self._replace(at(line, col - len(typed)), "insert", degree_text(degree))
-        self.note_keys_follow()
-        return "break"
+        def columns(span: tuple[int, int]) -> tuple[int, int]:
+            return at(span[0])[1], at(span[1])[1]
+
+        typed = []
+        for spot in spots:
+            where, start = at(spot.start)
+            typed.append(
+                NoteMark(
+                    where, start, at(spot.end)[1], semitone(spot.degree, steps),
+                    columns(spot.chord) if spot.chord else None,
+                    spot.start <= len(before) <= spot.end,
+                    "note" if found.pure else "input",
+                )
+            )  # fmt: skip
+        if found.pure:
+            self.heights.show(line, typed)
+            return
+        code, asked = found.code(text), (found.code(text), tuple(steps), line)
+        self._result_for = asked
+        answered = []
+
+        def show(result) -> None:
+            answered.append(result)
+            if self._result_for != asked or not self.text.winfo_exists():
+                return
+            marks, row = list(typed), None
+            items = found.items
+            if (
+                result is not None
+                and len(result.notes) == len(items)
+                and not any(text[a] == "[" for a, _ in items)
+            ):  # as long as the list: each result over its own element
+                for (a, b), notes in zip(items, result.notes, strict=True):
+                    where, start = at(a)
+                    chord = columns((a, b)) if text[a] == "(" else None
+                    for degree in notes or ():
+                        mark = NoteMark(where, start, at(b)[1], semitone(degree, steps),
+                                        chord, False, "result")  # fmt: skip
+                        marks.append(mark)
+            elif result is not None:
+                row = [
+                    [semitone(d, steps) for d in notes] if notes else None for notes in result.notes
+                ]
+            self.heights.show(line, marks, row, bool(result and result.random),
+                              self.note_result, columns(found.base))  # fmt: skip
+
+        self.host.note_result(code, show)
+        if not answered:  # the runtime is asked: the notes typed meanwhile
+            self.heights.show(line, typed)
+
+    def _heights_moved(self) -> None:
+        """The text scrolled: the strokes stay at their numbers."""
+        if self.heights.visible and self._heights_job is None:
+            self._heights_job = self.after_idle(self._heights_again)
+
+    def _heights_again(self) -> None:
+        self._heights_job = None
+        if self.heights.visible:
+            self.note_heights_follow()
 
     def _tab(self, event=None) -> str:
         if self.popup.visible and not self._stops and self.expand_macro():
@@ -918,8 +1001,6 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
         return "break"
 
     def _return(self, event=None) -> str | None:
-        if self.keys_popup.visible and not self.popup.visible:
-            return self.accept_note()
         if self.popup.visible:
             if self.popup.selected is not None:  # Return takes the item, as Tab does,
                 return self.accept_completion()  # never a new line with the list open
@@ -1141,8 +1222,8 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
         return "break"
 
     def _escape(self, event=None) -> str:
-        if self.keys_popup.visible:  # first only the keyboard: typing goes on
-            self.keys_popup.hide()
+        if self.heights.visible:  # first only the heights: typing goes on
+            self.heights.hide()
             return "break"
         self.popup.hide()
         self.end_snippet()
@@ -1487,6 +1568,7 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
     def clear_errors(self, first: int, last: int) -> None:
         self.text.tag_remove("error", f"{first}.0", f"{last}.end+1c")
 
-    def mark_error(self, line: int) -> None:
+    def mark_error(self, line: int, see: bool = True) -> None:
         self.text.tag_add("error", f"{line}.0", f"{line}.end")
-        self.text.see(f"{line}.0")
+        if see:
+            self.text.see(f"{line}.0")

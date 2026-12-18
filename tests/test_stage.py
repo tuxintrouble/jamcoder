@@ -43,7 +43,7 @@ def test_window_cursor_on_a_private_line_marks_the_line_above():
 
 
 def test_builtin_themes_are_complete_and_readable():
-    assert theme.names() == ["dark", "contrast", "light", "retro"]
+    assert theme.names() == ["dark", "contrast", "light"]
     for name in theme.names():
         loaded = theme.load(name)
         assert set(loaded) == set(theme.DARK), name
@@ -56,7 +56,7 @@ def test_user_theme_fills_gaps_and_a_broken_one_falls_back(tmp_path):
         json.dumps({"bg": "#101010", "syntax": {"string": "#abcdef"}})
     )
     (tmp_path / "broken.json").write_text("{not json")
-    assert theme.names(tmp_path) == ["dark", "contrast", "light", "retro", "broken", "mine"]
+    assert theme.names(tmp_path) == ["dark", "contrast", "light", "broken", "mine"]
     mine = theme.load("mine", tmp_path)
     assert mine["bg"] == "#101010" and mine["fg"] == theme.DARK["fg"]
     assert mine["syntax"]["string"] == "#abcdef"
@@ -74,8 +74,8 @@ def test_blend():
 
 def test_settings_round_trip(tmp_path):
     assert load_settings(tmp_path / "cfg") == {}
-    save_settings(tmp_path / "cfg", {"theme": "retro"})
-    assert load_settings(tmp_path / "cfg") == {"theme": "retro"}
+    save_settings(tmp_path / "cfg", {"theme": "light"})
+    assert load_settings(tmp_path / "cfg") == {"theme": "light"}
     (tmp_path / "cfg" / "settings.json").write_text("[1, 2]")
     assert load_settings(tmp_path / "cfg") == {}
 
@@ -458,3 +458,9 @@ def test_cued_lines_are_the_cued_players_lines():
     players = [PlayerLine("d1", 1, 2, 0, 2), PlayerLine("p1", 4, 4, 0, 2)]
     assert stage.cued_lines(players, {"d1"}) == {1, 2}
     assert stage.cued_lines(players, set()) == frozenset()
+
+
+def test_look_theme_is_a_name_or_the_editors():
+    assert stage.look_from({}).theme == ""
+    assert stage.look_from({"theme": " light "}).theme == "light"
+    assert stage.look_from({"theme": None}).theme == ""

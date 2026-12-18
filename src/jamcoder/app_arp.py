@@ -47,6 +47,8 @@ class ArpPart:
     def toggle_arp(self) -> None:
         """Alt+F9: the arpeggiator on or off, with the keyboard window or
         without (it plays from the MIDI keyboard all the same)."""
+        if self.not_as_guest("arpeggiator"):
+            return
         if not self.backend.capabilities.keyboard:
             self.say(f"{self.backend.name}: no keyboard")
             return
@@ -61,6 +63,8 @@ class ArpPart:
 
     def arp_learn(self, key: str, on: bool) -> None:
         """A knob for the step ("rate") or the gate, or none."""
+        if self.not_as_guest("MIDI learn"):
+            return
         name = "step" if key == "rate" else key
         sources = self.settings.setdefault("arp_sources", {})
         if not on:

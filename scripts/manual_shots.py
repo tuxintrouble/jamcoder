@@ -213,6 +213,31 @@ p1 >> pluck([0, 2, 4, 7], dur=1/4, echo=0.5)
 """
 
 
+def note_heights_shot(app: App) -> None:
+    """A pattern being typed: the notes typed pale, what plays as a layer
+    over them; a plain list below with its chord."""
+    tab = app.tab
+    end = tab.text.index("end-1c")
+    tab.text.insert(end, "\np2 >> pluck(P[0, 2, 4] + [0, 1], dur=1/2)")
+    tab.text.mark_set("insert", "end-1c linestart+20c")
+    tab.text.see("insert")
+    tab.text.focus_force()
+    tab.note_heights_follow()
+    shot(app, "note_heights", around=app.root)
+    from PIL import Image
+
+    text, line = tab.text, int(tab.text.index("insert").split(".")[0])
+    top, bottom = text.bbox(f"{line - 2}.0"), text.bbox(f"{line}.end")
+    x0 = text.winfo_rootx() - app.root.winfo_rootx()
+    y0 = text.winfo_rooty() - app.root.winfo_rooty()
+    box = (x0, y0 + top[1] - 4, x0 + bottom[0] + 24, y0 + bottom[1] + bottom[3] + 6)
+    path = OUT / "note_heights.png"
+    picture = Image.open(path).crop(box)
+    picture.resize((picture.width * 2, picture.height * 2), Image.NEAREST).save(path)
+    tab.heights.hide()
+    tab.text.delete(end, "end-1c")
+
+
 def record_shot(app: App) -> None:
     """The recording window while a recording runs (sound, named gig)."""
     app.settings.update(record_format="flac", record_folder="~/Music/JamCoder")
@@ -312,7 +337,7 @@ def beat_shot(app: App) -> None:
     beat = be.parse("<x...x.x.><..|o2|...|o2|.><[--].[--].[--].[--].><.......*>",
                     {"amp": [1, 0.6, 0.9, 0.6, 1, 0.6, 0.9, 0.7]})  # fmt: skip
     window.show(beat, 0.5, "d1")
-    window.window.geometry("760x230")
+    window.window.geometry("760x320")
     pump(app, 0.5)
     shot(app, "beat_editor", window.window)
     window.window.destroy()
@@ -331,6 +356,23 @@ def arp_shot(app: App) -> None:
     for note in (60, 64, 67):
         window._note(note, False)
     window.toggle_arp()
+
+
+def theme_shot(app: App) -> None:
+    """The theme maker with colours from a photo: a KDE wallpaper where there is
+    one (only its colours are in the picture), else the recipe as it opens."""
+    import glob
+
+    app.show_theme_maker()
+    pump(app, 0.5)
+    maker = app.theme_maker
+    maker.name.set("honeywave")
+    found = sorted(glob.glob("/usr/share/wallpapers/Honeywave/contents/images/*"))
+    if found:
+        maker.from_photo(found[0])
+    shot(app, "theme_maker", maker.window)
+    maker.cancel()
+    pump(app)
 
 
 def view_shots(app: App) -> None:
@@ -361,7 +403,7 @@ def view_shots(app: App) -> None:
         pump(app, 1.0)
         shot(app, f"view_{name}")
     # the scenes: the groove's heading and blocks above, the break's heading below
-    app.root.geometry("1180x1040+0+0")
+    app.root.geometry("1180x940+0+0")  # the virtual screen is 1000 high
     head = tab.text.search("# [scene groove]", "1.0").split(".")[0]
     tab.text.mark_set("insert", f"{head}.0")
     pump(app, 0.3)
@@ -371,7 +413,7 @@ def view_shots(app: App) -> None:
     app._close_control_views()
     app.device_mode_heard({"device": "nanoKONTROL2", "mode": ""})
     app.backend.stop_all()
-    app.root.geometry("900x500+0+0")
+    app.root.geometry("960x500+0+0")
 
 
 def grid_shots(app: App) -> None:
@@ -411,7 +453,7 @@ def grid_shots(app: App) -> None:
     shot(app, "grid_groups", app._views_win)
     app._close_control_views()
     app.settings["views_window"] = False
-    app.root.geometry("900x500+0+0")
+    app.root.geometry("960x500+0+0")
 
 
 def main() -> None:
@@ -426,7 +468,7 @@ def main() -> None:
     # "no sound"), and a window no larger than the code needs
     if app.show_console.get():
         app.toggle_console()
-    root.geometry("900x500+0+0")
+    root.geometry("960x500+0+0")
     pump(app)
     tab = app.tab
     tab.set_text(SET)
@@ -452,13 +494,15 @@ def main() -> None:
     tab.popup.hide()
     tab.text.delete(end, "end-1c")
 
+    note_heights_shot(app)
+
     tab.text.mark_set("insert", tab.text.search("800", "1.0") + "+1c")
     app.value_slider()
     shot(app, "slider", around=root)
     app.tab_escape(tab)
 
     app.snippet_palette()
-    app.palette.move(2)  # drums, with the whole list above and below
+    app.palette.move(7)  # drums, with the whole list above and below
     pump(app, 0.2)
     shot(app, "snippets", around=root)  # over the code it goes into
     app.palette.close()
@@ -473,6 +517,11 @@ def main() -> None:
     pump(app, 0.1)
     browser.files.selection_set("1")
     shot(app, "browser", browser.window)
+    app.show_browser("Synths")  # the synths with their load, below the presets of one
+    browser.synths.selection_set("pads")
+    pump(app, 0.1)
+    browser._to_presets()
+    shot(app, "browser_synths", browser.window)
     app.browser.close()
     app.save_scene()
     app.scene_palette()
@@ -483,7 +532,7 @@ def main() -> None:
     # the camera): only its settings are taken here
     app.toggle_projection()
     pump(app, 1.0)
-    root.geometry("1180x1000+0+0")  # a dialog is never taller than the main window
+    root.geometry("1180x560+0+0")  # a dialog is never taller than the main window
     pump(app)
     dialog = app.projection_settings()
     shot(app, "projection_settings", dialog.window)
@@ -495,6 +544,7 @@ def main() -> None:
     dialog = app.show_settings()
     shot(app, "settings", dialog.window)
     dialog.close()
+    theme_shot(app)
     devices_shot(app)
 
     app.show_keyboard()
@@ -533,13 +583,15 @@ def session_shot(tmp: Path) -> None:
 
     def start(name: str) -> App:
         root = tk.Tk()
+        tk._default_root = root  # two windows in one program: each its own variables
         app = App(root, StagedBackend, autosave_dir=tmp / name / "a", config_dir=tmp / name / "c")
-        root.geometry("700x400+0+0")
+        root.geometry("780x400+0+0")
         app.settings["name"] = name
         app.toggle_console()  # the picture is about the text
         return app
 
     ada, bea = start("ada"), start("bea")
+    ada.settings["session_ask"] = False  # nobody is there to let bea in
 
     def both(seconds: float) -> None:
         deadline = time.time() + seconds

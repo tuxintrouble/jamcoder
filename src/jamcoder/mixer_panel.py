@@ -17,6 +17,8 @@ import time
 import tkinter as tk
 from collections.abc import Callable
 
+from jamcoder_agent.protocol import FADER_UNITY, fader_gain
+
 from . import menu_guard
 from .grid_view import BLINK_MS, mix
 from .page_bar import PageBar
@@ -84,8 +86,8 @@ def meter_unit(level: float) -> float:
 def meter_colour(unit: float) -> str:
     """Theme key for a height up the bar: green, yellow from -12 dB, red from -3 dB."""
     if unit >= unit_of_db(RED_DB):
-        return "error"
-    return "warn" if unit >= unit_of_db(YELLOW_DB) else "ok"
+        return "meter_clip"
+    return "meter_warn" if unit >= unit_of_db(YELLOW_DB) else "meter_ok"
 
 
 def ballistics(shown: float, new: float, seconds: float) -> float:
@@ -166,9 +168,9 @@ class Strip:
 
         def as_written(_event) -> None:  # a double click: back to 0 dB
             self.fader.dragging = False
-            self.fader.set(1.0)
-            self.show_value(1.0)
-            on_volume(1.0)
+            self.fader.set(FADER_UNITY)
+            self.show_value(FADER_UNITY)
+            on_volume(FADER_UNITY)
 
         self.fader.canvas.bind("<Double-Button-1>", as_written, add=True)
         self.bar = LevelBar(body, theme, fader_height)
@@ -237,9 +239,10 @@ class Strip:
             name = mix(name, theme["panel"], 0.45)
         self.title.configure(text=str(column.get("name", ""))[:9], fg=name)
         self.knob.show((float(column.get("pan", 0)) + 1) / 2)
-        self.fader.show(float(column.get("vol", 1)))
+        place = float(column.get("vol", FADER_UNITY))  # the fader's; its volume:
+        self.fader.show(place)
         device = str(column.get("device") or "").strip("[").split("]")[0]
-        volume = float(column.get("vol", 1))
+        volume = fader_gain(place)
         first = f"{volume:.2f} · {device[:8]}" if device else f"{volume:.2f}"
         self.value.configure(text=f"{first}\n{db_text(volume)}")
         if on["wait"]:  # started or stopped, not yet at the bar: S blinks, as a pad
@@ -257,12 +260,13 @@ class Strip:
         self.bar.show(peak, rms)
 
     def show_value(self, unit: float) -> None:
-        self.value.configure(text=level_text(unit))
+        """`unit`: the fader's place; shown is the volume it gives."""
+        self.value.configure(text=level_text(fader_gain(unit)))
 
 
 class LevelBar:
-    """The level: RMS as a bar, the peak as a line (meters.py in the agent),
-    as long as the fader's track; up at once, down slowly, the peak held."""
+    """The level (meters.py in the agent): the peak as a bar, the highest held
+    as a line; as long as the fader's track, up at once, down slowly."""
 
     def __init__(self, parent: tk.Misc, theme: dict, height: int = FADER_H) -> None:
         self.theme, self.height = theme, height
@@ -273,7 +277,9 @@ class LevelBar:
         foot, track = height - METER_TOP, height - 2 * METER_TOP
         bounds = (0.0, unit_of_db(YELLOW_DB), unit_of_db(RED_DB), 1.0)
         for (lo, hi), key in zip(
-            zip(bounds, bounds[1:], strict=False), ("ok", "warn", "error"), strict=True
+            zip(bounds, bounds[1:], strict=False),
+            ("meter_ok", "meter_warn", "meter_clip"),
+            strict=True,
         ):
             self.canvas.create_rectangle(
                 0, foot - hi * track, METER_W, foot - lo * track,
@@ -284,14 +290,16 @@ class LevelBar:
         )  # lit red when the peak reaches 0 dB
         self._clip_at = -CLIP_HOLD
         self._level: tuple = ()
-        self._rms = self._peak = 0.0  # what the bar shows, 0..1 up the track
+        self._bar = self._peak = 0.0  # the bar and the held peak, 0..1 up the track
         self._at = self._peak_at = 0.0
 
     def show(self, peak: float, rms: float) -> None:
         now = time.monotonic()
         since, self._at = now - self._at, now
-        self._rms = ballistics(self._rms, meter_unit(rms), since)
         top = meter_unit(peak)
+        # the bar is the peak, falling slowly, as a desk's meter: the average
+        # (rms) of music stays below -12 dB and would never reach yellow or red
+        self._bar = ballistics(self._bar, top, since)
         if top >= self._peak:
             self._peak, self._peak_at = top, now
         elif now - self._peak_at > PEAK_HOLD:
@@ -300,16 +308,16 @@ class LevelBar:
             self._clip_at = now
         clipped = now - self._clip_at < CLIP_HOLD
         track = self.height - 2 * METER_TOP
-        shown = (round(self._peak * track), round(self._rms * track), clipped)
+        shown = (round(self._peak * track), round(self._bar * track), clipped)
         if shown == self._level:
             return
         self._level = shown
         canvas, theme, foot = self.canvas, self.theme, self.height - METER_TOP
-        canvas.itemconfigure(self.lamp, fill=theme["error"] if clipped else theme["bg"])
+        canvas.itemconfigure(self.lamp, fill=theme["meter_clip"] if clipped else theme["bg"])
         canvas.delete("level")
         high, body, _clipped = shown
         start = 0  # the bar in its zones' colours, bottom up
-        for top_db, key in ((YELLOW_DB, "ok"), (RED_DB, "warn"), (1.0, "error")):
+        for top_db, key in ((YELLOW_DB, "meter_ok"), (RED_DB, "meter_warn"), (1.0, "meter_clip")):
             end = min(body, round(unit_of_db(min(top_db, 0.0)) * track) if top_db < 1 else body)
             if end > start:
                 canvas.create_rectangle(
@@ -363,7 +371,7 @@ class MasterStrip:
         self.title.pack()
         body = tk.Frame(self.frame, bg=back)
         body.pack()
-        self.level, self.pan = 1.0, 0.0
+        self.level, self.pan = FADER_UNITY, 0.0
         self.knob = None
         if on_pan is None:
             tk.Frame(body, bg=back, width=KNOB_SIZE, height=KNOB_SIZE).grid(row=0, column=1)
@@ -395,8 +403,8 @@ class MasterStrip:
 
         def as_written(_event) -> None:  # a double click: back to 0 dB
             self.fader.dragging = False
-            self.fader.set(1.0)
-            moved(1.0)
+            self.fader.set(FADER_UNITY)
+            moved(FADER_UNITY)
 
         self.fader.canvas.bind("<Double-Button-1>", as_written, add=True)
         self.bar = LevelBar(body, theme, MIXER_FADER_H)
@@ -409,7 +417,7 @@ class MasterStrip:
         for widget in (self.title, self.fader.canvas, self.value):
             widget.bind("<Button-3>", self._menu, add=True)
         Tooltip(self.title, self._help, theme, font)
-        self.fader.show(1.0)
+        self.fader.show(FADER_UNITY)
         self.show_value()
 
     def _help(self) -> str:
@@ -437,8 +445,9 @@ class MasterStrip:
         self.show_value()
 
     def show_value(self) -> None:
-        first = f"{self.level:.2f} · {self.source[:8]}" if self.source else f"{self.level:.2f}"
-        self.value.configure(text=f"{first}\n{db_text(self.level)}")
+        gain = fader_gain(self.level)  # self.level: the fader's place
+        first = f"{gain:.2f} · {self.source[:8]}" if self.source else f"{gain:.2f}"
+        self.value.configure(text=f"{first}\n{db_text(gain)}")
 
 
 class MixerPanel(tk.Frame):

@@ -218,6 +218,9 @@ def current(call, param: Param) -> tuple[float | None, bool]:
     return param.default, True
 
 
+UNSET = "unset"  # a parameter the line does not name: shown dimmed, at its default
+
+
 def kind(source: str) -> str:
     """What a value that is no plain number is, shown under its knob:
     `var`, `linvar`, `sinvar` … by name, anything else "pattern"."""

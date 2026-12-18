@@ -362,7 +362,7 @@ def back():
     b1.lpf = 0
 ```
 
-Run the block with the definitions once. After that a line with `drop()` is all you need on stage.
+Run the block with the definitions once. After that a line with `drop()` is all you need when you play live.
 
 **Loops and lists** build patterns:
 
@@ -389,7 +389,7 @@ Two things to keep in mind. A player name such as `p1` exists from the start, so
 
 ## 15. Writing faster: presets, macros, snippets
 
-On stage every keystroke counts. JamCoder turns a few letters into whole lines; `Tab` does it, `Ctrl+Z` takes it back in one step.
+When you play live, every keystroke counts. JamCoder turns a few letters into whole lines; `Tab` does it, `Ctrl+Z` takes it back in one step.
 
 **Presets** are sounds by name, the `:` right after the synth. `p1 >> pluck:soft` and `Tab` becomes the player with the preset's keywords written out, the notes to fill in first:
 
@@ -416,7 +416,7 @@ Your own macros are small files with a trigger (Code > Macros > *New macro…*).
 
 **Snippets** are templates for whole lines: `Ctrl+K` lists them (drums, a bass line, a chord progression, `every`, `follow`, a MIDI synth …), `Tab` goes from value to value. Select a few lines and `Ctrl+Alt+N`, and they are one of your own.
 
-While you type a note list, a small keyboard opens beside the cursor with the number Renardo plays for every semitone. For more than a few notes there are two editors: `Ctrl+Alt+D` on a `play("…")` line opens the **beat editor**, a grid of steps, one row per sample; `Ctrl+Alt+I` opens the **piano roll** for the notes of a line. Both play what you set while the set runs and write it back with *apply*.
+While you type a note list, a small stroke at each number shows how high the note sounds, as on a piano roll. For more than a few notes there are two editors: `Ctrl+Alt+D` on a `play("…")` line opens the **beat editor**, a grid of steps, one row per sample; `Ctrl+Alt+I` opens the **piano roll** for the notes of a line. Both play what you set while the set runs and write it back with *apply*.
 
 ## 16. How a live set file is built
 
@@ -472,7 +472,7 @@ Lines with a comment that begins with `#!` are private: they do not appear in th
 
 ## 17. Playing a set
 
-A few habits that make a performance calmer:
+A few habits that make playing live calmer:
 
 - **Start with one thing** and let it run. A kick alone for eight bars is fine.
 - **Change one thing at a time**, and listen before the next.
@@ -484,7 +484,7 @@ A few habits that make a performance calmer:
 - **Listen first.** With headphones on a second output, `Alt+Shift+Enter` runs a block into the cue: only you hear it. `Ctrl+Shift+H` then puts the player into the hall.
 - **Get back.** After a stop or panic, `Ctrl+F10` starts again what played, at the next bar.
 
-For hands-on control, the mixer (`F6`), Player (`F7`) and the controls (`Shift+F7`) put volume, mute and every parameter on faders and knobs, with the mouse or a MIDI controller such as the nanoKONTROL2 (lessons 8 and 11 of the built-in tutorials). Any other controller with knobs, faders, buttons or pads gets the same with a small device file (lesson 11). A keyboard can be played and recorded into the set (lesson 10), the launcher (`F8`, or the pads of an APC mini) starts your blocks as clips and whole scenes (lesson 9), a `MidiOut` player plays a hardware synth (lesson 12), and several devices work together (lesson 11). The looper (`Shift+F11`) records your audio input as a loop in time, and the sample editor (`Shift+F8`) cuts and slices it; `a1 >> audioin(dur=4)` plays the input live, with effects. `Shift+F12` records the performance, sound or video, and `F5` shows the code big for the audience (lines with a `#!` comment stay private). Lessons 14 and 15 go through writing fast and the stage.
+For hands-on control, the mixer (`F6`), Player (`F7`) and the controls (`Shift+F7`) put volume, mute and every parameter on faders and knobs, with the mouse or a MIDI controller such as the nanoKONTROL2 (lessons 8 and 11 of the built-in tutorials). Any other controller with knobs, faders, buttons or pads gets the same with a small device file (lesson 11). A keyboard can be played and recorded into the set (lesson 10), the launcher (`F8`, or the pads of an APC mini) starts your blocks as clips and whole scenes (lesson 9), a `MidiOut` player plays a hardware synth (lesson 12), and several devices work together (lesson 11). The looper (`Shift+F11`) records your audio input as a loop in time, and the sample editor (`Shift+F8`) cuts and slices it; `a1 >> audioin(dur=4)` plays the input live, with effects. `Shift+F12` records your set, sound or video, and `F5` shows the code big for the audience (lines with a `#!` comment stay private). Lessons 14 and 15 go through writing fast and playing the set.
 
 ## 18. Jamming together
 
@@ -495,10 +495,10 @@ In a session several people write in the same text. Everyone sees the cursors an
 To set it up:
 
 1. The host chooses Session > Host session. The status line shows a line with address, port and token.
-2. Each guest chooses Session > Join session and enters that line.
+2. Each guest chooses Session > Join session and enters that line. The host is asked for each and lets them in.
 3. Session > Leave session ends it for the one who leaves.
 
-All machines must reach each other over the network, so the same Wi-Fi or cable network is the simple case. Keep the token switched on (settings, page *Session*): without it, anyone in the network can join and run code on the host.
+All machines must reach each other over the network, so the same Wi-Fi or cable network is the simple case. A guest runs code on the host's machine, so let in only people you trust.
 
 Some agreements make a jam work musically:
 

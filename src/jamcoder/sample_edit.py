@@ -19,6 +19,7 @@ when the clock's tempo is not the file's). The file is never changed."""
 from __future__ import annotations
 
 import ast
+import re
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
 
@@ -361,6 +362,25 @@ def _ordered(words: dict[str, str]) -> dict[str, str]:
     return {key: words[key] for key in ("pos", "dur", "tempo", "rate") if key in words}
 
 
+def last_in(lines: list[str], close: tuple[int, int], words: str) -> tuple[int, int, int, str]:
+    """The edit that puts `words` (`sus=2, pan=1`) last in a call whose `)`
+    is at `close`; one that stands alone: at the end of the line above it."""
+    row, col = close
+    before = lines[row - 1][:col].rstrip()
+    while not before and row > 1:
+        row -= 1
+        before = re.sub(r"\s+#[^'\"]*$", "", lines[row - 1]).rstrip()
+        col = len(before)
+    if before.endswith("("):
+        return row, col, col, words
+    return row, col, col, f" {words}," if before.endswith(",") else f", {words}"
+
+
+def no_blanks(body: list[str], was: list[str]) -> list[str]:
+    """`body` without the lines an edit left blank: a blank line ends the block."""
+    return [row for row, old in zip(body, was, strict=True) if row.strip() or not old.strip()]
+
+
 def write(
     text: str, call: LoopCall, cut: Cut, name: str | None = None, synth: str | None = None
 ) -> tuple[int, int, str]:
@@ -402,18 +422,11 @@ def write(
         else:
             appended.append(f"{key}={wanted[key]}")
     if appended:
-        line, col = call.close
-        before = lines[line - 1][:col].rstrip()
-        joined = ", ".join(appended)
-        insert = (
-            joined
-            if before.endswith("(")
-            else (f" {joined}," if before.endswith(",") else f", {joined}")
-        )
-        edits.append((line, col, col, insert))
+        edits.append(last_in(lines, call.close, ", ".join(appended)))
     for line, start, end, new in sorted(edits, reverse=True):
         row = line - call.line
         body[row] = body[row][:start] + new + body[row][end:]
+    body = no_blanks(body, lines[call.line - 1 : call.end_line])
     return call.line, call.end_line, "\n".join(body)
 
 

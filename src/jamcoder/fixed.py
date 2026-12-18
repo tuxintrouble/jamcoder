@@ -19,6 +19,8 @@ from dataclasses import dataclass, field
 ROW = 8  # places per row, whatever the device
 ROWS = ("knobs", "faders")
 _START = re.compile(r"^[ \t]*jcctl\s*\.\s*page\s*\(")
+_MIX = re.compile(r"^jcmix\s*\.\s*levels\s*\(")
+COMMENT = '# the controls, saved by JamCoder: "player.parameter" on each; None: free'
 _TARGET = re.compile(r"^\s*([A-Za-z_]\w*)\s*\.\s*([A-Za-z_]\w*)\s*$")
 
 
@@ -145,27 +147,31 @@ def change(text: str, pages: dict[int, Page], page: Page) -> tuple[int, int, str
     """How the text changes so that it holds `page` as it is now: (first
     line, last line, new text) replacing lines first … last (1-based,
     inclusive); last == first - 1 inserts before `first`. An empty page's
-    line goes."""
-    new = "" if page.empty() else render(page)
-    if page.line:
-        return page.line, page.end_line, new
+    line goes. The first page goes to the end of the text, under a comment
+    that says what it is, before the mixer's line."""
     placed = sorted((p for p in pages.values() if p.line), key=lambda p: p.number)
-    before = [p for p in placed if p.number < page.number]
-    after = [p for p in placed if p.number > page.number]
-    if before:
-        line = before[-1].end_line + 1
-    elif after:
-        line = after[0].line
-    else:
-        line = _first_code_line(text)
-    return line, line - 1, new
-
-
-def _first_code_line(text: str) -> int:
-    """The line a first page goes on: after the comments and imports at the top."""
     lines = text.split("\n")
-    for index, line in enumerate(lines):
-        stripped = line.strip()
-        if stripped and not stripped.startswith(("#", "import ", "from ")):
-            return index + 1
-    return len(lines) + 1 if text.strip() else 1
+    if page.line:
+        first, last = page.line, page.end_line
+        if not page.empty():
+            return first, last, render(page)
+        if len(placed) == 1 and first > 1 and lines[first - 2].strip() == COMMENT:
+            first -= 1
+            if first > 1 and not "".join((lines[first - 2], *lines[last : last + 1])).strip():
+                first -= 1  # the blank line above it too
+        return first, last, ""
+    before = [p for p in placed if p.number < page.number]
+    if placed:
+        line = before[-1].end_line + 1 if before else placed[0].line
+        return line, line - 1, render(page)
+    new = f"{COMMENT}\n{render(page)}\n"
+    mix = next((n for n, line in enumerate(lines, 1) if _MIX.match(line)), 0)
+    if mix:
+        line = mix - 1 if mix > 1 and lines[mix - 2].startswith("#") else mix
+        return line, line - 1, new
+    body = max((n for n, line in enumerate(lines, 1) if line.strip()), default=0)
+    if body:
+        new = "\n" + new
+    if body == len(lines):  # no line break at the end: after the last line
+        return body + 1, body, new.rstrip("\n")
+    return body + 1, len(lines), new

@@ -23,6 +23,7 @@ from pathlib import Path
 from tkinter import ttk
 
 from . import (
+    about,
     collab,
     combo_jump,
     docking,
@@ -32,8 +33,11 @@ from . import (
     menu_guard,
     numbers,
     panels,
+    piece_time,
     prompts,
     recording,
+    reveal,
+    rounded,
     session,
     setup_check,
     shared,
@@ -74,13 +78,14 @@ from .recorder import Recorder
 from .settings_dialog import LIVE_KEYS, SettingsDialog, ruler
 from .settings_dialog import on_top as on_top_setting
 from .setup_window import SetupDialog
-from .theme import FONT_FAMILY, UI_FONT_SIZE, blend
+from .theme import FONT_FAMILY, UI_FONT_FAMILY, UI_FONT_SIZE, blend
 from .tkindex import at
 from .toolbar import Toolbar
 from .view_style import HEAD_FONT, VALUE_FONT
 from .widgets import Tooltip, hover_ring
 
 OSC_KEPT = 300  # OSC lines kept for the projection
+SCROLL_PX = 10  # a scrollbar's thickness at 100 %
 SIZE = "1200x800"  # of the main window at the start
 SASH = 7  # height of the handle between editor and panels
 SCROLL_W = 15  # the editor's scrollbar: the folded right arrow stays left of it
@@ -205,8 +210,10 @@ class App(
         self._theme_rejected: list[str] = []
         self._save_job: str | None = None
         self.theme = themes.load(self.theme_name.get(), self.theme_dir, self._theme_rejected)
+        themes.set_scale(root, self.settings.get("ui_size", 100))
         self.browser: Browser | None = None
         self.projection: Projection | None = None
+        self.theme_maker = None  # Tools › Theme…
         self.link: session.Host | session.Client | None = None  # the running session
         self.shared: shared.SharedText | None = None
         self.session_tab: EditorTab | None = None
@@ -219,7 +226,9 @@ class App(
         self._conn_good = False
         self._conn_offline = False
         self._conn_text = ""
-        self.font_size = documents.FONT_DEFAULT
+        self.font_size = documents.clamp_font(
+            self.settings.get("editor_font_size") or documents.FONT_DEFAULT
+        )
         self.keep_runtime = tk.BooleanVar(
             value=keep_runtime or bool(self.settings.get("keep_runtime", False))
         )
@@ -241,7 +250,7 @@ class App(
         self._controller_state: dict | None = None  # the device the panel shows
         self._controller_states: dict[str, dict] = {}  # every device, by name
         self._controller_name: str | None = None
-        self._players_sent: list[dict] | None = None  # last player list sent to members
+        self._players_sent: dict | None = None  # last player list sent to members
         self.show_console = tk.BooleanVar(value=bool(self.settings.get("console", True)))
         # the players' buttons left of the line numbers (View menu)
         self.show_player_strip = tk.BooleanVar(value=bool(self.settings.get("player_strip", True)))
@@ -273,6 +282,7 @@ class App(
         self.palette: Palette | None = None
         self.player_states: dict[str, dict] = {}
         self.muted_names: set[str] = set()  # muted players that do not play
+        self.piece = piece_time.PieceTime(time.monotonic)  # bars and minutes, status line
         self._log_recent: collections.deque = collections.deque(maxlen=400)  # (serial, line)
         self.cued_names: set[str] = set()  # cued: players, "@keyboard", "@input"
         self.bindings: dict[str, int] = {}
@@ -339,10 +349,12 @@ class App(
             if payload["link"] is self.link:  # not a late message of an old session
                 self._collab(payload["kind"], payload["payload"])
         elif name == "clock":
+            self.piece.tick(payload)
             if self.link is not None and self.link.is_host:
-                self.link.send({"t": "clock", "clock": payload})
+                self.link.send({"t": "clock", "clock": payload, "piece": self.piece.now()})
             if not self._guest():  # a guest shows the host's clock
                 self.status_clock.set(documents.clock_text(payload))
+                self.status_piece.set(piece_time.text(self.piece.now()))
             self._clock_state = payload
             if self.keyboard_window is not None:
                 self.keyboard_window.show_scale(payload)
@@ -360,11 +372,15 @@ class App(
                 self._said_offline = True
                 self.log("caw: offline, no sound (start without --offline to play with Renardo)\n")
             if good and payload.get("connected"):
+                self._mix_sent = None  # its strips: told anew
                 self.master_restore()  # a new runtime: the master's control again
             if not good:
                 self.status_clock.set("")
+                self.status_piece.set("")
+                self.piece.reset()
                 self._server = None
                 self.player_states = {}
+                self.mix_lost()
                 self._players_changed()
                 if self._controller_state is not None:  # its state is from the lost runtime
                     self._controller_states = {
@@ -392,20 +408,27 @@ class App(
             self._controller_event(payload)
         elif name == "players":
             self.player_states = {p["name"]: p for p in payload.get("players") or []}
-            self.muted_names = set(payload.get("muted") or [])  # muted, not playing
-            self.cued_names = set(payload.get("cued") or [])  # players, @keyboard, @input
+            self._own_muted = set(payload.get("muted") or [])  # muted, not playing
+            self.piece.players(self.player_states, self._own_muted)
+            self._own_cued = set(payload.get("cued") or [])  # players, @keyboard, @input
+            self.session_names()
             self.show_cued()
             self.player_view_follow()
             self.mixer_players_changed()
             self._players_changed()
         elif name == "notes":
-            delay = int(float(payload.get("latency") or 0) * 1000)
-            self.root.after(delay, lambda: self._notes(payload.get("items") or []))
+            items = self.session_notes(payload)
+            if items:
+                delay = int(float(payload.get("latency") or 0) * 1000)
+                self.root.after(delay, lambda: self._notes(items))
         elif name == "server":
             self._server = payload
             self._show_load()
         elif name == "levels":
-            self.levels_event(payload.get("levels") or {})
+            if self.link is not None and self.link.is_host and self.members:
+                self.link.send({"t": "levels", "levels": payload.get("levels") or {}})
+            if not self._guest():  # a guest's meters show the host's
+                self.levels_event(payload.get("levels") or {})
         elif name == "monitor":
             self._system = payload
             self._show_load()
@@ -421,7 +444,7 @@ class App(
             self.loop_event(payload)
         elif name == "launch":
             self._launch_event(payload)
-        elif name == "mixer":
+        elif name == "mixer" and self.session_mixer(payload):
             self.mixer_bound(payload.get("bound") or {})
             self.show_mixer(payload.get("columns") or [], payload.get("master"))
             self._strips_of(payload.get("columns") or [])
@@ -465,7 +488,7 @@ class App(
         root.title("JamCoder")
         root.geometry(SIZE)
         root.configure(bg=theme["bg"])
-        ui_font = (FONT_FAMILY, UI_FONT_SIZE)
+        ui_font = (UI_FONT_FAMILY, UI_FONT_SIZE)
 
         style = ttk.Style(root)
         style.theme_use("clam")
@@ -516,9 +539,16 @@ class App(
             "gripcount": 0,
             "borderwidth": 0,
         }
-        style.configure("Vertical.TScrollbar", **scroll)
-        style.configure("Horizontal.TScrollbar", **scroll, arrowsize=10)
+        # thin and without arrows (the arrows were the most Tk thing on screen);
+        # clam makes a bar as thick as its arrows would be
+        for orient, sticky in (("Vertical", "ns"), ("Horizontal", "ew")):
+            style.layout(f"{orient}.TScrollbar", [(f"{orient}.Scrollbar.trough", {
+                "sticky": sticky,
+                "children": [(f"{orient}.Scrollbar.thumb", {"expand": "1", "sticky": "nswe"})],
+            })])  # fmt: skip
+            style.configure(f"{orient}.TScrollbar", **scroll, arrowsize=themes.px(SCROLL_PX))
         themes.apply_widgets(style, theme, ui_font)
+        self._rounded = rounded.install(style, root, theme)  # kept: Tk drops unheld pictures
         themes.combobox_colours(root, theme, ui_font)
         style.map("Vertical.TScrollbar", background=[("active", theme["gutter"])])
         style.map("Horizontal.TScrollbar", background=[("active", theme["gutter"])])
@@ -530,9 +560,12 @@ class App(
         # many documents in a small window it would cover them
         self.toolbar = toolbar = tk.Frame(root, bg=theme["panel"])
         toolbar.pack(side=tk.TOP, fill=tk.X)
+        # a hairline under the toolbar and over the status bar: the parts
+        # stay apart without a frame
+        tk.Frame(root, bg=themes.edge(theme), height=1).pack(side=tk.TOP, fill=tk.X)
         tabs = tk.Label(toolbar, text="☰ tabs", bg=theme["panel"], fg=theme["fg"],
                         font=ui_font, padx=6, cursor="hand2")  # fmt: skip
-        tabs.pack(side=tk.LEFT, padx=(6, 0), pady=1)
+        tabs.pack(side=tk.LEFT, padx=(6, 0), pady=3)
         tabs.bind("<Button-1>", lambda e: self.tab_list())
         hover_ring(tabs, theme)
         Tooltip(tabs, lambda: "every open document · Ctrl+Shift+A", theme, ui_font)
@@ -566,14 +599,17 @@ class App(
             Tooltip(meter, self.status_load.get, theme, ui_font)
             self.meters[name] = meter
         self.load_labels = [m.label for m in self.meters.values()]
+        toolbar.bind("<Configure>", lambda e: self._fit_meters(e.width))
 
         # the status bar: one line. At the left recording, MIDI and the
         # keyboard; at the right the message, the clock, session and connection
         self.bar = bar = tk.Frame(root, bg=theme["panel"])
         bar.pack(side=tk.BOTTOM, fill=tk.X)
+        tk.Frame(root, bg=themes.edge(theme), height=1).pack(side=tk.BOTTOM, fill=tk.X)
         self.status_msg = tk.StringVar(value="ready")
         self._said_offline = getattr(self, "_said_offline", False)
         self.status_clock = tk.StringVar(value="")
+        self.status_piece = tk.StringVar(value="")
         self.status_conn = tk.StringVar(value="")
         self.status_session = tk.StringVar(value="")
 
@@ -599,6 +635,7 @@ class App(
 
         self.status_session.trace_add("write", show_session)
         show_session()
+        Tooltip(label(self.status_piece, tk.RIGHT, padx=(12, 0)), piece_time.TIP, theme, ui_font)
         label(self.status_clock, tk.RIGHT, padx=(12, 0))
         # an Entry so the text can be copied; as wide as its text, up to a limit
         self.msg_label = tk.Entry(
@@ -625,7 +662,7 @@ class App(
         # while recording: a stop button at the far left, red like panic; else nothing
         self.rec_button = tk.Label(
             bar, textvariable=self.status_rec, bg=theme["panel"], fg=theme["error"],
-            font=(FONT_FAMILY, UI_FONT_SIZE, "bold"), padx=0, cursor="hand2",
+            font=(UI_FONT_FAMILY, UI_FONT_SIZE, "bold"), padx=0, cursor="hand2",
         )  # fmt: skip
         self.rec_button.pack(side=tk.LEFT, padx=(6, 0), pady=2)
         self.rec_button.bind("<Button-1>", lambda e: self.recorder.stop())
@@ -822,7 +859,7 @@ class App(
             fg=theme["fg"],
             activebackground=theme["select"],
             activeforeground=theme["fg"],
-            font=(FONT_FAMILY, UI_FONT_SIZE),
+            font=(UI_FONT_FAMILY, UI_FONT_SIZE),
         )
         menu.add_command(label="Copy", command=lambda: widget.event_generate("<<Copy>>"))
         menu.add_command(label="Copy all", command=lambda: self.copy(everything()))
@@ -1013,10 +1050,10 @@ class App(
         for tab in self.tabs:
             tab.set_players(self._states(tab), self.bindings)
         if self.link is not None and self.link.is_host:  # members show the host's players
-            players = list(self.player_states.values())
-            if players != self._players_sent:
-                self._players_sent = players
-                self.link.send({"t": "players", "players": players})
+            message = self.players_message()
+            if message != self._players_sent:
+                self._players_sent = message
+                self.link.send(message)
 
     def _notes(self, items: list[dict]) -> None:
         tab = self.tab
@@ -1034,6 +1071,20 @@ class App(
         if self._conn_offline:
             return "muted"
         return "ok" if self._conn_good else "warn"
+
+    def _fit_meters(self, width: int) -> None:
+        """The load meters the toolbar has room for: in a narrow window CPU
+        goes first, then RAM (half a meter says nothing)."""
+        shown = list(self.meters.values())
+        others = [w for w in self.toolbar.pack_slaves() if w not in shown]
+        room = width - sum(w.winfo_reqwidth() + 14 for w in others)
+        for meter in shown:
+            meter.pack_forget()
+        for meter in shown:
+            room -= meter.winfo_reqwidth() + 14
+            if room < 0:
+                break
+            meter.pack(side=tk.RIGHT, padx=(14, 0))
 
     def _show_load(self) -> None:
         text, _overload = monitor_text(self._system, self._server)
@@ -1077,6 +1128,8 @@ class App(
 
     def load_synth(self, tab: EditorTab) -> None:
         """The SynthDef of a .scd tab, loaded: `p1 >> name()` plays it."""
+        if self.not_as_guest("loading synths"):
+            return
         from .backends.supercollider.language import sclang_error
 
         path = tab.document.path
@@ -1142,6 +1195,9 @@ class App(
         player = tab.player_at_cursor() if tab is not None else None
         if player is None:
             self.say("no player in this line")
+            return
+        if self._guest():
+            self.say("cue: the host's sound")
             return
         cued = player.name in self.cued_names
         self.backend.cue([player.name], not cued)
@@ -1240,6 +1296,8 @@ class App(
     def midi_learn(self) -> None:
         """Ctrl+L on a number or behind a bare `=`, then move a knob or fader:
         that control is written there, with a range that fits the parameter."""
+        if self.not_as_guest("MIDI learn"):
+            return
         tab = self.tab
         number = tab.value_at_cursor() if tab is not None else None
         if not self.backend.capabilities.controller or number is None:
@@ -1278,6 +1336,8 @@ class App(
 
     def tab_learn(self, tab: EditorTab) -> bool:
         """`lpf=:knob`: MIDI learn behind the `=`, where a controller runs."""
+        if self.not_as_guest("MIDI learn"):
+            return True
         if tab is not self.tab or not self.backend.capabilities.controller:
             return False
         self.midi_learn()
@@ -1311,16 +1371,37 @@ class App(
             tab.flash(block.first_line, block.last_line, colour=collab.colour_for(self.link.id))
             flash = False
             if not self.link.is_host:  # the host has the sound: it runs the block
+                tab.flush_local()  # what was typed last goes before it
                 ids = [self._slider_id(tab, i) for i in tab.slider_ids(*lines.values())]
                 code = self.backend.language.with_slider_ids(block.code, ids) if ids else block.code
                 private = tab is not self.session_tab  # the others do not have this text
+                ref = self._run_away(tab, block, quantize) if private else 0
                 self.link.send(
-                    {"t": "exec", "code": code, "quantize": quantize, "private": private, **lines}
-                )
+                    {"t": "exec", "code": code, "quantize": quantize, "private": private,
+                     "ref": ref, **lines}
+                )  # fmt: skip
                 tab.history.add(block.code)
                 self.say("sent to host")
                 return
             self.link.send({"t": "flash", **lines})
+        if quantize == "bar":
+            self.say("next bar")
+        elif flash:
+            tab.flash(block.first_line, block.last_line)
+            if self.projection is not None and tab is self.tab:
+                self.projection.flash(block.first_line, block.last_line)
+        tab.history.add(block.code)
+        ids = tab.slider_ids(block.first_line, block.last_line)
+        code = self.backend.language.with_slider_ids(block.code, ids) if ids else block.code
+        self._play_block(
+            tab, block, code, quantize,
+            lambda mark, result: self._exec_done(tab, block, mark, quantize, result),
+        )  # fmt: skip
+
+    def _mark_run(self, tab: EditorTab, block: Block, quantize: str) -> str:
+        """A block of `tab` is about to run: its players sound from here, its
+        old errors go, and it waits for the bar if it is to. Returns the mark
+        that knows where the block is when it has run."""
         self._run_id += 1
         mark = f"run{self._run_id}"
         tab.mark_block(mark, block.first_line)
@@ -1328,31 +1409,35 @@ class App(
         tab.clear_errors(block.first_line, block.last_line)
         if quantize == "bar":
             tab.set_pending(block.first_line, block.last_line, True)
-            self.say("next bar")
-        elif flash:
-            tab.flash(block.first_line, block.last_line)
-            if self.projection is not None and tab is self.tab:
-                self.projection.flash(block.first_line, block.last_line)
-        tab.history.add(block.code)
+        self._note_clips(tab, block)
+        return mark
+
+    def _play_block(self, tab: EditorTab, block: Block, code: str, quantize: str, on_done) -> None:
+        """Run a block of `tab` here, whoever asked for it (a guest, too)."""
         names = frozenset(
             p.name for p in tab.current_players() if block.first_line <= p.line <= block.last_line
         )
         if quantize == "bar" and names:  # a newer launch of a player replaces its waiting one
             self.cancel_waiting(tab, names)
-        self._note_clips(tab, block)
-        ids = tab.slider_ids(block.first_line, block.last_line)
+        mark = self._mark_run(tab, block, quantize)
+        self.piece.change()
         run = self.backend.execute(
-            self.backend.language.with_slider_ids(block.code, ids) if ids else block.code,
-            block.first_line,
-            quantize=quantize,
-            on_done=lambda result: self._exec_done(tab, block, mark, quantize, result),
+            code, block.first_line, quantize=quantize, on_done=lambda result: on_done(mark, result)
         )
         if quantize == "bar" and run is not None:
             self._waiting[mark] = (tab, run, names)
+        self.send_run_marks()
 
     def cancel_waiting(self, tab: EditorTab, names) -> bool:
         """Blocks of these players that still wait for the bar do not run:
         a stop pressed before the bar. True if there was one."""
+        if self._guest():  # they wait at the host
+            waiting = set(names) & self.host_waiting if tab is self.session_tab else set()
+            if waiting:
+                self.link.send(
+                    {"t": "do", "action": "cancel", "args": {"players": sorted(waiting)}}
+                )
+            return bool(waiting)
         found = [
             (mark, run)
             for mark, (owner, run, players) in list(self._waiting.items())
@@ -1363,32 +1448,44 @@ class App(
             self.backend.cancel(run)
         return bool(found)
 
-    def _exec_done(
-        self, tab: EditorTab, block: Block, mark: str, quantize: str, result: ExecResult
-    ) -> None:
+    def _block_done(
+        self, tab: EditorTab, block: Block, mark: str, quantize: str, result: ExecResult,
+        see: bool = True,
+    ) -> int | None:  # fmt: skip
+        """A block has run, or failed: what its lines show now. Returns the
+        line of the error (else the block's first); None: the tab is gone.
+        `see`: the editor goes to the error."""
         # what the code made (a Group, a player) reaches the controllers'
         # columns with the next launcher tick, even if the grid looks the same
         self._lights_sent.clear()
-        if tab not in self.tabs:  # closed in the meantime
-            self._waiting.pop(mark, None)
-            if not result.ok:
-                self.log(result.traceback or f"{result.error_type}: {result.message}")
-            return
         self._waiting.pop(mark, None)
+        if tab not in self.tabs:  # closed in the meantime
+            return None
         first = tab.block_line(mark, block.first_line)  # the block may have moved
         last = first + block.last_line - block.first_line
         if quantize == "bar":
             tab.set_pending(first, last, False)
             if result.ok:
                 tab.flash(first, last)
+        line = first + (result.line or 1) - 1
+        if not result.ok and result.line and result.error_type != "Cancelled":
+            tab.mark_error(line, see)
+        self.send_run_marks()
+        return line
+
+    def _exec_done(
+        self, tab: EditorTab, block: Block, mark: str, quantize: str, result: ExecResult
+    ) -> None:
+        line = self._block_done(tab, block, mark, quantize, result)
+        if line is None:  # closed in the meantime
+            if not result.ok:
+                self.log(result.traceback or f"{result.error_type}: {result.message}")
+            return
         if result.ok:
             self.say("ok")
             return
         if result.error_type == "Cancelled":  # whoever cancelled it said so
             return
-        line = first + (result.line or 1) - 1
-        if result.line:
-            tab.mark_error(line)
         hint = self.backend.language.fix(result.error_type or "", result.message or "", block.code)
         tip = f" – {hint}" if hint else ""
         self.say(f"line {line}: {result.error_type}: {result.message}{tip}", error=True)
@@ -1438,6 +1535,8 @@ class App(
 
     def show_keyboard(self) -> KeyboardWindow | None:
         """A piano to play with the mouse or the computer keys, at once."""
+        if self.not_as_guest("keyboard"):
+            return None
         if not self.backend.capabilities.keyboard:
             self.say(f"{self.backend.name}: no keyboard")
             return None
@@ -1566,6 +1665,8 @@ class App(
         """Start recording the keyboard from the next bar, or stop it. The
         runtime decides which (the REC button may have started it) and sends
         the take as a `recorded` event, which puts it into the editor."""
+        if self.not_as_guest("keyboard recording"):
+            return
         window = self.keyboard_window
         self.backend.keyboard_record("toggle", click=window.click.get() if window else True)
 
@@ -1661,11 +1762,23 @@ class App(
 
     def open_home(self) -> None:
         """Help > JamCoder on GitHub: the repository in the system's browser."""
+        self._browse(HOME)
+
+    def open_manual(self) -> None:
+        """Help > JamCoder manual: the PDF beside the source (offline too),
+        else the one on GitHub."""
+        path = about.manual()
+        if path is not None and reveal.open_file(str(path)):
+            self.say(path.name)
+        else:
+            self._browse(f"{HOME}/blob/HEAD/{about.MANUAL}")
+
+    def _browse(self, address: str) -> None:
         try:
-            opened = webbrowser.open(HOME)
+            opened = webbrowser.open(address)
         except Exception:  # no browser, no display: the address is still of use
             opened = False
-        self.status_msg.set(HOME if opened else f"no browser: {HOME}")
+        self.status_msg.set(address if opened else f"no browser: {address}")
 
     def show_about(self) -> AboutDialog:
         if not self._raised(self.about_dialog):
@@ -1804,6 +1917,7 @@ class App(
     def apply_settings(self, values: dict) -> None:
         """Name, session port and token apply to the next session."""
         theme = values.pop("theme", "")
+        resized = values.get("ui_size", 100) != self.settings.get("ui_size", 100)
         live = {key: values.pop(key) for key in LIVE_KEYS if key in values}
         self.settings.update(values)
         self.comment_stops.set(bool(self.settings.get("comment_stops", True)))
@@ -1819,7 +1933,8 @@ class App(
         for tab in self.tabs:
             tab.auto_complete = self._complete_after()
             tab.auto_pair = bool(self.settings.get("auto_pair", True))
-            tab.note_keys = bool(self.settings.get("note_keys", True))
+            tab.note_heights = bool(self.settings.get("note_heights", True))
+            tab.note_result = str(self.settings.get("note_result") or "layer")
             tab.set_ruler(ruler(self.settings.get("ruler", 80)))
             tab.set_gutter(numbers=bool(self.settings.get("line_numbers", True)))
         self.backend.configure(self.settings.get(self.backend.name) or {})
@@ -1829,8 +1944,9 @@ class App(
             self._keyboard_placed()
         for kind in ON_TOP_WINDOWS:  # the open windows too
             self.keep_on_top(kind)
-        if theme and theme != self.theme_name.get():
-            self.set_theme(theme)  # saves the settings, too
+        if (theme and theme != self.theme_name.get()) or resized:
+            themes.set_scale(self.root, self.settings.get("ui_size", 100))
+            self.set_theme(theme or self.theme_name.get())  # saves the settings, too
             return
         if self._save_settings():
             self.say("settings saved")
@@ -1852,7 +1968,7 @@ class App(
             else:
                 tab.show_inspector(code, result)
 
-        self.backend.inspect(code, done)
+        self.runtime_ask("inspect", done, code=code)  # a guest's: at the host
 
     def lesson_palette(self, kind: str) -> None:
         entries = [(title, path) for title, path in learn.files(kind, self.config_dir)]
@@ -1934,6 +2050,7 @@ class App(
             return
         if not force and not self._confirm_quit():
             return
+        self._remember_tabs()  # before a shared tab goes
         self.leave_session()
         self.recorder.stop()  # the files are finished below, before Renardo goes
         self._remember_size()

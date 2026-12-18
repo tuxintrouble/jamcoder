@@ -440,6 +440,8 @@ class PalettesPart:
         if not files or not sclang:
             return False
         self._checking_synths = True
+        infos = getattr(self.backend.language, "synth_info", None) or {}
+        weigh = {name for name in files if "load" not in infos.get(name, {})}  # one's own
         post = self.backend.post
 
         def run() -> None:
@@ -453,7 +455,8 @@ class PalettesPart:
                     version = setup_check.sc_version(sclang) or ""
                     self._sc_versions = {sclang: version}
                 say = lambda text: post("log", {"level": "normal", "text": f"caw: {text}"})  # noqa: E731
-                found = synth_check.check(files, sclang, sc_version=version, say=say)
+                found = synth_check.check(files, sclang, sc_version=version, say=say,
+                                          weigh=weigh)  # fmt: skip
             except Exception as exc:  # the check must never get in the way
                 post("log", {"level": "normal", "text": f"caw: synth check: {exc!r}"})
                 found = {}
@@ -471,6 +474,7 @@ class PalettesPart:
     def _synths_checked(self, found: dict) -> None:
         self._checking_synths = False
         self.synth_problems = {name: r for name, r in found.items() if r.problems}
+        self.synth_loads = {name: r.load for name, r in found.items() if r.load is not None}
         if self.browser is not None and self.browser.open:
             self.browser.show_synths()
 
@@ -499,6 +503,8 @@ class PalettesPart:
 
     def import_dx7_folder(self) -> tuple[int, int]:
         """DX7 cartridges in a folder of one's choice and below."""
+        if self.not_as_guest("DX7 import"):
+            return (0, 0)
         from . import dialogs, dx7
 
         start = next((d for d in dx7.CARTRIDGE_DIRS if d.is_dir()), Path.home())
@@ -510,6 +516,8 @@ class PalettesPart:
     def import_dx7(self, files=None) -> tuple[int, int]:
         """DX7 cartridges (.syx, .dx7) as voices of `jc_fmsyn`: `files`, or
         those where hexter and Dexed keep theirs. (added, in all)"""
+        if self.not_as_guest("DX7 import"):
+            return (0, 0)
         from . import dx7
 
         if files is None:

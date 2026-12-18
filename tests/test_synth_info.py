@@ -45,7 +45,8 @@ def test_loads_all_synths_sorted():
 
 def test_entries_have_all_keys_with_right_types():
     for name, entry in load().items():
-        assert set(entry) == set(TYPES), name
+        assert set(entry) - {"load"} == set(TYPES), name
+        assert isinstance(entry.get("load", 0.0), (int, float)), name  # none: not measurable
         for key, typ in TYPES.items():
             assert isinstance(entry[key], typ), (name, key)
         assert entry["build"], name

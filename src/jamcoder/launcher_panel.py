@@ -291,7 +291,7 @@ class LauncherPanel(tk.Frame):
         empty = mix(theme["led_off"], theme["panel"], 0.35)  # no clip: barely there
         for place, pad in self.pads.items():
             state, colour, label = self.cells.get(place, ("off", "", ""))
-            bg, fg = pad_look(state, colour, theme["led_off"], theme["error"], self.phase)
+            bg, fg = pad_look(state, colour, theme["led_off"], theme["meter_clip"], self.phase)
             if place not in self.cells:
                 bg = empty
             options = {"bg": bg, "fg": fg, "text": shortened(texts.get(place, ""), self.chars)}

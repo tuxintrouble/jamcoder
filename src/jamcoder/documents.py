@@ -32,7 +32,11 @@ def default_autosave_dir() -> Path:
     return paths.user_dir("state") / "autosave"
 
 
-def clamp_font(size: int) -> int:
+def clamp_font(size) -> int:
+    try:
+        size = int(size)
+    except (TypeError, ValueError):
+        size = FONT_DEFAULT
     return max(FONT_MIN, min(FONT_MAX, size))
 
 

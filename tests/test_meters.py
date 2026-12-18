@@ -2,6 +2,7 @@ import time
 from types import SimpleNamespace
 
 from jamcoder_agent import meters
+from jamcoder_agent.protocol import fader_gain
 
 
 def test_a_reply_gives_the_louder_channel():
@@ -94,7 +95,7 @@ def test_the_view_and_the_apc_move_the_master_through_the_mix():
     heard = []
     mix.on_master = heard.append
     mix.master(1.4)
-    assert heard == [1.0] and mix.master_level == 1.0 and mix.gain == 1.0
+    assert heard == [fader_gain(1.0)] and mix.master_level == 1.0 and mix.gain == 1.0
     mix.on_master = lambda v: 1 / 0  # a broken output: the mix goes on
     mix.master(0.3)
     assert mix.master_level == 0.3
@@ -122,23 +123,24 @@ def test_a_learned_control_moves_the_master():
     knob._set(0.25)
     found.master_tick()
     found.master_tick()
-    assert heard == [0.25] and found.mixer_master() == {"level": 0.25, "pan": 0.0, "source": "knob"}
+    assert heard == [fader_gain(0.25)]  # the place 0.25 of the fader: its volume
+    assert found.mixer_master() == {"level": 0.25, "pan": 0.0, "source": "knob"}
     found.master_source("")
     knob._set(0.9)
     found.master_tick()
-    assert heard == [0.25] and found.mixer_master()["source"] == ""
+    assert heard == [fader_gain(0.25)] and found.mixer_master()["source"] == ""
     import pytest
 
     with pytest.raises(SyntaxError):
         found.master_source("kb.cc(")
     found.master_source("later")  # not there yet: looked for again, quietly
-    assert found.mixer_master()["source"] == "later" and heard == [0.25]
+    assert found.mixer_master()["source"] == "later" and heard == [fader_gain(0.25)]
     found.namespace["later"] = knob
     found._master_look = 0.0
     found.master_tick()  # found; the next move counts
     knob._set(0.6)
     found.master_tick()
-    assert heard == [0.25, 0.6]
+    assert heard == [fader_gain(0.25), fader_gain(0.6)]
 
 
 def test_nothing_is_made_before_sclang_has_the_defs(tmp_path):
@@ -165,3 +167,12 @@ def test_nothing_is_made_before_sclang_has_the_defs(tmp_path):
     found.switch(False)  # the group was made: freed, nothing never made
     freed = [o[1][0] for o in out if o[0] == "/n_free"]
     assert freed == [meters.MASTER_METER, meters.GROUP]
+
+
+def test_a_fader_has_6_db_above_as_written():
+    from jamcoder_agent.protocol import FADER_UNITY, fader_unit
+
+    assert fader_gain(FADER_UNITY) == 1.0 and abs(fader_gain(1.0) - 10 ** (6 / 20)) < 1e-9
+    assert fader_gain(0) == 0 and fader_gain(0.5) < 1
+    for unit in (0.0, 0.1, 0.25, 0.5, 0.8, 0.95, 1.0):
+        assert abs(fader_unit(fader_gain(unit)) - unit) < 1e-9

@@ -18,8 +18,10 @@ from .backends.base import Option, option_values
 from .language import AUTO_CHARS, AUTO_CHOICES
 from .projection import pillow
 from .session import DEFAULT_PORT
-from .theme import DARK, FONT_FAMILY, UI_FONT_SIZE
+from .theme import DARK, FONT_FAMILY, UI_FONT_FAMILY, UI_FONT_SIZE, UI_SIZES
 from .widgets import Tooltip
+
+NOTE_RESULTS = ("layer", "behind")  # where what a pattern plays is shown
 
 # windows that can stay above the main window: key -> label (App.ON_TOP_WINDOWS)
 ON_TOP = {
@@ -36,12 +38,15 @@ ON_TOP = {
 IDLE_LEVELS = ("dark", "dim", "medium", "bright")  # a waiting clip's pad (launch_grid.IDLE)
 DEFAULTS = {
     "name": "",
-    "session_token": True,
+    "session_ask": True,
     "session_port": DEFAULT_PORT,
     "complete_after": AUTO_CHARS,
     "comment_stops": True,
     "auto_pair": True,
-    "note_keys": True,
+    "note_heights": True,
+    "note_result": "layer",
+    "ui_size": 100,  # per cent
+    "reopen_tabs": True,  # at the start, the files that were open at the end
     "ruler": 80,
     "block_colours": True,
     "line_numbers": True,
@@ -85,6 +90,15 @@ PICK_WAIT_MS = 30_000  # and for how long (sclang compiles its classes first)
 SCREEN_MARGIN = 120  # pixels kept free above and below a tall form (panels, title bar)
 
 
+def ui_size(value) -> int:
+    """ "125 %", 125 or "125" as one of UI_SIZES; anything else 100."""
+    try:
+        number = int(str(value).replace("%", "").strip())
+    except ValueError:
+        return 100
+    return number if number in UI_SIZES else 100
+
+
 def cleaned(values: dict) -> dict:
     """What the dialog's fields mean; a bad port falls back to the default."""
     try:
@@ -94,14 +108,19 @@ def cleaned(values: dict) -> dict:
         port = DEFAULT_PORT
     return {
         "name": str(values.get("name") or "").strip()[:24],
-        "session_token": bool(values.get("session_token")),
+        "session_ask": bool(values.get("session_ask", True)),
         "session_port": port,
         "theme": str(values.get("theme") or ""),
+        "ui_size": ui_size(values.get("ui_size")),
+        "reopen_tabs": bool(values.get("reopen_tabs", True)),
         "console_side": panels.console_side(values.get("console_side")),
         "complete_after": complete_after(values.get("complete_after")),
         "comment_stops": bool(values.get("comment_stops", True)),
         "auto_pair": bool(values.get("auto_pair", True)),
-        "note_keys": bool(values.get("note_keys", True)),
+        "note_heights": bool(values.get("note_heights", True)),
+        "note_result": (
+            values["note_result"] if values.get("note_result") in NOTE_RESULTS else "layer"
+        ),
         "ruler": ruler(values.get("ruler", 80)),
         "block_colours": bool(values.get("block_colours", True)),
         "line_numbers": bool(values.get("line_numbers", True)),
@@ -405,7 +424,7 @@ class _Form:
         self._keep(name, widget)
         self._row += 1
         if hint and self.hint_tips and not keep:
-            font = (FONT_FAMILY, UI_FONT_SIZE)
+            font = (UI_FONT_FAMILY, UI_FONT_SIZE)
             Tooltip(name if label else widget, lambda: hint, self.theme, font)
         elif hint:
             self.note(hint, column=1)
@@ -697,17 +716,20 @@ class SettingsDialog(_Form):
         self._colour_text = str(current.get("track_colours") or "")
         hidden = panels.auto_hide_from(current)
         self.name = tk.StringVar(value=str(current.get("name") or default_name))
-        self.token = tk.BooleanVar(value=bool(current["session_token"]))
+        self.ask_in = tk.BooleanVar(value=bool(current["session_ask"]))
         self.port = tk.StringVar(value=str(current["session_port"]))
         self.theme_name = tk.StringVar(value=str(current.get("theme") or themes[0]))
+        self.ui_size = tk.StringVar(value=f"{ui_size(current.get('ui_size'))} %")
         self.console_side = tk.StringVar(value=panels.console_side(current.get("console_side")))
         self.osc_side = tk.StringVar(value=panels.osc_side(current.get("osc_side")))
         self.auto_hide = {edge: tk.BooleanVar(value=on) for edge, on in hidden.items()}
         after = complete_after(current.get("complete_after"))
         self.complete_after = tk.StringVar(value=str(after) if after else "off")
+        self.reopen_tabs = tk.BooleanVar(value=bool(current["reopen_tabs"]))
         self.comment_stops = tk.BooleanVar(value=bool(current["comment_stops"]))
         self.auto_pair = tk.BooleanVar(value=bool(current["auto_pair"]))
-        self.note_keys = tk.BooleanVar(value=bool(current["note_keys"]))
+        self.note_heights = tk.BooleanVar(value=bool(current["note_heights"]))
+        self.note_result = tk.StringVar(value=current["note_result"])
         self.block_colours = tk.BooleanVar(value=bool(current["block_colours"]))
         self.line_numbers = tk.BooleanVar(value=bool(current["line_numbers"]))
         column = ruler(current.get("ruler", 80))
@@ -800,7 +822,17 @@ class SettingsDialog(_Form):
         self.row(
             "theme",
             self._combo(page, self.theme_name, self._themes, 14),
-            "on save: the window is built again",
+            "on save: the window is built again · Tools › Theme… makes one",
+        )
+        self.row(
+            "UI size",
+            self._combo(page, self.ui_size, [f"{n} %" for n in UI_SIZES], 14),
+            "the whole window; the code also with Ctrl +/−",
+        )
+        self.row(
+            "at the start",
+            ttk.Checkbutton(page, variable=self.reopen_tabs, text="reopen tabs"),
+            "the files that were open when JamCoder closed",
         )
         self.row("console", self._combo(page, self.console_side, panels.SIDES, 14))
         self.row("OSC stream", self._combo(page, self.osc_side, panels.OSC_SIDES, 14))
@@ -849,7 +881,7 @@ class SettingsDialog(_Form):
         )
         aids = ttk.Frame(page, style="Panel.TFrame")
         ttk.Checkbutton(aids, variable=self.auto_pair, text="brackets in pairs").pack(side="left")
-        ttk.Checkbutton(aids, variable=self.note_keys, text="note keyboard").pack(
+        ttk.Checkbutton(aids, variable=self.note_heights, text="note heights").pack(
             side="left", padx=(16, 0)
         )
         ttk.Label(aids, text="line length").pack(side="left", padx=(16, 6))
@@ -857,8 +889,13 @@ class SettingsDialog(_Form):
         self.row(
             "typing",
             aids,
-            "( [ { \" ' come with their partner; a keyboard beside a note list being typed;"
+            "( [ { \" ' come with their partner; each note's height while a list is typed;"
             " a thin line after so many characters",
+        )
+        self.row(
+            "pattern result",
+            self._combo(page, self.note_result, NOTE_RESULTS, 8),
+            "what P[0, 2, 4] + [0, 1] plays: over the notes typed, or behind the line",
         )
         box = self.frame()
         self.row(
@@ -938,7 +975,7 @@ class SettingsDialog(_Form):
             text="",
             bg=self.theme["panel"],
             fg=self.theme["error"],
-            font=(FONT_FAMILY, UI_FONT_SIZE),
+            font=(UI_FONT_FAMILY, UI_FONT_SIZE),
         )
         self.row("", self.colour_problem)
 
@@ -956,13 +993,13 @@ class SettingsDialog(_Form):
         self.colour_rules.bind("<KeyRelease>", lambda e: self._check_colours(), add=True)
         self._check_colours()
         swatches = ttk.Frame(page, style="Panel.TFrame")
-        for number, (name, colour) in enumerate(track_colours.PALETTE.items()):
+        for number, (name, colour) in enumerate(track_colours.SCREEN.items()):
             tk.Label(
                 swatches,
                 text=name,
                 bg=self.theme["panel"],
                 fg=colour,
-                font=(FONT_FAMILY, UI_FONT_SIZE),
+                font=(UI_FONT_FAMILY, UI_FONT_SIZE),
             ).grid(row=number // 7, column=number % 7, sticky="w", padx=(0, 10))
         self.row("colours", swatches, "on screen and on pad controllers", keep=True)
 
@@ -1004,7 +1041,7 @@ class SettingsDialog(_Form):
     def _path_label(self, parent, folder: str) -> ttk.Label:
         """The folder, its middle left out when long; whole in the tooltip."""
         label = ttk.Label(parent, text=short_path(folder), style="Muted.TLabel")
-        Tooltip(label, lambda: folder, self.theme, (FONT_FAMILY, UI_FONT_SIZE))
+        Tooltip(label, lambda: folder, self.theme, (UI_FONT_FAMILY, UI_FONT_SIZE))
         return label
 
     def _open_folder(self, folder: str) -> None:
@@ -1018,7 +1055,7 @@ class SettingsDialog(_Form):
     def _audio_page(self, page, stored: dict) -> None:
         """The sound card, and the headphones for cueing."""
         card = [o for o in self.options if o.page == "audio" and not o.key.startswith("cue_")]
-        if card:  # not with JACK: it connects the card
+        if card:
             self.heading("sound card")
         for option in card:
             self._option(option, stored[option.key])
@@ -1112,9 +1149,9 @@ class SettingsDialog(_Form):
         self.row("name", ttk.Entry(page, textvariable=self.name, width=24))
         self.row("port", ttk.Entry(page, textvariable=self.port, width=8))
         self.row(
-            "token",
-            ttk.Checkbutton(page, variable=self.token, text="ask for a token"),
-            "without a token anyone in the network can join and run code",
+            "guests",
+            ttk.Checkbutton(page, variable=self.ask_in, text="ask before one joins"),
+            "a guest runs Python on this computer with your rights",
         )
 
     # --- rows --------------------------------------------------------------------
@@ -1166,7 +1203,7 @@ class SettingsDialog(_Form):
             box = self.frame()
             combo = ttk.Combobox(
                 box, textvariable=variable, values=list(option.choices), width=36,
-                font=(FONT_FAMILY, UI_FONT_SIZE),
+                font=(UI_FONT_FAMILY, UI_FONT_SIZE),
             )  # fmt: skip
             self._pick_boxes[option.key] = combo
             widget = self.line(
@@ -1284,13 +1321,16 @@ class SettingsDialog(_Form):
         values = cleaned(
             {
                 "name": self.name.get(),
-                "session_token": self.token.get(),
+                "session_ask": self.ask_in.get(),
                 "session_port": self.port.get(),
                 "theme": self.theme_name.get(),
+                "ui_size": self.ui_size.get(),
+                "reopen_tabs": self.reopen_tabs.get(),
                 "complete_after": self.complete_after.get(),
                 "comment_stops": self.comment_stops.get(),
                 "auto_pair": self.auto_pair.get(),
-                "note_keys": self.note_keys.get(),
+                "note_heights": self.note_heights.get(),
+                "note_result": self.note_result.get(),
                 "block_colours": self.block_colours.get(),
                 "line_numbers": self.line_numbers.get(),
                 "ruler": ruler(self.ruler.get()),
@@ -1445,8 +1485,11 @@ class ProjectionDialog(_Form):
         tabs: Callable[[], list[str]] | None = None,
         presets: dict | None = None,
         save_presets: Callable[[dict], None] | None = None,
+        theme_names: list[str] | None = None,
     ) -> None:
         super().__init__(parent, "Projection – JamCoder", theme)
+        self.theme_names = list(theme_names or [])
+        self.look_theme = tk.StringVar(value=look.theme)  # self.theme is the dialog's own
         self.on_change = on_change
         self.tabs = tabs or (lambda: [])  # names of the open tabs, for the code areas
         self._code_tabs = list(look.code_tabs)  # per code area; "" = the current tab
@@ -1532,7 +1575,7 @@ class ProjectionDialog(_Form):
             self.camera_fit, self.camera_zoom, self.camera_tint, self.camera_dim, self.camera_fps,
             self.camera_video, self.camera_loop, self.slide_bars, self.slide_fade,
             self.logo, self.area_fit, self.logo_size, self.logo_front, self.cursor,
-            self.split_across, self.split_down,
+            self.split_across, self.split_down, self.look_theme,
         ]  # fmt: skip
         for variable in variables:
             variable.trace_add("write", lambda *args: self._changed())
@@ -1556,7 +1599,7 @@ class ProjectionDialog(_Form):
             canvas.configure(cursor="hand2")
             canvas.bind("<Button-1>", lambda e, shape=shape: self._choose_shape(shape))
             canvas.grid(row=i // 4, column=i % 4, padx=(0, 6), pady=(0, 6))
-            Tooltip(canvas, lambda name=name: name, theme, (FONT_FAMILY, 9))
+            Tooltip(canvas, lambda name=name: name, theme, (UI_FONT_FAMILY, 9))
         # the layout as set, beside the gallery: one look from choice to result
         self._preview = tk.Frame(top, bg=theme["panel"])
         self._preview.pack(side="left", anchor="n", padx=(18, 0))
@@ -1700,7 +1743,9 @@ class ProjectionDialog(_Form):
             return self.line(
                 entry, ttk.Button(box, text="open", style="Small.TButton", command=command)
             )
-        Tooltip(entry, lambda: "a picture, or a folder: a slideshow", self.theme, (FONT_FAMILY, 9))
+        Tooltip(
+            entry, lambda: "a picture, or a folder: a slideshow", self.theme, (UI_FONT_FAMILY, 9)
+        )
         return self.line(
             entry,
             ttk.Button(
@@ -1781,6 +1826,8 @@ class ProjectionDialog(_Form):
                     self.camera_device.set(self._device_name(value))
                 elif field == "font_size":
                     self.font_size.set(str(value or ""))
+                elif field == "theme":
+                    self.look_theme.set(value)
                 elif isinstance(variable, tk.Variable):
                     variable.set(f"{value:g}" if isinstance(value, float) else value)
             self._code_tabs = list(look.code_tabs)
@@ -1795,6 +1842,11 @@ class ProjectionDialog(_Form):
 
     def _text_page(self, page) -> None:
         families = sorted({f for f in tkfont.families(page) if not f.startswith("@")})
+        self.row(
+            "theme",
+            self._choice(page, self.look_theme, ["", *self.theme_names], width=24),
+            "empty: the editor's · Tools › Theme… makes one",
+        )
         self.row(
             "font",
             ttk.Combobox(page, textvariable=self.font, values=["", *families], width=24),
@@ -2126,6 +2178,7 @@ class ProjectionDialog(_Form):
                 "follow_controls": self.follow_controls.get(),
                 "clock": self.clock.get(),
                 "note_colour": self.note_colour.get().strip(),
+                "theme": self.look_theme.get(),
                 "font": self.font.get().strip(),
                 "font_size": self.font_size.get().strip() or 0,
                 "camera_device": self._device_index(self.camera_device.get()),

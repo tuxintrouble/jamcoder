@@ -656,3 +656,30 @@ def test_macro_files(lang, tmp_path):
     )
     assert lang.expand("x = :e3/8", 9).snippet == "PDur(3, 8)"
     assert lang.expand("x = e3/8", 8) is None
+
+
+def test_after_scale_dot_only_scales_never_other_words():
+    lang = RenardoLanguage()
+    lang.scales = {"major": [0, 2, 4, 5, 7, 9, 11], "minor": [0, 2, 3, 5, 7, 8, 10]}
+    text = "p1 >> marimba([0, 2], scale=Scale.m"
+    found = lang.complete([text], 1, len(text))
+    assert [i.label for i in found.items] == ["major", "minor"]
+    text = "p1 >> marimba([0, 2], scale=Scale.q"  # no scale: nothing, not the set's words
+    assert lang.complete([text], 1, len(text)) is None
+
+
+def test_parameters_neither_the_synth_nor_an_effect_knows():
+    lang = RenardoLanguage()
+    line = "k1 >> fmsyn([0], dur=4, fcut=2, dxv=0.7, room=0.5, atk=1, pitch=3)"
+    synths = [{"name": "fmsyn", "args": {"amp": 1}, "params": [["amp", 1], ["dxv", 0]]}]
+    lang.set_synths(synths)
+    assert lang.lint(line) == []  # the effects are not known yet: nothing is said
+    lang.set_attributes(["amp", "dur"], {"reverb": {"room": 0, "mix": 0.1}})
+    (problem,) = lang.lint(line)
+    assert problem.message == "fcut: not in fmsyn"
+    assert line[problem.start : problem.end] == "fcut=2"
+    assert lang.unheard(lang.player_call(line, 1)) == ["fcut"]
+    lang.set_synths([{**synths[0], "params": [["amp", 1], ["dxv", 0], ["fcut", 1]]}])
+    assert lang.lint(line) == []  # the synth has it now
+    lang.set_synths([{"name": "fmsyn", "args": {"amp": 1}}])  # no file: nothing is known
+    assert lang.lint(line) == []

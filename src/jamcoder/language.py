@@ -155,6 +155,10 @@ class Language:
         whole value, so it can be changed without running the block again."""
         return None
 
+    def unheard(self, call: PlayerCall) -> list[str]:
+        """The parameters of `call` that neither its synth nor an effect knows."""
+        return []
+
     def player_call(self, text: str, line: int) -> PlayerCall | None:
         """The player statement that covers `line`, for the player view."""
         return None

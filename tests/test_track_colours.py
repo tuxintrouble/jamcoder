@@ -41,3 +41,11 @@ def test_colour_names_and_their_hex():
     assert tc.colour_name(" Grey ") == "white" and tc.colour_name("teal") is None
     assert tc.hex_of("green").startswith("#") and tc.hex_of("nope", "#000000") == "#000000"
     assert tc.hex_of("") == ""
+
+
+def test_marks_on_screen_are_the_pads_colours_in_every_theme():
+    from jamcoder import theme as themes
+
+    for name in ("dark", "light", "contrast"):
+        themes.load(name)
+        assert tc.hex_of("yellow") == tc.PALETTE["yellow"]

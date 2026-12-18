@@ -159,3 +159,77 @@ def test_two_jamcoders_type_together_and_one_comes_back(peers):
     ada.do("app.leave_session()")
     bea.until("app.session_tab is None")
     assert bea.do("out = app.tab.get_text()") == ada.do("out = app.tab.get_text()")
+
+
+RUN = """
+from jamcoder.blocks import find_block
+app.session_tab.text.mark_set('insert', '{line}.0')
+app.run(find_block, {quantize!r})
+"""
+TAG = "[str(i) for i in app.session_tab.text.tag_ranges({!r})]"
+
+
+def run(peer, line, quantize="now"):
+    peer.do(RUN.format(line=line, quantize=quantize))
+
+
+def test_a_guest_sees_what_the_host_plays(peers):
+    ada, bea = peers("Ada"), peers("Bea")
+    code = "d1 >> play('x-o-')\n\nb1 >> bass([0, 3])\n\nb1 >> bass([0, 4])\n"
+    ada.do(f"app.tab.set_text({code!r})")
+    port, token = ada.do(
+        "link = app.host_session(port=0, bind='127.0.0.1')\nout = [link.port, link.token]"
+    )
+    bea.do(f"app.join_session('127.0.0.1', {port}, {token!r})")
+    bea.until("app.session_tab is not None")
+
+    # an error shows at both, whoever ran the line, and goes at both once it runs
+    bea.do("app.session_tab.text.replace('3.0', '3.end', 'b1 >> bass([0, 3)')")
+    run(ada, 1)
+    run(bea, 3)
+    for peer in (ada, bea):
+        peer.until(TAG.format("error") + " == ['3.0', '3.17']")
+    bea.do("app.session_tab.text.replace('3.0', '3.end', 'b1 >> bass([0, 3])')")
+    run(bea, 3)
+    for peer in (bea, ada):
+        peer.until(TAG.format("error") + " == []")
+        peer.until("app._clips(app.session_tab) == {'d1': 1, 'b1': 3}")
+
+    # the notes light up in both, where the player was started
+    for peer in (ada, bea):
+        peer.until("any(line == 3 for line, _, _ in app.session_tab.lit())")
+    # and the pad of the clip that plays, not its other one
+    pads = "{(c, r): s for c, r, s, *_ in app.launch_view(None)[1]}"
+    assert bea.do(f"out = list(({pads}).values())") == ada.do(f"out = list(({pads}).values())")
+    assert bea.do(f"out = sorted(({pads}).values())") == ["clip", "playing", "playing"]
+    bea.do(
+        "app.launch_clip(*[(c, r) for c, r, s, *_ in app.launch_view(None)[1] if s == 'clip'][0])"
+    )
+    for peer in (ada, bea):
+        peer.until("app._clips(app.session_tab)['b1'] == 5")
+        peer.until(TAG.format("pending") + " == []")
+
+    # the mixer: moved by either, shown at both, played at the host
+    strip = "next(c for c in app._mix_columns if c['name'] == 'b1')"
+    bea.until(f"{strip}['vol'] == 0.8")
+    bea.do(f"c = {strip}\napp.mixer_input(c['strip'], 'vol', 0.4)")
+    bea.do(f"c = {strip}\napp.mixer_input(c['strip'], 'pan', -0.5)")
+    ada.until("app.backend.mix_levels.get('b1') == {'vol': 0.4, 'pan': -0.5}")
+    bea.until(f"({strip}['vol'], {strip}['pan']) == (0.4, -0.5)")
+    ada.do(f"c = {strip}\napp.mixer_input(c['strip'], 'vol', 0.7)")
+    ada.do("app.mixer_input(0, 'master', 0.8)")
+    bea.until(f"{strip}['vol'] == 0.7 and app._mix_master['level'] == 0.8")
+    assert bea.do("out = getattr(app.backend, 'mix_levels', {})") == {}  # nothing at hers
+
+    # a mute of a player that then stops shows at the guest, too
+    ada.do("app._sound(app.tab, 'player_action', player='b1', action='mute')")
+    bea.until("app.host_players['b1'].get('muted')")
+
+    # a tab of her own: its error is marked there
+    bea.do("app.new_file().text.insert('1.0', 'p1 >> pluck([0')")
+    bea.do("from jamcoder.blocks import find_block\napp.run(find_block)")
+    bea.until("app.tab is not app.session_tab and app.tab.text.tag_ranges('error')")
+    assert not ada.do("out = " + TAG.format("error"))
+
+    ada.do("app.leave_session()")
+    bea.until("app.session_tab is None and not app.muted_names")

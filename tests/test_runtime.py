@@ -6,6 +6,8 @@ import types
 
 import pytest
 
+from jamcoder_agent.protocol import fader_gain
+
 
 class Player:
     def __init__(self, name):
@@ -90,6 +92,13 @@ def test_a_mute_outlasts_a_stop_and_a_new_amplify(runtime):
     runtime.player_action("p1", "mute")  # unmuted: what came in meanwhile
     assert p1.attr["amplify"] != [0] and runtime.muted_names() == []
 
+    for _ in range(2):  # as a saved mix says it: set, not switched
+        runtime.player_action("p1", "mute_on")
+        assert runtime.muted_names() == ["p1"]
+    for _ in range(2):
+        runtime.player_action("p1", "mute_off")
+        assert runtime.muted_names() == []
+
 
 def test_panic_frees_the_nodes_even_if_the_clock_fails(runtime):
     with pytest.raises(RuntimeError):
@@ -135,7 +144,7 @@ def test_a_group_column_whose_line_has_not_run_gets_its_players(runtime):
         runtime.launcher(["drums"], [], "APC mini mk2", members)
         assert apc.mix[0].player is stand_in  # the same: not bound again every tick
         apc.set_control("fader", 1, 0.5)
-        assert amp.value == 0.5
+        assert amp.value == fader_gain(0.5)
         drums = types.SimpleNamespace(players=[d1, d2])  # the line ran: the real group
         runtime.namespace["drums"] = drums
         runtime.launcher(["drums"], [], "APC mini mk2", members)

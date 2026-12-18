@@ -176,19 +176,20 @@ def test_host_without_a_token_lets_anyone_in():
 def test_settings_values_are_cleaned():
     from jamcoder.settings_dialog import cleaned
 
-    values = cleaned(
-        {"name": "  Seb  ", "session_token": 0, "session_port": " 6000 ", "theme": "x"}
-    )
+    values = cleaned({"name": "  Seb  ", "session_ask": 0, "session_port": " 6000 ", "theme": "x"})
     assert values == {
         "name": "Seb",
-        "session_token": False,
+        "session_ask": False,
         "session_port": 6000,
         "theme": "x",
+        "ui_size": 100,
+        "reopen_tabs": True,
         "console_side": "right",
         "complete_after": 1,  # the default
         "comment_stops": True,  # Ctrl+/ stops the players of the lines
         "auto_pair": True,  # ( [ { " ' typed with their partner
-        "note_keys": True,  # a keyboard beside a note list being typed
+        "note_heights": True,  # each note's height while a list is typed
+        "note_result": "layer",  # what a pattern plays: over the notes typed (or behind the line)
         "ruler": 80,  # the line after 80 characters
         "block_colours": True,  # a line beside the code in the block's colour
         "line_numbers": True,
@@ -398,3 +399,10 @@ def test_windows_on_top_are_known_ones_in_a_fixed_order():
 
     assert cleaned({"on_top": ["views", "nonsense", "keyboard"]})["on_top"] == ["keyboard", "views"]
     assert cleaned({"on_top": "keyboard"})["on_top"] == []
+
+
+def test_ui_size_is_one_of_the_steps():
+    from jamcoder.settings_dialog import ui_size
+
+    assert ui_size("125 %") == 125 and ui_size(150) == 150
+    assert ui_size("133") == 100 and ui_size(None) == 100 and ui_size("big") == 100

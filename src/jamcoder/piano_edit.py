@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from fractions import Fraction
 
 from .blocks import find_block
-from .sample_edit import _column
+from .sample_edit import _column, last_in, no_blanks
 
 GRIDS = (Fraction(1), Fraction(1, 2), Fraction(1, 3), Fraction(1, 4), Fraction(1, 6),
          Fraction(1, 8))  # fmt: skip
@@ -134,6 +134,7 @@ class Arg:
     line: int  # 1-based; columns end exclusive
     start: int
     end: int
+    end_line: int  # where `end` is
 
 
 @dataclass(frozen=True)
@@ -206,8 +207,8 @@ def find(text: str, line: int, skip: tuple = SKIP_SYNTHS) -> MelodyCall | None:
 
     def arg(node: ast.AST) -> Arg:
         row, a = at(node.lineno, node.col_offset)
-        _, b = at(node.end_lineno, node.end_col_offset)
-        return Arg(_value(node), row, a, b)
+        until, b = at(node.end_lineno, node.end_col_offset)
+        return Arg(_value(node), row, a, b, until)
 
     for statement in tree.body:
         top, bottom = statement.lineno + first, statement.end_lineno + first
@@ -503,19 +504,16 @@ def write(text: str, call: MelodyCall, roll: Roll) -> tuple[int, int, str]:
     if gone:  # one at a time: the commas of two side by side would overlap
         edits.append(_without(lines, call, gone[0]))
     if added:
-        row, col = call.close
-        words = ", ".join(added)
-        before = lines[row - 1][:col].rstrip()
-        sep = " " if before.endswith(",") else ("" if before.endswith("(") else ", ")
-        edits.append((row, col, col, f"{sep}{words}" + ("," if before.endswith(",") else "")))
+        edits.append(last_in(lines, call.close, ", ".join(added)))
     for row, a, b, new in sorted(edits, reverse=True):
         k = row - call.line
         body[k] = body[k][:a] + new + body[k][b:]
+    body = no_blanks(body, lines[call.line - 1 : call.end_line])
     if len(gone) > 1:
         lines[call.line - 1 : call.end_line] = body
         again = find("\n".join(lines), call.line)
         if again is not None:
-            return write("\n".join(lines), again, roll)
+            return call.line, call.end_line, write("\n".join(lines), again, roll)[2]
     return call.line, call.end_line, "\n".join(body)
 
 

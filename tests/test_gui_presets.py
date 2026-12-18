@@ -340,8 +340,10 @@ def test_dx7_cartridges_become_voices_of_jc_fmsyn(app, tmp_path):
 def test_a_presets_menu_opens_its_presets_not_the_synths_file(app):
     app.show_browser("Synths")
     browser = app.browser
-    until(app, lambda: browser.synths.exists("pads/wide"))
-    browser.synths.selection_set("pads/wide")
+    until(app, lambda: browser.synths.exists("pads"))
+    browser.synths.selection_set("pads")
+    pump(app)
+    browser.choose_preset("wide")
     browser.edit_presets()
     path = app.tab.document.path
     assert path.name == "pads.json" and path.parent.name == "presets"
@@ -350,9 +352,11 @@ def test_a_presets_menu_opens_its_presets_not_the_synths_file(app):
 def test_a_presets_row_is_heard_with_its_sound_and_goes_to_the_keyboard(app):
     app.show_browser("Synths")
     browser = app.browser
-    until(app, lambda: browser.synths.exists("pads/wide"))
+    until(app, lambda: browser.synths.exists("pads"))
     sound = app.backend.language.presets["pads"]["wide"]
-    browser.synths.selection_set("pads/wide")
+    browser.synths.selection_set("pads")
+    pump(app)
+    browser.choose_preset("wide")
     browser.preview_synth()
     played = app.backend.previews[-1]
     assert played[:2] == ("synth", "pads") and played[2]  # not the bare synth
@@ -388,3 +392,54 @@ def test_a_synth_the_check_found_wrong_is_marked_and_said(app):
     app._keyboard_synth("pads")
     assert "pads: NaN or Inf" in app.status_msg.get()
     assert app.check_synths() is False  # offline: no .scd files to check
+
+
+@pytest.mark.parametrize("comma", [",", ""])
+def test_a_preset_typed_before_a_call_over_several_lines(app, comma):
+    language = app.backend.language
+    language.presets.setdefault("pluck", {})["two"] = {"amp": "4", "pan": "0"}
+    text = f"k1 >> pluck:two(\n    [(-2, 0, 2)],\n    dur=4,\n    room=0.7,\n    amp=1{comma}\n)"
+    type_text(app, text)
+    app.tab.text.mark_set("insert", "1.15")  # before the bracket
+    assert app.tab.expand_macro()
+    pump(app)
+    assert app.tab.get_text() == (
+        "# pluck:two\nk1 >> pluck(\n    [(-2, 0, 2)],\n    dur=4,\n    room=0.7,\n"
+        "    amp=4,\n    pan=0,\n)"
+    )
+    assert selection(app.tab) == "4"
+
+
+def test_a_preset_before_a_call_that_does_not_parse_stays_out_of_it(app):
+    app.backend.language.presets.setdefault("pluck", {})["two"] = {"amp": "4"}
+    type_text(app, "k1 >> pluck:two([0, 2], dur=, room=1)")
+    app.tab.text.mark_set("insert", "1.15")
+    app.tab.expand_macro()
+    assert "k1 >> pluck([0, 2], dur=, room=1)" in app.tab.get_text()
+
+
+def test_the_arrows_go_from_a_synth_to_its_presets_and_back(app):
+    app.show_browser("Synths")
+    browser = app.browser
+    until(app, lambda: browser.synths.exists("pads"))
+    browser.synths.selection_set("pads")
+    pump(app)
+    browser.synths.focus_force()
+    pump(app)
+    browser.synths.event_generate("<Right>")
+    pump(app)
+    assert browser.window.focus_get() is browser.presets
+    assert browser.selected_synth() == ("pads", "wide")
+    browser.presets.event_generate("<Down>")
+    pump(app)
+    assert browser.selected_synth() == ("pads", "dark")
+    shot(app, "browser_presets", browser.window)
+    browser.show_synths()  # a list drawn anew: still chosen
+    assert browser.selected_synth() == ("pads", "dark")
+    browser.presets.event_generate("<Left>")
+    pump(app)
+    assert browser.window.focus_get() is browser.synths
+    assert browser.selected_synth() == ("pads", None)  # the synth itself again
+    browser.synths.event_generate("<Down>")
+    pump(app)
+    assert browser._presets_of == browser.selected_synth()[0] != "pads"

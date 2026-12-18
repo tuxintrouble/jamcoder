@@ -343,7 +343,11 @@ class FixedViewPart:
         """The page's line in the text as it is now (made, changed or gone)."""
         first, last, new = fixed.change(tab.get_text(), pages, page)
         if last < first:  # a new line
-            tab._replace(f"{first}.0", f"{first}.0", new + "\n")
+            count = int(tab.text.index("end-1c").split(".")[0])
+            if first > count:  # after a last line without a line break
+                tab._replace("end-1c", "end-1c", f"\n{new}\n")
+            else:
+                tab._replace(f"{first}.0", f"{first}.0", new + "\n")
         elif new:
             tab._replace(f"{first}.0", f"{last}.end", new)
         else:  # an empty page: its line goes

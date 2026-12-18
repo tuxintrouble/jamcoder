@@ -12,7 +12,7 @@ from tkinter import ttk
 import pytest
 from gui_helpers import SET, press, pump, shot, tagged, type_text, until
 
-from jamcoder import blocks, dialogs, library, session, shared
+from jamcoder import blocks, dialogs, library, session, shared, theme
 from jamcoder.app import App, status_text
 from jamcoder.backends.fake import FakeBackend
 
@@ -129,14 +129,12 @@ def test_theme_switch_keeps_text_and_is_remembered(app, tmp_path):
     tab = app.tab
     assert tab.get_text() == "d1 >> play('x-o-')\n\nb1 >> bass([0, 3])"
     assert tab.text.index("insert") == "3.4" and tab.document.dirty
-    assert tab.text.cget("bg") == "#fafafa" and app.logbox.cget("bg") == "#ececec"
+    light = theme.load("light")  # a recipe: made, not written down
+    assert tab.text.cget("bg") == light["bg"] and app.logbox.cget("bg") == light["panel"]
     assert tab.history.versions == {"b1": ["b1 >> bass([0, 3])"]}
     assert app.status_conn.get() == "offline · no sound"
     assert library.load_settings(tmp_path / "cfg") == {"theme": "light"}
     shot(app, "light")
-    app.set_theme("retro")
-    pump(app, 0.2)
-    shot(app, "retro")
     app.set_theme("contrast")
     pump(app, 0.2)
     shot(app, "contrast")
@@ -148,26 +146,26 @@ def test_theme_switch_keeps_text_and_is_remembered(app, tmp_path):
 def test_settings_dialog_name_token_port_and_theme(app, tmp_path):
     dialog = app.show_settings()
     pump(app)
-    assert dialog.token.get() is True and dialog.port.get() == str(session.DEFAULT_PORT)
+    assert dialog.ask_in.get() is True and dialog.port.get() == str(session.DEFAULT_PORT)
     shot(app, "settings", dialog.window)
     dialog.name.set("Seb S")
-    dialog.token.set(False)
+    dialog.ask_in.set(False)
     dialog.port.set("0")  # not a port: back to the default
     dialog.save()
     pump(app)
     saved = library.load_settings(tmp_path / "cfg")
-    wanted = {"name": "Seb S", "session_token": False, "session_port": session.DEFAULT_PORT}
+    wanted = {"name": "Seb S", "session_ask": False, "session_port": session.DEFAULT_PORT}
     assert {key: saved[key] for key in wanted} == wanted and "console_side" not in saved
     assert app.user_name == "Seb S" and app.status_msg.get() == "settings saved"
     if shared.AVAILABLE:
         host = app.host_session(port=0, bind="127.0.0.1")
-        assert host.token == "" and host.name == "Seb S"
+        assert len(host.token) == 8 and host.name == "Seb S"  # a token, always
         app.leave_session()
     dialog = app.show_settings()
-    assert dialog.name.get() == "Seb S" and dialog.token.get() is False
+    assert dialog.name.get() == "Seb S" and dialog.ask_in.get() is False
     dialog.theme_name.set("light")
     dialog.save()
-    until(app, lambda: app.tab.text.cget("bg") == "#fafafa")
+    until(app, lambda: app.tab.text.cget("bg") == theme.load("light")["bg"])
     assert library.load_settings(tmp_path / "cfg")["theme"] == "light"
 
 
@@ -1060,3 +1058,72 @@ def test_a_hanging_desktop_dialog_is_given_up_with_escape_and_never_doubled(app)
     assert time.monotonic() - started < 5
     assert nested == [""]  # the second never started
     assert not dialogs._running
+
+
+def test_the_tabs_of_the_last_time_open_again(app, tmp_path):
+    files = [tmp_path / f"{name}.py" for name in ("one", "two", "three")]
+    for path in files:
+        path.write_text(f"# {path.stem}\n")
+        app.open_file(path)
+    app.notebook.select(app.tabs[1])
+    pump(app)
+    app._remember_tabs()
+    recent = list(app.settings["recent_files"])
+    for tab in list(app.tabs):
+        app.close_tab(tab)
+    files[2].unlink()  # gone meanwhile
+    app.reopen_tabs()
+    assert [t.document.path.name for t in app.tabs if t.document.path] == ["one.py", "two.py"]
+    assert app.tab.document.path == files[1]
+    assert app.settings["recent_files"] == recent
+    for tab in list(app.tabs):
+        app.close_tab(tab)
+    app.settings["reopen_tabs"] = False
+    app.reopen_tabs()
+    assert not [t for t in app.tabs if t.document.path]
+
+
+def test_help_opens_the_manual_here_or_on_github(app, monkeypatch, tmp_path):
+    import webbrowser
+
+    from jamcoder import about, reveal
+
+    files, pages = [], []
+    monkeypatch.setattr(reveal, "open_file", lambda path, failed=None: files.append(path) or True)
+    monkeypatch.setattr(webbrowser, "open", lambda url: pages.append(url) or True)
+    pdf = tmp_path / about.MANUAL
+    assert about.manual(tmp_path) is None  # only the package: no PDF beside it
+    pdf.parent.mkdir(parents=True)
+    pdf.write_bytes(b"%PDF")
+    assert about.manual(tmp_path) == pdf
+    monkeypatch.setattr(about, "manual", lambda: pdf)
+    app.open_manual()
+    assert files == [str(pdf)] and not pages
+    monkeypatch.setattr(about, "manual", lambda: None)
+    app.open_manual()
+    assert pages == [f"{about.HOME}/blob/HEAD/docs/pdf/JamCoder-Manual.pdf"]
+
+
+def test_the_status_line_says_how_long_the_piece_goes_on(app):
+    from jamcoder.blocks import find_block
+
+    until(app, lambda: app.status_piece.get() == "0 bars  0:00  Δ 0")
+    type_text(app, "b1 >> bass([0])")
+    app.tab.text.mark_set("insert", "1.0")
+    app.run(find_block)
+    until(app, lambda: "b1" in app.player_states)
+    until(app, lambda: app.status_piece.get().startswith("1 bar  0:0"), 8)
+    shot(app, "status_piece")
+    app.backend.player_action("b1", "stop")
+    until(app, lambda: app.status_piece.get() == "0 bars  0:00  Δ 0", 4)
+
+
+def test_a_narrow_toolbar_leaves_out_whole_meters(app):
+    app.root.geometry("1180x500")
+    pump(app, 0.2)
+    assert all(meter.winfo_ismapped() for meter in app.meters.values())
+    app.root.geometry("800x500")
+    pump(app, 0.2)
+    assert not app.meters["CPU"].winfo_ismapped()
+    for meter in app.meters.values():
+        assert not meter.winfo_ismapped() or meter.winfo_width() >= meter.winfo_reqwidth()

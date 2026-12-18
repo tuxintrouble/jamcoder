@@ -7,9 +7,13 @@ GUI thread never waits for the network.
 
 Messages (field `t`): hello {name, token} · welcome {id, peers, state,
 authors} · refused {text} · update {data} · aware {name, cursor} · exec
-{code, first_line, last_line, quantize, private} · do {action, args} ·
-players {players} · clock {clock} · flash {first_line, last_line} · result
-{text, error} · ping · bye.
+{code, first_line, last_line, quantize, private, ref} · do {action, args} ·
+players {players, muted, cued} · clock {clock} · flash {first_line, last_line} ·
+notes {items, latency} · marks {clips, started, errors, pending, waiting} (what
+running left in the shared text, by line) · mixer {columns, bound, master} ·
+levels {levels} · ask {what, args, ref} (inspect, player_values: worked out at
+the host) · answer {ref, result} ·
+result {text, error, ref, error_type, line} · ping · bye.
 The hub adds `id`, the sender's number (the host is 1).
 
 Every connection sends a `ping` when it has nothing else to say; one that
@@ -40,8 +44,13 @@ WRONG_TOKEN_SECONDS = 1.0  # a wrong token is answered this late
 MAX_WRONG_TOKENS = 20  # then the session takes no new members
 # What a member may send, and what the host may: nothing else reaches the GUI,
 # least of all the kinds this module makes up itself ("closed", "hello", "bye").
-FROM_MEMBER = frozenset({"update", "aware", "exec", "do", "flash"})
-FROM_HOST = frozenset({"welcome", "update", "aware", "flash", "clock", "players", "result"})
+FROM_MEMBER = frozenset({"update", "aware", "exec", "do", "flash", "ask"})
+FROM_HOST = frozenset(
+    {
+        "welcome", "update", "aware", "flash", "clock", "players", "result", "notes", "marks",
+        "mixer", "levels", "answer",
+    }
+)  # fmt: skip
 
 Post = Callable[[str, dict[str, Any]], None]
 
@@ -80,8 +89,28 @@ def parse_address(text: str) -> tuple[str, int, str]:
 
 
 def local_address() -> str:
-    """This computer's name, for the line the host passes on to the others."""
-    return socket.gethostname() or "localhost"
+    """This computer's address in the network, for the line the host passes
+    on to the others. A number, not the name: many home networks do not know
+    the computers' names."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            # UDP: nothing is sent, the system only picks the interface it would use
+            sock.connect(("192.0.2.1", 9))
+            found = sock.getsockname()[0]
+    except OSError:  # no network
+        found = ""
+    return found if found and found != "0.0.0.0" else socket.gethostname() or "localhost"
+
+
+def connect(host: str, port: int, timeout: float) -> socket.socket:
+    """Connect to the host. A bare name the network does not know is tried as
+    `name.local` too, which Linux, macOS and Windows announce by themselves."""
+    try:
+        return socket.create_connection((host, port), timeout=timeout)
+    except socket.gaierror:
+        if "." in host or ":" in host:
+            raise
+        return socket.create_connection((f"{host}.local", port), timeout=timeout)
 
 
 class _Wire:
@@ -233,6 +262,13 @@ class Host:
         welcome = {"t": "welcome", "id": member, "peers": peers, "state": encode(state)}
         wire.send({**welcome, "authors": [list(run) for run in authors or []]})
 
+    def refuse(self, member: int, text: str = "not let in") -> None:
+        """Send away one who said hello, or one who is in: the host decided."""
+        with self._lock:
+            wire = self._waiting.pop(member, None) or self._members.pop(member, None)
+        if wire is not None:
+            wire.close({"t": "refused", "text": text})
+
     def send(self, message: dict[str, Any], to: int | None = None) -> None:
         """From the host itself, to everyone or to one member."""
         self.relay({**message, "id": HOST_ID}, to=to)
@@ -279,7 +315,10 @@ class Client:
 
     def _run(self, host: str, port: int, token: str, timeout: float) -> None:
         try:
-            sock = socket.create_connection((host, port), timeout=timeout)
+            sock = connect(host, port, timeout)
+        except socket.gaierror:
+            self.post("closed", {"text": f"cannot connect: {host} not found, try its IP address"})
+            return
         except (OSError, ValueError, OverflowError) as exc:
             # ValueError: a host name that cannot be encoded ("192.168..1.5")
             reason = getattr(exc, "strerror", None) or exc

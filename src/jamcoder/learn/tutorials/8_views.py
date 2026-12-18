@@ -18,6 +18,8 @@ p1 >> pluck([0, 2, 4, 7], dur=1/4, amp=0.6)
 # card with a second output; settings page Audio). ↳ jumps to its code,
 # ▤ shows it in Player. The master at the right of every view is everything.
 # The fader does not touch your code: run a line again, the level stays.
+# Four fifths up is 0 dB, as written; above that it gets louder. Saving
+# the set writes the mix into a line at its end, jcmix.levels(…).
 
 # Which strip is what can be said in code; the rest follows the text.
 jcmix.strips(d1, d2, b1, p1)

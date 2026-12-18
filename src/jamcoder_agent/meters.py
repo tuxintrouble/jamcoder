@@ -37,6 +37,9 @@ from typing import Any
 
 from .bounce import TAP, tap_args
 from .oscmsg import message, parse
+from .protocol import fader_gain
+
+MASTER_MOST = fader_gain(1.0)  # the master fader at the top: +6 dB
 
 METER = "jamcoder_meter"
 MASTER = "jamcoder_master"
@@ -245,8 +248,9 @@ class Meters:
     # --- the master --------------------------------------------------------------------
 
     def set_master(self, value: float) -> None:
-        """The whole output times `value` (0..1). Made only once it is not 1."""
-        self.master = max(0.0, min(1.0, float(value)))
+        """The whole output times `value` (0 .. +6 dB, see protocol.fader_gain).
+        Made only once it is not 1."""
+        self.master = max(0.0, min(MASTER_MOST, float(value)))
         try:
             if (self._master_made or self.master != 1.0) and self._make_master():
                 self._send(message("/n_set", MASTER_NODE, "amp", self.master))

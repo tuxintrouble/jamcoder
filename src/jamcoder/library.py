@@ -129,7 +129,6 @@ NOT_INSTRUMENTS = frozenset({
     "video", "vrender", "hydra", "mySynth",
 })  # fmt: skip
 SYNTH_GROUPS = {"name": "", "role": "role", "method": "method", "model": "like"}
-OPEN_PRESETS = 8  # a synth with more presets shows them folded
 
 
 def synth_summary(info: dict) -> str:

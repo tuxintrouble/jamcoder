@@ -272,7 +272,9 @@ def test_a_mixer_strip_moves_its_player(renardo):
         assert renardo.request("mixer_input", strip=1, kind="vol", value=0.25)["ok"] is True
         assert renardo.request("mixer_input", strip=1, kind="pan", value=1.0)["ok"] is True
         check = (
-            "assert float(held(k1, 'amplify').now()) == 0.25, held(k1, 'amplify')\n"
+            "from jamcoder_agent.protocol import fader_gain\n"  # 0 dB below the top
+            "got = float(held(k1, 'amplify').now())\n"
+            "assert abs(got - fader_gain(0.25)) < 1e-6, got\n"
             "assert float(held(k1, 'pan').now()) == 1.0, held(k1, 'pan')"
         )
         reply = renardo.request("exec", code=check)
