@@ -73,6 +73,11 @@ def main(paths: list[str]) -> int:
 
         # Renardo's namespace with what JamCoder adds: once, Controller, jcmix …
         namespace = RenardoRuntime().namespace
+        # and the synths it loads at each start: their names, there is no server
+        from renardo_lib.SynthDefManagement.SimpleSynthDefs import LiveSynthDef
+
+        for synth in (Path(sys.path[0]) / "jamcoder" / "synth_files").glob("*.scd"):
+            namespace[synth.stem] = LiveSynthDef(synth.stem)
     total = failed = 0
     for name in paths:
         path = Path(name)

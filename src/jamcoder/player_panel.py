@@ -230,7 +230,8 @@ class PlayerPanel(tk.Frame):
         param = self.params.get(index)
         if param is None:
             return ""
-        return f"{param.name}: {pp.text(param.lo)} … {pp.text(param.hi)}"
+        text = f"{param.name}: {pp.text(param.lo)} … {pp.text(param.hi)}"
+        return f"{text} · {param.doc}" if param.doc else text
 
     # --- showing ------------------------------------------------------------------------
 

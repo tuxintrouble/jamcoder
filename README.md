@@ -40,7 +40,7 @@ Help > Tutorials walks you through fifteen short lessons, from the first sound t
 
 ![The browser](docs/images/browser.png)
 
-`F2` opens a browser for samples, synths, effects and scales. Press `Space` to hear a sample or a synth, `Enter` to put it into your code. Synths come with presets (some 2,700 for the analogue-style `jc_amsyn` alone, DX7 sounds for `jc_fmsyn`), and three dots say how hard each synth works your computer. On stage you will know your favourite sounds by heart; while you prepare a set, the browser is the quickest way to discover new ones.
+`F2` opens a browser for samples, synths, effects and scales. Press `Space` to hear a sample or a synth, `Enter` to put it into your code. Synths come with presets (some 2,700 for the analogue-style `jc_amsyn` alone, DX7 sounds for `jc_fmsyn`, kicks, snares and cymbals for `jc_drum`), and three dots say how hard each synth works your computer. On stage you will know your favourite sounds by heart; while you prepare a set, the browser is the quickest way to discover new ones.
 
 ### Help while you type
 

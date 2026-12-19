@@ -416,7 +416,7 @@ def test_tutorials_and_examples_run(renardo):
     from jamcoder.backends.supercollider.language import TEMPLATE
     from jamcoder.blocks import find_block
 
-    paths = [p for kind in ("tutorials", "examples") for _, p in learn.files(kind)]
+    paths = [p for kind in ("tutorials", "examples", "synths") for _, p in learn.files(kind)]
     assert len(paths) >= 8
     # the synth tutorial plays the synth one makes with File > New synth: there
     # is no server to load it, but its name is there at once
@@ -424,6 +424,10 @@ def test_tutorials_and_examples_run(renardo):
     # no server: not loaded after a while, but never refused as Renardo's own
     reply = renardo.result(renardo.send("load_synth", name="buzz", code=code), timeout=20)
     assert "Renardo's own" not in str(reply), reply
+    for path in sorted((Path(learn.__file__).parents[1] / "synth_files").glob("*.scd")):
+        renardo.result(
+            renardo.send("load_synth", name=path.stem, code=path.read_text()), timeout=20
+        )
     try:
         for path in [*paths, learn.CHEATSHEET]:
             # never open the hardware here: no keyboard
@@ -509,6 +513,33 @@ def test_osc_stream_shows_what_goes_to_supercollider(renardo):
         assert any(line.startswith("/s_new pluck ") for line in lines), lines[:5]
         assert any(line.startswith("/g_new ") for line in lines)
         assert ahead and all(0 < a < 1 for a in ahead)  # the clock's lead
+    finally:
+        renardo.request("subscribe", events=[])
+        renardo.request("stop_all")
+
+
+def test_jc_drums_parameters_reach_supercollider(renardo):
+    """None of its names is one Renardo keeps for itself."""
+    from jamcoder import sounds
+
+    names = {"tune", "tail"}.union(*sounds.load(None)["jc_drum"].values())
+    given = {name: 0.25 + i / 64 for i, name in enumerate(sorted(names))}
+    code = (
+        "from renardo_lib.SynthDefManagement.SimpleSynthDefs import LiveSynthDef\n"
+        "jc_drum = LiveSynthDef('jc_drum')\n"
+        f"o2 >> jc_drum([0], dur=1/2, amp=0.1, {', '.join(f'{k}={v}' for k, v in given.items())})"
+    )
+    try:
+        renardo.request("subscribe", events=["osc"])
+        reply = renardo.request("exec", code=code)
+        assert reply["ok"], reply
+        sent = ""
+        deadline = time.time() + 4
+        while time.time() < deadline and not sent:
+            event = renardo.wait(lambda m: m.get("event") == "osc", timeout=2)
+            lines = [x for item in (event or {}).get("items", ()) for x in item["lines"]]
+            sent = next((x for x in lines if x.startswith("/s_new jc_drum ")), "")
+        assert all(f" {name} " in sent for name in given), sent
     finally:
         renardo.request("subscribe", events=[])
         renardo.request("stop_all")

@@ -39,7 +39,7 @@ def load():
 
 def test_loads_all_synths_sorted():
     info = load()
-    assert len(info) == 193  # Renardo's 190, play, jc_amsyn and jc_fmsyn
+    assert len(info) == 194  # Renardo's 190, play, jc_amsyn, jc_drum and jc_fmsyn
     assert list(info) == sorted(info)
 
 

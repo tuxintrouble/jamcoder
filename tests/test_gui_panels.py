@@ -280,6 +280,24 @@ def test_tutorials_examples_and_cheat_sheet(app):
     assert app.tab.get_text().startswith("# Cheat sheet")
 
 
+def test_the_guides_of_jamcoders_synths(app):
+    for _, path in learn.files("synths"):
+        code = (path.parents[2] / "synth_files" / f"{path.stem}.scd").read_text()
+        app.backend.load_synth(path.stem, code, lambda ok, text: None)
+        assert app.backend.language.lint(path.read_text()) == [], path.name
+    pump(app)
+    app.show_browser("synths")
+    pump(app)
+    browser = app.browser
+    browser.synths.selection_set("jc_drum")
+    browser.open_guide()
+    assert app.tab.get_text().startswith("# jc_drum · Drums")
+    tabs = len(app.tabs)
+    browser.synths.selection_set("pluck")
+    browser.open_guide()  # Renardo's have none
+    assert len(app.tabs) == tabs
+
+
 def test_log_and_status_can_be_selected_and_copied(app):
     assert "offline, no sound" in app.logbox.get("1.0", "end")  # why nothing sounds
     app.clear_log()

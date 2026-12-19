@@ -1423,6 +1423,28 @@
   ],
   "load": 12.6
  },
+ "jc_drum": {
+  "method": "Subtractive",
+  "method2": "FM/PM",
+  "like": "drum synth (TR-808, Geonkick)",
+  "certainty": "sure",
+  "role": "Percussion",
+  "build": "falling sine (FM) + six squares and noise through a filter + click, a decay each, distortion",
+  "note": "JamCoder's; kicks, snares, hats, cymbals, claps, toms as presets; key=1: the notes play it",
+  "loaded": true,
+  "plugins": false,
+  "keywords": [
+   "drum",
+   "kick",
+   "snare",
+   "hi-hat",
+   "cymbal",
+   "clap",
+   "808",
+   "jamcoder"
+  ],
+  "load": 10.8
+ },
  "jc_fmsyn": {
   "method": "FM/PM",
   "method2": "",

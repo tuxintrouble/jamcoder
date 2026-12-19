@@ -12,7 +12,7 @@ from collections.abc import Callable
 from pathlib import Path
 from tkinter import ttk
 
-from . import library, menu_guard, reveal, sounds, synth_load
+from . import learn, library, menu_guard, reveal, sounds, synth_load
 from . import theme as themes
 from .keys import breaking
 from .library import (
@@ -614,8 +614,9 @@ class Browser:
         self.synths.bind("<FocusIn>", lambda e: self._no_preset(), add=True)
         self.synths.bind("<ButtonPress-1>", lambda e: self._no_preset(), add=True)
         self._synth_menu = self._menu(
-            ("open file", self.open_synth_file), ("open folder", self.open_synth_folder)
-        )
+            ("open file", self.open_synth_file), ("open folder", self.open_synth_folder),
+            ("guide", self.open_guide),
+        )  # fmt: skip
         self._preset_menu = self._menu(  # a preset's row: its file, not the synth's
             ("edit presets", self.edit_presets), ("open folder", self.open_preset_folder)
         )
@@ -789,6 +790,9 @@ class Browser:
         state = "normal" if self.synth_file() else "disabled"
         for entry in (0, 1):
             self._synth_menu.entryconfigure(entry, state=state)
+        found = self.selected_synth()
+        known = found is not None and learn.guide(found[0]) is not None
+        self._synth_menu.entryconfigure(2, state="normal" if known else "disabled")
         menu_guard.popup(self._synth_menu, event.x_root, event.y_root)
         return "break"
 
@@ -833,6 +837,13 @@ class Browser:
     def open_synth_file(self) -> None:
         """Its .scd in a tab of JamCoder: colours, F1 and completion help reading it."""
         self._in_editor(self.synth_file())
+
+    def open_guide(self) -> None:
+        """How one of JamCoder's synths is built, to play through in a tab."""
+        found = self.selected_synth()
+        path = learn.guide(found[0]) if found is not None else None
+        if path is not None:
+            self.host.open_lesson(path)
 
     def open_synth_folder(self) -> None:
         self._open(self.synth_file(), reveal.show)

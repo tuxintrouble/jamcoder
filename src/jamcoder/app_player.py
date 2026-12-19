@@ -408,7 +408,8 @@ class PlayerViewPart:
         args = language.synth_params(synth)
         key = (synth, len(args), len(known))
         if key not in layouts:
-            layouts[key] = pp.layout(args, known, info)
+            own = getattr(language, "params_of", lambda synth: info)(synth)
+            layouts[key] = pp.layout(args, known, own)
         return layouts[key]
 
     def _pv_options(self) -> pp.Options:

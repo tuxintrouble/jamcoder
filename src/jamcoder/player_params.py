@@ -74,6 +74,7 @@ class Param:
     lo: float
     hi: float
     kind: str = "float"  # "hz" (a logarithmic knob), "int" or "float"
+    doc: str = ""  # what it does, where the reference knows
 
     def unit(self, value: float) -> float:
         """Where `value` sits on the control, 0 … 1."""
@@ -149,7 +150,7 @@ def _reference(name: str, info: dict, default: float | None) -> Param:
             default = float(str(entry.get("default", "")).split()[0])
         except (ValueError, IndexError):
             default = None
-    return Param(name, default, lo, hi, kind)
+    return Param(name, default, lo, hi, kind, entry.get("doc", ""))
 
 
 def layout(synth_args: list, effect_names, info: dict) -> Layout:

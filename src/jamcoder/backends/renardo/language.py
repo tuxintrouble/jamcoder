@@ -31,6 +31,9 @@ _DATA = Path(__file__).with_name("params.json")
 # per synth: method, role, what it is like, how it is built, search words
 # (sorted by hand from the synths' SuperCollider code)
 _SYNTH_INFO = Path(__file__).with_name("synth_info.json")
+# the parameters of JamCoder's own synths, as params.json has Renardo's; the
+# manual's tables are made of it (scripts/make_synth_docs.py)
+_SYNTH_PARAMS = Path(__file__).with_name("synth_params.json")
 HELP_PRESETS = 12  # a synth's help lists at most this many of its presets
 
 # Player keywords that every synth takes, most used first.
@@ -267,6 +270,13 @@ def load_synth_info() -> dict:
         return {}
 
 
+def load_synth_docs() -> dict[str, dict[str, dict]]:
+    try:
+        return json.loads(_SYNTH_PARAMS.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
 def load_params() -> dict:
     try:
         return json.loads(_DATA.read_text(encoding="utf-8"))
@@ -280,6 +290,12 @@ def _rank(prefix: str, names) -> list[str]:
     starts = [n for n in names if n.lower().startswith(prefix)]
     inside = [n for n in names if prefix in n.lower() and n not in starts] if prefix else []
     return starts + inside
+
+
+def _line_synth(text: str) -> str:
+    """The synth of a player line (`p1 >> pluck(…`), "" if the line has none."""
+    found = re.search(r">>\s*([^\W\d]\w*)", text)
+    return found.group(1) if found else ""
 
 
 def _open_call(before: str) -> tuple[int, str] | None:
@@ -357,6 +373,7 @@ class RenardoLanguage(Language):
         self.effects: dict[str, dict] = {}
         self.params = load_params()
         self.synth_info: dict[str, dict] = load_synth_info()
+        self.synth_docs = load_synth_docs()
         self.scales: dict[str, list] = {}
         self.presets: dict[str, dict[str, dict]] = {}  # sounds.load(): {synth: {name: sound}}
         # results per block source, so a keystroke costs one block, not the set
@@ -392,6 +409,22 @@ class RenardoLanguage(Language):
                 if name != "sus":
                     seen.setdefault(name)
         return list(seen)
+
+    def param(self, name: str, synth: str = "") -> dict:
+        """The reference entry of a parameter: Renardo's, or that of one of
+        JamCoder's synths. Without `synth` only if no other synth has an
+        argument of that name (epiano's tone is not jc_drum's); {} if none."""
+        if name in self.params:
+            return self.params[name]
+        if synth:
+            return self.synth_docs.get(synth, {}).get(name, {})
+        if any(name in args for s, args in self.synths.items() if s not in self.synth_docs):
+            return {}
+        return next((d[name] for d in self.synth_docs.values() if name in d), {})
+
+    def params_of(self, synth: str) -> dict[str, dict]:
+        """The whole reference for a line of `synth` (the player view's knobs)."""
+        return {**self.synth_docs.get(synth, {}), **self.params}
 
     # --- completion ---------------------------------------------------------------
 
@@ -513,10 +546,10 @@ class RenardoLanguage(Language):
         args = [a for a in self.synths.get(name, {}) if a not in ("amp", "sus", "pan", "freq")]
         return ", ".join(args[:4])
 
-    def _param_detail(self, name: str, default=None) -> str:
+    def _param_detail(self, name: str, default=None, synth: str = "") -> str:
         if name == "channel":
             return CHANNEL_HELP.partition(": ")[2]
-        info = self.params.get(name)
+        info = self.param(name, synth)
         if info:
             return f"{info['type']} · {info['doc']}"
         return "" if default is None else f"default {default}"
@@ -563,7 +596,7 @@ class RenardoLanguage(Language):
                 for name, default in group:
                     if matches(name) and (name not in used or name == prefix):
                         ordered.setdefault(name, default)
-        items = [Item(n, f"{n}=", self._param_detail(n, d)) for n, d in ordered.items()]
+        items = [Item(n, f"{n}=", self._param_detail(n, d, synth)) for n, d in ordered.items()]
         # the synth's presets: a sound in place of the line's (sounds.py)
         presets = [
             Item(
@@ -611,8 +644,8 @@ class RenardoLanguage(Language):
         if name is None:
             word_end = re.match(r"\w*", line_text[col:]).end() + col
             word = re.search(r"\w*\Z", before).group() + line_text[col:word_end]
-            name = word if word in self.params else None
-        return self.describe(name) if name else self._signature(before)
+            name = word if self.param(word, _line_synth(line_text)) else None
+        return self.describe(name, _line_synth(line_text)) if name else self._signature(before)
 
     def _signature(self, before: str) -> str:
         """Right inside a synth's brackets (not in a list in them): what it takes."""
@@ -634,12 +667,13 @@ class RenardoLanguage(Language):
         own = self._synth_detail(synth)
         return f"{synth}({first}, dur, oct, amp, …)" + (f" · own: {own}" if own else "")
 
-    def describe(self, name: str) -> str:
+    def describe(self, name: str, synth: str = "") -> str:
         if name == "channel":
             return CHANNEL_HELP
-        info = self.params.get(name)
+        info = self.param(name, synth)
         if not info:
-            for args in (*self.synths.values(), *self.effects.values()):
+            own = self.synths.get(synth, {})
+            for args in (own, *self.synths.values(), *self.effects.values()):
                 if name in args:
                     return f"{name}: default {args[name]}"
             return ""
@@ -661,6 +695,9 @@ class RenardoLanguage(Language):
         info = self.params.get(word)
         if info:
             lines += [self.describe(word), f"bind: {info['binding']}"]
+        else:
+            lines += [f"{synth} · {self.describe(word, synth)}"
+                      for synth, docs in self.synth_docs.items() if word in docs]  # fmt: skip
         if word in self.synths:
             args = ", ".join(f"{k}={v}" for k, v in self.synths[word].items())
             info = self.synth_info.get(word) or {}
@@ -676,6 +713,8 @@ class RenardoLanguage(Language):
                 lines.append(f"preset {name}: " + ", ".join(f"{k}={v}" for k, v in sound.items()))
             if len(presets) > HELP_PRESETS:
                 lines.append(f"… {len(presets) - HELP_PRESETS} more presets")
+            if word in self.synth_docs:
+                lines.append("guide: Help › JamCoder's synths")
         if word in self.effects:
             args = ", ".join(f"{k}={v}" for k, v in self.effects[word].items())
             lines.append(f"{word}: effect ({args})")
@@ -833,7 +872,12 @@ class RenardoLanguage(Language):
         match = _KNOB.search(before)
         if match is None:
             return None
-        binding = (self.params.get(match.group(1)) or {}).get("binding") or "jcmidi.cc(21).f(0, 1)"
+        info = self.param(match.group(1), _line_synth(before))
+        binding = info.get("binding")
+        if not binding:
+            lo, hi = info.get("range") or (0, 1)
+            method = {"Hz": "hz", "int": "i"}.get(info.get("type", ""), "f")
+            binding = f"jcmidi.cc(21).{method}({lo}, {hi})"
         snippet = re.sub(r"cc\((\d+)\)", r"cc(${1:\1})", binding, count=1)
         return Expansion(len(before) - len(":knob"), snippet, learn=True)
 
@@ -1116,7 +1160,7 @@ class RenardoLanguage(Language):
     def value_range(self, line_text: str, start: int) -> tuple[float, float, bool] | None:
         """From the parameter reference, for the value of `name=` or `p1.name =`."""
         name = re.search(r"(\w+)\s*=\s*\Z", line_text[:start])
-        info = self.params.get(name.group(1), {}) if name else {}
+        info = self.param(name.group(1), _line_synth(line_text)) if name else {}
         if not info.get("range"):
             return None
         lo, hi = sorted(info["range"])
@@ -1150,7 +1194,7 @@ class RenardoLanguage(Language):
         """The mapping for the control learned; `control` its name in code
         when the device says it ("apf[2]", "jckey.cc(7)"), else jcmidi.cc(number)."""
         control = control or f"jcmidi.cc({number})"
-        info = self.params.get(attr or "", {})
+        info = self.param(attr or "")
         kind_of = info.get("type", "")
         if not value:  # nothing there yet: the range of the parameter, start in the middle
             if attr in ("pan", "oct"):

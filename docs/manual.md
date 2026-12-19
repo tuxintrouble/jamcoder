@@ -222,7 +222,7 @@ The samples tab lists the characters of a play string first, then the folders `l
 
 **The synths tab** lists each synth with its role (bass, pad, lead …) and what kind of sound it is: how it is made (subtractive, FM, physical model …) and what it is like (`like TB-303`; a `?` where that is a guess). *load* says what it costs the processor: `●○○` light, `●●○` medium, `●●●` heavy, compared with 16 notes sounding at once (a few heavy synths with long notes can make the sound stutter). Synths of your own are measured in the background after the engine starts (not on Windows). The list below shows the presets of the synth chosen: `→` goes there, `←` back; play, insert and `→ keys` then take the preset. *group by* below the list sorts the synths under headings by role, method or model. The search finds a synth by name, role, kind, model or words such as `acid`, `303`, `bell`, `sc3-plugins`; or a preset by its name: its synth shows above, the presets that match below. Resting the pointer on a synth shows how it is built, what makes it heavy and its parameters, on a preset its whole sound.
 
-A right click on a synth offers *open file* and *open folder*: the SuperCollider file (`.scd`) it is built from, in a tab of JamCoder with its colours and `F1`, or its folder. Only look, do not change it there: the file belongs to Renardo's installation (to build on it, copy it into a synth of your own, see *Synths of your own*). Synths without a file (`play`, synths made in Python) have the entries greyed out. On a preset the menu offers *edit presets* (the synth's file of your own presets, as *Edit presets…*) and *open folder* (the presets folder). The effects tab has the same menu: *open file* shows the `.scd` Renardo writes for the effect at every start (so changes there do not last), *open definition* the Python file in which Renardo defines all its effects, in your system's program.
+A right click on a synth offers *guide* (for JamCoder's own, see below), *open file* and *open folder*: the SuperCollider file (`.scd`) it is built from, in a tab of JamCoder with its colours and `F1`, or its folder. Only look, do not change it there: the file belongs to Renardo's installation (to build on it, copy it into a synth of your own, see *Synths of your own*). Synths without a file (`play`, synths made in Python) have the entries greyed out. On a preset the menu offers *edit presets* (the synth's file of your own presets, as *Edit presets…*) and *open folder* (the presets folder). The effects tab has the same menu: *open file* shows the `.scd` Renardo writes for the effect at every start (so changes there do not last), *open definition* the Python file in which Renardo defines all its effects, in your system's program.
 
 ### Presets: sounds by name
 
@@ -234,9 +234,159 @@ A preset is the sound of a player line under a name: the keywords that make it, 
 - In the keyboard window the box beside *synth* puts one into the live effects (*Presets* under the keyboard).
 - **Drum patterns** are the presets of `play`: `d1 >> play:house` (also `basic`, `rock`, `breaks`, `halftime`) writes the pattern; before the bracket of a `play` line it replaces the line's pattern.
 - In the browser the list below the synths shows the presets of the one chosen. JamCoder brings a few for `pluck`, `bass`, `pads` and `blip`, drum patterns for `play` (`play:house`, by completion, not in the browser); your own are in the configuration folder, `presets/<synth>.json`, one of the same name wins. Saving such a file in JamCoder puts it in use at once.
-- **amsynth's sounds:** `jc_amsyn` is a synth JamCoder brings, built as amsynth is (two oscillators with sync and ring modulation, a filter that follows the note, an envelope each for filter and volume, an LFO). JamCoder brings amsynth's factory banks as presets of `jc_amsyn` (some 2,700 sounds, GPL like amsynth: `preset_files/jc_amsyn.LICENSE.txt`): `p1 >> jc_amsyn:synth_strings_1`. Banks of your own (amsynth's own folder, `~/.amSynth.presets`) come in with Code > Presets > *Import amsynth banks*, into your `presets/jc_amsyn.json`. Portamento and amsynth's mono and legato modes are left out: in Renardo each note is a synth of its own, and it is let go after `sus`.
-- **DX7 sounds:** `jc_fmsyn` is a six-operator FM synth in the manner of Yamaha's DX7: the 32 algorithms, feedback, envelopes of four rates and four levels, rate and level scaling by the note, the pitch envelope and the LFO. Its sounds are Yamaha's factory sounds of the DX7, TX7 and FB-01 (426), as hexter brings them: the installer downloads them from hexter's repository, or later Help › Check setup, *DX7 sounds*; the license notice is shown then and lies beside the presets (`presets/jc_fmsyn.LICENSE.txt`). Each voice is a preset: `p1 >> jc_fmsyn:brass_1`. More: Code > Presets > *Import DX7 cartridges* takes those of an installed hexter or Dexed, *Import DX7 folder…* the cartridges (`.syx`, `.dx7`) in a folder of your choice and below. A preset is the voice's number, `dxv=17`; the voices themselves lie in a buffer of the server, loaded at each engine start. `bright` (-20 to 20) makes the modulators louder or softer, `etime` stretches the envelopes (0.5 twice as fast). Velocity, portamento and the keyboard modes are left out.
+- The many sounds of `jc_amsyn`, `jc_drum` and `jc_fmsyn` are presets too: see *JamCoder's synths* below.
 - **Change or delete them:** Code > Presets > *Edit presets…* lists the synths with presets, the cursor line's first, and opens the file of your own for the one chosen. For a synth that has only JamCoder's, the file starts as a copy of them. Change or delete entries there and save; a name set to `null` (`"soft": null`) hides JamCoder's preset of that name.
+
+### JamCoder's synths
+
+JamCoder brings three synths of its own. They load at each start and play like Renardo's: same notes, same effects after them.
+
+| Synth | For | Built as |
+| --- | --- | --- |
+| `jc_amsyn` | basses, leads, pads | analogue synth: two oscillators, filter, envelopes, LFO |
+| `jc_drum` | kicks, snares, hi-hats, cymbals, toms | drum synth: falling sine, metal, noise, click |
+| `jc_fmsyn` | electric pianos, bells, brass, basses | FM synth: six operators, the DX7's voices |
+
+The quickest way in is a preset: `p1 >> jc_amsyn:` or `d1 >> jc_drum:` lists them, one chosen is written out as parameters to change. Then:
+
+- **Help › JamCoder's synths…** opens a guide to each: how it is built and what its parameters do, in cards to run one by one (`Ctrl+Enter`). It is a copy, change what you like. In the browser (`F2`) it is in the synth's right-click menu, *guide*.
+- **While writing**, completion, the status line and `F1` explain each parameter with its default and range.
+- **The Player view** (`Ctrl+Alt+P`) puts them on knobs; resting the mouse on one says what it does.
+
+Renardo has no note-off: a note is let go after `sus`, what follows is its release.
+
+#### jc_amsyn: basses, leads, pads
+
+Built as amsynth is: two oscillators, mixed, go through a filter that follows the note, then the volume, then distortion. Filter and volume have an envelope each; one LFO moves pitch, filter or volume.
+
+```python
+p1 >> jc_amsyn([0, 0, 7, 3], dur=1/4, oct=3, fcut=1, fres=0.7, fenv=8, fdec=0.2, fsus=0)
+```
+
+Its presets are amsynth's factory banks (some 2,700 sounds, GPL like amsynth: `preset_files/jc_amsyn.LICENSE.txt`): `p1 >> jc_amsyn:synth_strings_1`. Banks of your own (amsynth's own folder, `~/.amSynth.presets`) come in with Code > Presets > *Import amsynth banks*, into your `presets/jc_amsyn.json`. Portamento and amsynth's mono and legato modes are left out: in Renardo each note is a synth of its own.
+
+<!-- params jc_amsyn -->
+
+| Parameter | Default | Range | What it does |
+| --- | --- | --- | --- |
+| **Oscillators** | | | |
+| `o1wave` | 2 | 0 … 4 | oscillator 1's wave: 0 sine, 1 pulse, 2 saw, 3 noise, 4 random |
+| `o1pw` | 1 | 0 … 1 | its shape: pulse 0 square … 0.9 thin, saw 1 saw … 0 triangle |
+| `o2wave` | 2 | 0 … 4 | oscillator 2's wave: 0 sine, 1 pulse, 2 saw, 3 noise, 4 random |
+| `o2pw` | 1 | 0 … 1 | its shape, as o1pw |
+| `o2oct` | 0 | -3 … 4 | oscillator 2 in octaves above the note |
+| `o2semi` | 0 | -12 … 12 | … and in semitones |
+| `o2det` | 0 | -100 … 100 | … and in cents: a little makes it wide |
+| `osync` | 0 | 0 … 1 | 1: oscillator 2 starts again with each period of 1 (hard sync) |
+| `omix` | 0 | -1 … 1 | -1 oscillator 1 alone, 0 both, 1 oscillator 2 alone |
+| `oring` | 0 | 0 … 1 | ring modulation, 1 nothing else: metallic |
+| **Filter** | | | |
+| `fcut` | 64 | 0 … 64 | cutoff in multiples of the note: 1 the note itself, 64 open |
+| `fres` | 0 | 0 … 0.97 | resonance |
+| `fenv` | 0 | -16 … 16 | how far the filter envelope opens the cutoff; below 0 it closes it |
+| `ftype` | 0 | 0 … 4 | 0 low pass, 1 high pass, 2 band pass, 3 notch, 4 off |
+| `fslope` | 1 | 0 … 1 | 0 soft (12 dB), 1 steep (24 dB) |
+| `fkey` | 1 | 0 … 1 | 1: the cutoff follows the note, 0: the same for all notes |
+| **Volume envelope** | | | |
+| `aatk` | 0.0005 | 0 … 2 | attack in seconds |
+| `adec` | 0.0005 | 0 … 4 | decay in seconds, down to asus |
+| `asus` | 1 | 0 … 1 | level while the note is held |
+| `arel` | 0.0005 | 0 … 4 | release in seconds, after sus |
+| **Filter envelope** | | | |
+| `fatk` | 0.0005 | 0 … 2 | attack in seconds |
+| `fdec` | 0.0005 | 0 … 4 | decay in seconds, down to fsus |
+| `fsus` | 1 | 0 … 1 | level while the note is held |
+| `frel` | 0.0005 | 0 … 4 | release in seconds, after sus |
+| **LFO** | | | |
+| `lfohz` | 0 | 0 … 20 | speed in Hz |
+| `lfowave` | 0 | 0 … 6 | 0 sine, 1 square, 2 triangle, 3 noise, 4 random, 5 saw up, 6 saw down |
+| `lfopitch` | 0 | 0 … 1 | how much it moves the pitch: 0.01 is vibrato |
+| `lfoosc` | 0 | 0 … 2 | the pitch of: 0 both oscillators, 1 the first, 2 the second |
+| `lfofilt` | 0 | 0 … 1 | how much it moves the cutoff |
+| `lfoamp` | 0 | 0 … 1 | how much it moves the volume |
+| **Output** | | | |
+| `crunch` | 0 | 0 … 0.9 | distortion |
+| `mvol` | 0.4489 | 0 … 1 | the preset's own volume (amp is the line's) |
+
+<!-- end -->
+
+#### jc_drum: kicks to cymbals
+
+Four parts, each as loud as you set it: `body`, a sine that falls to its pitch (kicks, toms); `metal`, six square waves (hi-hats, cymbals, cowbell); `hiss`, noise (snares, claps, hats); and a `click` at the start. Body has a decay of its own, metal and hiss share one and a filter. `sus` does nothing here.
+
+```python
+d1 >> jc_drum([0], dur=1, tone=54, punch=3.2, pdec=0.07, hold=0.06, bdec=0.45, hard=0.3)
+d2 >> jc_drum([0], dur=1/2, body=0, metal=0.5, hiss=0.6, tone=205, hcut=6000, hdec=[0.1, 0.8])
+```
+
+The pitch is `tone`, the same for every note. With `key=1` the notes play it, moved by octaves so that they lie around `tone` (middle C becomes the C nearest to it): a kick in tune with the bass, or the bass itself.
+
+```python
+d1 >> jc_drum([0, 0, 3, -2], dur=1/2, key=1, tone=65, punch=2, hold=0.2, bdec=0.8)
+```
+
+**Samples of your own:** let one stroke sound and bounce it as a character of `play`. Line and `bounce` have the same `dur`, long enough for the sound to die away:
+
+```python
+d1 >> jc_drum([0], dur=2, tone=54, punch=3.2, hold=0.06, bdec=0.45, hard=0.3)
+bounce(d1, dur=2, filename="my_kick.wav", path="x")
+```
+
+Once the log says that the file is written, `d1 >> play("x  x  x ", dur=1/2, spack=1, sample=0)` plays it (`sample` counts your files for that character from 0). A sample costs the processor far less than the synth and goes into patterns with other characters. A whole beat becomes a loop the same way, with `path="loops"`: see *Bouncing players into samples*.
+
+Its 32 presets: `kick` and ten more kicks (`kick_deep`, `kick_techno`, `kick_hard` …), `snare`, `snare_fat`, `rim`, `clap`, `hat`, `hat_open`, `shaker`, `ride`, `crash`, `tom_low`, `tom_mid`, `tom_high`, `conga`, `cowbell`, `zap` and others.
+
+<!-- params jc_drum -->
+
+| Parameter | Default | Range | What it does |
+| --- | --- | --- | --- |
+| **Pitch** | | | |
+| `tone` | 50 | 20 … 1000 Hz | the drum's pitch |
+| `key` | 0 | 0 … 1 | 0: always at tone, 1: the notes play it, around tone |
+| `tune` | 0 | -12 … 12 | semitones up or down |
+| **Body: a falling sine** | | | |
+| `body` | 1 | 0 … 1 | how loud |
+| `punch` | 3 | 0 … 6 | how many octaves above its pitch it starts |
+| `pdec` | 0.06 | 0 … 0.3 | seconds until it has fallen to its pitch |
+| `hold` | 0.03 | 0 … 0.5 | seconds at full level before it dies away |
+| `bdec` | 0.4 | 0.02 … 2 | seconds it takes to die away |
+| `fm` | 0 | 0 … 5 | a second sine bends it: growl, metal |
+| `fmr` | 1.5 | 0.5 … 8 | the second sine's pitch, in multiples of the first |
+| **Metal and hiss: cymbals, snares** | | | |
+| `metal` | 0 | 0 … 1 | six square waves, the ring of a cymbal: how loud |
+| `hiss` | 0 | 0 … 1 | noise: how loud |
+| `hdec` | 0.1 | 0.02 … 3 | seconds metal and hiss take to die away |
+| `hcut` | 6000 | 200 … 12000 Hz | their filter |
+| `hband` | 0 | 0 … 1 | the filter lets through: 0 all above hcut, 1 a band around it |
+| `claps` | 0 | 0 … 5 | short strokes before the sound: 3 is a clap |
+| **All of it** | | | |
+| `click` | 0.2 | 0 … 1 | a tick at the start |
+| `hard` | 0 | 0 … 1 | distortion |
+| `tail` | 1 | 0.1 … 3 | all decays longer or shorter: 0.5 half as long |
+
+<!-- end -->
+
+#### jc_fmsyn: the DX7's sounds
+
+Six sines, the operators: some are heard, the others shake their pitch so fast that new overtones come out. Who shakes whom is one of 32 algorithms. Envelopes of four rates and four levels, rate and level scaling by the note, the pitch envelope and the LFO are the DX7's. All of that lies in a voice; a line chooses one and shapes it.
+
+```python
+p1 >> jc_fmsyn([0, 2, 4, 7], dur=1/2, dxv=10, bright=linvar([-15, 10], 16))
+```
+
+Its sounds are Yamaha's factory sounds of the DX7, TX7 and FB-01 (426), as hexter brings them: the installer downloads them from hexter's repository, or later Help › Check setup, *DX7 sounds*; the license notice is shown then and lies beside the presets (`presets/jc_fmsyn.LICENSE.txt`). Each voice is a preset: `p1 >> jc_fmsyn:brass_1`. More: Code > Presets > *Import DX7 cartridges* takes those of an installed hexter or Dexed, *Import DX7 folder…* the cartridges (`.syx`, `.dx7`) in a folder of your choice and below. A preset is the voice's number, `dxv=17`; the voices themselves lie in a buffer of the server, loaded at each engine start. Velocity, portamento and the keyboard modes are left out.
+
+<!-- params jc_fmsyn -->
+
+| Parameter | Default | Range | What it does |
+| --- | --- | --- | --- |
+| **Voice** | | | |
+| `dxv` | 0 | 0 … 425 | the voice's number; a preset's name sets it |
+| `bright` | 0 | -20 … 20 | the modulators louder or softer: brighter or duller |
+| `etime` | 1 | 0.1 … 4 | all envelope times multiplied: 0.5 is twice as fast |
+| `dxbuf` | 1023 | 0 … 1023 | the server's buffer the voices lie in: leave it alone |
+
+<!-- end -->
 
 ### Macros
 
@@ -265,7 +415,7 @@ File > *New synth…* asks for a name and opens `name.scd` from a template: a Su
 
 A `.scd` tab is coloured as SuperCollider and completes UGens (`SinO` → `SinOsc`), their rates (`SinOsc.` → `ar`, `kr`) and inside the brackets their arguments with defaults (`freq:`); the status line shows the arguments of the call the cursor is in, `F1` all its forms. The names come from SuperCollider itself, those of the sc3-plugins marked as such.
 
-JamCoder brings synths of its own too (`jc_amsyn`, `jc_fmsyn`); they load at each start before yours, and one of yours of the same name wins. The synths live in one folder for all sets, `~/.config/jamcoder/synths` on Linux (the configuration folder elsewhere), and load each time the engine starts. A name of Renardo's own (`pluck`) is not taken: choose another.
+JamCoder's own synths load at each start before yours, and one of yours of the same name wins. The synths live in one folder for all sets, `~/.config/jamcoder/synths` on Linux (the configuration folder elsewhere), and load each time the engine starts. A name of Renardo's own (`pluck`) is not taken: choose another.
 
 Help > Tutorials, *13 · Synths of your own*, goes through it step by step: make a synth, play it with Renardo's effects, change it while it plays, give it a parameter of your own.
 

@@ -433,6 +433,7 @@ class CommandsPart:
                     None,
                     ("Tutorials…", "", [], lambda: self.lesson_palette("tutorials")),
                     ("Examples…", "", [], lambda: self.lesson_palette("examples")),
+                    ("JamCoder's synths…", "", [], lambda: self.lesson_palette("synths")),
                     ("Cheat sheet", "", [], lambda: self.open_lesson(learn.CHEATSHEET)),
                     None,
                     ("Check setup", "", [], self.show_setup),

@@ -26,8 +26,14 @@ def _order(path: Path) -> tuple:
     return (0, int(number), path.stem) if number.isdigit() else (1, 0, path.stem)
 
 
+def guide(synth: str) -> Path | None:
+    """The guide of one of JamCoder's synths: how it is built, to play through."""
+    path = DIR / "synths" / f"{synth}.py"
+    return path if path.is_file() else None
+
+
 def files(kind: str, extra: Path | None = None) -> list[tuple[str, Path]]:
-    """[(title, path)] for "tutorials" or "examples", plus the user's own
+    """[(title, path)] for "tutorials", "examples" or "synths", plus the user's own
     from `extra` (a folder with the same sub-folders)."""
     found = []
     for base in (DIR, extra):
