@@ -10,6 +10,7 @@ without a seam (`phase` says which note falls on which step).
 
     jckey.arp.on = True
     jckey.arp.set(pattern="up-down", rate="1/16", octaves=2, gate=0.5, swing=0.2)
+    jckey.arp.set(pattern="trance")   # one of RIFFS: a ready-made figure
     jckey.arp.latch = True            # the chord plays on when the keys are let go
 
 Runs inside the Renardo process; standard library only.
@@ -24,7 +25,34 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-PATTERNS = ("up", "down", "up-down", "random", "played", "chord")
+# Figures of 4, 8 or 16 steps, each step as (key, octaves up). They
+# are built on three keys, low to high: 0 is the lowest. `_riff` says what
+# they make of fewer and of more keys.
+RIFFS: dict[str, tuple[tuple[int, int], ...]] = {
+    # a bass in octaves that walks up the chord
+    "disco": ((0, 0), (0, 1), (0, 0), (0, 1), (1, 0), (1, 1), (2, 0), (2, 1)),
+    # low, high, middle, high: a piano's left hand
+    "alberti": ((0, 0), (2, 0), (1, 0), (2, 0)),
+    # 1 5 8 10 12 and back: wide broken chords
+    "ballad": ((0, 0), (2, 0), (0, 1), (1, 1), (2, 1), (1, 1), (0, 1), (2, 0)),
+    # 3 + 3 + 2 steps, each group from the lowest key
+    "tresillo": ((0, 0), (1, 0), (2, 0), (0, 0), (1, 0), (2, 0), (0, 0), (1, 0)),
+    # the lowest key on every second step, a line above it
+    "pedal": ((0, 0), (1, 0), (0, 0), (2, 0), (0, 0), (0, 1), (0, 0), (2, 0)),
+    # two keys up, one back, through two octaves
+    "zigzag": ((0, 0), (2, 0), (1, 0), (0, 1), (2, 0), (1, 1), (0, 1), (2, 1)),
+    # threes falling from the octave against the beat, a turn at the end
+    "trance": (
+        (0, 1), (2, 0), (1, 0), (0, 1), (2, 0), (1, 0), (0, 1), (2, 0),
+        (1, 0), (0, 1), (2, 0), (1, 0), (0, 1), (2, 0), (0, 0), (1, 0),
+    ),
+    # mostly the lowest key, with leaps to its octave
+    "acid": (
+        (0, 0), (0, 0), (0, 1), (0, 0), (1, 0), (0, 0), (0, 1), (2, 0),
+        (0, 0), (0, 0), (0, 1), (0, 0), (2, 0), (0, 1), (1, 0), (0, 1),
+    ),
+}  # fmt: skip
+PATTERNS = ("up", "down", "up-down", "random", "played", "chord", *RIFFS)
 # beats a step lasts; coarse to fine, the order a knob goes through them
 RATES = {
     "1/4": 1.0,
@@ -48,7 +76,9 @@ Step = tuple[tuple[int, ...], tuple[int, ...]]  # (notes, velocities) of one ste
 
 def sequence(keys: list[tuple[int, int]], pattern: str, octaves: int = 1) -> list[Step]:
     """The steps the held `keys` ((note, velocity), in the order pressed)
-    make. "random" gives the steps of "up" to pick from."""
+    make. "random" gives the steps of "up" to pick from. Every other pattern
+    plays through, then again an octave higher, for each of the `octaves`;
+    "down" and "up-down" run over all of them in one go."""
     octaves = max(1, int(octaves))
     if not keys:
         return []
@@ -58,6 +88,9 @@ def sequence(keys: list[tuple[int, int]], pattern: str, octaves: int = 1) -> lis
             (tuple(n + 12 * o for n, _ in ordered), tuple(v for _, v in ordered))
             for o in range(octaves)
         ]
+    if pattern in RIFFS:
+        figure = _riff(sorted(keys), RIFFS[pattern])
+        return [((n + 12 * o,), (v,)) for o in range(octaves) for n, v in figure]
     ordered = list(keys) if pattern == "played" else sorted(keys)
     up = [((n + 12 * o,), (v,)) for o in range(octaves) for n, v in ordered]
     if pattern == "down":
@@ -65,6 +98,27 @@ def sequence(keys: list[tuple[int, int]], pattern: str, octaves: int = 1) -> lis
     if pattern == "up-down":
         return up + up[-2:0:-1]  # the top and the bottom only once
     return up
+
+
+def _riff(
+    keys: list[tuple[int, int]], figure: tuple[tuple[int, int], ...]
+) -> list[tuple[int, int]]:
+    """The (note, velocity) steps `figure` makes of `keys`, low to high.
+
+    Only notes of the chord sound. Two keys: the third is the lowest an
+    octave up (C G: C G C'). One: it is the second, too (C C C'). More than
+    three: the figure plays again for the next two, over the same lowest
+    key, until every key had its turn (C E G B: C E G, then C E B)."""
+    low, upper = keys[0], keys[1:]
+    top = (low[0] + 12, low[1])
+    if not upper:
+        hands = [[low, low, top]]
+    elif len(upper) == 1:
+        hands = [[low, *upper, top]]
+    else:  # the last pair may take a key again: C E G B ends on E B
+        pairs = [(i, (i + 1) % len(upper)) for i in range(0, len(upper), 2)]
+        hands = [[low, *sorted((upper[i], upper[j]))] for i, j in pairs]
+    return [(hand[key][0] + 12 * o, hand[key][1]) for hand in hands for key, o in figure]
 
 
 def rate_beats(rate: str) -> float:

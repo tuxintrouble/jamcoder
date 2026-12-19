@@ -167,33 +167,33 @@ def layout(head: str, parts: list[str]) -> str:
 
 
 def _wrap(part: str, indent: str) -> list[str]:
-    """`name=[a, b, …],` over lines of at most LINE characters."""
+    """`name=[a, b, …],` (or `P[a, …].arp([b, …]),`) over lines of at most
+    LINE characters."""
     if len(indent) + len(part) + 1 <= LINE or "[" not in part:
         return [f"{indent}{part},"]
-    name, _, items = part.partition("[")
-    elements = _split(items[:-1])  # without the closing bracket
-    lines, current = [], f"{indent}{name}["
-    for i, element in enumerate(elements):
-        piece = element + (", " if i + 1 < len(elements) else "")
-        if len(current) + len(piece.rstrip()) > LINE and current.strip() != f"{name}[":
+    lines, current = [], indent
+    for i, piece in enumerate(_split(part)):
+        if i > 1 and len(current) + len(piece.rstrip()) + 1 > LINE:
             lines.append(current.rstrip())
             current = indent + "    "
         current += piece
-    lines.append(current.rstrip() + "],")
+    lines.append(f"{current},")
     return lines
 
 
-def _split(items: str) -> list[str]:
-    """The elements of a list's inside, keeping tuples and rest(…) whole."""
-    out, depth, start = [], 0, 0
-    for i, char in enumerate(items):
-        depth += char in "(["
-        depth -= char in ")]"
-        if char == "," and depth == 0:
-            out.append(items[start:i].strip())
-            start = i + 1
-    out.append(items[start:].strip())
-    return [e for e in out if e]
+def _split(part: str) -> list[str]:
+    """`part` cut after the commas of its lists, tuples and rest(…) whole."""
+    out, open_, start = [], [], 0
+    for i, char in enumerate(part):
+        if char in "([":
+            open_.append(char)
+        elif char in ")]" and open_:
+            open_.pop()
+        elif char == "," and open_ and open_[-1] == "[":
+            out.append(part[start : i + 1] + " ")
+            start = i + 1 + (part[i + 1 : i + 2] == " ")
+    out.append(part[start:])
+    return out
 
 
 def free_player(used: set[str], prefix: str = "k") -> str:

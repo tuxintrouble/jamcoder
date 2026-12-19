@@ -719,7 +719,7 @@ You play with the letter keys, the mouse or a MIDI keyboard. A key you hold show
 
 All notes fall on the clock's grid, the first one too: it waits for the next step (struck just after a step, it sounds at once). A row of settings shows while the arpeggiator is on:
 
-- **The pattern.** *up*, *down*, *up-down* (the top and the bottom note only once), *random*, *played* (in the order you pressed the keys) and *chord* (all held keys together on every step).
+- **The pattern.** *up*, *down*, *up-down* (the top and the bottom note only once), *random*, *played* (in the order you pressed the keys) and *chord* (all held keys together on every step), then the riffs (below).
 - ***step*.** The note value: `1/4` to `1/32`, and triplets (`1/8T` …).
 - ***oct*.** How many octaves it climbs through, 1 to 4.
 - ***gate*.** How long each note sounds, from short to the whole step.
@@ -727,7 +727,22 @@ All notes fall on the clock's grid, the first one too: it waits for the next ste
 - ***vel*.** Each note as loud as you struck its key (*played*), or all alike (*fixed*).
 - ***latch*.** The chord plays on when you let go; the next chord you hold replaces it. A sustain pedal holds the keys you let go, too.
 
-**→ code** (`Alt+Shift+F9`) puts the arpeggio you hold into the editor as a player, such as `a1 >> pluck([4, 0, 2], dur=1/4, sus=1/8, scale=Scale.major)`. The list starts where the beat is, so the player takes over from the arpeggiator at the next bar without a seam, and your keys are free for the next idea. In the menu `⋯` you can choose *only insert* instead: then the line waits for `Ctrl+Enter`. The same menu says what a recording (space bar) of the arpeggio becomes:
+**Riffs** are ready-made figures of 4, 8 or 16 steps. Numbers are your held keys from low to high, `'` is an octave up:
+
+| Pattern | Steps | Good for |
+| --- | --- | --- |
+| *disco* | 1 1' 1 1' 2 2' 3 3' | bass in octaves that walks up the chord |
+| *alberti* | 1 3 2 3 | calm accompaniment, like a piano's left hand |
+| *ballad* | 1 3 1' 2' 3' 2' 1' 3 | wide broken chords, slow pieces |
+| *tresillo* | 1 2 3 1 2 3 1 2 | syncopation: groups of 3, 3 and 2 |
+| *pedal* | 1 2 1 3 1 1' 1 3 | a line above a note that stays |
+| *zigzag* | 1 3 2 1' 3 2' 1' 3' | a climb that always takes one step back |
+| *trance* | 1' 3 2 1' 3 2 1' 3 2 1' 3 2 1' 3 1 2 | fast leads: falling threes against the beat |
+| *acid* | 1 1 1' 1 2 1 1' 3 1 1 1' 1 3 1' 2 1' | bass that stays on one note and leaps |
+
+A riff plays only notes of the chord you hold. It is built on three keys. With two, the lowest key an octave up stands in for the third; a single key plays itself and its octave. With more than three, the riff plays again for the next two keys, over the same lowest one, until every key had its turn. With *oct* above 1 the whole riff plays again, an octave higher each time.
+
+**→ code** (`Alt+Shift+F9`) puts the arpeggio you hold into the editor as a player, such as `a1 >> pluck([4, 0, 2], dur=1/4, sus=1/8, scale=Scale.major)`. The list starts where the beat is, so the player takes over from the arpeggiator at the next bar without a seam, and your keys are free for the next idea. A long list over several octaves (more than 8 steps, or 3 octaves and up) becomes Renardo's `.arp()` where that is shorter and plays exactly the same: `P[0, 7, 14].arp([0, 2, 4])` is the chord 0 2 4 in three octaves; `.rotate(4)` after it starts the list at its fifth step, where the beat is. In the menu `⋯` you can choose *only insert* instead: then the line waits for `Ctrl+Enter`. The same menu says what a recording (space bar) of the arpeggio becomes:
 
 - *its notes*: every note on its step, as with any recording.
 - *short, with repeats*: what repeats is written once, e.g. `P[0, 2, 4, 2].duplicate(4) | P[1, 3].duplicate(8)`.

@@ -78,6 +78,14 @@ def shot(
     print(f"wrote {path}")
 
 
+def until_lit(app: App, marks: int = 8) -> None:
+    """A moment where that many places (names and notes) light up in the code."""
+    for _ in range(80):
+        if len(app.tab.lit()) >= marks:
+            break
+        pump(app, 0.05)
+
+
 GRID_SET = """\
 d1 >> play("x   ", sample=2)  # [kick]
 
@@ -477,7 +485,8 @@ def view_shots(app: App) -> None:
         pump(app, 0.3)
         tab.text.yview(f"{int(line) - 6}.0")  # the scene that plays, round the cursor
         pump(app, 1.0)
-        shot(app, f"view_{name}")
+        until_lit(app)
+        shot(app, f"view_{name}", settle=0)
     # the scenes: the groove's heading and blocks above, the break's heading below
     app.root.geometry("1180x940+0+0")  # the virtual screen is 1000 high
     head = tab.text.search("# [scene groove]", "1.0").split(".")[0]
@@ -485,7 +494,8 @@ def view_shots(app: App) -> None:
     pump(app, 0.3)
     tab.text.yview(f"{int(head) - 1}.0")
     pump(app, 1.0)
-    shot(app, "launcher_scenes")
+    until_lit(app)
+    shot(app, "launcher_scenes", settle=0)
     app._close_control_views()
     app.device_mode_heard({"device": "nanoKONTROL2", "mode": ""})
     app.backend.stop_all()
@@ -555,10 +565,7 @@ def main() -> None:
         pump(app, 0.1)
     tab.text.mark_set("insert", "9.30")
     pump(app, 1.2)
-    for _ in range(40):  # a moment where notes light up in the code
-        if len(tab.text.tag_ranges("note")) >= 8:
-            break
-        pump(app, 0.05)
+    until_lit(app)
     shot(app, "window", settle=0.02)
 
     end = tab.text.index("end-1c")

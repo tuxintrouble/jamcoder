@@ -715,6 +715,24 @@ def test_the_arpeggio_goes_into_the_code(app):
     assert not window.arp_row.winfo_manager()
 
 
+def test_a_riff_goes_into_the_code(app):
+    window = app.show_keyboard()
+    window.toggle_arp()
+    assert "trance" in window.arp_pattern_box.cget("values")
+    window.arp_pattern.set("tresillo")  # as long as the longest name
+    window.arp_octaves.set("2")
+    window.arp_to_code.set("only insert")
+    window._arp_changed()
+    for note in (60, 64, 67):
+        window._note(note, True)
+    until(app, lambda: len((app._keyboard_state or {}).get("arp", {}).get("steps", [])) == 16)
+    assert window.arp_pattern.get() == "tresillo"
+    shot(app, "keyboard_riff", window.window)
+    app.arp_to_code()
+    until(app, lambda: "a1 >> pluck(" in app.tab.get_text())
+    assert "P[0, 7].arp([0, 2, 4, 0, 2, 4, 0, 2])" in app.tab.get_text()
+
+
 def test_a_recorded_arpeggio_short(app):
     app.settings["arp"] = {"record": "short"}
     notes = [{"beat": i / 4, "note": (60, 64)[i % 2], "velocity": 127, "length": 0.25}

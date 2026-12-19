@@ -9,6 +9,11 @@ The list starts where the beat lies: a Player counts its notes from beat 0,
 so the one the arpeggio plays on a step is the one the Player has there,
 and it can take over without a seam.
 
+Over several octaves a long list becomes Renardo's `.arp()`, the octaves and
+what the keys play in each, where that is shorter and the same notes:
+
+    a1 >> pluck(P[0, 7, 14].arp([0, 2, 4]), dur=1/4, scale=Scale.major)
+
 `compact_code` writes a recorded arpeggio short: where the steps repeat,
 `P[0, 2, 4].duplicate(4)`, joined with `|` where the chord changed.
 (Renardo's `.loop(n)` is not used: it repeats 2**(n-1) times.)
@@ -23,6 +28,7 @@ from jamcoder_agent.controllers.arpeggio import RATES
 from .recording import MAJOR, degree, layout, number, synth_code
 
 LONGEST_CYCLE = 16  # the longest run of steps looked for as a repeat
+LONG_LIST = 8  # steps: a longer list (or one over 3 or 4 octaves) may become .arp()
 FULL = 0.99  # an amp this high is left out
 
 
@@ -51,6 +57,7 @@ def player_code(arp: dict, player: str = "a1", synth: str = "pluck") -> str:
     rate = Fraction(_rate(arp.get("rate"))).limit_denominator(48)
     major = _major(n for notes, _ in steps for n in notes)
     random = arp.get("pattern") == "random"
+    phase = 0
     if not random:  # step i of the arpeggio sounds on grid step i - phase
         phase = int(arp.get("phase") or 0) % len(steps)
         steps = steps[phase:] + steps[:phase]
@@ -59,6 +66,16 @@ def player_code(arp: dict, player: str = "a1", synth: str = "pluck") -> str:
     head = f"PRand({_items(pitches)})" if random else _items(pitches)
     if len(pitches) == 1 and not random:
         head = pitches[0]
+    per_step = arp.get("velocity", "played") == "played" and not random and len(set(amps)) > 1
+    short = "" if random else short_list(steps, arp, phase, major)
+    if short:
+        each = len(steps) // int(arp["octaves"])  # the steps of one octave
+        fewer = amps
+        if per_step:  # the keys' velocities come again with every octave: once is enough
+            same = amps == amps[:each] * (len(amps) // each)
+            fewer = amps[:each] if same else []
+        if fewer and len(short) + 5 * len(fewer) < len(head) + 5 * len(amps):
+            head, amps = short, fewer
     parts = [head, f"dur={number(rate)}"]
     gate = float(arp.get("gate") or 1.0)
     if gate < FULL:
@@ -66,12 +83,52 @@ def player_code(arp: dict, player: str = "a1", synth: str = "pluck") -> str:
     swing = float(arp.get("swing") or 0.0)
     if swing > 0:
         parts.append(f"delay=[0, {number(rate * Fraction(swing).limit_denominator(100) / 2)}]")
-    if arp.get("velocity", "played") == "played" and not random and len(set(amps)) > 1:
+    if per_step:
         parts.append(f"amp={_items([f'{a:g}' for a in amps])}")
     elif min(amps) < FULL and (len(set(amps)) == 1 or random):
         parts.append(f"amp={sum(amps) / len(amps):.2g}")
     parts.append(f"scale=Scale.{'major' if major else 'chromatic'}")
     return layout(f"{player} >> {synth_code(synth)}", parts)
+
+
+def short_list(steps: list, arp: dict, phase: int, major: bool) -> str:
+    """`steps` (already turned by `phase`) as `P[octaves].arp([keys])`; "" when
+    they are too few or it would not give exactly these notes."""
+    octaves = int(arp.get("octaves") or 1)
+    if octaves < 2 or not (octaves > 2 or len(steps) > LONG_LIST):
+        return ""
+    notes = [tuple(degree(int(n), major) for n in found) for found, _ in steps]
+    size = 7 if major else 12
+    found = _octaves(notes, octaves, size)
+    if found:  # it starts with a whole octave
+        return found
+    turn = f".rotate({phase})" if phase else ""
+    unturned = notes[-phase:] + notes[:-phase] if phase else notes
+    found = _octaves(unturned, octaves, size)
+    if found:
+        return found + turn
+    top = len(unturned) // 2 + 1  # up and down again, the two ends only once
+    if unturned != unturned[:top] + unturned[top - 2 : 0 : -1]:
+        return ""
+    found = _octaves(unturned[:top], octaves, size)
+    return f"{found}.palindrome(1, -1){turn}" if found else ""
+
+
+def _octaves(notes: list[tuple[int, ...]], octaves: int, size: int) -> str:
+    """`P[0, 7].arp([0, 2, 4])` if `notes` are the same figure in each of the
+    octaves (`size` scale steps apart), else ""."""
+    each, rest = divmod(len(notes), octaves)
+    if rest:
+        return ""
+    starts = [notes[i * each][0] for i in range(octaves)]
+    bases = [start - min(starts) for start in starts]
+    figure = notes[bases.index(0) * each :][:each]
+    if sorted(bases) != [size * i for i in range(octaves)]:
+        return ""
+    if notes != [tuple(n + base for n in chord) for base in bases for chord in figure]:
+        return ""
+    keys = [str(c[0]) if len(c) == 1 else f"({', '.join(map(str, c))})" for c in figure]
+    return f"P{_items([str(b) for b in bases])}.arp({_items(keys)})"
 
 
 def _rate(rate) -> float:

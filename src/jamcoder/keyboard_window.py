@@ -501,6 +501,7 @@ class KeyboardWindow:
             ttk.Label(row, text=text).pack(side=tk.LEFT, padx=(left, 4))
 
         self.arp_pattern_box = box(self.arp_pattern, PATTERNS, 8)
+        self.arp_pattern_box.configure(height=len(PATTERNS))  # all in sight, no scrolling
         self.arp_pattern_box.pack(side=tk.LEFT)
         label("step")
         self.arp_rate_box = box(self.arp_rate, RATES, 5)

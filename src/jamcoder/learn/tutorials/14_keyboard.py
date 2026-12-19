@@ -49,6 +49,9 @@ k1 >> keys([0, 2, (0, 4), 4], dur=[1, 1, 1/2, 3/2], amp=[0.8, 0.7, 1, 0.8], scal
 # (→ code) turns what you hold into a player that takes over at the next bar:
 jckey.arp.set(on=True, pattern="up-down", rate="1/8", octaves=2)
 
+# A riff as the pattern: disco, alberti, ballad, tresillo, pedal, zigzag, trance, acid
+jckey.arp.set(pattern="trance", rate="1/16", octaves=1)
+
 # Back to plain keys:
 jckey.arp.on = False
 
