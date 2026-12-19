@@ -1530,8 +1530,11 @@ class RenardoRuntime:
     def midi_roles(self, roles: dict[str, str]) -> None:
         """What each MIDI input is for (the IDE's settings, page devices);
         each device tells the IDE its mode (the IDE may be new)."""
+        from .controllers import mapped
+
         controllers.set_roles(roles)
-        for device in controllers.devices().values():
+        # pad controllers are in both lists, devices with controls only in the second
+        for device in {*controllers.devices().values(), *mapped.devices}:
             try:
                 getattr(device, "tell_mode", lambda: None)()
             except Exception as exc:  # the sound comes first

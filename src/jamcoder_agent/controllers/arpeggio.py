@@ -1,9 +1,9 @@
 """The keyboard's arpeggiator: held keys played one after another, in step
 with Renardo's clock.
 
-The first key sounds at once (after a few milliseconds that gather the rest
-of a chord); the steps after it lie on the clock's grid, on whole multiples
-of the step from beat 0, as a Player with that `dur` would play them. Each
+Every step lies on the clock's grid, on whole multiples of the step from
+beat 0, as a Player with that `dur` would play them; the first key waits for
+the next one (pressed just after a step, it still plays that one). Each
 step goes out a little ahead with the time it is to be heard, so it lands
 exactly on the grid. That is also why a Player made from it can take over
 without a seam (`phase` says which note falls on which step).
@@ -35,7 +35,7 @@ RATES = {
     "1/16T": 1 / 6,
     "1/32": 0.125,
 }
-VELOCITIES = ("played", "controls")
+VELOCITIES = ("played", "fixed")
 FIXED_VELOCITY = 100
 MIN_GATE = 0.05  # of a step: shorter would click
 GATHER_SECONDS = 0.03  # the keys of a chord never go down quite together
@@ -274,7 +274,7 @@ class Arpeggiator:
         else:
             step = steps[self._index % len(steps)]
         self._index += 1
-        if self.velocity == "controls":
+        if self.velocity == "fixed":
             step = (step[0], tuple(FIXED_VELOCITY for _ in step[0]))
         return step
 

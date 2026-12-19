@@ -191,7 +191,7 @@ python3 scripts/make_release.py                                # dist/jamcoder-<
 
 The GUI tests open windows and run on a virtual screen: `scripts/headless.sh .venv/bin/python -m pytest -m gui`.
 
-The protocol between the editor and the agent is described in [`docs/agent-protocol.md`](docs/agent-protocol.md) (in German).
+The protocol between the editor and the agent is described in [`docs/agent-protocol.md`](docs/agent-protocol.md).
 
 ## Licence
 

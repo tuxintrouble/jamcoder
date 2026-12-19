@@ -144,7 +144,7 @@ def test_a_player_takes_over(arp):
 
 
 def test_fixed_velocity(arp):
-    arp.set(velocity="controls")
+    arp.set(velocity="fixed")
     arp.press(C, 30)
     arp._turn()
     assert arp.played[-1][1] == (ar.FIXED_VELOCITY,)

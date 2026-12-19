@@ -17,9 +17,6 @@ NOTED_HIDDEN = frozenset({"_jcbeat", "_jcroll"})
 MAX_LINE_BYTES = 4 * 1024 * 1024  # guard against runaway messages
 
 
-# Around each question to the server whether it has a SynthDef: scsynth says
-# "Command not found" for both, so the "SynthDef … not found" of the
-# question stands between them in sclang's log, and the IDE leaves it out.
 def own_midi_port(name: str) -> bool:
     """A MIDI port of JamCoder's own making, not a device: the ports
     python-rtmidi opens for each reader ("RtMidiIn Client:RtMidi input 140:0")
@@ -32,6 +29,9 @@ def own_midi_port(name: str) -> bool:
     )
 
 
+# Around each question to the server whether it has a SynthDef: scsynth says
+# "Command not found" for both, so the "SynthDef … not found" of the
+# question stands between them in sclang's log, and the IDE leaves it out.
 PROBE_QUIET = "/jamcoder_quiet"
 PROBE_LOUD = "/jamcoder_loud"
 

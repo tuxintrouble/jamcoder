@@ -365,3 +365,18 @@ def test_a_device_moves_a_strip_if_asked(heard):
     box.set_steps({"mixer": "column"})
     box.handle(59, 127)
     assert box.first == 1 and heard[-1]["column"] == "1"
+
+
+def test_the_roles_make_every_device_tell_its_mode(heard, monkeypatch):
+    """An IDE that has just connected sends the roles: a device with controls
+    (no pads, so not among the controllers) names its mode too."""
+    from jamcoder_agent import controllers
+    from jamcoder_agent.runtime import RenardoRuntime
+
+    device = nano()
+    device.connected = True
+    monkeypatch.setattr(mapped, "devices", weakref.WeakSet([device]))
+    monkeypatch.setattr(controllers, "set_roles", lambda roles: None)
+    monkeypatch.setattr(controllers, "devices", dict)
+    RenardoRuntime.midi_roles(None, {})
+    assert [(e["action"], e["mode"]) for e in heard] == [("device", "player")]

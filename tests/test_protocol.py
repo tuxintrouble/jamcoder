@@ -155,7 +155,7 @@ def doc_rows(heading: str) -> dict[str, str]:
 
 @pytest.mark.parametrize(
     ("heading", "spec"),
-    [("Anfragen", p.REQUESTS), ("Ereignisse", p.EVENTS)],
+    [("Requests", p.REQUESTS), ("Events", p.EVENTS)],
 )
 def test_the_documentation_lists_what_the_protocol_names(heading, spec):
     if not DOC.exists():
