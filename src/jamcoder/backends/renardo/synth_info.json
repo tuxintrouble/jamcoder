@@ -855,7 +855,7 @@
   "certainty": "",
   "role": "FX/noise",
   "build": "Dust / Blip → CombC, GVerb",
-  "note": "",
+  "note": "peaks far above full scale (+35 dB measured): dangerously loud",
   "loaded": true,
   "plugins": false,
   "keywords": [
@@ -2912,7 +2912,7 @@
   "certainty": "",
   "role": "Bass",
   "build": "LFPar × filtered Saw/Tri + SinOscFB (octave sync), freq/3",
-  "note": "",
+  "note": "not on the written note: a third of its frequency (C sounds as F)",
   "loaded": true,
   "plugins": false,
   "keywords": [

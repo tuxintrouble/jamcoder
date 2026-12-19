@@ -1,9 +1,9 @@
-# 11 · Controllers
+# 15 · Controllers
 #
 # A nanoKONTROL2 to mix, an APC mini to launch, a keyboard to play: they
 # run together, and none of them needs a line of code. Each one moves what
-# the views show (lessons 8 and 9). Then the other way: a knob of any
-# controller in your code.
+# the views show (lessons "Mixer, Player and Controls" and "Launcher").
+# Then the other way: a knob of any controller in your code.
 # Run the cards one by one (Ctrl+Enter).
 
 # Tools > Settings, page Devices, lists every MIDI input. Say what each is;

@@ -94,6 +94,7 @@ class LivePart:
                 self.text.tag_add(tag, at(line, start), at(line, end))
             timer = self.after(NOTE_MS, lambda name=player.name: self._unlight(name))
             self._lit[player.name] = (ranges, timer)
+        self.cards.notes(items, self.host.tempo())
 
     def note_started(self, first: int, last: int) -> None:
         """A block ran: its players sound from these lines now (a Tk mark per
@@ -404,7 +405,7 @@ class LivePart:
                 continue
             offset = taken.get(line, 0)
             taken[line] = offset + SLIDER_WIDTH + 8
-            height = max(8, info[3] - 4)
+            height = max(8, min(info[3], self.line_height) - 4)
             slider.draw(height)
             slider.canvas.place(x=info[0] + info[2] + 16 + offset, y=info[1] + 2)
 

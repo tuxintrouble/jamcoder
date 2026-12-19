@@ -1,8 +1,8 @@
-# 9 · Launcher and scenes
+# 11 · Launcher and scenes
 #
 # A grid that starts your blocks like clips: every player has a column, its
 # variations lie one below the other. F8 or Ctrl+Alt+G shows it under the
-# editor, worked with the mouse; a pad controller works it too (lesson 11).
+# editor, worked with the mouse or a pad controller (lesson "Controllers").
 # Run the cards one by one (Ctrl+Enter) and watch the grid.
 
 # Every block with a player is a clip. Its column is the player,

@@ -365,6 +365,13 @@ class Backend(ABC):
         """`levels` events ({player: [peak, rms]}, 0..1), while on: the meters."""
         return
 
+    def watch_picture(self, kind: str, players: frozenset[str]) -> None:
+        """Events of these players, of nobody else; none: no events. `kind`:
+        "spectrum" ({player: [0..100 per band, the lowest first]}) or "scope"
+        ({player: [-100..100, …]}, two periods of the sound now). "d1+d2" is
+        the sum of these players; "level": the sums `levels` has too."""
+        return
+
     # Keyboard (capabilities.keyboard): a key down / up, played at once, not
     # on the clock; its state comes back as `keyboard` events.
     def keyboard_note(self, note: int, velocity: int = 100, on: bool = True) -> None:

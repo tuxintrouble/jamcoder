@@ -39,6 +39,7 @@ from .piano_edit import semitone
 from .popups import CompletionPopup, HelpPopup, NoteHeights, NoteMark
 from .theme import DARK, FONT_FAMILY, blend
 from .tkindex import at, offset, position
+from .visuals_view import Visuals
 
 HIGHLIGHT_DELAY_MS = 30  # bundle fast typing into one pass
 LINT_DELAY_MS = 400
@@ -78,6 +79,15 @@ class Host:
     def note_scale(self, name: str | None = None) -> tuple[list, float, int]:
         """(semitones of the scale, root, octave) for the note heights."""
         return [0, 2, 4, 5, 7, 9, 11], 0.0, 5
+
+    def tempo(self) -> float:
+        return 120.0
+
+    def loop_file(self, name: str, on_done: Callable[[str], None]) -> None:
+        """The path of the file `loop("name")` plays, "" if there is none."""
+
+    def sound_of(self, path: str, on_done: Callable) -> None:
+        """Its outline (audio_file.Sound) or None, later."""
 
     def note_result(self, code: str, on_done) -> None:
         """What the note expression `code` plays (pattern_eval.Result or None),
@@ -258,6 +268,7 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
         self.text.bind("<Motion>", self._hover, add=True)
         self.text.bind("<Leave>", lambda e: self._hover_end(), add=True)
 
+        self.cards = Visuals(self)
         self.set_font_size(font_size)
         self.text.bind("<<Modified>>", self._on_modified)
         self.text.bind("<KeyPress>", self.end_merge, add=True)
@@ -322,6 +333,7 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
                 except tk.TclError:
                     pass
         self._lit = {}
+        self.cards.close()
         super().destroy()
 
     # --- text ---------------------------------------------------------------------
@@ -361,7 +373,9 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
     def set_font_size(self, size: int) -> None:
         self.font = (FONT_FAMILY, size)
         self.text.configure(font=self.font)
-        self._char = tkfont.Font(font=self.font).measure("0")
+        metrics = tkfont.Font(font=self.font)
+        self._char, self.line_height = metrics.measure("0"), metrics.metrics("linespace")
+        self.cards.update()
         self._size_gutter()
         self._place_ruler()
 
@@ -402,9 +416,20 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
         wide = float(first) > 0.0 or float(last) < 1.0
         if wide and not self.xscroll.winfo_manager():
             self.xscroll.pack(side=tk.BOTTOM, fill=tk.X, before=self.text)
-        elif not wide and self.xscroll.winfo_manager():
+        elif not wide and self.xscroll.winfo_manager() and not self._long_line_below():
             self.xscroll.pack_forget()
         self._place_ruler()
+
+    def _long_line_below(self) -> bool:
+        """Is a line too long for the window right where the bar is? Tk counts
+        only lines in sight: without the bar that line would be, and the bar
+        would come back and cover it again, without end."""
+        text = self.text
+        last = int(text.index(f"@0,{text.winfo_height()}").split(".")[0])
+        covered = self.xscroll.winfo_height() // max(1, self.line_height) + 2
+        lines = text.get(f"{last}.0", f"{last + covered}.end").split("\n")
+        room = text.winfo_width() - 2 * int(text.cget("padx")) - self._char
+        return any(len(line.expandtabs(4)) * self._char > room for line in lines)
 
     def _place_ruler(self) -> None:
         """At its column, also when the text is scrolled sideways: the cursor's
@@ -703,6 +728,10 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
             self.problems, self.players = [], []
             self._failed_once("lint", exc)
         self._scan_sliders()
+        try:
+            self.cards.update()
+        except Exception as exc:  # the warnings and the gutter go on
+            self._failed_once("visuals", exc)
         if self._strip_width() != self._sized_strip:
             self._size_gutter()  # the first player came, or the last went
         else:
@@ -1346,6 +1375,8 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
 
     def _draw_gutter_now(self) -> None:
         self._gutter_job = None
+        if self.xscroll.winfo_manager():  # it may have waited for a long line below
+            self._on_xscroll(*map(str, self.text.xview()))
         gutter, text = self.gutter, self.text
         gutter.delete("all")
         width = int(gutter.cget("width"))
@@ -1355,10 +1386,12 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
         players = {p.line: p for p in self.players}
         marked = set(self.bookmarks())
         self._place_sliders()
+        self.cards.draw()
         while True:
             info = text.dlineinfo(index)
             if info is None or info[3] < full_height:
                 break  # past the last fully visible line (Tk reports the clipped height)
+            info = (*info[:3], min(info[3], self.line_height))  # without a card's room below
             full_height = full_height or info[3]
             line = int(index.split(".")[0])
             if line in marked:  # a bar at the very left edge

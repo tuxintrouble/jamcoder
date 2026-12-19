@@ -284,10 +284,44 @@ def test_a_mixer_strip_moves_its_player(renardo):
         renardo.request("stop_all")
 
 
+def test_notes_tell_what_was_sent(renardo):
+    """Beat and parts: random values, nested steps, silence, a loop's file."""
+    try:
+        renardo.request("subscribe", events=["notes"])
+        code = (
+            "n1 >> pluck(PRand(8), dur=1/4, sus=1/2, oct=5, amp=0.01).every(4, 'reverse')\n"
+            "d9 >> play('x [--]', dur=1, amp=0.01)\n"
+            "l1 >> loop('foxdot', P[0, 2], dur=2, rate=-1, amp=0.01)"
+        )
+        assert renardo.request("exec", code=code)["ok"]
+        items = []
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            items += renardo.wait(lambda m: m.get("event") == "notes", timeout=4)["items"]
+            # notes of one beat may come in two messages: wait for every kind
+            steps = {i["n"] % 3 for i in items if i["player"] == "d9"}
+            if len(steps) == 3 and len([i for i in items if i["player"] == "l1"]) >= 2:
+                break
+        notes = [i for i in items if i["player"] == "n1"]
+        assert len(notes) > 4 and len({i["parts"][0][2] for i in notes}) > 1
+        for note in notes:  # the random value that was sent, on the beat it belongs to
+            assert note["parts"] == [[0, 0.5, note["pitch"][0]]]
+            assert abs(note["beat"] * 4 - round(note["beat"] * 4)) < 0.01
+        drums = {i["n"] % 3: i["parts"] for i in items if i["player"] == "d9"}
+        assert [p[2] for p in drums[0]] == ["x"] and drums[1] == []
+        assert [p[0] for p in drums[2]] == [0, 0.5]
+        loops = [i for i in items if i["player"] == "l1"]
+        assert "foxdot" in loops[0]["file"] and loops[0]["parts"][0][1] == 2
+        assert all(i["parts"][0][2][1] < 0 for i in loops)
+    finally:
+        renardo.request("stop_all")
+
+
 def test_notes_players_and_actions(renardo):
     is_event = lambda name: lambda m: m.get("event") == name  # noqa: E731
     try:
         renardo.request("subscribe", events=["notes", "players"])
+        renardo.inbox.clear()  # the last notes of the test before
         code = "n1 >> pluck([0, 2, (0, 4)], dur=1/4, sus=1/2, amp=0, oct=5); d9 >> play('x', amp=0)"
         assert renardo.request("exec", code=code)["ok"]
         first = renardo.wait(is_event("notes"), timeout=4)

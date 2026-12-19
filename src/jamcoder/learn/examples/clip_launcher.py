@@ -6,7 +6,7 @@
 # "groove", so that scene stops it and "break" brings it back. "keep" lets a
 # player play on. A pad switches one player. The column "fx" has sounds for a
 # moment, played at once; the column "code" calls a function of your own.
-# Run the first card with Ctrl+Enter, then play from the grid.
+# Run the card below with Ctrl+Enter, then play from the grid.
 
 Clock.bpm = 122
 Scale.default = Scale.minor

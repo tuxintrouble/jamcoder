@@ -12,7 +12,7 @@ from __future__ import annotations
 import time
 import tkinter as tk
 
-from . import mix_line
+from . import mix_line, visuals
 from .mixer_panel import MixerPanel, master_column
 
 MIXER_TICK_MS = 200  # how often the columns are looked at
@@ -268,13 +268,36 @@ class MixerViewPart:
                 wanted = False  # folded to its head: no meter in sight
             if self.link is not None and self.link.is_host and self.members:
                 wanted = True  # the guests' meters are the host's
+            if self.tab is not None and self.tab.cards.players_of("level"):
+                wanted = True
             if wanted != getattr(self, "_levels_wanted", False):
                 self._levels_wanted = wanted
                 self.backend.watch_levels(wanted)
+            self.watch_pictures()
             self._show_levels()  # what got no new value falls to silence
         except Exception as exc:  # the mixer must not stop the window
             self.log(f"caw: mixer: {exc!r}")
         self.root.after(MIXER_TICK_MS, self._mixer_tick)
+
+    _pictures_wanted: dict = {}  # {kind: players}, what the backend was told
+
+    def watch_pictures(self) -> None:
+        """Whose spectrum and wave are measured: those the tab shows and, at a
+        host, those its guests show. A guest asks the host."""
+        for kind in visuals.SOUND:
+            shown = self.tab.cards.players_of(kind) if self.tab is not None else frozenset()
+            if kind == "level":  # a player's comes with all levels, a group's is added up
+                shown = frozenset(name for name in shown if "+" in name)
+                if self.mixer_view is not None and not self._views_folded:
+                    shown |= self.mixer_view.sums()
+            self.session_picture(kind, shown)
+            guests = [asked.get(kind, frozenset()) for asked in self.guest_pictures.values()]
+            wanted = frozenset() if self._guest() else shown.union(*guests)
+            if kind in self.relief.paused:  # nor for the guests
+                wanted = frozenset()
+            if wanted != self._pictures_wanted.get(kind, frozenset()):
+                self._pictures_wanted = {**self._pictures_wanted, kind: wanted}
+                self.backend.watch_picture(kind, wanted)
 
     # --- the mix of the set (mix_line.py) ------------------------------------------------
 
@@ -403,9 +426,11 @@ class MixerViewPart:
             heard = self._levels = {}
         for name, values in (levels or {}).items():
             try:
-                heard[str(name)] = ([float(values[0]), float(values[1])], now)
+                heard[str(name)] = ([float(values[0]), float(values[1]), *values[2:3]], now)
             except (TypeError, ValueError, IndexError):
                 continue
+        if self.tab is not None:
+            self.tab.cards.heard("level", levels or {})
         self._show_levels()
 
     def _show_levels(self) -> None:
@@ -417,10 +442,9 @@ class MixerViewPart:
             self.mixer_view.show_levels(fresh)
         if self.player_view is not None:
             self.player_view.show_levels(fresh)
-        master = fresh.get("@master") or [0.0, 0.0]
         for view in (self.player_view, self.launcher_view):  # the mixer shows its own
             if view is not None and view.master_strip is not None:
-                view.master_strip.bar.show(*master[:2])
+                view.master_strip.show_level(fresh.get("@master"))
 
     def _mix_player(self, name: str, action: str) -> None:
         if action == "cue" and self._guest():

@@ -368,6 +368,7 @@ class CommandsPart:
                     ("Launcher", "F8 · Ctrl+Alt+G", [], lambda: self.toggle_view("launcher")),
                     ("Next view", "Shift+F6", [], self.switch_control_view),
                     ("Keyboard", "F9 · Ctrl+Alt+K", ["<F9>"], self.toggle_keyboard),
+                    ("Visuals on / off", "Ctrl+Alt+U", [], self.toggle_visuals),
                     None,
                     ("Projection", "F5", [], self.toggle_projection),  # the key: projection_key
                     (
@@ -445,6 +446,45 @@ class CommandsPart:
             ),
         ]
 
+    def _visuals_menu(self, view: tk.Menu, colors: dict) -> None:
+        """Where the cards stand, what they show and what moves."""
+        if not self.backend.capabilities.note_events:
+            return
+        menu = tk.Menu(view, tearoff=False, **colors)
+        groups = (
+            (
+                self.visuals_at,
+                (
+                    ("comments", "Only where a comment asks"),
+                    ("below", "Below every player"),
+                    ("behind", "Behind every player"),
+                ),
+            ),
+            (
+                self.visuals_show,
+                (
+                    ("punchcard", "Punchcard"),
+                    ("spectrum", "Spectrum"),
+                    ("both", "Punchcard and spectrum"),
+                    ("level", "Level"),
+                    ("scope", "Scope"),
+                ),
+            ),
+            (self.visuals_move, (("line", "Moving line"), ("notes", "Fixed line"))),
+        )
+        for n, (variable, choices) in enumerate(groups):
+            if n:
+                menu.add_separator()
+            for value, label in choices:
+                menu.add_radiobutton(
+                    label=label,
+                    variable=variable,
+                    value=value,
+                    command=self.visuals_changed,
+                    selectcolor=self.theme["fg"],
+                )
+        view.add_cascade(label="Visuals show", menu=menu)
+
     def _build_menu(self) -> None:
         theme = self.theme
         colors = {
@@ -506,6 +546,7 @@ class CommandsPart:
                     command=command,
                     **check,
                 )
+        self._visuals_menu(view, colors)
         arrange = tk.Menu(view, tearoff=False, **colors)
         places = [
             ("Console", self.console_place, panels.SIDES, self.set_console_side),

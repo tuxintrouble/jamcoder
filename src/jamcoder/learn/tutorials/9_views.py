@@ -1,9 +1,9 @@
-# 8 · Mixer, Player and Controls
+# 9 · Mixer, Player and Controls
 #
-# Views under the editor, worked with the mouse (a controller can work
-# them too, lesson 11). F6 or Ctrl+Alt+M shows the mixer, F7 or Ctrl+Alt+P
-# the player, Shift+F7 or Ctrl+Alt+C the controls; the same key again
-# folds the view to its head.
+# Views under the editor, worked with the mouse or a controller (lesson
+# "Controllers"). F6 or Ctrl+Alt+M shows the mixer, F7 or Ctrl+Alt+P the
+# player, Shift+F7 or Ctrl+Alt+C the controls; the same key again folds
+# the view to its head.
 # Run the cards one by one (Ctrl+Enter).
 
 # Some players to mix.
@@ -17,19 +17,15 @@ p1 >> pluck([0, 2, 4, 7], dur=1/4, amp=0.6)
 # next bar, M mutes, ◎ solos, cue sends it to the headphones only (a sound
 # card with a second output; settings page Audio). ↳ jumps to its code,
 # ▤ shows it in Player. The master at the right of every view is everything.
+# The small mark under its meter compares left and right: at the right they
+# are alike, left of the middle the sound gets thin in mono.
+
 # The fader does not touch your code: run a line again, the level stays.
 # Four fifths up is 0 dB, as written; above that it gets louder. Saving
 # the set writes the mix into a line at its end, jcmix.levels(…).
 
 # Which strip is what can be said in code; the rest follows the text.
 jcmix.strips(d1, d2, b1, p1)
-
-# A Group is several players as one: what you set on it goes to all.
-drums = Group(d1, d2)
-drums.amp = 0.6
-
-# Marked # [strip], it is one strip as well: one fader, one S for both.
-drums = Group(d1, d2)  # [strip]
 
 # F7: the player at the cursor, its strip on the left, then a knob per
 # parameter its line names. Put the cursor on the pluck line and turn the

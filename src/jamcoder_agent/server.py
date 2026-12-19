@@ -43,6 +43,9 @@ PLUG_SECONDS = 2.0  # how often the MIDI inputs are looked at for hot-plug
 NOTES_FLUSH_SECONDS = 0.03
 PLAYERS_POLL_SECONDS = 0.2
 LEVELS_SECONDS = 0.05  # level meters: some 20 pictures a second
+PICTURE_SECONDS = 0.05
+# `subscribe` names the players for these; the event that brings them
+PICTURE_EVENTS = {"spectrum": "spectrum", "scope": "scope", "level": "levels"}
 SERVER_EVERY = 5  # polls between two load queries
 LEARN_TIMEOUT_SECONDS = 20.0
 ACCEPT_RETRY_SECONDS = 0.1
@@ -107,6 +110,8 @@ class AgentServer:
         self._scheduled: set[int] = set()
         self._scheduled_lock = threading.Lock()
         self._events: frozenset[str] = DEFAULT_EVENTS
+        # players, for the events "spectrum" and "scope"
+        self._pictured: dict[str, frozenset[str]] = {}
         self._controller_sent: Any = None
         self._keyboard_sent: Any = None  # (connection, state) sent last
         self._mixer_sent: Any = None  # the same for the mixer view
@@ -157,6 +162,7 @@ class AgentServer:
             ("caw-agent-osc", self._osc_loop),
             ("caw-agent-poll", self._poll_loop),
             ("caw-agent-levels", self._levels_loop),
+            ("caw-agent-pictures", self._pictures_loop),
             ("caw-agent-synthdefs", self._repair_synthdefs),
         ):
             threading.Thread(target=target, name=name, daemon=True).start()
@@ -327,6 +333,11 @@ class AgentServer:
 
     def on_subscribe(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
         events = frozenset(message.get("events") or ()) & protocol.EVENT_NAMES
+        self._pictured = {
+            "spectrum": frozenset(str(name) for name in message.get("spectrum") or ()),
+            "scope": frozenset(str(name) for name in message.get("scope") or ()),
+            "level": frozenset(str(name) for name in message.get("level") or ()),
+        }
         self._events = events
         return protocol.result_ok(msg_id, events=sorted(events))
 
@@ -876,6 +887,27 @@ class AgentServer:
                     install(*args)
             except Exception as exc:
                 print(f"[caw-agent] {without}: {exc!r}", flush=True)
+
+    def _pictures_loop(self) -> None:
+        """What the IDE draws of a player's sound, of the players it named."""
+        watching: dict[str, frozenset[str]] = dict.fromkeys(PICTURE_EVENTS, frozenset())
+        while self._running:
+            time.sleep(PICTURE_SECONDS if any(watching.values()) else LEVELS_SECONDS)
+            try:
+                for kind, before in list(watching.items()):
+                    on = self._conn is not None and PICTURE_EVENTS[kind] in self._events
+                    wanted = self._pictured.get(kind, frozenset()) if on else frozenset()
+                    if wanted != before:
+                        watching[kind] = wanted
+                        self.runtime.watch_picture(kind, wanted)
+                    found = self.runtime.pictures(kind) if wanted and kind != "level" else {}
+                    if found and kind == "spectrum":
+                        self.emit("spectrum", spectra=found)
+                    elif found:
+                        self.emit("scope", waves=found)
+            except Exception as exc:
+                self.log(f"pictures: {exc!r}", level="verbose")
+                time.sleep(1.0)
 
     def _levels_loop(self) -> None:
         """The players' levels, LEVELS_SECONDS apart, while the IDE wants them."""

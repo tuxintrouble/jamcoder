@@ -67,7 +67,7 @@ REQUESTS: dict[str, tuple[str, ...]] = {
     "cancel_exec": ("exec",),
     "panic": (),
     "shutdown": (),
-    "subscribe": ("events",),
+    "subscribe": ("events", "spectrum", "scope", "level"),
     "midi_ports": (),
     "controller_control": ("kind", "strip", "value", "device"),
     "controller_button": ("button", "pressed", "device"),
@@ -100,6 +100,8 @@ EVENTS: dict[str, tuple[str, ...]] = {
     "players": ("players", "muted", "cued"),
     "server": ("avg_cpu", "peak_cpu", "synths", "ugens"),
     "levels": ("levels",),
+    "spectrum": ("spectra",),
+    "scope": ("waves",),
     "log": ("level", "text"),
     "controller": (
         "present",
@@ -147,7 +149,7 @@ EVENTS: dict[str, tuple[str, ...]] = {
 }
 # The fields of what the events carry in lists.
 ITEMS: dict[str, tuple[str, ...]] = {
-    "notes": ("player", "synth", "n", "sec", "pitch"),
+    "notes": ("player", "synth", "n", "sec", "pitch", "beat", "parts", "file"),
     "osc": ("t", "ahead", "lines"),
     "players": ("name", "synth", "stopping", "muted", "solo", "cued"),
     "groups": ("name", "type", "controls"),
@@ -166,7 +168,8 @@ ITEMS: dict[str, tuple[str, ...]] = {
 }
 REQUEST_TYPES = frozenset(REQUESTS)
 EVENT_NAMES = frozenset(EVENTS)
-ON_REQUEST_EVENTS = frozenset({"notes", "osc", "levels"})  # sent only when subscribed
+# sent only when subscribed
+ON_REQUEST_EVENTS = frozenset({"notes", "osc", "levels", "spectrum", "scope"})
 DEFAULT_EVENTS = EVENT_NAMES - ON_REQUEST_EVENTS
 
 

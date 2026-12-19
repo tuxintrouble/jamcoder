@@ -484,7 +484,7 @@ A few habits that make playing live calmer:
 - **Listen first.** With headphones on a second output, `Alt+Shift+Enter` runs a block into the cue: only you hear it. `Ctrl+Shift+H` then puts the player into the hall.
 - **Get back.** After a stop or panic, `Ctrl+F10` starts again what played, at the next bar.
 
-For hands-on control, the mixer (`F6`), Player (`F7`) and the controls (`Shift+F7`) put volume, mute and every parameter on faders and knobs, with the mouse or a MIDI controller such as the nanoKONTROL2 (lessons 8 and 11 of the built-in tutorials). Any other controller with knobs, faders, buttons or pads gets the same with a small device file (lesson 11). A keyboard can be played and recorded into the set (lesson 10), the launcher (`F8`, or the pads of an APC mini) starts your blocks as clips and whole scenes (lesson 9), a `MidiOut` player plays a hardware synth (lesson 12), and several devices work together (lesson 11). The looper (`Shift+F11`) records your audio input as a loop in time, and the sample editor (`Shift+F8`) cuts and slices it; `a1 >> audioin(dur=4)` plays the input live, with effects. `Shift+F12` records your set, sound or video, and `F5` shows the code big for the audience (lines with a `#!` comment stay private). Lessons 14 and 15 go through writing fast and playing the set.
+For hands-on control, the mixer (`F6`), Player (`F7`) and the controls (`Shift+F7`) put volume, mute and every parameter on faders and knobs, with the mouse or a MIDI controller such as the nanoKONTROL2 (the built-in lessons "Mixer, Player and Controls" and "Controllers"). Any other controller with knobs, faders, buttons or pads gets the same with a small device file (lesson "Controllers"). A keyboard can be played and recorded into the set (lesson "Keyboard"), the launcher (`F8`, or the pads of an APC mini) starts your blocks as clips and whole scenes (lesson "Launcher"), a `MidiOut` player plays a hardware synth (lesson "Playing MIDI instruments"), and several devices work together (lesson "Controllers"). The looper (`Shift+F11`) records your audio input as a loop in time, and the sample editor (`Shift+F8`) cuts and slices it; `a1 >> audioin(dur=4)` plays the input live, with effects. `Shift+F12` records your set, sound or video, and `F5` shows the code big for the audience (lines with a `#!` comment stay private). Lessons 14 and 15 go through writing fast and playing the set.
 
 ## 18. Jamming together
 
@@ -512,7 +512,7 @@ In the projection, every participant gets an area of their own, so the audience 
 ## 19. Where to go from here
 
 - **Help > Tutorials** in JamCoder: short lessons to play through.
-- **Help > Examples**: complete small pieces to take apart.
+- **Help > Examples**: complete small pieces to take apart, among them seven styles with scenes for the launcher.
 - **Help > Cheat sheet**: keys and the most used code on one page.
 - **The browser** (`F2`): listen through the synths and samples; much of a personal sound comes from knowing them.
 - **The [user manual](manual.md)** for everything about JamCoder itself.

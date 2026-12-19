@@ -30,6 +30,8 @@ def _not_the_users_devices(tmp_path, monkeypatch):
 @pytest.fixture
 def app(tmp_path, monkeypatch):
     monkeypatch.setattr("jamcoder.videocopy.cache", lambda: tmp_path / "video")  # not the user's
+    # the load of the computer the tests run on would pause the visuals
+    monkeypatch.setattr("jamcoder.monitor.Monitor.start", lambda self: None)
     root = tk.Tk()
     app = App(root, FakeBackend, autosave_dir=tmp_path / "autosave", config_dir=tmp_path / "cfg")
     pump(app)

@@ -1,4 +1,4 @@
-# 12 · Playing MIDI instruments
+# 16 · Playing MIDI instruments
 #
 # Renardo can play a hardware synth, a drum machine, a software synth
 # (amsynth, Helm, Surge XT ...) or a DAW instead of its own synths: a player

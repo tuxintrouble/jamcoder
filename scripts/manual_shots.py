@@ -8,6 +8,8 @@ Needs ImageMagick's `import` and Pillow. Writes to docs/images/.
 
 from __future__ import annotations
 
+import math
+import random
 import subprocess
 import sys
 import tempfile
@@ -326,6 +328,80 @@ def piano_shot(app: App) -> None:
     window.window.destroy()
 
 
+VISUALS = """\
+d1 >> play("x-o-", sample=2)  # [punchcard]
+
+b1 >> bass([0, 0, 3, 4], dur=1/2, lpf=600)  # [scope]
+
+# [punchcard spectrum p2]
+p2 >> pluck(PRand(8), dur=1/4, oct=6)
+
+k1 >> pads([(0, 2, 4), (3, 5, 7)], dur=4)  # [level]
+"""
+
+
+class HandFed(StagedBackend):
+    """Its notes and sound come from visuals_shot."""
+
+    def beat_events(self, beat: int) -> list:
+        fed = ("notes", "spectrum", "scope", "levels")
+        return [e for e in super().beat_events(beat) if e[0] not in fed]
+
+
+def visuals_shot(tmp: Path) -> None:
+    """A picture of each kind at its player's line, while four players play: the
+    notes and the sound are made up here, in real time."""
+    root = tk.Tk()
+    tk._default_root = root
+    app = App(root, HandFed, autosave_dir=tmp / "v" / "a", config_dir=tmp / "v" / "c")
+    root.geometry("960x600+0+0")  # no larger than the code needs
+    if app.show_console.get():
+        app.toggle_console()
+    tab = app.tab
+    pump(app)  # the backend has told its players, none
+    tab.set_text(VISUALS)
+    tab.lint_now()
+    app.player_states = {name: {"name": name} for name in ("d1", "b1", "k1", "p2")}
+    app._players_changed()
+    beat, latency = 0.5, 0.25
+    chance = random.Random(2)
+    plays = {  # the length of a note, what the nth one sends, its lowest band
+        "d1": (0.5, lambda n: [[0, 0.5, "x-o-"[n % 4]]], 3),
+        "b1": (0.5, lambda n: [[0, 0.5, (36, 36, 41, 43)[n % 4]]], 5),
+        "k1": (4, lambda n: [[0, 4, note] for note in ((60, 64, 67), (65, 69, 72))[n % 2]], 11),
+        "p2": (0.25, lambda n: [[0, 0.25, 72 + chance.choice((0, 2, 4, 5, 7, 9, 11))]], 15),
+    }
+    sent = dict.fromkeys(plays, 0)
+    start, heard = time.monotonic(), 0.0
+    while (now := (time.monotonic() - start) / beat) < 24:
+        items = []
+        for name, (length, parts, _) in plays.items():
+            while sent[name] * length <= now + latency / beat:
+                n = sent[name]
+                sent[name] = n + 1
+                items.append({"player": name, "n": n, "beat": n * length, "parts": parts(n),
+                              "sec": length * beat})  # fmt: skip
+        if items:
+            app._dispatch("notes", {"items": items, "latency": latency})
+        if now - heard > 0.1:
+            heard = now
+            spectra = {}
+            for name, (length, _, low) in plays.items():
+                loud, top = 95 * (1 - now / length % 1 * 0.6), low + int(now / length) % 4
+                spectra[name] = [max(0, int(loud - 9 * abs(b - top))) for b in range(24)]
+            app._dispatch("spectrum", {"spectra": spectra})
+            turns = [k / 127 * 4 * math.pi for k in range(128)]  # a saw without its highs
+            saw = [sum(math.sin(n * x) / n for n in range(1, 6)) for x in turns]
+            app._dispatch("scope", {"waves": {"b1": [round(54 * v) for v in saw]}})
+            swell = min(1.0, now % 4) * (1 - now % 4 / 5)  # a chord comes and goes
+            rms = 0.02 + 0.3 * swell
+            app._dispatch("levels", {"levels": {"k1": [rms * chance.uniform(1.5, 2.2), rms]}})
+        root.update()
+        time.sleep(0.003)
+    shot(app, "visuals", settle=0.02)
+    app.close(force=True)
+
+
 def beat_shot(app: App) -> None:
     """The beat editor: kick, snare, hi-hats split in two, a clap, the amp row."""
     from jamcoder import beat_edit as be
@@ -560,6 +636,7 @@ def main() -> None:
     view_shots(app)
     grid_shots(app)
     app.close(force=True)
+    visuals_shot(tmp)
     session_shot(tmp)
 
 

@@ -683,3 +683,26 @@ def test_parameters_neither_the_synth_nor_an_effect_knows():
     assert lang.lint(line) == []  # the synth has it now
     lang.set_synths([{"name": "fmsyn", "args": {"amp": 1}}])  # no file: nothing is known
     assert lang.lint(line) == []
+
+
+def test_a_comment_in_brackets_completes_the_visuals(lang):
+    from jamcoder import launcher
+    from jamcoder.backends.renardo import language
+
+    assert tuple(language.VISUALS) == launcher.VISUALS
+    text = 'd1 >> play("x")\n{}\nb1 >> bass()'
+
+    def found(line):
+        return labels(complete(lang, line, text.format(line)))
+
+    assert found("# [") == ["punchcard", "spectrum", "level", "scope"]
+    assert found("# [sp") == ["spectrum"] and found("p1 >> pluck()  # [p") == ["punchcard"]
+    others = ["spectrum", "level", "scope"]
+    assert found("# [punchcard ") == ["d1", "b1", *others, "4", "8", "16", "32"]
+    grouped = "drums = Group(d1, b1)\nd1 >> play()\n"
+    assert labels(complete(lang, "# [level d", grouped + "# [level d")) == ["d1", "drums"]
+    assert found("# [punchcard d1 b") == ["b1"]
+    assert found("# [punchcard d1 1") == ["16"]
+    assert found("# [punchcard d1 16 ") == ["b1", *others]
+    for line in ("# [1 p", "# [scene s", "# p", "# [punchcard d1] s", "# d1 >> p"):
+        assert complete(lang, line, text.format(line)) is None

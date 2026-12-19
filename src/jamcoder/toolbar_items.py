@@ -27,6 +27,7 @@ class Item:
 ITEMS = (
     Item("browser", "Browser", "browser", "browser"),
     Item("inspect", "Inspect pattern", "inspect", "inspect pattern"),
+    Item("visuals", "Visuals on / off", "visuals", "visuals on / off"),
     Item("keyboard", "Keyboard", "keyboard", "keyboard"),
     Item("piano", "Piano roll", "piano", "piano roll"),
     Item("beat", "Beat editor", "beat", "beat editor"),
@@ -65,7 +66,7 @@ class Group:
 
 
 DEFAULTS = (
-    Group("look", LEFT, ["browser", "inspect"]),
+    Group("look", LEFT, ["browser", "inspect", "visuals"]),
     Group("edit", LEFT, ["piano", "beat", "sample"]),
     Group("play", LEFT, ["keyboard", "looper", "recording"]),
     Group("run", RIGHT, ["run", "cue"]),

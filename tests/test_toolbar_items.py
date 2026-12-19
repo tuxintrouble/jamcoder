@@ -32,7 +32,7 @@ def test_buttons_move_in_and_between_groups():
     assert moved[0][2] == ["browser"] and moved[1][2] == ["inspect", "piano"]
     assert tb.stepped(found, "run", 1) == found  # the last one on its side stays
     assert names(tb.removed(found, "piano"))[1][2] == []
-    assert tb.unused(found)[:2] == ["keyboard", "beat"]
+    assert tb.unused(found)[:2] == ["visuals", "keyboard"]
 
 
 def test_groups_move_rename_and_go():

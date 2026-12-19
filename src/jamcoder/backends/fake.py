@@ -8,6 +8,7 @@ Renardo or SuperCollider.
 
 from __future__ import annotations
 
+import math
 import re
 import threading
 import time
@@ -68,6 +69,30 @@ FAKE_SYNTHS = [
     {"name": "bass", "category": "bass", "args": {"amp": 1, "sus": 1}, "params": _ENVELOPED},
     {"name": "acidbass", "category": "bass", "args": {"amp": 1, "sus": 1}},
     {"name": "keys", "category": "keys", "args": {"amp": 1, "sus": 1}},
+    *(
+        {"name": name, "category": category, "args": {"amp": 1, "sus": 1}}
+        for name, category in (
+            # more of Renardo's, as the examples play them
+            ("bell", "keys"),
+            ("kalimba", "keys"),
+            ("klank", "keys"),
+            ("organ2", "keys"),
+            ("rhpiano", "keys"),
+            ("jbass", "bass"),
+            ("sawbass", "bass"),
+            ("charm", "lead"),
+            ("prophet", "lead"),
+            ("pulse", "lead"),
+            ("saw", "lead"),
+            ("supersaw", "lead"),
+            ("ambi", "pad"),
+            ("space", "pad"),
+            ("strings", "pad"),
+            ("swell", "pad"),
+            ("pink", "fx"),
+            ("shore", "fx"),
+        )
+    ),  # fmt: skip
     {"name": "play", "category": "perc", "args": {"sample": 0}},
     {"name": "audioin", "category": "input", "args": {"amp": 1, "sus": 1, "channel": 1}},
 ]
@@ -155,6 +180,7 @@ class FakeBackend(Backend):
         self.panics = 0
         self.osc_wanted = False
         self.levels_wanted = False
+        self.pictures_wanted: dict[str, frozenset[str]] = {}
         self._started = time.monotonic()
         self._rec: dict | None = None
         self._loop: dict | None = None  # a take of the audio input, as the agent's looper
@@ -215,6 +241,16 @@ class FakeBackend(Backend):
 
     def watch_osc(self, on: bool) -> None:
         self.osc_wanted = bool(on)
+
+    def _pictured(self, kind: str) -> list[tuple[int, str]]:
+        """Whose picture of this kind is wanted and plays ("d1+d2": one of
+        them), numbered."""
+        names = sorted(self.pictures_wanted.get(kind, ()))
+        return [(n, name) for n, name in enumerate(names)
+                if any(player in self.players for player in name.split("+"))]  # fmt: skip
+
+    def watch_picture(self, kind: str, players: frozenset[str]) -> None:
+        self.pictures_wanted[kind] = players
 
     def watch_levels(self, on: bool) -> None:
         self.levels_wanted = bool(on)  # tests post the levels themselves
@@ -675,6 +711,8 @@ class FakeBackend(Backend):
                 "player": name,
                 "synth": synth,
                 "n": beat,
+                "beat": float(beat),
+                "parts": [[0.0, 1.0, "x" if synth in SAMPLE_SYNTHS else 60.0 + MAJOR[beat % 5]]],
                 "sec": 0.15 if synth in SAMPLE_SYNTHS else 0.8,
                 # as the agent: MIDI notes from the degree (C major), none for samples
                 **({} if synth in SAMPLE_SYNTHS else {"pitch": [60.0 + MAJOR[beat % 5]]}),
@@ -689,10 +727,28 @@ class FakeBackend(Backend):
             events.append(
                 ("levels", {"levels": {"@input": [round(level, 3), round(level / 2, 3)]}})
             )
+        if items and self.pictures_wanted.get("spectrum"):  # a hump per player, the next one higher
+            spectra = {
+                name: [max(0, 90 - 12 * abs(band - 3 - 4 * n % 20)) for band in range(24)]
+                for n, name in self._pictured("spectrum")
+            }
+            events.append(("spectrum", {"spectra": spectra}))
+        if items and self.pictures_wanted.get("scope"):  # a sine, an overtone more per player
+            waves = {
+                name: [
+                    round(60 * math.sin(x / 127 * 4 * math.pi)
+                          + 40 * math.sin((n + 2) * x / 127 * 4 * math.pi))
+                    for x in range(128)
+                ]
+                for n, name in self._pictured("scope")
+            }  # fmt: skip
+            events.append(("scope", {"waves": waves}))
         if items and self.levels_wanted:  # a level per player, as the agent's meters
             levels = {
                 name: [round(0.3 + 0.4 * ((beat + n) % 3) / 2, 3), round(0.15 + 0.05 * n, 3)]
-                for n, name in enumerate(self.players)
+                for n, name in enumerate(
+                    [*self.players, *(name for _, name in self._pictured("level"))]
+                )
             }
             events.append(("levels", {"levels": levels}))
         if items and self.osc_wanted:  # what Renardo would send: a group and a synth each

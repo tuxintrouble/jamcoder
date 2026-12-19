@@ -346,6 +346,14 @@ def test_a_synths_arguments_come_from_its_scd_file():
         ["input", None],
     ]
     assert scd_params("no synth here") == []
+    # no commas, as in Renardo's prophet.scd
+    assert scd_params("SynthDef(\\p, {|bus = 0 freq=440 amp=1.0, x=#[1, 2] pan|") == [
+        ["bus", 0.0],
+        ["freq", 440.0],
+        ["amp", 1.0],
+        ["x", None],
+        ["pan", None],
+    ]
 
 
 def test_player_values_say_what_a_var_or_a_pattern_is_now(runtime):

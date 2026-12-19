@@ -121,7 +121,8 @@ class LauncherPart:
         for clip in grid.clips:
             colour = track_colours.hex_of(self._clip_colour(clip, colours))
             if colour:
-                lines.update(dict.fromkeys(range(clip.first_line, clip.last_line + 1), colour))
+                for first, last in clip.blocks:
+                    lines.update(dict.fromkeys(range(first, last + 1), colour))
         tab.set_block_colours(lines)
 
     def track_hex(self, tab: EditorTab | None = None) -> dict[str, str]:
@@ -187,9 +188,8 @@ class LauncherPart:
             self.say(f"scene {row}: stop")
             return
         for clip in clips:
-            code = tab.text.get(f"{clip.first_line}.0", f"{clip.last_line}.end")
-            block = Block(clip.first_line, clip.last_line, code)
-            self._run_block(tab, block, self.launch_quantize(clip))
+            for block in self._blocks_of(tab, clip):
+                self._run_block(tab, block, self.launch_quantize(clip))
         if grid.scenes:  # as in Ableton: what the scene has no block for stops
             playing = {name for clip in clips for name in clip.players}
             kept = grid.keeps.get(row, frozenset())
@@ -281,17 +281,23 @@ class LauncherPart:
         bar = self.backend.capabilities.quantized_execute
         self._sound(tab, "player_action", player=name, action="stop_at_bar" if bar else "stop")
 
+    @staticmethod
+    def _blocks_of(tab: EditorTab, item) -> list[Block]:
+        """The code of a slot or a clip: one block, or a group's in a scene."""
+        ranges = getattr(item, "blocks", ((item.first_line, item.last_line),))
+        return [Block(a, b, tab.text.get(f"{a}.0", f"{b}.end")) for a, b in ranges]
+
     def _fire(self, tab, item, other: bool, now: bool = False, plays: bool | None = None) -> None:
         """Run or stop a slot's or clip's block, as `launcher.action` says."""
         states = self._states(tab)
         mode = self.settings.get("launcher_mode")
         mode = mode if mode in launcher.MODES else "rerun"
-        waits = "pending" in tab.text.tag_names(f"{item.first_line}.0")
+        blocks = self._blocks_of(tab, item)
+        waits = any("pending" in tab.text.tag_names(f"{b.first_line}.0") for b in blocks)
         if waits and (other or mode == "toggle") and self.cancel_waiting(tab, item.players):
             self.say(f"{item.label}: start cancelled")  # pressed again before the bar
             return
-        code = tab.text.get(f"{item.first_line}.0", f"{item.last_line}.end")
-        one_shot = launcher.at_once(code)
+        one_shot = all(launcher.at_once(block.code) for block in blocks)
         if one_shot and not other:  # a sampler's pad: every press fires, at once,
             mode, plays = "rerun", False  # also while the last one still counts as playing
         what = launcher.action(item, states, mode, other, plays)
@@ -307,7 +313,8 @@ class LauncherPart:
                 self._sound(tab, "player_action", player=name, action=action)
             self.say(f"{item.label}: stop" + (" at the bar" if quantize == "bar" else ""))
             return
-        self._run_block(tab, Block(item.first_line, item.last_line, code), quantize)
+        for block in blocks:
+            self._run_block(tab, block, quantize)
 
     def launch_quantize(self, item) -> str:
         """ "bar" for a block with players, "now" for one without. A new player
@@ -445,9 +452,8 @@ class LauncherPart:
         text = tab.text
         lights = []
         for clip in grid.clips:
-            first, last = f"{clip.first_line}.0", f"{clip.last_line}.end"
-            pending = "pending" in text.tag_names(first)
-            error = bool(text.tag_nextrange("error", first, last))
+            pending = any("pending" in text.tag_names(f"{a}.0") for a, _ in clip.blocks)
+            error = any(text.tag_nextrange("error", f"{a}.0", f"{b}.end") for a, b in clip.blocks)
             state = launcher.clip_state(clip, states, current, pending, error)
             shown = "clip" if state == "off" else state
             colour = self._clip_colour(clip, colours)

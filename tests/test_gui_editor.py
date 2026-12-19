@@ -78,9 +78,10 @@ def test_completion_then_template_with_tab_stops(app):
     type_text(app, "d1 >> p")
     tab.complete(auto=True)  # what typing the "p" does
     pump(app)
-    assert [i.label for i in tab.popup.items] == ["pads", "play", "pluck"]
+    labels = [i.label for i in tab.popup.items]
+    assert labels == sorted(labels) and {"pads", "play", "pluck"} <= set(labels)
     shot(app, "completion")
-    press(app, "Down", "Tab")
+    press(app, *["Down"] * labels.index("play"), "Tab")
     assert tab.get_text() == "d1 >> play()" and not tab.popup.visible
     assert tab.text.index("insert") == "1.11"  # in the brackets, to go on writing
 
@@ -1238,3 +1239,31 @@ def test_the_status_row_lists_the_tabs_and_folds_both_sides(app):
     app.toggle_console()
     pump(app)
     assert not app.right_folded and app.docks["right"].panes()
+
+
+def test_a_long_line_at_the_lower_edge_does_not_make_the_bar_flicker(app):
+    """The bar covers the long line, so it is not needed, so it goes, so the line
+    is there again: that once went on without end and the window hung."""
+    tab, gone = app.tab, []
+    hide = tab.xscroll.pack_forget
+
+    def counted():
+        gone.append(1)
+        if len(gone) < 40:  # else a failure would hang the tests
+            hide()
+
+    tab.xscroll.pack_forget = counted
+    text = tab.text
+    for pad in range(0, tab.line_height, 3):  # the edge at every place within a line
+        text.configure(pady=pad)
+        type_text(app, "x\n" * 100)
+        text.yview_moveto(0)
+        pump(app)
+        bottom = int(text.index(f"@0,{text.winfo_height()}").split(".")[0])
+        assert not tab.xscroll.winfo_ismapped()
+        gone.clear()
+        text.insert(f"{bottom}.end", "y" * 400)
+        pump(app, 0.1)
+        assert len(gone) < 5, f"padding {pad}"
+        text.delete(f"{bottom}.1", f"{bottom}.end")
+        until(app, lambda: not tab.xscroll.winfo_ismapped())

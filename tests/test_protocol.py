@@ -139,7 +139,7 @@ def test_what_the_agent_puts_into_events_is_what_the_protocol_names():
     scale = {"scale": "major", "scale_steps": [0, 2, 4, 5, 7, 9, 11], "root": 0}
     clock = server.clock_fields({"now": 5.0, "bpm": 120, **scale})
     assert set(clock) == set(p.EVENTS["clock"])
-    assert p.EVENT_NAMES - {"notes", "osc", "levels"} == server.DEFAULT_EVENTS
+    assert p.EVENT_NAMES - {"notes", "osc", "levels", "spectrum", "scope"} == server.DEFAULT_EVENTS
 
 
 def doc_rows(heading: str) -> dict[str, str]:

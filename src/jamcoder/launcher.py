@@ -39,14 +39,15 @@ What stays off the controller:
 A group becomes one column when its line is marked,
 `drums = Group(d1, d2, d3)  # [strip]`, or when code binds it to a strip
 (`apc[1].bind(drums)`): its members' blocks go there, at the place of the
-first one. Strips bound in code (`fixed`) keep their column; the others
+first one. Under one scene heading the blocks of its members share one pad, which starts
+them all. Strips bound in code (`fixed`) keep their column; the others
 follow the text.
 """
 
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from . import track_colours
 from .blocks import Block, block_starts, find_block
@@ -60,6 +61,7 @@ _COLOUR_IS = re.compile(r"colou?r=(\S+)\Z")
 QUOTED = "\x00"  # marks a token that was in quotes: a label, never a colour
 
 COLOURS = track_colours.NAMES
+VISUALS = ("punchcard", "spectrum", "level", "scope")  # `# [punchcard p1]`: visuals.py reads those
 MODES = ("rerun", "toggle")
 CODE = ""  # the name of the column for blocks without players
 GAP = "-"  # a column nothing is bound to (no player has this name)
@@ -104,6 +106,12 @@ class Clip:
     players: tuple[str, ...]
     colour: str = ""
     number: int | None = None
+    more: tuple[tuple[int, int], ...] = ()  # a group's pad in a scene: its other blocks
+
+    @property
+    def blocks(self) -> tuple[tuple[int, int], ...]:
+        """(first line, last line) of all it starts, from the top."""
+        return ((self.first_line, self.last_line), *self.more)
 
 
 @dataclass
@@ -179,6 +187,8 @@ def parse_mark(line: str) -> Mark | None:
         else m.group(3)
         for m in _TOKEN.finditer(found.group(1))
     ]
+    if tokens and tokens[0] in VISUALS:  # a card of a player, no clip
+        return None
     if tokens[:1] == ["-"]:
         rest = tokens[1:]
         region = rest[0] if rest[:1] in (["begin"], ["end"]) and len(rest) == 1 else ""
@@ -277,6 +287,7 @@ class _Marked:
     players: tuple[str, ...]
     columns: tuple[str, ...] = ()  # where its players are: a group's name for a member
     scene: int = 0  # the scene heading above it (1-based), 0: none
+    more: tuple[_Marked, ...] = ()  # the blocks below it that share its pad
 
 
 def groups(text: str) -> dict[str, tuple[str, tuple[str, ...], bool]]:
@@ -402,14 +413,16 @@ def doubled(text: str) -> list[tuple[int, int]]:
     return out
 
 
-def _clip_label(item: _Marked, mark: Mark) -> str:
-    if mark.label:
-        label = mark.label
-    elif len(item.players) == 1:
+def _marks(item: _Marked) -> list[Mark]:
+    """The marks of the blocks on its pad, from the top."""
+    return [part.mark for part in (item, *item.more) if part.mark is not None]
+
+
+def _clip_label(item: _Marked) -> str:
+    label = next((mark.label for mark in _marks(item) if mark.label), "")
+    if not label and len(item.players) == 1:
         label = _player_call(item.block.code) or item.players[0]
-    else:
-        label = " ".join(item.players) or _code_name(item.block.code)
-    return _short(label) or "code"
+    return _short(label or " ".join(item.players) or _code_name(item.block.code)) or "code"
 
 
 def _place(items: list[_Marked], columns: list[str]) -> list[tuple[_Marked, int, tuple[int, ...]]]:
@@ -437,6 +450,8 @@ def _place(items: list[_Marked], columns: list[str]) -> list[tuple[_Marked, int,
             span = span_of(item)
             if item.scene and all((c, item.scene) not in taken for c in span):
                 take(item, item.scene, span)
+            elif item.scene:
+                _join(placed, item, span)
         return placed
     for item in rest:
         span, row = span_of(item), 1
@@ -444,6 +459,21 @@ def _place(items: list[_Marked], columns: list[str]) -> list[tuple[_Marked, int,
             row += 1
         take(item, row, span)
     return placed
+
+
+def _join(placed: list, item: _Marked, span: tuple[int, ...]) -> None:
+    """A block of a group's member goes onto the pad another member has in
+    this scene; not if one of its players has a block there already."""
+    for n, (there, row, columns) in enumerate(placed):
+        if (there.scene, columns, there.columns) != (item.scene, span, item.columns):
+            continue
+        fixed = there.mark is not None and there.mark.row
+        group = len(item.columns) == 1 and item.columns[0] not in item.players
+        if group and not fixed and not set(item.players) & set(there.players):
+            # from the bottom up: the new one is the first
+            players = item.players + there.players
+            placed[n] = replace(item, players=players, more=(there, *there.more)), row, columns
+        return
 
 
 def _on_controller(text: str, players, fixed: dict) -> list[_Marked]:
@@ -513,10 +543,11 @@ def grid(text: str, players=(), fixed: dict | None = None) -> Grid:
             span,
             item.block.first_line,
             item.block.last_line,
-            _clip_label(item, item.mark or Mark()),
+            _clip_label(item),
             item.players,
-            (item.mark or Mark()).colour,
-            (item.mark or Mark()).number,
+            next((mark.colour for mark in _marks(item) if mark.colour), ""),
+            next((mark.number for mark in _marks(item) if mark.number), None),
+            tuple((part.block.first_line, part.block.last_line) for part in item.more),
         )
         for item, row, span in placed
     ]
@@ -582,7 +613,8 @@ def clip_state(
     whose player plays another of its clips leaves this one "off"."""
     if error or pending:
         return state(clip, states, pending, error)
-    mine = [name for name in running(clip, states) if current.get(name) == clip.first_line]
+    starts = {first for first, _last in clip.blocks}
+    mine = [name for name in running(clip, states) if current.get(name) in starts]
     if not mine:
         return "off"
     if any((states.get(name) or {}).get("stopping") for name in mine):

@@ -55,6 +55,75 @@ def meters(system: dict | None, server: dict | None) -> list[tuple[str, float | 
     ]
 
 
+class _Brake:
+    """On at the limit, off again after a calm while; a longer one each time
+    it was let go too early, so that nothing goes on and off all the time."""
+
+    CALM_SECONDS, MOST_SECONDS, SOON_SECONDS = 10.0, 300.0, 60.0
+
+    def __init__(self, readings: int) -> None:
+        self.on = False
+        self.readings = readings  # so many high ones in a row
+        self._high = 0
+        self._wait = self.CALM_SECONDS
+        self._calm_since: float | None = None
+        self._let_go: float | None = None
+
+    def hear(self, high: bool, calm: bool, now: float) -> None:
+        if not self.on:
+            self._high = self._high + 1 if high else 0
+            if self._high >= self.readings:
+                soon = self._let_go is not None and now - self._let_go < self.SOON_SECONDS
+                self._wait = min(self.MOST_SECONDS, self._wait * 2) if soon else self.CALM_SECONDS
+                self.on, self._high, self._calm_since = True, 0, None
+        elif not calm:
+            self._calm_since = None
+        elif self._calm_since is None:
+            self._calm_since = now
+        elif now - self._calm_since >= self._wait:
+            self.on, self._let_go = False, now
+
+
+MEASURED = frozenset({"spectrum", "level", "scope"})  # visuals SuperCollider works for
+
+
+class Relief:
+    """The sound comes first: which visuals pause while it is at its limit.
+    SuperCollider at its limit: what it measures for them. The whole
+    computer: every picture, drawing takes time from the sound too."""
+
+    SC_HIGH, SC_CALM = (70.0, SERVER_WARN), (55.0, 65.0)  # average, peak
+    CPU_CALM = 70.0
+
+    def __init__(self) -> None:
+        self._server, self._computer = _Brake(1), _Brake(2)
+
+    def server(self, status: dict, now: float) -> None:
+        load = float(status.get("avg_cpu") or 0), float(status.get("peak_cpu") or 0)
+        high = any(is_ >= most for is_, most in zip(load, self.SC_HIGH, strict=True))
+        calm = all(is_ < most for is_, most in zip(load, self.SC_CALM, strict=True))
+        self._server.hear(high, calm, now)
+
+    def system(self, sample: dict, now: float) -> None:
+        cpu = sample.get("cpu")
+        if cpu is not None:
+            self._computer.hear(cpu >= CPU_WARN, cpu < self.CPU_CALM, now)
+
+    @property
+    def paused(self) -> frozenset[str]:
+        """Kinds of visuals.KINDS."""
+        if self._computer.on:
+            return MEASURED | {"punchcard"}
+        return MEASURED if self._server.on else frozenset()
+
+    @property
+    def reason(self) -> str:
+        """For the status line and the button's tooltip; "" while nothing pauses."""
+        if self._computer.on:
+            return "computer busy: visuals paused"
+        return "SuperCollider busy: sound visuals paused" if self._server.on else ""
+
+
 class Monitor:
     def __init__(self, post) -> None:
         self.post = post

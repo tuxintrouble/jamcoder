@@ -21,6 +21,7 @@ from jamcoder_agent.protocol import FADER_UNITY, fader_gain
 
 from . import menu_guard
 from .grid_view import BLINK_MS, mix
+from .meter_scale import CLIP, level_of, meter_unit, unit_of_db
 from .page_bar import PageBar
 from .player_panel import flash
 from .theme import blend
@@ -57,30 +58,13 @@ def db_text(volume: float) -> str:
 
 METER_W = 4  # the level bar beside the fader
 METER_TOP = 10  # it runs as long as the fader's track (widgets.fader_y)
-METER_FLOOR = -60.0  # dB at the bar's foot
 METER_FALL = 0.5  # of the bar a second, falling (30 dB/s): it does not jitter
 PEAK_HOLD = 0.8  # seconds the peak line waits before it falls
 
 
-# dB -> height up the bar, as DAW meters: the top spread out, where it matters
-METER_SCALE = ((METER_FLOOR, 0.0), (-24.0, 0.3), (-12.0, 0.55), (0.0, 1.0))
 YELLOW_DB, RED_DB = -12.0, -3.0  # the zones: green below, yellow, red near clipping
 MIXER_FADER_H = 128  # the mixer's faders: a little longer than a controller's; the code comes first
 CLIP_HOLD = 2.0  # seconds the clip lamp stays lit
-
-
-def unit_of_db(db: float) -> float:
-    for (lo_db, lo), (hi_db, hi) in zip(METER_SCALE, METER_SCALE[1:], strict=False):
-        if db <= hi_db:
-            return lo + (hi - lo) * (max(db, lo_db) - lo_db) / (hi_db - lo_db)
-    return 1.0
-
-
-def meter_unit(level: float) -> float:
-    """0..1 up the bar for a level (0..1 amplitude), on the meter's dB scale."""
-    if level <= 0:
-        return 0.0
-    return unit_of_db(20 * math.log10(level))
 
 
 def meter_colour(unit: float) -> str:
@@ -304,7 +288,7 @@ class LevelBar:
             self._peak, self._peak_at = top, now
         elif now - self._peak_at > PEAK_HOLD:
             self._peak = ballistics(self._peak, top, since)
-        if peak >= 0.999:
+        if peak >= CLIP:
             self._clip_at = now
         clipped = now - self._clip_at < CLIP_HOLD
         track = self.height - 2 * METER_TOP
@@ -346,6 +330,41 @@ def master_column(
     strip = MasterStrip(holder, theme, on_volume, on_learn, on_pan)
     strip.frame.pack(side="left", anchor="n", pady=(HALF, 0))
     return strip
+
+
+class PhaseBar:
+    """How alike left and right are: the mark at the right, the same; in the
+    middle, unrelated; left of it, red, opposite: gone where it is heard in mono."""
+
+    WIDTH, HEIGHT = 44, 6
+
+    def __init__(self, parent: tk.Misc, theme: dict, font) -> None:
+        self.theme, self.value = theme, None
+        self.canvas = tk.Canvas(parent, width=self.WIDTH, height=self.HEIGHT,
+                                bg=theme["panel"], highlightthickness=0)  # fmt: skip
+        groove = self.HEIGHT // 2
+        self.canvas.create_rectangle(0, groove - 1, self.WIDTH, groove + 1, width=0,
+                                     fill=mix(theme["panel"], theme["fg"], 0.15))  # fmt: skip
+        self.canvas.create_rectangle(self.WIDTH // 2, 0, self.WIDTH // 2 + 1, self.HEIGHT, width=0,
+                                     fill=mix(theme["panel"], theme["fg"], 0.3))  # fmt: skip
+        self.mark = self.canvas.create_rectangle(0, 0, 4, self.HEIGHT, width=0, state="hidden")
+        Tooltip(self.canvas, self._help, theme, font)
+
+    def _help(self) -> str:
+        now = "" if self.value is None else f" {self.value:+.1f}"
+        return f"left and right alike{now} · +1 the same, below 0 thin in mono"
+
+    def show(self, value: float | None) -> None:
+        if value == self.value:
+            return
+        self.value = value
+        if value is None:
+            self.canvas.itemconfigure(self.mark, state="hidden")
+            return
+        x = round((max(-1.0, min(1.0, value)) + 1) / 2 * (self.WIDTH - 4))
+        colour = self.theme["meter_clip" if value < -0.05 else "meter_ok"]
+        self.canvas.coords(self.mark, x, 0, x + 4, self.HEIGHT)
+        self.canvas.itemconfigure(self.mark, state="normal", fill=colour)
 
 
 class MasterStrip:
@@ -409,6 +428,8 @@ class MasterStrip:
         self.fader.canvas.bind("<Double-Button-1>", as_written, add=True)
         self.bar = LevelBar(body, theme, MIXER_FADER_H)
         self.bar.canvas.grid(row=1, column=0, padx=(0, TIGHT))
+        self.phase = PhaseBar(self.frame, theme, font)
+        self.phase.canvas.pack(pady=(TIGHT, 0))
         # as wide as its longest text ("-60.0 dB"): the strip keeps its width
         self.value = tk.Label(
             self.frame, text="", font=font, fg=theme["muted"], bg=back, height=2, width=8
@@ -443,6 +464,11 @@ class MasterStrip:
             self.level = max(0.0, min(1.0, float(level)))
             self.fader.show(self.level)
         self.show_value()
+
+    def show_level(self, values: list[float] | None) -> None:
+        """[peak, rms], and how alike left and right are; None: silence."""
+        self.bar.show(*(values or [0.0, 0.0])[:2])
+        self.phase.show(values[2] if values and len(values) > 2 else None)
 
     def show_value(self) -> None:
         gain = fader_gain(self.level)  # self.level: the fader's place
@@ -733,16 +759,18 @@ class MixerPanel(tk.Frame):
     # --- input ---------------------------------------------------------------------------
 
     def show_levels(self, levels: dict[str, list[float]]) -> None:
-        """{player: [peak, rms]}: a strip shows the loudest of its players;
+        """{player: [peak, rms]}: a group's strip shows its players together;
         "@master" the master's."""
         if self.master_strip is not None:
-            self.master_strip.bar.show(*(levels.get("@master") or [0.0, 0.0])[:2])
+            self.master_strip.show_level(levels.get("@master"))
         for strip, column in zip(self.strips, self._shown(), strict=False):
             names = column.get("players") or [column.get("name")]
-            found = [levels[n] for n in names if n in levels]
-            peak = max((p for p, _r in found), default=0.0)
-            rms = max((r for _p, r in found), default=0.0)
-            strip.show_level(peak, rms)
+            strip.show_level(*level_of(levels, names))
+
+    def sums(self) -> frozenset[str]:
+        """The groups on screen, as the agent names what it adds up: "d1+d2"."""
+        names = [column.get("players") or () for column in self._shown()]
+        return frozenset("+".join(players) for players in names if len(players) > 1)
 
     def _volume(self, number: int, unit: float) -> None:
         self.on_input(number, "vol", unit)

@@ -70,7 +70,7 @@ from .keys import breaking
 from .language import PlayerLine
 from .looper_window import fx_problem
 from .meters import Meter
-from .monitor import Monitor, meters, monitor_text
+from .monitor import Monitor, Relief, meters, monitor_text
 from .osc_window import OscView, OscWindow, format_payload
 from .popups import Palette
 from .projection import Projection
@@ -252,6 +252,14 @@ class App(
         self._controller_name: str | None = None
         self._players_sent: dict | None = None  # last player list sent to members
         self.show_console = tk.BooleanVar(value=bool(self.settings.get("console", True)))
+        # the cards at players and comments (visuals_view): on, where, what, how
+        self.relief = Relief()  # pauses them while the sound is at its limit
+        self._paused_visuals: frozenset[str] = frozenset()
+        self.visuals = tk.BooleanVar(value=bool(self.settings.get("visuals", True)))
+        self.visuals_at, self.visuals_show, self.visuals_move = (
+            tk.StringVar(value=str(self.settings.get(f"visuals_{key}") or default))
+            for key, default in (("at", "comments"), ("show", "punchcard"), ("move", "line"))
+        )
         # the players' buttons left of the line numbers (View menu)
         self.show_player_strip = tk.BooleanVar(value=bool(self.settings.get("player_strip", True)))
         self.show_toolbar = tk.BooleanVar(value=not self.settings.get("toolbar_off", False))
@@ -419,11 +427,18 @@ class App(
         elif name == "notes":
             items = self.session_notes(payload)
             if items:
-                delay = int(float(payload.get("latency") or 0) * 1000)
-                self.root.after(delay, lambda: self._notes(items))
+                latency = float(payload.get("latency") or 0)
+                self.notes_coming(items, latency)
+                self.root.after(int(latency * 1000), lambda: self._notes(items))
         elif name == "server":
             self._server = payload
+            self.relief.server(payload, time.monotonic())
+            self._relieve()
             self._show_load()
+        elif name == "spectrum":
+            self.picture_event(name, payload.get("spectra") or {})
+        elif name == "scope":
+            self.picture_event(name, payload.get("waves") or {})
         elif name == "levels":
             if self.link is not None and self.link.is_host and self.members:
                 self.link.send({"t": "levels", "levels": payload.get("levels") or {}})
@@ -431,6 +446,8 @@ class App(
                 self.levels_event(payload.get("levels") or {})
         elif name == "monitor":
             self._system = payload
+            self.relief.system(payload, time.monotonic())
+            self._relieve()
             self._show_load()
         elif name == "osc":
             self._osc_lines.extend(format_payload(payload))
@@ -590,6 +607,7 @@ class App(
         self.tools_row = Toolbar(tools, actions, theme, ui_font, self.settings,
                                  self._toolbar_commands)  # fmt: skip
         self.tools_row.on_hide = self.set_toolbar
+        self._mark_visuals()
         toolbar.bind("<Button-3>", self.tools_row.menu)
         self.status_load = tk.StringVar(value="")  # the whole load as text, a tooltip
         self.meters = {}
@@ -968,6 +986,61 @@ class App(
         self._show_fold_arrows()
         self._save_settings()
 
+    def toggle_visuals(self) -> None:
+        """Ctrl+Alt+U: the cards that show what the players play, all on or off."""
+        self.visuals.set(not self.visuals.get())
+        self.visuals_changed()
+        text = f"visuals {'on' if self.visuals.get() else 'off'}"
+        tab = self.tab
+        if self.visuals.get() and tab is not None and not tab.cards.pictures:
+            text += " · # [punchcard p1] places one"
+        self.say(text)
+
+    def visuals_changed(self) -> None:
+        """View > Visuals: on or off, where, what, and what moves; every tab."""
+        self.settings["visuals"] = self.visuals.get()
+        self.settings["visuals_at"] = self.visuals_at.get()
+        self.settings["visuals_show"] = self.visuals_show.get()
+        self.settings["visuals_move"] = self.visuals_move.get()
+        for tab in self.tabs:
+            self.configure_visuals(tab)
+        self._mark_visuals()
+        self._save_settings()
+
+    def _mark_visuals(self) -> None:
+        """The toolbar's button: lit while they are on, amber while they pause."""
+        colour = None
+        if self.visuals.get():
+            colour = "warn" if self.relief.paused else "knob"
+        self.tools_row.mark("visuals", colour, self.relief.reason if colour else "")
+
+    def _relieve(self) -> None:
+        """The sound comes first: visuals pause while it is at its limit."""
+        paused = self.relief.paused
+        if paused == self._paused_visuals:
+            return
+        changed, self._paused_visuals = paused ^ self._paused_visuals, paused
+        for tab in self.tabs:
+            tab.cards.pause(paused)
+        self._mark_visuals()
+        if self.tab is not None and any(p.kind in changed for p in self.tab.cards.pictures):
+            self.say(self.relief.reason or "visuals back")
+
+    def configure_visuals(self, tab: EditorTab) -> None:
+        tab.cards.configure(
+            self.visuals.get(),
+            self.visuals_at.get(),
+            self.visuals_show.get(),
+            self.visuals_move.get(),
+        )
+        tab.cards.pause(self.relief.paused)
+
+    def tempo(self) -> float:
+        return float(self._clock_state.get("bpm") or 120)
+
+    def loop_file(self, name: str, on_done: Callable[[str], None]) -> None:
+        self.backend.find_sample(name, on_done)
+
     def toggle_fullscreen(self) -> None:
         """F11: the main window over the whole screen, for the stage."""
         self.fullscreen = not getattr(self, "fullscreen", False)
@@ -1020,6 +1093,7 @@ class App(
             ("j", self.toggle_console),
             ("d", self.open_beat_editor),  # drums
             ("i", self.open_piano_roll),  # instrument
+            ("u", self.toggle_visuals),
         ]
 
     def _iso_left_tab(self) -> list[str]:
@@ -1054,6 +1128,11 @@ class App(
             if message != self._players_sent:
                 self._players_sent = message
                 self.link.send(message)
+
+    def notes_coming(self, items: list[dict], latency: float) -> None:
+        """Notes that will sound in `latency` seconds."""
+        if self.tab is not None and not self._closed:
+            self.tab.cards.coming(items, self.tempo(), latency)
 
     def _notes(self, items: list[dict]) -> None:
         tab = self.tab

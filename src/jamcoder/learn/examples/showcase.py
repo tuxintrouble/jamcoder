@@ -5,7 +5,7 @@
 # rows of their own (@6 to @8), a code pad. Mixer (F6): eight players.
 # Player (F7): put the cursor on b1 or l1, they name effects and synth
 # arguments. Controls (Shift+F7): two pages over several players.
-# Run the first card, then "intro" (its ▶ in the launcher, or Ctrl+Enter
+# Run the cards above "intro", then "intro" (its ▶ in the launcher, or Ctrl+Enter
 # on each block below the heading).
 
 Clock.bpm = 122

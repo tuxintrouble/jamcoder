@@ -29,7 +29,14 @@ d2 >> play("  o   o ", amp=0.8)
 
 # Ctrl+Alt+D on a play("…") line opens the beat editor: a grid of steps,
 # one row per sample. Click steps, ▶ plays it, "apply" writes the line.
-#     d1 >> play:house   and Tab writes a whole pattern (lesson 14).
+#     d1 >> play:house   and Tab writes a whole pattern (lesson "Writing fast").
+
+# Drums without samples: jc_drum is a synth for kicks, snares, hats and
+# cymbals. After  d1 >> jc_drum:  a list of presets opens; this is "kick".
+d1 >> jc_drum([0], dur=1, tone=52, punch=3, pdec=0.06, hold=0.04, bdec=0.35,
+              click=0.2, hard=0.15)
+
+# Help > JamCoder's synths… opens its guide, to play through like this.
 
 # Ctrl+M mutes the player of the cursor line, Ctrl+/ comments it out
 # and stops it.

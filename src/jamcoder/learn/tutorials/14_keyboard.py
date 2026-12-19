@@ -1,4 +1,4 @@
-# 10 · Keyboard: play live and record
+# 14 · Keyboard: play live and record
 #
 # Notes from keys sound at once, not 0.25 s later like a pattern: Renardo plans
 # patterns ahead, a key cannot wait. No keyboard at hand? F9 opens one on the
@@ -30,7 +30,7 @@ jckey.velocity = 0.5
 jckey.stats()
 
 # The keyboard's volume fader sets how loud it plays. Its fader and knobs
-# can steer the players instead: lesson 11.
+# can steer the players instead: lesson "Controllers".
 
 # Record. Start a beat, then press Space in the keyboard window (F9)
 # or REC on the nanoKONTROL2: a click counts in up to the next bar.

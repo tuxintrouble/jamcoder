@@ -88,6 +88,13 @@ def _inspect(p: _Pen) -> None:
     p.oval(8, 8, 2.1, fill=p.fg)
 
 
+def _visuals(p: _Pen) -> None:
+    """Notes at their heights, and the line that runs over them."""
+    for x, y in ((1.5, 11.5), (4.6, 7.5), (11.4, 4.5)):
+        p.line(x, y, x + 3, y, width=p.width * 1.6)
+    p.line(9.6, 1.5, 9.6, 14.5)
+
+
 def _keyboard(p: _Pen) -> None:
     p.rect(1.5, 3, 14.5, 13)
     for x in (5.8, 10.2):
@@ -236,6 +243,7 @@ def _replay(p: _Pen) -> None:
 ICONS = {
     "browser": _browser,
     "inspect": _inspect,
+    "visuals": _visuals,
     "keyboard": _keyboard,
     "piano": _piano,
     "beat": _beat,

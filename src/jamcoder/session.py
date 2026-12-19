@@ -11,8 +11,9 @@ authors} · refused {text} · update {data} · aware {name, cursor} · exec
 players {players, muted, cued} · clock {clock} · flash {first_line, last_line} ·
 notes {items, latency} · marks {clips, started, errors, pending, waiting} (what
 running left in the shared text, by line) · mixer {columns, bound, master} ·
-levels {levels} · ask {what, args, ref} (inspect, player_values: worked out at
-the host) · answer {ref, result} ·
+levels {levels} · picture (a guest: {kind, players}, whose spectrum or scope it
+shows; the host: {kind, found}, of those) · ask {what, args, ref} (inspect, player_values: worked
+out at the host) · answer {ref, result} ·
 result {text, error, ref, error_type, line} · ping · bye.
 The hub adds `id`, the sender's number (the host is 1).
 
@@ -44,11 +45,11 @@ WRONG_TOKEN_SECONDS = 1.0  # a wrong token is answered this late
 MAX_WRONG_TOKENS = 20  # then the session takes no new members
 # What a member may send, and what the host may: nothing else reaches the GUI,
 # least of all the kinds this module makes up itself ("closed", "hello", "bye").
-FROM_MEMBER = frozenset({"update", "aware", "exec", "do", "flash", "ask"})
+FROM_MEMBER = frozenset({"update", "aware", "exec", "do", "flash", "ask", "picture"})
 FROM_HOST = frozenset(
     {
         "welcome", "update", "aware", "flash", "clock", "players", "result", "notes", "marks",
-        "mixer", "levels", "answer",
+        "mixer", "levels", "picture", "answer",
     }
 )  # fmt: skip
 

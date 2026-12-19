@@ -170,6 +170,7 @@ class RenardoBackend(Backend):
         self._greeted = False  # the agent of this Renardo has answered once
         self._hello_error = ""
         self._osc_wanted = False  # the OSC window is open
+        self._pictures_wanted: dict[str, frozenset[str]] = {}  # players a tab shows, by kind
         self._levels_wanted = False  # the mixer or player view is shown: meters
         self._reported: tuple[str, float] = ("", 0.0)
 
@@ -593,7 +594,9 @@ class RenardoBackend(Backend):
         events = protocol.DEFAULT_EVENTS | {"notes"}
         events |= {"osc"} if self._osc_wanted else set()
         events |= {"levels"} if self._levels_wanted else set()
-        self._client.request("subscribe", events=sorted(events))
+        pictures = {kind: sorted(p) for kind, p in self._pictures_wanted.items() if p}
+        events |= {kind for kind in pictures if kind != "level"}  # that comes with the levels
+        self._client.request("subscribe", events=sorted(events), **pictures)
 
     def keyboard_note(self, note: int, velocity: int = 100, on: bool = True) -> None:
         self._client.request("keyboard_note", self._report, note=note, velocity=velocity, on=on)
@@ -658,6 +661,12 @@ class RenardoBackend(Backend):
     def watch_levels(self, on: bool) -> None:
         if bool(on) != self._levels_wanted:
             self._levels_wanted = bool(on)
+            if self.connected:
+                self._subscribe()
+
+    def watch_picture(self, kind: str, players: frozenset[str]) -> None:
+        if players != self._pictures_wanted.get(kind, frozenset()):
+            self._pictures_wanted[kind] = players
             if self.connected:
                 self._subscribe()
 

@@ -17,6 +17,9 @@ p1 >> pluck([0, 2, 4, 7], dur=1/2)
 # dur is the length of a step in beats, oct the octave, amp the volume.
 p1 >> pluck([0, 2, 4, 7], dur=1/2, oct=4, amp=0.8)
 
+# The gutter at the left shows every player: S stops or starts it, B does
+# so at the next bar, M mutes it.
+
 # Stop one player ...
 p1.stop()
 

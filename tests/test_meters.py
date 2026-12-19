@@ -58,12 +58,9 @@ def test_the_master_is_made_once_it_is_not_1_and_set_after(tmp_path):
     found.set_master(1.0)  # made: back to 1 is a value as any
     assert out[-1][0] == "/n_set" and len(out) == 4
     found.switch(True)  # the meters: one after the master too
-    assert out[-1][0] == "/s_new" and out[-1][1][:4] == [
-        meters.METER,
-        meters.MASTER_METER,
-        1,
-        meters.MASTER_GROUP,
-    ]
+    level, phase = out[-2:]
+    assert level[1][:4] == [meters.METER, meters.MASTER_METER, 1, meters.MASTER_GROUP]
+    assert phase[1][:4] == [meters.PHASE, meters.MASTER_PHASE, 1, meters.MASTER_GROUP]
     found._forget()  # a new server: made again a moment later
     assert not found._master_made and found._master_due
     assert "jamcoder_master" in meters.scd(1) and "ReplaceOut" in meters.scd(1)
@@ -162,11 +159,14 @@ def test_nothing_is_made_before_sclang_has_the_defs(tmp_path):
     found._ready = True  # what the read loop does on /jc_ready
     found.set_master(found.master)
     found._meter_master(found.enabled)
-    assert [o[0] for o in out] == ["/g_new", "/s_new", "/n_set", "/s_new"]
+    assert [o[0] for o in out] == ["/g_new", "/s_new", "/n_set", "/s_new", "/s_new"]
     assert found._meter_for("d1") == 1022
+    # an older agent's group goes first, quietly: mostly there is none
+    assert [o[0] for o in out[5:9]] == ["/error", "/n_free", "/error", "/g_new"]
+    out.clear()
     found.switch(False)  # the group was made: freed, nothing never made
     freed = [o[1][0] for o in out if o[0] == "/n_free"]
-    assert freed == [meters.MASTER_METER, meters.GROUP]
+    assert freed == [meters.MASTER_METER, meters.MASTER_PHASE, meters.GROUP]
 
 
 def test_a_fader_has_6_db_above_as_written():
@@ -176,3 +176,175 @@ def test_a_fader_has_6_db_above_as_written():
     assert fader_gain(0) == 0 and fader_gain(0.5) < 1
     for unit in (0.0, 0.1, 0.25, 0.5, 0.8, 0.95, 1.0):
         assert abs(fader_unit(fader_gain(unit)) - unit) < 1e-9
+
+
+def test_the_spectrum_goes_beside_the_meters():
+    code = meters.scd(57)
+    assert "jamcoder_spectrum" in code and "'/jc_spectrum'" in code
+    reply = [5, 2, 1.0, 0.0, *[10 ** (-42 / 20)] * (meters.BANDS - 2)]
+    assert meters.spectrum_of("/jc_spectrum", reply) == (2, [100, 0, *[50] * (meters.BANDS - 2)])
+    assert meters.spectrum_of("/jc_level", reply) is None
+    assert meters.spectrum_of("/jc_spectrum", [5, 2, 0.1]) is None
+
+
+def test_taps_stay_while_anything_wants_them():
+    found = meters.Meters({}, None)
+    found._meter_master = lambda on: None
+    found.switch(True)
+    found.switch_picture("spectrum", frozenset({"d1"}))
+    found.switch(False)
+    assert found.enabled
+    found.pictures["spectrum"]["d1"] = [1]
+    assert found.take_pictures("spectrum") == {"d1": [1]} and found.take_pictures("spectrum") == {}
+    found.switch_picture("spectrum", frozenset())
+    assert not found.enabled
+
+
+def test_only_the_players_asked_for_get_a_spectrum():
+    found = meters.Meters({}, None)
+    sent = []
+    found._send = lambda data: sent.append(data)
+    found.ids = {"d1": 0, "b1": 1, "p1": 2}
+    found.names = {0: "d1", 1: "b1", 2: "p1"}
+    found.buses = {"d1": 10, "b1": 12, "p1": 14}
+    found.made = {"d1", "b1"}
+    found._switched = lambda: None
+    found.switch_picture("spectrum", frozenset({"d1", "p1"}))
+    assert [meters.SPECTRUM.encode() in data for data in sent] == [True]  # p1: with its meter
+    sent.clear()
+    found.switch_picture("spectrum", frozenset({"b1"}))
+    assert sorted(b"/n_free" in data for data in sent) == [False, True]
+    found._hear((meters.SPECTRUM_REPLY, [5, 0, *[1.0] * meters.BANDS]), 0.0)  # d1's last one
+    found._hear((meters.SPECTRUM_REPLY, [5, 1, *[1.0] * meters.BANDS]), 0.0)
+    assert list(found.take_pictures("spectrum")) == ["b1"]
+
+    class Player:
+        id = "d1"
+
+    found._meter_for = lambda name: sent.append(name)
+    sent.clear()
+    found._add_tap({}, Player)  # neither levels nor its spectrum: no tap
+    assert sent == []
+
+
+def test_a_scope_sends_a_wave_as_high_as_it_goes():
+    wave = [0.0, 0.1, 0.2, -0.05] * (meters.POINTS // 4)
+    reply = [5, 3, *wave]
+    number, values = meters.wave_of(meters.SCOPE_REPLY, reply)
+    assert number == 3 and values[:4] == [0, 50, 100, -25] and len(values) == meters.POINTS
+    assert set(meters.wave_of(meters.SCOPE_REPLY, [5, 3, *[0.0001] * meters.POINTS])[1]) == {0}
+    assert meters.wave_of(meters.SCOPE_REPLY, [5, 3, 0.1]) is None
+
+    found = meters.Meters({}, None)
+    found.names, found._switched = {3: "b1"}, lambda: None
+    found.switch_picture("scope", frozenset({"b1"}))
+    found._hear((meters.SCOPE_REPLY, reply), 0.0)
+    assert found.take_pictures("scope") == {"b1": values} and not found.take_pictures("spectrum")
+
+
+def test_the_master_says_how_alike_left_and_right_are():
+    def phase(*values):
+        return meters.phase_of(meters.PHASE_REPLY, [5, -1, *values])
+
+    assert phase(0.1, 0.1, 0.1) == 1 and phase(-0.1, 0.1, 0.1) == -1
+    assert phase(0.0, 0.1, 0.0) == 0  # one side only
+    assert abs(phase(-1e-9, 0.1, 1e-17)) < 0.01  # … the other almost silent
+    assert phase(0.0, 0.0, 0.0) is None
+    found = meters.Meters({}, None)
+    found.levels = {"@master": [0.5, 0.25], "b1": [0.1, 0.1]}
+    found._hear((meters.PHASE_REPLY, [5, -1, 0.05, 0.1, 0.1]), 0.0)
+    assert found.take() == {"@master": [0.5, 0.25, 0.5], "b1": [0.1, 0.1]}
+
+
+def test_a_sum_adds_its_players_up(tmp_path):
+    from jamcoder_agent.oscmsg import parse
+
+    found, _server, clock, _sent = make(tmp_path)
+    out = []
+    found._send = lambda data: out.append(parse(data))
+    found._ready = True
+    found.switch_picture("scope", frozenset({"d1+d2"}))
+    assert found._tapped == {"d1+d2", "d1", "d2"} and "d1+d2" not in found.made
+    assert found._meter_for("d1") is not None  # one plays: it is made
+    group = meters.FIRST_SUM + found.ids["d1+d2"]
+    made = [args for address, args in out if address == "/s_new" and args[3] == group]
+    assert [a[0] for a in made] == [meters.TAP, meters.METER, meters.SCOPE]
+    assert "d2" not in found.buses  # perhaps there is no such player
+    found._meter_for("d2")  # … it comes in, once
+    found._make_sums()
+    taps = [args for address, args in out if address == "/s_new" and args[0] == meters.TAP]
+    bus = found.buses["d1+d2"]
+    assert [a[4:] for a in taps] == [
+        ["bus", found.buses["d1"], "out", bus],
+        ["bus", found.buses["d2"], "out", bus],
+    ]
+    assert [a[2] for a in [*taps, *made[1:]]] == [0, 0, 1, 1]  # taps at the head, then these
+    out.clear()
+    found.switch_picture("level", frozenset({"d1+d2"}))
+    found.switch_picture("scope", frozenset())  # its meter stays, for the level
+    assert out[-1][0] == "/n_free" and out[-1][1] == [meters.FIRST_SCOPE + found.ids["d1+d2"]]
+    assert "d1+d2" in found.made and found.enabled
+    clock.playing = [SimpleNamespace(id="d2")]
+    found._free_stopped()
+    assert found.made == {"d1+d2", "d2"}  # the other one plays
+    clock.playing = []
+    found._free_stopped()
+    assert ("/n_free", [group]) in out and not found.made
+    found._meter_for("d2")
+    out.clear()
+    found._levels = True
+    found.switch_picture("level", frozenset())
+    assert ("/n_free", [group]) in out and found.made == {"d2"}
+
+
+def test_sums_nobody_wants_give_their_bus_back(tmp_path):
+    found, server, _clock, _sent = make(tmp_path)
+    found._send = lambda data: None
+    found._ready = True
+    found._meter_for("d1")
+    before = server.max_busses
+    for n in range(40):  # the group's line, edited again and again
+        found.switch_picture("level", frozenset({f"d1+x{n}"}))
+    assert server.max_busses == before - 2 and len(found.ids) == 2
+    assert found.names[found.ids["d1+x39"]] == "d1+x39"
+    # Renardo keeps half of its buses, whoever asks
+    found.switch_picture("level", frozenset(f"d1+y{n}" for n in range(900)))
+    assert server.max_busses >= 512
+
+
+def test_forgotten_nodes_go_before_new_ones_come(tmp_path):
+    from jamcoder_agent.oscmsg import parse
+
+    found, _server, _clock, _sent = make(tmp_path)
+    del found._send_meter
+    out = []
+    found._send = lambda data: out.append(parse(data))
+    found._ready = True
+    found.switch_picture("level", frozenset({"d1+d2"}))
+    found._meter_for("d1")
+    found._forget()  # no values for a while, the server may still be the same
+    out.clear()
+    found._ready = True
+    found._meter_for("d1")
+    assert out[1] == ("/n_free", [meters.GROUP]) and out[3][0] == "/g_new"
+    assert [a[0] for k, a in out if k == "/s_new"].count(meters.TAP) == 1
+
+
+def test_old_peaks_are_gone_when_the_meters_come_on():
+    found = meters.Meters({}, None)
+    found._switched = lambda: None
+    found.levels = {"d1": [1.0, 0.5]}  # kept while only a picture was wanted
+    found.switch(True)
+    assert found.take() == {}
+    found.levels = {"d1": [0.2, 0.1]}
+    found.switch(True)
+    assert found.take() == {"d1": [0.2, 0.1]}
+
+
+def test_no_number_in_the_sound_is_silence():
+    for bad in (float("nan"), float("inf")):
+        wave = [5, 3, 0.5, *[bad] * (meters.POINTS - 1)]
+        assert meters.wave_of(meters.SCOPE_REPLY, wave) == (3, [0] * meters.POINTS)
+        bands = [5, 3, bad, *[1.0] * (meters.BANDS - 1)]
+        assert meters.spectrum_of(meters.SPECTRUM_REPLY, bands)[1][:2] == [0, 100]
+        assert meters.phase_of(meters.PHASE_REPLY, [5, -1, bad, bad, bad]) is None

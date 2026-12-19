@@ -59,6 +59,8 @@ def test_the_fake_speaks_the_agents_protocol():
     fake.execute("p1 >> pluck()\nd1 >> play('x')")
     fake.watch_osc(True)
     fake.watch_levels(True)
+    fake.watch_picture("spectrum", frozenset({"p1"}))
+    fake.watch_picture("scope", frozenset({"p1"}))
     fake._post_controller()
     fake.controller_button("cycle")  # the parameter pages
     fake.keyboard_note(60)

@@ -19,6 +19,7 @@ from . import camera, floating, icon, markdown_view, stage, videocopy
 from .theme import DARK, FONT_FAMILY, blend
 from .theme import load as load_theme
 from .tkindex import position
+from .visuals_view import GAP, beat_width, card_height
 
 TICK_MS = 33
 FONTS_MAX = 64  # fonts kept; a frame uses a handful
@@ -60,6 +61,29 @@ class _Font(tkfont.Font):
         return width
 
 
+def _room(cards) -> float:
+    """What the cards below a line take, in line heights."""
+    return sum(card_height(c.picture.kind, False, 100) / 100 + 0.2 for c in cards if not c.behind)
+
+
+def _by_line(cards) -> dict[int, list]:
+    out: dict[int, list] = {}
+    for card in cards:
+        out.setdefault(card.at, []).append(card)
+    return out
+
+
+def _fitting(pick, rows: int, cards: dict[int, list]) -> tuple[list, int]:
+    """What `pick` gives for as many rows as, with the cards at these lines,
+    fill no more than `rows`."""
+    found = pick(rows)
+    for fewer in range(rows - 1, 0, -1) if cards else ():
+        if len(found[0]) + sum(_room(cards.get(n.number, ())) for n in found[0]) <= rows:
+            break
+        found = pick(fewer)
+    return found
+
+
 class Projection:
     def __init__(
         self, host, theme: dict = DARK, on_close=None, look: stage.Look | None = None
@@ -81,6 +105,9 @@ class Projection:
         self._owned: set = set()  # in a session: whose name stands at their panel
         self._names: dict = {}  # … and the names
         self._blocks: list[tuple] = []  # (tab key, lines, layout) of every code area drawn
+        self._cards: dict[tuple, tuple] = {}  # (area, picture): (its drawing, canvas item)
+        self._cards_kept: set[tuple] = set()  # … those the drawing under way has used
+        self._visuals: dict[int, tuple] = {}  # tab id: the editor's cards (visuals_view.Shown)
         self._osc_wanted = False  # an area shows the OSC stream
         self._area_path = ""  # the picture of an "image" area
         self._area_source = None
@@ -150,6 +177,7 @@ class Projection:
     def set_look(self, look: stage.Look) -> None:
         """Take new settings; works while the window is open."""
         self._take_theme(look.theme)
+        self._drop_cards()  # they come back in its colours
         path, ours = stage.background_picture(look.image, self.theme["bg"], icon.ASSETS)
         slides = look.image.startswith(stage.SLIDES)
         if look.image != self.look.image or not slides:
@@ -343,6 +371,7 @@ class Projection:
         self._closed = True
         self._want_osc(False)
         self._camera_off()
+        self._drop_cards()
         # Let go of the pictures here, in the GUI thread: left to the garbage
         # collector they could be freed in another thread, which aborts Tcl.
         self._image = self._source = self._fitted = self._logo = self._fade = None
@@ -352,6 +381,12 @@ class Projection:
         self.window.destroy()
         if self.on_close is not None:
             self.on_close()
+
+    def _drop_cards(self, kept=frozenset()) -> None:
+        for key in [key for key in self._cards if key not in kept]:
+            drawing, item = self._cards.pop(key)
+            self.canvas.delete(item)
+            drawing.card.drop_twin(drawing)
 
     def _public(self, text: str, synths, tokenize=None) -> list:
         """The tokenized lines of a text; a cursor move keeps the text, so the
@@ -459,6 +494,8 @@ class Projection:
             edits,
             self.look,
         )
+        self._visuals = {id(t): t.cards.shown() for t in shown}
+        seen += (tuple(self._visuals.items()),)
         seen += (everyone, markdown, tabs_seen, tuple(self._cued.items()))
         if seen != self._seen:
             self._seen, self._seen_lit, self._seen_clock = seen, lit, clock
@@ -532,6 +569,7 @@ class Projection:
         area its tab (`sources`, one per code area; `publics` their lines)."""
         canvas = self.canvas
         canvas.delete("code")
+        self._cards_kept = set()
         self._blocks, self._layout, self.lines = [], None, []
         self._owned = set()  # whose name stands at their panel
         self._draw_background(areas)
@@ -563,6 +601,7 @@ class Projection:
                 self._draw_markdown(area.box)
             elif area.kind == "image":
                 self._draw_area_image(area.box)
+        self._drop_cards(self._cards_kept)
         canvas.tag_raise("code")
         canvas.tag_raise("text")  # above every bar and box, also those of later lines
         canvas.tag_raise("cursor")  # the tags at the cursors over the text
@@ -1014,13 +1053,19 @@ class Projection:
         With `scroll` (the editor's first and last visible line) the lines
         are those the editor shows. `own`: the current tab's (its cursor and
         flashes show); `key`: whose notes light up here.
-        `main`: the area whose lines are `self.lines` (what the tests read)."""
+        `main`: the area whose lines are `self.lines` (what the tests read).
+        The editor's cards stand at their lines too and take room as there: the
+        area then shows fewer lines."""
+        cards = _by_line(self._visuals.get(key, ()))
 
-        def pick(rows: int) -> tuple[list, int]:
+        def raw(rows: int) -> tuple[list, int]:
             if scroll is not None:
                 return stage.scrolled(public, *scroll, focuses[0][1] if own else None, rows)
             shown, row, _panes = stage.views(public, focuses, rows)
             return shown, row
+
+        def pick(rows: int) -> tuple[list, int]:
+            return _fitting(raw, rows, cards)
 
         canvas, theme = self.canvas, self.theme
         x0, y0, width, height = box
@@ -1054,12 +1099,14 @@ class Projection:
             if main:
                 self.lines = lines
         self.pixels = pixels  # letter height as drawn
-        layout = (left, top, line_height, font)
+        rooms = [_room(cards.get(line.number, ())) for line in lines]
+        tops = [top + line_height * (row + sum(rooms[:row])) for row in range(len(lines))]
+        layout = (left, tops, line_height, font)
         self._blocks.append((key, lines, layout))
         if main:
             self._layout = layout
         for row, line in enumerate(lines):
-            y = top + row * line_height
+            y = tops[row]
             flashing = (
                 own and self._flash is not None and self._flash[0] <= line.number <= self._flash[1]
             )
@@ -1076,8 +1123,41 @@ class Projection:
             self._draw_selections(line, y, (left, line_height, font), selection, everyone)
             dim = line.number in self._cued.get(key, ())
             self._draw_line(line, left, left + usable_w, y + line_height / 2, font, colour, dim)
+            if line.number in cards:
+                end = left + font.measure(line.text)
+                area = (left, y, left + usable_w, top + usable_h)
+                self._draw_cards(cards[line.number], area, end, line_height, font)
         self._draw_cursors(everyone, lines, layout)
         self._draw_caret(caret, lines, layout)
+
+    def _draw_cards(self, cards: list, area: tuple, end: float, line_height: float, font) -> None:
+        """A line's cards, below it or behind its `end`. `area`: left and top
+        of the line, right and bottom of the panel; what does not fit in is
+        narrower, or left out."""
+        left, y, right, bottom = area
+        char = font.measure("0")
+        below, behind = y + line_height, end + 2 * char
+        for shown in cards:
+            picture = shown.picture
+            height = card_height(picture.kind, shown.behind, line_height)
+            x, top = (behind, y + 2) if shown.behind else (left, below + GAP)
+            beat = beat_width(picture.span, shown.behind, char)
+            beat = min(beat, (right - x) / picture.span)
+            if beat * picture.span < 4 * char or top + height > bottom + 1:
+                continue
+            key = (len(self._blocks), picture)
+            if key not in self._cards:
+                drawing = picture.twin(self.canvas, self.theme)
+                item = self.canvas.create_window(x, top, anchor="nw", window=drawing.canvas)
+                self._cards[key] = (drawing, item)
+            drawing, item = self._cards[key]
+            self._cards_kept.add(key)
+            self.canvas.coords(item, x, top)
+            drawing.show(height, beat, shown.colour, shown.playing, shown.motion)
+            if shown.behind:
+                behind += round(picture.span * beat) + char
+            else:
+                below += line_height * _room((shown,))
 
     def _draw_selections(self, line, y: float, layout: tuple, selection, everyone) -> None:
         """Behind a line: one's own selection as in the editor, and what
@@ -1103,11 +1183,11 @@ class Projection:
         come with their tags instead)."""
         if caret is None:
             return
-        left, top, line_height, font = layout
+        left, tops, line_height, font = layout
         for row, line in enumerate(lines):
             if line.number == caret[0]:
                 x = left + font.measure(line.text[: min(caret[1], len(line.text))])
-                y = top + row * line_height
+                y = tops[row]
                 width = max(2, int(line_height / 14))
                 self.canvas.create_line(
                     x, y + 2, x, y + line_height - 2,
@@ -1148,7 +1228,7 @@ class Projection:
         if not everyone:
             return
         canvas, theme = self.canvas, self.theme
-        left, top, line_height, font = layout
+        left, tops, line_height, font = layout
         small = self._font(family=self.family, size=-max(9, int(self.pixels * 0.42)), weight="bold")
         self._cursor_font = small
         rows = {line.number: (row, line.text) for row, line in enumerate(lines)}
@@ -1158,7 +1238,7 @@ class Projection:
                 continue  # out of the picture
             row, text = rows[line]
             x = left + font.measure(text[: min(col, len(text))])
-            y = top + row * line_height
+            y = tops[row]
             canvas.create_line(
                 x,
                 y + 2,
@@ -1196,12 +1276,12 @@ class Projection:
         if not self._blocks or not lit:
             return
         spans = dict(lit)  # per tab
-        for key, lines, (left, top, line_height, font) in self._blocks:
+        for key, lines, (left, tops, line_height, font) in self._blocks:
             rows = {line.number: (row, line.text) for row, line in enumerate(lines)}
             for number, start, end in spans.get(key, ()):
                 if number in rows:
                     row, text = rows[number]
-                    y = top + row * line_height
+                    y = tops[row]
                     canvas.create_rectangle(
                         left + font.measure(text[:start]),
                         y + 2,

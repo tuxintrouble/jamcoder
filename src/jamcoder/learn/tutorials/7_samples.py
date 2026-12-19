@@ -1,4 +1,4 @@
-# 6 · Samples, loops and your own sounds
+# 7 · Samples, loops and your own sounds
 #
 # play() plays characters, loop() whole files. F2 opens the browser: its
 # tab Samples lists both, with your own sounds in the accent colour; Enter

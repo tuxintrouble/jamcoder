@@ -1,3 +1,5 @@
+import dataclasses
+
 from jamcoder import snippets
 from jamcoder.snippets import Stop, expand, fuzzy, search
 
@@ -67,7 +69,7 @@ def test_own_snippets_are_files_one_can_create_and_edit(tmp_path):
 
 
 def test_the_launcher_snippets_say_what_the_launcher_reads():
-    from jamcoder import launcher
+    from jamcoder import launcher, visuals
 
     found = {s.name: s for s in snippets.load([snippets.BUILTIN_DIR])}
     assert {"scene", "keep", "colour", "strip", "off controller"} <= set(found)
@@ -77,5 +79,10 @@ def test_the_launcher_snippets_say_what_the_launcher_reads():
     assert launcher.scene_keeps("# [scene chorus]\n" + keep) == {1: {"h1"}}  # under a heading
     colour, _stops = snippets.expand(found["colour"].body)
     assert launcher.parse_mark(colour).colour == "red"
+    for kind in launcher.VISUALS:
+        ((_, players, kinds, span),) = map(
+            dataclasses.astuple, visuals.views(snippets.expand(found[kind].body)[0])
+        )
+        assert (players, kinds, span) == (("p1",), (kind,), 8)
     strip, _stops = snippets.expand(found["strip"].body)
     assert launcher.parse_mark(strip).strip

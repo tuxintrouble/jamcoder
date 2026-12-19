@@ -1,4 +1,4 @@
-# 14 · Writing fast: presets, macros, snippets
+# 8 · Writing fast: presets, macros, snippets
 #
 # A sound, a chord, effects or a whole player in a few letters. The comment
 # over a card says what to type; Tab turns it into the card's line. Type it

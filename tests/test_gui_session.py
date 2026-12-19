@@ -462,6 +462,17 @@ def test_a_guest_asks_the_host_and_its_faders_take_over_softly(app):
         # the host's meters
         host.send({"t": "levels", "levels": {"bass": [0.5, 0.3]}}, to=2)
         until(app, lambda: "bass" in getattr(app, "_levels", {}))
+        # whose spectrum its tab shows: the host measures it, not the own runtime
+        app.tab.set_text("# [spectrum b1 d1]")
+        app.visuals.set(True)
+        app.visuals_changed()
+        until(app, lambda: any(kind == "picture" and p["players"] for kind, p in events))
+        asked = [p["players"] for kind, p in events if kind == "picture"]
+        assert asked[-1] == ["b1", "d1"] and not app.backend.pictures_wanted.get("spectrum")
+        drawn = []
+        app.tab.cards.heard = lambda kind, found: drawn.append((kind, found))
+        host.send({"t": "picture", "kind": "spectrum", "found": {"b1": [50] * 24}}, to=2)
+        until(app, lambda: ("spectrum", {"b1": [50] * 24}) in drawn)
         # a hardware fader: the guest's own mixer moves, the host's follows once caught
         column = {"name": "bass", "strip": 1, "vol": 0.8, "pan": 0.0}
         host.send({"t": "mixer", "columns": [column], "master": {"level": 0.8}}, to=2)
@@ -492,6 +503,17 @@ def test_the_host_answers_a_guest_and_passes_its_meters_on(app):
         assert answers[7] == {"error": "os: not for guests"} and "error" not in answers[8]
         app.post("levels", {"levels": {"bass": [0.4, 0.2]}})
         until(app, lambda: any(m["t"] == "levels" for m, _ in sent))
+        # the spectra a guest shows are measured too, and it gets only those
+        app._collab("picture", {"t": "picture", "id": 2, "kind": "spectrum", "players": ["b1", 5]})
+        app._collab("picture", {"t": "picture", "id": 2, "kind": "x", "players": ["b1"]})
+        until(app, lambda: app.backend.pictures_wanted.get("spectrum") == {"b1"})
+        app.post("spectrum", {"spectra": {"b1": [1] * 24, "d1": [2] * 24}})
+        until(app, lambda: any(m["t"] == "picture" for m, _ in sent))
+        assert [(m["found"], to) for m, to in sent if m["t"] == "picture"] == [
+            ({"b1": [1] * 24}, 2)
+        ]
+        app._collab("bye", {"t": "bye", "id": 2})
+        until(app, lambda: not app.backend.pictures_wanted.get("spectrum"))
     finally:
         app.members = {}
         app.leave_session()

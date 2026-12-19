@@ -12,7 +12,7 @@ import json
 import re
 from pathlib import Path
 
-from ... import chords, note_complete, sounds
+from ... import chords, launcher, note_complete, sounds
 from ...highlight import RENARDO_CALLS, RENARDO_NAMES
 from ...language import (
     Completion,
@@ -256,6 +256,12 @@ EVERY = {
 _EVERY = re.compile(r"\)(\s*):(" + "|".join(EVERY) + r")(\d+(?:\.\d+)?)?\Z")
 _PLAYER_CALL = re.compile(r"(\w+)\s*>>\s*(\w+)\s*\(")
 _WORD = re.compile(r"[^\W\d]\w*")
+VISUALS = {  # the pictures a comment places (launcher.VISUALS)
+    "punchcard": "a player's notes, below this line",
+    "spectrum": "how a player sounds, below this line",
+    "level": "how loud a player is, below this line",
+    "scope": "a player's wave, below this line",
+}
 _PLAYER_DEF = re.compile(r"^\s*([a-zA-Z]\w)\s*>>", re.MULTILINE)
 _NUM = r"-?(?:\d+\.\d*|\.\d+|\d+)"
 _SLIDER = re.compile(rf"\bslider\(\s*({_NUM})\s*,\s*({_NUM})\s*,\s*({_NUM})\s*\)")
@@ -434,8 +440,9 @@ class RenardoLanguage(Language):
         prefix = re.search(r"\w*\Z", before).group()
         start = col - len(prefix)
         head = before[:start]
-        if before.lstrip().startswith("#"):
-            return None
+        comment = _comment_start(before)
+        if comment < len(before):
+            return self._visual(before[comment + 1 : start], prefix, "\n".join(lines), start)
 
         if _MACRO.search(before) or _SYNTH.search(before) or _SIGIL_WORD.search(before):
             others = "\n".join(_blanked("\n".join(lines), line))
@@ -501,6 +508,26 @@ class RenardoLanguage(Language):
             Item(n, f"{n}(" if n in RENARDO_CALLS else n) for n in _rank(prefix, sorted(words))[:50]
         ]
         return Completion(start, items) if items else None
+
+    def _visual(self, inside: str, prefix: str, text: str, start: int) -> Completion | None:
+        """In a comment `# [punchcard p1 16`: the kinds, then the players of the
+        set and lengths (visuals.py). Other comments: nothing."""
+        found = re.match(r"\s*\[([^\]]*)\Z", inside)
+        if found is None:
+            return None
+        given = found.group(1).replace(",", " ").split()
+        if given and given[0] not in VISUALS:  # a launcher mark
+            return None
+        items = [Item(kind, kind, VISUALS[kind]) for kind in VISUALS if kind not in given]
+        if given:
+            players = dict.fromkeys(_PLAYER_DEF.findall(text))
+            found = [(p, "player") for p in players]
+            found += [(name, "group") for name in launcher.groups(text)]
+            items[:0] = [Item(n, n, what) for n, what in found if n not in given]
+            if not any(word.isdigit() for word in given):
+                items += [Item(n, n, "beats") for n in ("4", "8", "16", "32")]
+        items = [item for item in items if item.label.startswith(prefix)]
+        return Completion(start, items, auto=True) if items else None
 
     def _dotted(self, head: str, prefix: str, start: int) -> Completion | None:
         """What Clock., Scale. and Root. have (renardo_lib's TempoClock,

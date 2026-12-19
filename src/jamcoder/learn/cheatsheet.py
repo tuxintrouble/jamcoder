@@ -45,6 +45,9 @@
 # Ctrl+Alt+E      the editor for the player at the cursor: play("…") beat editor,
 #                 notes piano roll, loop(…) sample editor
 # Ctrl+Alt+D      beat editor    Ctrl+Alt+I  piano roll
+# Ctrl+Alt+U      visuals on / off: cards with what a player plays, where a comment asks:
+#                 # [punchcard p1]   # [spectrum p1 16]   # [punchcard spectrum d1 b1]
+#                 # [level d1]       # [scope b1]       # [level drums]  (a Group)
 # #! comment      keeps the line off the projection (F5)
 # Ctrl+Tab        next tab (Ctrl+Shift+Tab back)   Ctrl+1 … Ctrl+9  a tab directly
 
@@ -53,7 +56,7 @@
 # # [scene chorus]      the blocks below, up to the next one: one launcher row
 # # [scene drop keep h1] launching it stops players without a block, but h1
 # p9 >> pads([0])  # [-]                      this block not on the grid
-# drums = Group(d1, d2)  # [strip]            one column for both
+# drums = Group(d1, d2)  # [strip]            one column, one pad per scene
 
 # Presets and macros (type, then Tab; : where a value goes lists them)
 # p1 >> pluck:soft     a preset          d1 >> play:house   a drum pattern

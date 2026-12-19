@@ -324,3 +324,44 @@ def test_clip_state_of_a_clip_with_two_players():
     assert launcher.clip_state(clip, stopping, {"d1": 3, "b1": 7}) == "partly"  # not this clip's
     assert launcher.clip_state(clip, {}, {}, error=True) == "error"
     assert launcher.clip_state(clip, both, {"d1": 3}, pending=True, error=True) == "error"
+
+
+SCENE_OF_A_GROUP = """drums = Group(d1, d2)  # [strip]
+
+# [scene verse]
+
+d1 >> play("x-")
+
+d1 >> play("x")  # [red]
+
+d2 >> play("-")  # [hats]
+
+b1 >> bass()
+
+# [scene drop]
+
+d2 >> play("--")
+"""
+
+
+def test_a_groups_blocks_in_a_scene_share_a_pad():
+    lines = _players(SCENE_OF_A_GROUP)
+    found = launcher.grid(SCENE_OF_A_GROUP, lines)
+    assert found.columns == ["drums", "b1"]
+    pad = found.at(1, 1)
+    assert pad.blocks == ((7, 7), (9, 9)) and pad.players == ("d1", "d2")  # d1's lower one
+    assert (pad.label, pad.colour) == ("hats", "red")
+    assert found.at(1, 2).blocks == ((15, 15),)
+    states = {"d1": {}, "d2": {}}
+    assert launcher.clip_state(pad, states, {"d1": 7, "d2": 9}) == "playing"
+    assert launcher.clip_state(pad, states, {"d1": 7, "d2": 15}) == "partly"
+    alone = launcher.grid(SCENE_OF_A_GROUP.replace("  # [strip]", ""), lines)
+    assert alone.columns == ["d1", "d2", "b1"] and alone.at(1, 1).blocks == ((7, 7),)
+
+
+def test_a_groups_level_is_the_sum_if_it_was_measured():
+    from jamcoder.meter_scale import level_of
+
+    levels = {"d1": [0.5, 0.1], "d2": [0.2, 0.2]}
+    assert level_of(levels, ["d1", "d2"]) == (0.5, 0.2) and level_of(levels, ["b1"]) == (0, 0)
+    assert level_of({**levels, "d1+d2": [0.7, 0.3]}, ["d1", "d2"]) == (0.7, 0.3)

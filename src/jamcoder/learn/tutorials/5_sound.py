@@ -36,7 +36,14 @@ p1 >> bass([0, 0, 3, 4], dur=1/2, shape=0.5)
 # Every keyword takes a pattern or a var, as the notes do.
 p1 >> pluck([0, 2, 4, 7], dur=1/4, lpf=linvar([500, 5000], 8), room=[0, 0.6])
 
-# A whole sound by name: p1 >> pluck:soft and Tab (presets, lesson 14).
+# jc_amsyn is an analogue synth with two oscillators, a filter, envelopes
+# and an LFO. After  p1 >> jc_amsyn:  some 2,700 sounds open as a list.
+# Here fcut and fres are the filter, fenv opens it at each note for fdec.
+p1 >> jc_amsyn([0, 0, 7, 3], dur=1/4, oct=3, fcut=1, fres=0.7, fenv=8, fdec=0.2, fsus=0)
 
-# F7 shows a knob for each keyword of the player at the cursor (lesson 8).
+# A whole sound by name: p1 >> pluck:soft and Tab (presets,
+# lesson "Writing fast").
+
+# F7 shows a knob for each keyword of the player at the cursor
+# (lesson "Mixer, Player and Controls").
 Clock.clear()

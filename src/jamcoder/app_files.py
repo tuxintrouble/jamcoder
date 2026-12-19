@@ -62,6 +62,7 @@ class FilesPart:
         tab.note_result = str(self.settings.get("note_result") or "layer")
         tab.set_ruler(ruler(self.settings.get("ruler", 80)))
         tab.set_gutter(self.show_player_strip.get(), bool(self.settings.get("line_numbers", True)))
+        self.configure_visuals(tab)
         tab.history = scenes.History()
         tab.set_players(self._states(tab), self.bindings)
         tab.highlighter.set_synths(s["name"] for s in self.backend.synths())

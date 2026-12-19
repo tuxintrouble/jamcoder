@@ -171,7 +171,7 @@ def click(widget):
 
 def test_toolbar_groups_dragged_and_chosen_on_the_row(app):
     bar = app.tools_row
-    assert list(bar.buttons)[:3] == ["browser", "inspect", "piano"]
+    assert list(bar.buttons)[:4] == ["browser", "inspect", "visuals", "piano"]
     assert {"run", "cue", "stop", "replay"} <= set(bar.buttons)
     menus = app._toolbar_commands()  # the tooltips: where it is in the menus
     assert menus["Browser"][4] == "Tools › Browser" and menus["Stop all"][4] == "Run › Stop all"
@@ -181,7 +181,7 @@ def test_toolbar_groups_dragged_and_chosen_on_the_row(app):
     # a drag: piano onto browser's left half goes before it
     target = bar.buttons["browser"]
     bar.drop(("item", "piano"), target, target.winfo_rootx() + 1)
-    assert bar.groups()[0].items == ["piano", "browser", "inspect"]
+    assert bar.groups()[0].items == ["piano", "browser", "inspect", "visuals"]
     assert bar.groups()[1].items == ["beat", "sample"]
     # a group dragged by its divider before the first group
     bar.drop(("group", 2), bar.dividers[0], 0)
@@ -258,10 +258,10 @@ def test_hover_help_inspector_and_error_hint(app):
 
 def test_tutorials_examples_and_cheat_sheet(app):
     assert [t.split(" · ")[0] for t, _ in learn.files("tutorials")] == [
-        str(n) for n in range(1, 16)
+        str(n) for n in range(1, 18)
     ]
     assert [t for t, _ in learn.files("tutorials")][:2] == ["1 · First sound", "2 · Drums"]
-    assert len(learn.files("examples")) == 8
+    assert len(learn.files("examples")) == 12
     app.lesson_palette("tutorials")
     pump(app)
     app.palette.entry.event_generate("<Return>")
@@ -271,8 +271,10 @@ def test_tutorials_examples_and_cheat_sheet(app):
     shot(app, "tutorial")
     from jamcoder.backends.supercollider.language import TEMPLATE
 
-    # tutorial 13 plays the synth one makes in it
+    # the lesson on own synths plays the synth one makes in it
     app.backend.load_synth("buzz", TEMPLATE.format(name="buzz"), lambda ok, text: None)
+    for path in (learn.DIR.parent / "synth_files").glob("*.scd"):  # JamCoder's own
+        app.backend.load_synth(path.stem, path.read_text(), lambda ok, text: None)
     for _, path in [*learn.files("tutorials"), *learn.files("examples")]:
         problems = app.backend.language.lint(path.read_text())
         assert problems == [], path.name
@@ -1266,6 +1268,27 @@ def test_a_group_column_sends_its_players_along(app):
     app._run_block(app.tab, blocks.Block(1, 1, "from apc_mini import ApcMini; apc = ApcMini()"))
     until(app, lambda: sent and sent[-1][0])  # once the text is read
     assert sent[-1] == (["drums"], {"drums": ["d1", "d2"]})  # its line has not run
+
+
+def test_a_group_in_a_scene_starts_from_one_pad_and_shows_its_sum(app):
+    app.tab.set_text("""drums = Group(d1, d2)  # [strip]
+
+# [scene verse]
+
+d1 >> play("x")
+
+d2 >> play("-")
+""")
+    app.tab.lint_now()
+    app.launch_clip(1, 1)
+    until(app, lambda: {"d1", "d2"} <= set(app.player_states))
+    until(app, lambda: app.launch_view()[1][0][2] == "playing")
+    app.launch_clip(1, 1, other=True)  # and stops them together
+    until(app, lambda: not {"d1", "d2"} & set(app.player_states))
+    app.toggle_view("mixer")
+    column = {"name": "drums", "strip": 1, "players": ["d1", "d2"], "vol": 0.8, "pan": 0.0}
+    app.mixer_view.show([column], {})
+    assert app.mixer_view.sums() == {"d1+d2"}
 
 
 def test_player_view_follows_the_cursor_and_writes_into_the_line(app):

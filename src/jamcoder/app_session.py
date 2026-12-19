@@ -18,6 +18,7 @@ from . import (
     session,
     shared,
     stage,
+    visuals,
 )
 from .backends.base import ExecResult
 from .blocks import Block
@@ -25,6 +26,8 @@ from .editor import EditorTab
 from .tkindex import offset, position
 
 SESSION_TICK_MS = 150
+MAX_PICTURES = 64  # players whose spectrum (or wave) one guest may ask for
+LONGEST_NAME = 200  # of a group, "d1+d2+…"
 
 
 class SessionPart:
@@ -149,6 +152,40 @@ class SessionPart:
             if seen:
                 self.link.send({"t": "notes", "items": seen, "latency": payload.get("latency")})
         return items
+
+    guest_pictures: dict = {}  # host: {guest: {kind: the players whose picture it shows}}
+    _pictures_asked: dict = {}  # guest: {kind: players}, what the host was told
+
+    def session_picture(self, kind: str, shown: frozenset[str]) -> None:
+        """A guest tells the host whose spectrum or wave (visuals.SOUND) its tab shows."""
+        if self._guest() and shown != self._pictures_asked.get(kind, frozenset()):
+            self._pictures_asked = {**self._pictures_asked, kind: shown}
+            self.link.send({"t": "picture", "kind": kind, "players": sorted(shown)})
+
+    def picture_event(self, kind: str, found: dict) -> None:
+        """What the own runtime measured: shown here, and each guest gets what
+        it shows. (A guest's own runtime sends none, it has asked the host.)"""
+        if self.tab is not None:
+            self.tab.cards.heard(kind, found)
+        for member, asked in self.guest_pictures.items():
+            theirs = {name: v for name, v in found.items() if name in asked.get(kind, ())}
+            if theirs and self.link is not None:
+                self.link.send({"t": "picture", "kind": kind, "found": theirs}, to=member)
+
+    def _picture_message(self, link, sender: int, message: dict) -> None:
+        kind = message.get("kind")
+        if kind not in visuals.SOUND:
+            return
+        if not link.is_host:
+            if self.tab is not None:
+                self.tab.cards.heard(kind, message.get("found") or {})
+        elif sender in self.members:
+            players = message.get("players")
+            names = players[:MAX_PICTURES] if isinstance(players, list) else []
+            wanted = frozenset(name for name in names
+                               if isinstance(name, str) and len(name) <= LONGEST_NAME)  # fmt: skip
+            asked = {**self.guest_pictures.get(sender, {}), kind: wanted}
+            self.guest_pictures = {**self.guest_pictures, sender: asked}
 
     def session_mixer(self, payload: dict) -> bool:
         """The own runtime's mixer: shown here (True) and passed on by a
@@ -312,6 +349,7 @@ class SessionPart:
         self.link, self.shared, self.session_tab = None, None, None
         self.members, self.cursors, self.host_players = {}, {}, {}
         self.selections = {}
+        self.guest_pictures, self._pictures_asked = {}, {}
         self._host_muted = self._host_cued = self.host_waiting = frozenset()
         link.close()
         self.session_names()
@@ -466,6 +504,8 @@ class SessionPart:
             on_done = (getattr(self, "_asked", None) or {}).pop(message.get("ref"), None)
             if on_done is not None:
                 on_done(message.get("result") or {})
+        elif kind == "picture":
+            self._picture_message(link, sender, message)
         elif kind == "levels" and not link.is_host:
             self.levels_event(message.get("levels") or {})
         elif kind == "clock" and not link.is_host:
@@ -481,7 +521,9 @@ class SessionPart:
             self._players_changed()
         elif kind == "notes" and not link.is_host:
             items = message.get("items") or []
-            delay = int(float(message.get("latency") or 0) * 1000)  # heard then
+            latency = float(message.get("latency") or 0)
+            delay = int(latency * 1000)  # heard then
+            self.notes_coming(items, latency)
             self.root.after(delay, lambda: self._notes(items) if self.link is link else None)
         elif kind == "marks" and not link.is_host:
             tab.set_run_marks(message)
@@ -497,6 +539,7 @@ class SessionPart:
         elif kind == "bye":
             self._knocking = [k for k in self._knocking if k[0] != sender]
             name = self.members.pop(sender, None)
+            self.guest_pictures = {m: p for m, p in self.guest_pictures.items() if m != sender}
             self.cursors.pop(sender, None)
             self.selections.pop(sender, None)
             self._show_peers()

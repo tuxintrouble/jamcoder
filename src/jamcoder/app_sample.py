@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 from . import audio_file, capture, dialogs, recording
@@ -15,6 +16,7 @@ from . import sample_edit as se
 from .blocks import Block, find_block
 from .sample_window import SampleWindow
 
+SOUNDS_KEPT = 32
 PLAYER_PREFIX = "s"  # a new player for a file: s1, s2, …
 SOUND_TYPES = [("sounds", "*.wav *.aif *.aiff *.flac *.mp3 *.ogg"), ("all", "*")]
 
@@ -23,6 +25,7 @@ class SampleEditorPart:
     """Mixed into `App`."""
 
     sample_window: SampleWindow | None = None
+    _sounds: dict = {}  # noqa: RUF012 - path -> Sound or None: the same files for every window
     # (tab, player or "", line, path, name): where *apply* writes, which file
     _sample_target: tuple | None = None
 
@@ -36,6 +39,27 @@ class SampleEditorPart:
             return
         self.say(f"sample editor: {call.name} …")
         self.backend.find_sample(call.name, lambda path: self._sample_found(tab, call, path))
+
+    def sound_of(self, path: str, on_done: Callable) -> None:
+        """The outline of a file for a card, read once, not in this thread."""
+        if path in self._sounds:
+            on_done(self._sounds[path])
+            return
+
+        def got(sound) -> None:
+            while len(self._sounds) >= SOUNDS_KEPT:
+                self._sounds.pop(next(iter(self._sounds)))
+            self._sounds[path] = sound
+            on_done(sound)
+
+        def read() -> None:
+            try:
+                sound = audio_file.read(path, capture.ffmpeg())
+            except (audio_file.SoundError, OSError):
+                sound = None  # a guest has the host's path, not the file
+            self.post("call", {"fn": got, "arg": sound})
+
+        threading.Thread(target=read, name="ide-sound-read", daemon=True).start()
 
     def open_sample_file(self) -> None:
         """A sound file from disk; *apply* makes a new player of it."""

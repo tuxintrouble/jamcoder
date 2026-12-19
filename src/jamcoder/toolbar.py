@@ -38,6 +38,7 @@ class Toolbar:
         self.commands = commands
         self.on_hide = self.show  # the app's: its View menu entry goes along
         self.buttons: dict[str, tk.Canvas] = {}
+        self.marks: dict[str, tuple[str, str]] = {}  # a switch that is on: (theme colour, note)
         self.dividers: list[tk.Frame] = []  # one per group, by group
         self._frames: list[tk.Frame] = []
         self._drag: dict | None = None
@@ -72,6 +73,27 @@ class Toolbar:
         found = self.commands()
         return {i.key: found[i.label] for i in tb.ITEMS if i.label in found}
 
+    def mark(self, key: str, colour: str | None, note: str = "") -> None:
+        """A button in this colour of the theme, as a switch that is on; None:
+        as the others. `note` goes into its tooltip."""
+        if colour is None:
+            self.marks.pop(key, None)
+        else:
+            self.marks[key] = (colour, note)
+        if key in self.buttons:
+            self._draw_icon(key)
+
+    def _tip(self, key: str, tip: str) -> str:
+        note = self.marks.get(key, ("", ""))[1]
+        return f"{tip} · {note}" if note else tip
+
+    def _draw_icon(self, key: str, under_mouse: bool = False) -> None:
+        theme = self.theme
+        plain, accent = ("fg", "error") if under_mouse else ("muted", "muted")
+        if key in self.marks:
+            plain = accent = self.marks[key][0]
+        icons.draw(self.buttons[key], tb.BY_KEY[key].icon, self.size, theme[plain], theme[accent])
+
     # --- building --------------------------------------------------------------
 
     def build(self) -> None:
@@ -104,26 +126,24 @@ class Toolbar:
 
     def _button(self, frame: tk.Frame, key: str, entry: tuple, group: int) -> None:
         theme, size = self.theme, self.size
-        item = tb.BY_KEY[key]
         _label, keys, _seqs, command, path = entry
         button = tk.Canvas(frame, width=size, height=size, bg=theme["panel"],
                            highlightthickness=0, cursor="hand2")  # fmt: skip
+        self.buttons[key] = button
         # calm as the rest of the bar (muted, the red dot too); under the
         # mouse in the text colour and with its red
-        icons.draw(button, item.icon, size, theme["muted"], theme["muted"])
+        self._draw_icon(key)
         button.pack(side=tk.LEFT, padx=(0, 5), pady=1)
         hover_ring(button, theme)
-        button.bind("<Enter>", lambda e, b=button, i=item.icon: icons.draw(
-            b, i, size, theme["fg"], theme["error"]), add="+")  # fmt: skip
-        button.bind("<Leave>", lambda e, b=button, i=item.icon: icons.draw(
-            b, i, size, theme["muted"], theme["muted"]), add="+")  # fmt: skip
-        Tooltip(button, f"{path} · {keys}" if keys else path, theme, self.font)
+        button.bind("<Enter>", lambda e, k=key: self._draw_icon(k, True), add="+")
+        button.bind("<Leave>", lambda e, k=key: self._draw_icon(k), add="+")
+        tip = f"{path} · {keys}" if keys else path
+        Tooltip(button, lambda k=key: self._tip(k, tip), theme, self.font)
         button.bind("<ButtonPress-1>", lambda e, k=key: self._press(e, ("item", k)))
         button.bind("<B1-Motion>", self._motion)
         button.bind("<ButtonRelease-1>", lambda e, c=command: self._release(e, c))
         button.bind("<Button-3>", lambda e, k=key, g=group: self.menu(e, key=k, group=g))
         button.key, button.group = key, group
-        self.buttons[key] = button
 
     # --- dragging --------------------------------------------------------------
 

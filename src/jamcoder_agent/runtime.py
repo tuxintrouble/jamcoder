@@ -52,6 +52,8 @@ def _cache() -> Path:
 # `video` drives visuals, it makes no sound (see renardo-internals.md).
 HIDDEN_SYNTHS = ("hydra", "video")
 MAX_CHORD = 8  # pitches reported per note at most
+MAX_PARTS = 32  # messages reported per note at most
+FILE_SYNTHS = ("loop", "stretch")  # play a file whole or from a place in it
 
 
 _reported: set[tuple] = set()
@@ -147,17 +149,22 @@ def _number(value: Any, depth: int = 3) -> float | None:
     return None
 
 
+# the gap between two arguments without a comma
+_NEXT_PARAM = re.compile(r"(?<=[\w\])])\s+(?=[a-z]\w*\s*(?:=|,|\Z))")
+
+
 def scd_params(text: str) -> list[list[Any]]:
     """The arguments of a SynthDef in SuperCollider code, in order, with
     their defaults: `SynthDef(\\bass, {|amp=1, sus=1, cutoff=4000|` ->
     [["amp", 1.0], ["sus", 1.0], ["cutoff", 4000.0]]. A default that is no
-    plain number (an array, an expression) is None."""
+    plain number (an array, an expression) is None. SuperCollider needs no
+    commas: `|bus=0 freq=440|` is two as well."""
     start = text.find("|", text.find("{"))
     end = text.find("|", start + 1)
     if text.find("{") < 0 or start < 0 or end < 0:
         return []
     parts, depth, current = [], 0, ""
-    for char in text[start + 1 : end]:
+    for char in _NEXT_PARAM.sub(", ", text[start + 1 : end]):
         depth += char in "[(" and 1 or (-1 if char in "])" else 0)
         if char == "," and depth == 0:
             parts.append(current)
@@ -1162,8 +1169,9 @@ class RenardoRuntime:
 
         `n` is the player's event counter; element n modulo the length of a
         pattern is the one that sounds. The hook wraps `Player.send` once and
-        only swaps the sink afterwards. The sound always goes first: whatever
-        the sink does, the original `send` runs.
+        only swaps the sink afterwards. Whatever the sink does, the original
+        `send` runs. `beat` and `parts` say what went to SuperCollider for it
+        (`_hook_sent`).
         """
         player_class = self.namespace["Player"]
         state = player_class.__dict__.get("_ide_note_sink")
@@ -1172,8 +1180,14 @@ class RenardoRuntime:
             return
         state = [sink]
         original = player_class.send
+        making = threading.local()  # `.parts`: of the note being sent in this thread
+        try:
+            self._hook_sent(player_class, making)
+        except Exception as exc:  # notes without their parts
+            _report(exc)
 
         def send(player, *args, **kwargs):
+            note = None
             try:
                 attrs = player.__dict__
                 name = str(attrs.get("id"))
@@ -1184,13 +1198,70 @@ class RenardoRuntime:
                         "n": int(attrs.get("event_n") or 0),
                     }
                     note.update(self._note_shape(attrs, note["synth"]))
-                    state[0](note)
+                    block = attrs.get("queue_block")
+                    if block is not None:
+                        note["beat"] = round(float(block.beat), 4)
+                        note["parts"] = []
             except Exception as exc:
                 _report(exc)
-            return original(player, *args, **kwargs)
+            making.note = note
+            try:
+                return original(player, *args, **kwargs)
+            finally:
+                making.note = None
+                if note is not None:
+                    try:
+                        state[0](note)
+                    except Exception as exc:
+                        _report(exc)
 
         player_class._ide_note_sink = state
         player_class.send = send
+
+    def _hook_sent(self, player_class: Any, making: threading.local) -> None:
+        """Every message of a note, as it goes to SuperCollider (after
+        patterns, random values and vars; not what stays silent), becomes one
+        of the note's `parts`: [beats after the note, length in beats, what].
+        `what` is the MIDI note, the character of a play string, or for a file
+        (its path is the note's `file`) [from second, rate], rate 0: all of
+        it, stretched."""
+        push = player_class.push_osc_to_server
+        server = self._clock.server
+        make = server.get_bundle
+
+        def push_osc_to_server(player, packet, *args, **kwargs):
+            making.char = packet.get("degree") if isinstance(packet, dict) else None
+            making.player = player
+            return push(player, packet, *args, **kwargs)
+
+        def get_bundle(synthdef, packet, *args, **kwargs):
+            try:
+                note = getattr(making, "note", None)
+                if note is not None and "parts" in note and len(note["parts"]) < MAX_PARTS:
+                    self._note_part(note, packet, making)
+            except Exception as exc:  # the note sounds anyway
+                _report(exc)
+            return make(synthdef, packet, *args, **kwargs)
+
+        player_class.push_osc_to_server = push_osc_to_server
+        server.get_bundle = get_bundle
+
+    @staticmethod
+    def _note_part(note: dict[str, Any], packet: dict[str, Any], making: Any) -> None:
+        at = float(packet.get("delay") or 0)
+        length = float(packet["sus"]) / float(packet["beat_dur"])
+        what: Any
+        if note["synth"] in FILE_SYNTHS:
+            note["file"] = str(making.player.samples.getBuffer(int(packet["buf"])).fn)
+            whole = note["synth"] != "loop" or float(packet.get("beat_stretch") or 0) > 0
+            what = [0.0, 0.0] if whole else [round(float(packet["pos"]), 4),
+                                             round(float(packet["rate"]), 4)]  # fmt: skip
+        elif note["synth"] in SAMPLE_SYNTHS:
+            what = str(making.char)
+        else:
+            freq = float(packet["freq"])
+            what = round(69 + 12 * math.log2(freq / 440), 2) if freq > 0 else 0.0
+        note["parts"].append([round(at, 4), round(length, 4), what])
 
     def install_osc_tap(self, sink: Callable[[Any], None]) -> None:
         """Show what goes to SuperCollider: `sink(message)` after every send of
@@ -1392,6 +1463,15 @@ class RenardoRuntime:
         found = getattr(self, "_meters", None)
         if found is not None:
             found.switch(on)
+
+    def watch_picture(self, kind: str, players: frozenset[str]) -> None:
+        found = getattr(self, "_meters", None)
+        if found is not None:
+            found.switch_picture(kind, players)
+
+    def pictures(self, kind: str) -> dict[str, list[int]]:
+        found = getattr(self, "_meters", None)
+        return found.take_pictures(kind) if found is not None else {}
 
     def levels(self) -> dict[str, list[float]]:
         found = getattr(self, "_meters", None)

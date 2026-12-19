@@ -20,6 +20,7 @@ from collections.abc import Callable
 from . import menu_guard
 from . import player_params as pp
 from .grid_view import BLINK_MS
+from .meter_scale import level_of
 from .page_bar import PageBar
 from .view_style import HALF, HEAD_FONT, PAD, VALUE_FONT
 from .view_tabs import view_tabs
@@ -385,13 +386,10 @@ class PlayerPanel(tk.Frame):
                 cell["mark"].place_forget()
 
     def show_levels(self, levels: dict[str, list[float]]) -> None:
-        """{player: [peak, rms]}: the strip's bar, the loudest of its players."""
+        """{player: [peak, rms]}: the strip's bar, a group's players together."""
         column = getattr(self, "_column", None) or {}
         names = column.get("players") or [column.get("name")]
-        found = [levels[n] for n in names if n in levels]
-        self.strip.show_level(
-            max((p for p, _r in found), default=0.0), max((r for _p, r in found), default=0.0)
-        )
+        self.strip.show_level(*level_of(levels, names))
 
     def show_strip(self, column: dict | None, player: dict | None) -> None:
         self._column, self._player = column, player
