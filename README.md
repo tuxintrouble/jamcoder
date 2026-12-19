@@ -44,6 +44,14 @@ Linux and Windows are in use; macOS is untested, reports are welcome. [PyPI, zip
 
 Playing notes light up in the code. Add a comment such as `# [punchcard]` or `# [spectrum]` and the music is drawn below its line.
 
+### Write fast, without mistakes
+
+![Completion offers the synths that fit](docs/images/completion.png)
+
+- **Completion** knows Renardo's synths, samples, effects, scales and parameters.
+- **The linter** underlines mistakes while you type, such as an unknown synth or parameter, and the status line says what is wrong.
+- **Macros and snippets** turn a few letters into code: `:lin200-4000/16` and `Tab` becomes `linvar([200, 4000], 16)`, `Ctrl+K` offers whole beats and basslines. Add your own.
+
 ### Mix and shape
 
 ![The mixer below the code](docs/images/view_mixer.png)
@@ -68,7 +76,7 @@ Show your code with camera, video and messages on the projector, record the show
 
 **Live Coding Music with Renardo and JamCoder** is a complete, free handbook, suitable for beginners: from the first beat through sound design, harmony and recipes for techno, ambient, trance, jungle and synthwave to your own set on stage. No knowledge of programming or music theory needed.
 
-**[Read it in English (PDF)](docs/pdf/Learn-Live-Coding-2.4.pdf)** · **[Auf Deutsch lesen (PDF)](docs/pdf/Lerne-Live-Coding-2.4.pdf)**
+**[Read it in English (PDF)](docs/pdf/Learn-Live-Coding-2.5.pdf)** · **[Auf Deutsch lesen (PDF)](docs/pdf/Lerne-Live-Coding-2.5.pdf)**
 
 Also: [user manual](docs/manual.md) · [short tutorial](docs/tutorial.md) · [connect your own controller](docs/devices.md) · lessons in the program under Help > Tutorials
 
