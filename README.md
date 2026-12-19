@@ -12,7 +12,7 @@
 
 **A live coding audio workstation.** It plays [Renardo](https://renardo.org/), the Python library for making music with code (the successor of FoxDot). JamCoder helps you learn Renardo, play it on stage and jam with friends.
 
-> **New to live coding?** The free book *Live Coding Music with Renardo and JamCoder* takes you from your first line of code to the stage: [Learn-Live-Coding-2.3.pdf](docs/pdf/Learn-Live-Coding-2.3.pdf) (English) · [Lerne-Live-Coding-2.3.pdf](docs/pdf/Lerne-Live-Coding-2.3.pdf) (Deutsch)
+> **New to live coding?** The free book *Live Coding Music with Renardo and JamCoder* takes you from your first line of code to the stage: [Learn-Live-Coding-2.4.pdf](docs/pdf/Learn-Live-Coding-2.4.pdf) (English) · [Lerne-Live-Coding-2.4.pdf](docs/pdf/Lerne-Live-Coding-2.4.pdf) (Deutsch)
 
 ![The JamCoder window](docs/images/window.png)
 
@@ -82,7 +82,7 @@ One person hosts a session and lets the others in over the network. Everyone edi
 
 ![The mixer](docs/images/view_mixer.png)
 
-The mixer (`F6`) gives every player a strip with fader, pan, level meter and mute; Player (`F7`) puts the parameters your code gives the player at the cursor on knobs, and turning one writes the number into the line; the controls (`Shift+F7`) keep the parameters you choose in place. The mix and the controls are saved in the set itself, as lines of code. They all work with the mouse, and a Korg nanoKONTROL2 works them out of the box; the views say which device works which of them.
+The mixer (`F6`) gives every player a strip with fader, pan, level meter and mute; Player (`F7`) puts the parameters your code gives the player at the cursor on knobs, and turning one writes the number into the line; the controls (`Shift+F7`) keep the parameters you choose in place. The mix and the controls are saved in the set itself, as lines of code. They all work with the mouse, and with a MIDI fader box (a Korg nanoKONTROL2 out of the box, others with a small device file); the views say which device works which of them.
 
 **Bring your own controller.** Any other MIDI controller with knobs, faders, buttons or pads works too: a small device file says which numbers it sends and what they do ([Describe your own controller](docs/devices.md)).
 
@@ -90,13 +90,13 @@ Play a MIDI keyboard (or the on-screen piano, `F9`) and record what you play str
 
 **Play your hardware.** `m1 >> MidiOut([0, 2, 4], channel=0)` plays a hardware synth, a drum machine or a DAW on the same clock; `midi_out(amsynth=0, helm=1)` in the set says which channel goes where.
 
-**Several devices at once.** A nanoKONTROL2, an APC mini and a keyboard can play together. In the settings every MIDI input gets a role, and JamCoder starts the device as soon as it is plugged in, without a line of code. Each device gets the modes it is there for (mixer, player, controls, launcher), and picks up a value only when it reaches it, so nothing jumps. `Ctrl+L` learns any knob for any parameter.
+**Several devices at once.** A fader box, a grid controller and a keyboard can play together. In the settings every MIDI input gets a role, and JamCoder starts the device as soon as it is plugged in, without a line of code. Each device gets the modes it is there for (mixer, player, controls, launcher), and picks up a value only when it reaches it, so nothing jumps. `Ctrl+L` learns any knob for any parameter.
 
 ### Launch clips
 
 ![The launcher: scenes as headings in the code, the groove playing](docs/images/launcher_scenes.png)
 
-The launcher (`F8`) shows your set as a grid: every player is a column, every variation a row, lit while it plays. A click runs the block at the next bar; `# [scene chorus]` headings make rows into scenes. Mark a block with `# [1]` and `Alt+1` runs it too. An Akai APC mini mk2 (or, experimental, a Novation Launchpad X or Mini MK3) launches the same grid from its pads. The lesson "Launcher" (Help > Tutorials) starts with it.
+The launcher (`F8`) shows your set as a grid: every player is a column, every variation a row, lit while it plays. A click runs the block at the next bar; `# [scene chorus]` headings make rows into scenes. Mark a block with `# [1]` and `Alt+1` runs it too. A grid controller launches the same grid from its pads: an Akai APC mini mk2 out of the box, a Novation Launchpad X or Mini MK3 experimentally, others with a device file. The lesson "Launcher" (Help > Tutorials) starts with it.
 
 ### Loop and cut audio
 
@@ -176,8 +176,8 @@ JamCoder is developed on Linux and runs on Windows. macOS has not been tried yet
 
 | | |
 | --- | --- |
-| [Learn-Live-Coding-2.3.pdf](docs/pdf/Learn-Live-Coding-2.3.pdf) | **the book** *Live Coding Music with Renardo and JamCoder*, for beginners from about 15: the basics, sound design, recipes for techno, ambient, trance, jungle and synthwave, practising and performing |
-| [Lerne-Live-Coding-2.3.pdf](docs/pdf/Lerne-Live-Coding-2.3.pdf) | the same book in German (the original) |
+| [Learn-Live-Coding-2.4.pdf](docs/pdf/Learn-Live-Coding-2.4.pdf) | **the book** *Live Coding Music with Renardo and JamCoder*, for beginners from about 15: the basics, sound design, recipes for techno, ambient, trance, jungle and synthwave, practising and performing |
+| [Lerne-Live-Coding-2.4.pdf](docs/pdf/Lerne-Live-Coding-2.4.pdf) | the same book in German (the original) |
 | [User manual](docs/manual.md) ([PDF](docs/pdf/JamCoder-Manual.pdf)) | every part of the program and all its keys |
 | [Short tutorial](docs/tutorial.md) | the main ideas on a few pages |
 

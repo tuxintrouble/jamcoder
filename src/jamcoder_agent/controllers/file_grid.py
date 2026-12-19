@@ -1,4 +1,4 @@
-"""A pad controller from a device file's `launcher` part (device_files.py):
+"""A grid controller from a device file's `launcher` part (device_files.py):
 the same as a GridController subclass written in Python, without writing
 one. Runs in the Renardo process; stdlib and launch_grid only.
 

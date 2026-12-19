@@ -139,7 +139,7 @@ def test_a_synth_colon_preset_becomes_the_call(app):
     tab.accept_completion()
     pump(app)
     assert tab.get_text().startswith(
-        "# bass:dirty\nb1 >> bass([0, 0, 3, 4], dur=1/2, amp=0.7, oct=4, shape"
+        "# bass:dirty\nb1 >> bass([0, 0, 3, 4], dur=1/2, amp=0.2, oct=5, shape"
     )
     tab.set_text("")
     type_text(app, "p2 >> pluck:nonsense")

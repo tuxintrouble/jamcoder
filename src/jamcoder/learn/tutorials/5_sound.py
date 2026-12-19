@@ -31,7 +31,7 @@ p1 >> pluck([0, 2, 4, 7], dur=1, echo=0.25)
 # chop cuts a note into pieces, shape drives it into distortion.
 p1 >> pads([0, 4], dur=2, chop=4)
 
-p1 >> bass([0, 0, 3, 4], dur=1/2, shape=0.5)
+p1 >> bass([0, 0, 3, 4], dur=1/2, amp=0.2, shape=0.5)
 
 # Every keyword takes a pattern or a var, as the notes do.
 p1 >> pluck([0, 2, 4, 7], dur=1/4, lpf=linvar([500, 5000], 8), room=[0, 0.6])

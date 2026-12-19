@@ -1001,7 +1001,7 @@ class SettingsDialog(_Form):
                 fg=colour,
                 font=(UI_FONT_FAMILY, UI_FONT_SIZE),
             ).grid(row=number // 7, column=number % 7, sticky="w", padx=(0, 10))
-        self.row("colours", swatches, "on screen and on pad controllers", keep=True)
+        self.row("colours", swatches, "on screen and on grid controllers", keep=True)
 
     def _check_colours(self) -> None:
         bad = track_colours.bad_lines(self.colour_rules.get("1.0", "end-1c"))

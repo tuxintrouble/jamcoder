@@ -1,4 +1,4 @@
-"""Pad controllers for JamCoder's launcher, any make (runs in the Renardo process).
+"""Grid controllers for JamCoder's launcher, any make (runs in the Renardo process).
 
 A grid of pads launches the clips of the IDE's launcher grid (a column per
 player, its blocks as rows, see jamcoder/launcher.py). Buttons along one

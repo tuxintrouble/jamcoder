@@ -9,7 +9,7 @@ Clock.bpm = 120
 # Four players ...
 d1 >> play("x-o-")
 d2 >> play("-", dur=1/4, amp=0.4)
-b1 >> bass([0, 0, 3, 4], dur=1/2, amp=0.6)
+b1 >> bass([0, 0, 3, 4], dur=1/2, amp=0.2)
 p1 >> pluck([0, 2, 4, 7], dur=1/4, amp=0.5)
 
 # ... and two groups. The name is yours.
@@ -53,7 +53,7 @@ drums.iterate(2)
 drums.iterate(0)
 
 # The voices again.
-b1 >> bass([0, 0, 3, 4], dur=1/2, amp=0.6)
+b1 >> bass([0, 0, 3, 4], dur=1/2, amp=0.2)
 p1 >> pluck([0, 2, 4, 7], dur=1/4, amp=0.5)
 
 # See the group: the drums' sound added up, as you hear it. The comment

@@ -9,7 +9,7 @@
 # Some players to mix.
 d1 >> play("x-o-")
 d2 >> play(" * *", amp=0.6)
-b1 >> bass([0, 0, 3, 4], dur=1/2)
+b1 >> bass([0, 0, 3, 4], dur=1/2, amp=0.2)
 p1 >> pluck([0, 2, 4, 7], dur=1/4, amp=0.6)
 
 # F6: a strip per player, in the order they appear in the text. The fader

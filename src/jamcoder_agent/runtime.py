@@ -1613,7 +1613,7 @@ class RenardoRuntime:
         from .controllers import mapped
 
         controllers.set_roles(roles)
-        # pad controllers are in both lists, devices with controls only in the second
+        # grid controllers are in both lists, devices with controls only in the second
         for device in {*controllers.devices().values(), *mapped.devices}:
             try:
                 getattr(device, "tell_mode", lambda: None)()
@@ -1627,7 +1627,7 @@ class RenardoRuntime:
 
     def name_devices(self) -> None:
         """The names live code reaches the views and devices by: jcmidi,
-        jcmix, jcpar, jcctl, jclaunch, jckey, and a pad controller's free faders
+        jcmix, jcpar, jcctl, jclaunch, jckey, and a grid controller's free faders
         (apf) when it does not mix. Only where the name is free or still
         holds what was put there before; never over the set's. All are
         longer than two characters, so they hide none of Renardo's players."""
@@ -1726,7 +1726,7 @@ class RenardoRuntime:
         return self._keyboard().record(action, click=click)
 
     def set_launch_hook(self, hook: Callable[[dict], None]) -> None:
-        """A press on a pad controller (launch_grid) goes to the IDE."""
+        """A press on a grid controller (launch_grid) goes to the IDE."""
         importlib.import_module(controllers.ALIASES["launch_grid"]).set_launch_hook(hook)
         controllers.set_namer(self._name_of)
 

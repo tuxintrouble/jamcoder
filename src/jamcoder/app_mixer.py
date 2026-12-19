@@ -30,7 +30,7 @@ class MixerViewPart:
     _mix_columns: list | None = None  # as the last `mixer` event had them
     _mix_bank: int = 0  # the bank a device chose last
     _mix_width: int = 8  # how many strips that device's bank has
-    _pad_page: int | None = None  # the pad controller's page of columns
+    _pad_page: int | None = None  # the grid controller's page of columns
 
     def _close_mixer_view(self) -> None:
         if self.mixer_view is not None:

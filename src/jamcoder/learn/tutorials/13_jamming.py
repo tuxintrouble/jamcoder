@@ -19,7 +19,7 @@ chords = var([0, 5, 2, 6], 4)
 d1 >> play("x-o-")
 
 # ... one the bass; it follows the chords, so it fits whatever they are ...
-b1 >> bass(chords, dur=PDur(3, 8), amp=0.7)
+b1 >> bass(chords, dur=PDur(3, 8), amp=0.2)
 
 # ... one the room behind ...
 p1 >> pads(chords + (0, 2, 4), dur=4, amp=0.4)

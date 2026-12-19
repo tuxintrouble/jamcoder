@@ -63,7 +63,7 @@ class PanelPart:
         self._controller_state = states.get(self._controller_name)
         self._grid_areas_changed()
         offset = state.get("offset") if state.get("kind") == "grid" else None
-        if offset and offset[0] != self._pad_page:  # a pad controller moved its columns
+        if offset and offset[0] != self._pad_page:  # a grid controller moved its columns
             self._pad_page = offset[0]
             self.device_bank(int(offset[0]))
         self._show_midi()

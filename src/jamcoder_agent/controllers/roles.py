@@ -169,7 +169,7 @@ def _read_by_code(port: str) -> bool:
 
 def _make(role: str, port: str) -> Any:
     """The device for a port: its device file says whether it has pads (a
-    launcher part: a pad controller) or controls (a MappedDevice)."""
+    launcher part: a grid controller) or controls (a MappedDevice)."""
     if kind(role) == DEVICE:
         from . import device_files, jcmix, mapped
 

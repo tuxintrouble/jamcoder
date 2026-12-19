@@ -26,7 +26,7 @@ d1 >> play("x-o-", spack=[0, 1])
 # beats from a bar on, inaudibly beside the music. path="x" puts the file
 # into the JamCoder pack as character x; the console (F4) says when it is
 # written.
-b1 >> bass([0, 0, 3, 4], dur=1/2)
+b1 >> bass([0, 0, 3, 4], dur=1/2, amp=0.2)
 p1 >> pluck([0, 2, 4, 7], dur=1/4, amp=0.6)
 
 bounce(b1, p1, dur=4, filename="riff.wav", path="loops")

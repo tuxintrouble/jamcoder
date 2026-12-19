@@ -22,7 +22,7 @@ d1 >> play("x   ", sample=2, amp=0.9)  # [kick]
 
 d2 >> play("  - ", amp=0.4)  # [hat]
 
-b1 >> bass([0, 0, 0, -2], dur=2, amp=0.6)  # [bass long]
+b1 >> bass([0, 0, 0, -2], dur=2, amp=0.2)  # [bass long]
 
 l1 >> pluck([0, 4, 7, 4], dur=1, amp=0.3, room=0.6)  # [pluck slow]
 
@@ -36,7 +36,7 @@ d1 >> play("x-o-x-o-", sample=2, amp=1)  # [groove]
 
 d2 >> play("[--]-[--]-", amp=0.5, pan=[-0.4, 0.4])  # [hats]
 
-b1 >> bass([0, 0, 3, 4, 0, 0, 5, 4], dur=1/2, amp=0.8)  # [bass run]
+b1 >> bass([0, 0, 3, 4, 0, 0, 5, 4], dur=1/2, amp=0.2)  # [bass run]
 
 l1 >> pluck([0, 2, 4, 7, 4, 2], dur=1/4, amp=0.4)  # [arp]
 
@@ -48,7 +48,7 @@ d1 >> play("x       ", sample=2, amp=0.7)  # [one]
 
 d2 >> play("        [--]----", amp=0.5)  # [roll]
 
-b1 >> bass([0, -3], dur=4, amp=0.7)  # [bass drop]
+b1 >> bass([0, -3], dur=4, amp=0.2)  # [bass drop]
 
 l1 >> pluck([7, 4, 2, 0], dur=1/2, amp=0.4, lpf=linvar([800, 4000], 16))  # [sweep]
 

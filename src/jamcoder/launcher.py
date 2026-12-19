@@ -1,5 +1,5 @@
 """The launcher: blocks of code run from buttons, keys and pads (no Tk,
-unit-tested). How it is used: docs/manual.md (launcher, pad controllers).
+unit-tested). How it is used: docs/manual.md (launcher, grid controllers).
 
 A block is everything between two blank lines, as for Ctrl+Enter. A comment
 in brackets anywhere in it marks it, on a line of its own above the players

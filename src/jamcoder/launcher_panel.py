@@ -2,7 +2,7 @@
 tab's whole grid without a device, as many columns and rows as there are,
 behind scroll bars.
 
-A head per column (its player), a pad per clip as a pad controller lights
+A head per column (its player), a pad per clip as a grid controller lights
 it (blinking while it waits for the bar), a scene button per row, a stop
 button under each column (at the bar, Shift: mute) and one under the
 scenes for all. Shift+click does the other thing, as the device's shift

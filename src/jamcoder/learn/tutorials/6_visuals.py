@@ -16,11 +16,11 @@ d1 >> play("x-o[--]", amp=0.8)  # [punchcard]
 # A number is the length in beats, 1 to 64. Here 16: the variation that
 # comes every 8 beats shows twice.
 # [punchcard b1 16]
-b1 >> bass([0, 0, 3, 4], dur=1/2, amp=0.6).every(8, "reverse")
+b1 >> bass([0, 0, 3, 4], dur=1/2, amp=0.2).every(8, "reverse")
 
 # The same player in two blocks still has one strip. It shows whichever
 # block plays: run this one, then the one above.
-b1 >> bass([0, 7], dur=1, amp=0.6)
+b1 >> bass([0, 7], dur=1, amp=0.2)
 
 # The spectrum shows how loud each range is, from 40 Hz at the bottom to
 # 16 kHz at the top. Both pictures at once, also for several players:
@@ -35,7 +35,7 @@ k1.hpf = 800
 # How loud it is, and its wave: two periods of the sound now. Run the bass,
 # then the second line: the drive bends the wave and lifts the level.
 # [scope level b1]
-b1 >> bass([0, 3], dur=2, amp=0.5)
+b1 >> bass([0, 3], dur=2, amp=0.2)
 
 b1.drive = 0.3
 

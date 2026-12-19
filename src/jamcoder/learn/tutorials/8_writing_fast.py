@@ -19,9 +19,9 @@ d1 >> play("<x x x x >< - - - -><  *   * >")
 # pluck:yourname from then on. F2, tab synths, plays every preset.
 
 # Effects for any synth: where an argument goes, : and a name.
-#     b1 >> bass([0, 0, 3, 4], dur=1/2, :dub      then Tab
+#     b1 >> bass([0, 0, 3, 4], dur=1/2, amp=0.2, :dub      then Tab
 # Also :space, :lofi, :dirt; :dry takes them off again.
-b1 >> bass([0, 0, 3, 4], dur=1/2, echo=0.5, echotime=0.75, room=0.6, mix=0.4, lpf=2500)
+b1 >> bass([0, 0, 3, 4], dur=1/2, amp=0.2, echo=0.5, echotime=0.75, room=0.6, mix=0.4, lpf=2500)
 
 # Chords by name in a note list, in the line's scale: C, Am7, Fmaj7, G7 …
 #     p2 >> pads([:C   Tab   , :F   Tab   , :G   Tab   , :Am7   Tab

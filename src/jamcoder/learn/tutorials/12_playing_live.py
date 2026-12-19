@@ -6,13 +6,13 @@
 
 Clock.bpm = 120
 d1 >> play("x-o-")
-b1 >> bass([0, 0, 3, 4], dur=1/2)
+b1 >> bass([0, 0, 3, 4], dur=1/2, amp=0.2)
 p1 >> pluck([0, 2, 4, 7], dur=1/4, amp=0.5)
 
 # --- Change ------------------------------------------------------------------
 
 # Ctrl+Alt+Enter runs a card at the next bar, so changes land on the one.
-b1 >> bass([0, 0, 5, 4], dur=1/2)
+b1 >> bass([0, 0, 5, 4], dur=1/2, amp=0.2)
 
 # Ctrl+E on a value (put the cursor on 0.5) opens a slider: drag it, or
 # ↑ ↓, and the player follows while it plays.

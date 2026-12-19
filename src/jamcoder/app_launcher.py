@@ -10,7 +10,7 @@ from .editor import EditorTab
 from .editor_shared import CLIP_MARK
 from .launcher_panel import LauncherPanel
 
-GRID_KINDS = ("grid",)  # pad controllers (launch_grid.py)
+GRID_KINDS = ("grid",)  # grid controllers (launch_grid.py)
 LAUNCH_TICK_MS = 120  # how often the grid's lights are worked out
 
 
@@ -43,7 +43,7 @@ class LauncherPart:
         self._jcmix_bound = dict(bound)
 
     def _view_grid(self, tab: EditorTab) -> launcher.Grid:
-        """The grid the views show (launcher, mixer): a pad controller's, with
+        """The grid the views show (launcher, mixer): a grid controller's, with
         its strips bound in code, else the text's as it maps by itself."""
         if (self._controller_state or {}).get("kind") in GRID_KINDS:
             return self._grid(tab)  # the one chosen

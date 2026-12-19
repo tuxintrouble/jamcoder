@@ -19,7 +19,7 @@ p1 >> pluck([0, [2, 3], (4, 6)], dur=1/2)
 p1 >> pluck(P[0, 2, 4] + [0, 1], dur=1/2)
 
 # Ready-made patterns: PDur spreads 3 hits over 8 steps.
-b1 >> bass([0, 3, 4], dur=PDur(3, 8))
+b1 >> bass([0, 3, 4], dur=PDur(3, 8), amp=0.2)
 
 # PRand picks at random, PRange counts: 0, 1, 2 … 7.
 p1 >> pluck(PRand([0, 2, 4, 7]), dur=1/4, amp=0.6)

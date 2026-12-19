@@ -3,7 +3,7 @@
 # Notes from keys sound at once, not 0.25 s later like a pattern: Renardo plans
 # patterns ahead, a key cannot wait. No keyboard at hand? F9 opens one on the
 # screen: A S D F … are white keys, W E T … black ones, ← → the octave.
-# The status line says "keys: pluck · Keystation" while a keyboard plays.
+# The status line says "keys: pluck" and the name of the keyboard that plays.
 
 # Switch the keyboard on with a sound. A MIDI keyboard is found by itself
 # (another one: Tools > Settings, page Devices, set it to "keyboard"). Play a few notes now.
@@ -33,8 +33,8 @@ jckey.stats()
 # can steer the players instead: lesson "Controllers".
 
 # Record. Start a beat, then press Space in the keyboard window (F9)
-# or REC on the nanoKONTROL2: a click counts in up to the next bar.
-# Play, then Space or REC again: your take is pasted below the cursor as
+# or the record button of a fader box: a click counts in up to the next bar.
+# Play, then Space or the button again: your take is pasted below the cursor as
 # k1 >> keys([...], dur=[...], ...), in the sound you played. Ctrl+Enter loops it.
 # Grid: 1/4 puts the notes on sixteenths, "off" keeps your timing (to 1/48 beat).
 d1 >> play("x-o-")

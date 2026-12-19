@@ -6,7 +6,7 @@
 chords = var([0, 3, 4, 2], 4)
 
 # Several players can follow the same var.
-b1 >> bass(chords, dur=PDur(3, 8))
+b1 >> bass(chords, dur=PDur(3, 8), amp=0.2)
 p1 >> pluck(chords + [0, 2, 4], dur=1/2, amp=0.6)
 
 # A filter that opens and closes over 16 beats.

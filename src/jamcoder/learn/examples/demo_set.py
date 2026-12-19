@@ -3,7 +3,7 @@
 # A small set to try JamCoder with: drums, bass, chords and a lead.
 # F6 shows the mixer, a strip per player; F7 the player, a knob per
 # parameter of the player at the cursor: turning one writes the number into
-# the line. A controller (a nanoKONTROL2, say, a "device" with the modes
+# the line. A controller (a fader box, say, a "device" with the modes
 # mixer and player ticked in Tools > Settings, page Devices) moves the same
 # faders and knobs.
 
@@ -44,7 +44,7 @@ d2 >> play("  o ", room=0.25, sample=2)
 d3 >> play("--[--]-", room=0.25, phaser=0)
 
 # ---- bass, chords and lead: strips 4 to 6 -----------------------------------
-b1 >> bass(P[0, 0, 3, 4], dur=1/2, oct=4, lpf=900)
+b1 >> bass(P[0, 0, 3, 4], dur=1/2, oct=5, amp=0.2, lpf=900)
 
 p1 >> pads(chords[0], dur=4, sus=4, room=0.25)
 

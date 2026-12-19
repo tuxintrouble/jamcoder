@@ -51,7 +51,7 @@
 # #! comment      keeps the line off the projection (F5)
 # Ctrl+Tab        next tab (Ctrl+Shift+Tab back)   Ctrl+1 … Ctrl+9  a tab directly
 
-# Launcher (Alt+1 … Alt+0, the pads of an APC mini, the grid with F8)
+# Launcher (Alt+1 … Alt+0, the pads of a grid controller, the grid with F8)
 # d1 >> play("x-o-")  # [1 groove green @2]   number, label, colour, row
 # # [scene chorus]      the blocks below, up to the next one: one launcher row
 # # [scene drop keep h1] launching it stops players without a block, but h1

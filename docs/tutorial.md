@@ -58,7 +58,7 @@ Clock.bpm = 110
 
 d1 >> play("x-o-")
 
-b1 >> bass([0, 0, 3, 4], dur=1/2)
+b1 >> bass([0, 0, 3, 4], dur=1/2, amp=0.2)
 ```
 
 These are three blocks. Put the cursor in one of them and press:
@@ -117,10 +117,12 @@ Root.default = 2                # the scale starts two semitones higher (D)
 p1 >> pluck([0, 2, 4], scale=Scale.majorPentatonic)   # only this player
 ```
 
-`oct` moves a player by octaves. `5` is the middle; a bass sits at `3` or `4`.
+`oct` moves a player by octaves. `5` is the middle. The bass synths (`bass`, `sawbass`, `jbass`) already sound two octaves lower by themselves, so they stay at `5`. `bass` is also loud: `amp=0.2` is usually enough.
 
 ```python
-b1 >> bass([0, 3, 4], oct=4)
+p1 >> pluck([0, 2, 4], oct=6)    # an octave higher
+
+b1 >> bass([0, 3, 4], oct=5, amp=0.2)
 ```
 
 ## 6. Rhythm and durations
@@ -135,7 +137,7 @@ p1 >> pluck([0, 2, 4, 7], dur=[1, 1/2, 1/2])  # long, short, short
 
 Notes and durations are two separate lists, each repeating on its own. Four notes against three durations take twelve steps to line up again. Much of the life in a pattern comes from such lists of different lengths.
 
-`sus` is how long a note sounds, independent of the step. `dur=1, sus=1/4` gives short notes with gaps; `sus=2` lets notes overlap.
+`sus` is how long a note sounds, in beats and independent of the step (the length of the note, not the sustain level of a synth's envelope). `dur=1, sus=1/4` gives short notes with gaps; `sus=2` lets notes overlap.
 
 A rest is a note that is not played. `rest(1)` in the list of durations waits for a beat:
 
@@ -299,7 +301,7 @@ A pattern moves one step per note. A **time variable** changes with the clock, w
 ```python
 chords = var([0, 3, 4, 2], 4)          # a new root every 4 beats
 
-b1 >> bass(chords, dur=PDur(3, 8))
+b1 >> bass(chords, dur=PDur(3, 8), amp=0.2)
 p1 >> pads(chords + (0, 2, 4), dur=4)  # both follow the same progression
 ```
 
@@ -329,7 +331,7 @@ A set lives from change. These are the common tools, from small to large:
 - **`follow`** makes one player play what another plays:
 
   ```python
-  b1 >> bass([0, 3, 4, 2], dur=4)
+  b1 >> bass([0, 3, 4, 2], dur=4, amp=0.2)
   p1 >> pluck(dur=1/2).follow(b1) + [0, 2, 4]
   ```
 
@@ -445,7 +447,7 @@ d2 >> play("  o   o ", amp=0.8)
 d3 >> play("-", dur=1/4, amp=0.5)
 
 # ---- bass ----
-b1 >> bass(chords, dur=PDur(3, 8), oct=4)
+b1 >> bass(chords, dur=PDur(3, 8), oct=5, amp=0.2)
 
 # ---- chords and lead ----
 p1 >> pads(chords + (0, 2, 4), dur=4, room=0.5, mix=0.3)
@@ -484,7 +486,7 @@ A few habits that make playing live calmer:
 - **Listen first.** With headphones on a second output, `Alt+Shift+Enter` runs a block into the cue: only you hear it. `Ctrl+Shift+H` then puts the player into the hall.
 - **Get back.** After a stop or panic, `Ctrl+F10` starts again what played, at the next bar.
 
-For hands-on control, the mixer (`F6`), Player (`F7`) and the controls (`Shift+F7`) put volume, mute and every parameter on faders and knobs, with the mouse or a MIDI controller such as the nanoKONTROL2 (the built-in lessons "Mixer, Player and Controls" and "Controllers"). Any other controller with knobs, faders, buttons or pads gets the same with a small device file (lesson "Controllers"). A keyboard can be played and recorded into the set (lesson "Keyboard"), the launcher (`F8`, or the pads of an APC mini) starts your blocks as clips and whole scenes (lesson "Launcher"), a `MidiOut` player plays a hardware synth (lesson "Playing MIDI instruments"), and several devices work together (lesson "Controllers"). The looper (`Shift+F11`) records your audio input as a loop in time, and the sample editor (`Shift+F8`) cuts and slices it; `a1 >> audioin(dur=4)` plays the input live, with effects. `Shift+F12` records your set, sound or video, and `F5` shows the code big for the audience (lines with a `#!` comment stay private). Lessons 14 and 15 go through writing fast and playing the set.
+For hands-on control, the mixer (`F6`), Player (`F7`) and the controls (`Shift+F7`) put volume, mute and every parameter on faders and knobs, with the mouse or a MIDI fader box (the built-in lessons "Mixer, Player and Controls" and "Controllers"). Any other controller with knobs, faders, buttons or pads gets the same with a small device file (lesson "Controllers"). A keyboard can be played and recorded into the set (lesson "Keyboard"), the launcher (`F8`, or the pads of a grid controller) starts your blocks as clips and whole scenes (lesson "Launcher"), a `MidiOut` player plays a hardware synth (lesson "Playing MIDI instruments"), and several devices work together (lesson "Controllers"). The looper (`Shift+F11`) records your audio input as a loop in time, and the sample editor (`Shift+F8`) cuts and slices it; `a1 >> audioin(dur=4)` plays the input live, with effects. `Shift+F12` records your set, sound or video, and `F5` shows the code big for the audience (lines with a `#!` comment stay private). Lessons 14 and 15 go through writing fast and playing the set.
 
 ## 18. Jamming together
 

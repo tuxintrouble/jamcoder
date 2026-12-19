@@ -122,7 +122,7 @@ SOFT_KEYS = ("stop", "solo", "mute", "arm", "select")
 
 
 def launcher(data: Any, name: str, columns: int) -> dict:
-    """The pads, stop and scene buttons, shift, faders of a pad controller:
+    """The pads, stop and scene buttons, shift, faders of a grid controller:
 
         {"rows": 8,
          "pads": {"note": {"first": 56, "column": 1, "row": -8}},  # row 1 at the top

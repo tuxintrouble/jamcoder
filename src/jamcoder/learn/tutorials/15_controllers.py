@@ -1,6 +1,6 @@
 # 15 · Controllers
 #
-# A nanoKONTROL2 to mix, an APC mini to launch, a keyboard to play: they
+# A fader box to mix, a grid controller to launch, a keyboard to play: they
 # run together, and none of them needs a line of code. Each one moves what
 # the views show (lessons "Mixer, Player and Controls" and "Launcher").
 # Then the other way: a knob of any controller in your code.
@@ -8,28 +8,29 @@
 
 # Tools > Settings, page Devices, lists every MIDI input. Say what each is;
 # a "device" gets a tick for each mode (JamCoder suggests them):
-#   nanoKONTROL2   device: mixer, player, controls   CYCLE goes round them
-#   APC mini mk2   device: mixer, launcher            pads launch, faders mix
-#   Keystation     keyboard                           plays the keyboard's synth
+#   fader box        device: mixer, player, controls   its mode button goes round them
+#   grid controller  device: mixer, launcher           pads launch, faders mix
+#   MIDI keyboard    keyboard                          plays the keyboard's synth
+# Known at once: nanoKONTROL2, APC mini mk2, Launchpad X and Mini MK3.
 # JamCoder starts each one when it is plugged in, and again after a restart.
 # A control takes over a value only when it reaches it: nothing jumps.
 
 # Some players to work with.
 d1 >> play("x-o-")
-b1 >> bass([0, 0, 3, 4], dur=1/2)
+b1 >> bass([0, 0, 3, 4], dur=1/2, amp=0.2)
 p1 >> pluck([0, 2, 4, 7], dur=1/4, amp=0.6, lpf=1200)
 
-# Both mixers move the same strips: fader 1 of the nanoKONTROL2 and of the
-# APC mini, and the first strip on screen, are one volume.
+# Both mixers move the same strips: fader 1 of the fader box and of
+# the grid controller, and the first strip on screen, are one volume.
 jcmix.strips(d1, b1, p1)
 
-# On an APC mini the launcher's buttons are on the device: shift with the
-# four right buttons below (▲ ▼ ◀ ▶) shows the next 8 columns or rows, shift
+# A grid controller has the launcher's buttons too. On an APC mini, shift with
+# the four right buttons below (▲ ▼ ◀ ▶) shows the next 8 columns or rows, shift
 # with the first four chooses the mode, as printed on them: Volume (mixer),
 # Pan (the mixer's faders on pan), Send (controls), Device (player).
 # The pads launch in every mode; the faders follow it.
 
-# Another controller as a device (faders, pads, a mode button)? Describe it
+# A model JamCoder does not know (faders, pads, a mode button)? Describe it
 # in a device file, no code: the manual's page "Describe your own
 # controller". Save it, and JamCoder takes it at once.
 
@@ -57,7 +58,7 @@ jcmidi.note(39, ch=10).start(b1, bar=True)  # stops it, or starts it again at th
 l4 >> pluck([0, 2, 4, 7], dur=1/2, room=jcmidi.cc(20).toggle().f(0, 0.8))
 
 # Two devices send the same number? Name the device (part of its name)
-# and, if needed, the channel: jcmidi.cc(74, "MiniLab", ch=2).
+# and, if needed, the channel: jcmidi.cc(74, "fader", ch=2).
 
 # Devices steer each other's players. The keyboard's volume fader (CC 7)
 # sets how loud the keyboard plays, full until you move it; here it sets

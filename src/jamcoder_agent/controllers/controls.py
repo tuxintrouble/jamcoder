@@ -2,7 +2,7 @@
 Renardo process).
 
 `Control` is one knob, fader or button of any device (`jcmidi.cc(21)`, a
-`Controller`'s knobs, a pad controller's free faders); its readings
+`Controller`'s knobs, a grid controller's free faders); its readings
 (`.f()`, `.hz()`, `.i()`, `.amp()`, `.pan()`, `.oct()`, `.deg()`,
 `.choice()`) are `MappedVar`s, Renardo TimeVars that follow the control.
 `StateVar` holds a mixer's volume. Never raises into Renardo.

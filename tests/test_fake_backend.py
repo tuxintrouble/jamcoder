@@ -76,7 +76,7 @@ def test_the_fake_speaks_the_agents_protocol():
     fake.stop_all()  # says so in the log
     events = [(name, payload) for name, payload in posted if name in protocol.EVENT_NAMES]
     seen = {name for name, _ in events}
-    # no scsynth, no device: no pad controller, nothing with a mapping
+    # no scsynth, no device: no grid controller, nothing with a mapping
     gone = {"server", "launch", "instrument", "nav", "pickup", "controller", "midi_heard"}
     gone |= {"synth_loaded", "table_loaded"}  # the synth folder, DX7 voices: with the engine
     assert seen == protocol.EVENT_NAMES - gone

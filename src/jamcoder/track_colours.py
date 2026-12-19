@@ -10,7 +10,7 @@ different hues first: the same set has the same colours each time. A block
 marked with a colour (`# [red]`) shows it on its own pad; the track keeps
 its colour.
 
-Colours are names, so that pad controllers can light them too (their
+Colours are names, so that grid controllers can light them too (their
 palettes know these names, see jamcoder_agent/controllers/launch_grid.py).
 On screen they are PALETTE, as on the device, in every theme: they are
 content, not looks.

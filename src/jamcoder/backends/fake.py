@@ -164,7 +164,7 @@ class FakeBackend(Backend):
         self.own_synths: list[str] = []  # loaded with load_synth, as a .scd would be
         self.solo: str | None = None
         self.values: dict[tuple, float] = {}  # what set_attr and set_value received
-        self.apc = None  # a pad controller (launch_grid), once code makes one
+        self.apc = None  # a grid controller (launch_grid), once code makes one
         self.configured: dict = {}  # what configure received last
         self.language = RenardoLanguage()
         self.language.set_synths(FAKE_SYNTHS)
@@ -505,7 +505,7 @@ class FakeBackend(Backend):
         self.values[(target,)] = value
 
     def _apc_named(self, device) -> bool:
-        """Is `device` the pad controller (None: the one made last, if any)?"""
+        """Is `device` the grid controller (None: the one made last, if any)?"""
         if self.apc is None:
             return False
         return device is None or device == self.apc.device
@@ -525,7 +525,7 @@ class FakeBackend(Backend):
             self._post_controller()
 
     def _make_apc(self, made=apc_mini.ApcMini, dock=None) -> None:
-        """The agent's own pad controller, without device and Renardo: its
+        """The agent's own grid controller, without device and Renardo: its
         presses come back as `launch` events, as they would from the agent."""
 
         class Var:

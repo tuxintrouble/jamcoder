@@ -2,7 +2,7 @@
 #
 # A grid that starts your blocks like clips: every player has a column, its
 # variations lie one below the other. F8 or Ctrl+Alt+G shows it under the
-# editor, worked with the mouse or a pad controller (lesson "Controllers").
+# editor, worked with the mouse or a grid controller (lesson "Controllers").
 # Run the cards one by one (Ctrl+Enter) and watch the grid.
 
 # Every block with a player is a clip. Its column is the player,
@@ -13,9 +13,9 @@ d1 >> play("x-o-[--]-o-")
 
 # A second player, a second column. A pad starts its block at the next
 # bar; the pad of what a player plays lights up, also after Ctrl+Enter here.
-b1 >> bass([0, 0, 3, 4], dur=1/2)
+b1 >> bass([0, 0, 3, 4], dur=1/2, amp=0.2)
 
-b1 >> bass([0, 2, 3, 5], dur=1/4)
+b1 >> bass([0, 2, 3, 5], dur=1/4, amp=0.2)
 
 # A comment in brackets names the clip, colours it, or gives it a row:
 # label, colour and @row, each one optional, in any order.
@@ -55,7 +55,7 @@ once(s1, now=True)
 #   # [scene intro]
 #   d1 >> play("x   ")
 #
-#   b1 >> bass([0, 0, 0, -2], dur=2)
+#   b1 >> bass([0, 0, 0, -2], dur=2, amp=0.2)
 #
 #   # [scene break keep b1]
 #   d1 >> play("x       ")

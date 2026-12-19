@@ -1,13 +1,13 @@
 """Mixer strips, the part every controller with strips shares (runs in the
 Renardo process): the shared mixer's strips (jcmix.py) and the columns of a
-pad controller (launch_grid.py).
+grid controller (launch_grid.py).
 
 A strip is bound to a player or a Group, in code (`ctrl[3].bind(d1)`,
 `ctrl.strips(d1, b1)`) or by the IDE (`auto`). Its fader sets the player's
 volume through `amplify`, without anything in the player's line; mute,
 pan, and starting and stopping now or at the bar work the same everywhere.
 Renardo is imported only when needed, so the IDE's offline backend can use
-a pad controller without it. Never raises into Renardo.
+a grid controller without it. Never raises into Renardo.
 """
 
 from __future__ import annotations
