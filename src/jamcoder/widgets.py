@@ -216,7 +216,13 @@ class Tooltip:
         self.tip = tip = tk.Toplevel(self.widget)
         tip.wm_overrideredirect(True)
         tk.Label(
-            tip, text=text, bg=self.theme["select"], fg=self.theme["fg"], font=self.font, padx=4
+            tip,
+            text=text,
+            bg=self.theme["select"],
+            fg=self.theme["fg"],
+            font=self.font,
+            padx=4,
+            justify="left",
         ).pack()
         place_popup(tip, x, top + self.widget.winfo_height() + 4, top)
 

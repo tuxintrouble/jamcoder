@@ -95,6 +95,46 @@ def test_a_comment_says_whose_card_what_and_how_long():
     assert [v.line for v in views("# [punchcard a1]\n\n# [spectrum b1]")] == [1, 3]
 
 
+def test_a_punchcard_with_the_names_of_its_notes():
+    (view,) = views("# [punchcard names p1 16]")
+    assert view.names and view.players == ("p1",) and view.span == 16
+    assert not views("# [punchcard p1]")[0].names
+    assert [visuals.label(what) for what in (60.0, 61, 70.6, "x", (0, 1))] == [
+        "C", "C#", "B", "x", ""]  # fmt: skip
+
+
+def test_a_keyboard_has_the_octaves_heard_and_the_keys_that_sound():
+    page = Page(8)
+    assert page.octaves() == (60, 2)
+    page.add(note(0, 52, 1.0))
+    assert page.octaves() == (48, 2)
+    page.add(note(1, 85, 0.01))
+    assert page.octaves() == (48, 4)
+    page.add({"beat": 1, "parts": [[0, 1, "x"]]})  # a drum has no key
+    assert page.keys(0.5) == {52}
+    assert page.keys(1.1) == {85}  # a short one can be seen
+    assert page.keys(3) == set()
+
+
+def test_a_key_struck_again_goes_up_for_a_moment():
+    def down(beat):
+        return page.keys(beat, 0.12)
+
+    page = Page(8)
+    page.add(note(0, 60, 1.0))
+    page.add(note(0, 60, 1.0))  # pan=(-1, 1): one stroke
+    assert down(0.01) == {60}  # the first stroke: at once
+    page.add(note(1, 60, 1.0))
+    page.add(note(1, 64, 1.0))
+    assert down(1.05) == {64} and down(1.13) == {60, 64}
+    page.add(note(1.5, 60, 2.0))  # the last one still sounds
+    assert down(1.55) == {64} and down(1.65) == {60, 64}
+    page.add(note(1.6, 60, 1.0))  # faster than that: down most of the time
+    assert down(1.63) == {64} and down(1.65) == {60, 64}
+    page.add(note(6, 60, 1.0))  # long up already
+    assert down(6.01) == {60}
+
+
 def test_the_launcher_takes_no_visual_for_a_clip():
     assert parse_mark("# [punchcard p1]") is None and parse_mark("# [spectrum p1 16]") is None
     assert parse_mark("# [1 spectrum]").label == "spectrum"

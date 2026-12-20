@@ -1,7 +1,7 @@
 # 6 · Visuals: see what plays
 #
 # A comment in brackets places a small picture of a player in the code:
-# a punchcard of its notes, the spectrum, level or wave of its sound.
+# a punchcard or a keyboard with its notes, the spectrum, level or wave of its sound.
 # Run the cards one by one (Ctrl+Enter).
 
 # The notes, high ones at the top; the green line is now. The dice of PRand
@@ -12,6 +12,11 @@ p1 >> pluck(PRand(8), dur=1/4, amp=0.6)
 # Drums get a row per character. Without a name the comment means the
 # player of its line.
 d1 >> play("x-o[--]", amp=0.8)  # [punchcard]
+
+# The word "names" writes the notes' names on the card. On the small
+# keyboard, the keys that sound have the player's colour.
+# [punchcard names keyboard c1]
+c1 >> pluck([(0, 2, 4), (3, 5, 7), (4, 6, 8)], dur=2, sus=2, amp=0.6)
 
 # A number is the length in beats, 1 to 64. Here 16: the variation that
 # comes every 8 beats shows twice.

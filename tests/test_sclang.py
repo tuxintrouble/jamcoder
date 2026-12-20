@@ -116,6 +116,43 @@ def test_wait_ready_reads_the_log_and_tells_problems_once(tmp_path):
     assert said == [f"sclang: {sclang.NO_CLASSES}"]
 
 
+def test_no_sound_server_is_told_once_and_not_as_a_taken_device(tmp_path):
+    proc, log = fake_sclang(
+        tmp_path,
+        "f = open({log!r}, 'a')\n"
+        "f.write('jack server is not running or cannot be started\\n')\n"
+        "f.write('could not initialize audio.\\n')\n"
+        "f.write(\"Server 'localhost' exited with exit code 134.\\n\")\n",
+    )
+    said = []
+    assert not sclang.wait_ready(log, proc, 5, lambda: False, said.append)
+    assert said[0] == f"sclang: {sclang.NO_AUDIO}"
+    assert len(said) == 2 and "ended during start" in said[1]
+
+
+def test_two_sample_rates_on_a_mac_are_told_with_the_way_out(tmp_path):
+    proc, log = fake_sclang(
+        tmp_path,
+        "f = open({log!r}, 'a')\n"
+        "f.write('ERROR: Input sample rate is 16000, but output is 48000. Input device')\n"
+        "f.write(' is in use - we will not try\\ncould not initialize audio.\\n')\n"
+        "f.write(\"Server 'localhost' exited with exit code 0.\\n\")\n",
+    )
+    said = []
+    assert not sclang.wait_ready(log, proc, 5, lambda: False, said.append)
+    assert said[0] == f"sclang: {sclang.TWO_RATES}"
+    assert len(said) == 2 and "ended during start" in said[1]
+
+
+def test_sclang_gets_the_folder_with_pipewires_library(tmp_path):
+    exe = tmp_path / "sclang"
+    exe.write_text('#!/bin/sh\necho "path=$LD_LIBRARY_PATH"\n')
+    exe.chmod(0o755)
+    proc, log = sclang.launch(str(exe), tmp_path / "state", libraries="/pw/jack")
+    proc.wait(5)
+    assert "path=/pw/jack" in log.read_text()
+
+
 def test_wait_ready_gives_up_when_sclang_ends(tmp_path):
     proc, log = fake_sclang(tmp_path, "import sys; sys.exit(3)")
     said = []

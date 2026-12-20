@@ -348,6 +348,22 @@ def test_duplicate_block_and_load_display(app):
     assert [m.label.cget("text") for m in shown] == ["12%", "40%", "3%"]
     colours = [m.label.cget("fg") for m in shown]
     assert colours == [app.theme["muted"], app.theme["muted"], app.theme["error"]]  # sc's peak
+    shares = {"JamCoder": 3.0, "Renardo": 5.0}
+    app._dispatch("monitor", {"cpu": 12.0, "ram": 40.0, "sc_cpu": None, "shares": shares})
+    cpu, ram = app.meters["CPU"], app.meters["RAM"]
+
+    def tips(meter):
+        return [w.winfo_children()[0].cget("text") for w in meter.winfo_children()
+                if w.winfo_class() == "Toplevel"]  # fmt: skip
+
+    cpu.event_generate("<Enter>")
+    until(app, lambda: tips(cpu))
+    assert tips(cpu)[0].split("\n")[1:] == ["JamCoder 3%", "Renardo 5%", "other programs 4%"]
+    cpu.event_generate("<Leave>")
+    ram.event_generate("<Enter>")
+    until(app, lambda: tips(ram))
+    assert tips(ram) == [app.status_load.get()] and not tips(cpu)
+    ram.event_generate("<Leave>")
 
 
 def test_scene_snapshot_and_block_history(app, tmp_path):

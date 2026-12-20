@@ -61,7 +61,8 @@ _COLOUR_IS = re.compile(r"colou?r=(\S+)\Z")
 QUOTED = "\x00"  # marks a token that was in quotes: a label, never a colour
 
 COLOURS = track_colours.NAMES
-VISUALS = ("punchcard", "spectrum", "level", "scope")  # `# [punchcard p1]`: visuals.py reads those
+# `# [punchcard p1]`: visuals.py reads those
+VISUALS = ("punchcard", "spectrum", "level", "scope", "keyboard")
 MODES = ("rerun", "toggle")
 CODE = ""  # the name of the column for blocks without players
 GAP = "-"  # a column nothing is bound to (no player has this name)

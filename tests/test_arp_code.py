@@ -55,6 +55,14 @@ def test_gate_swing_and_velocities():
     )
 
 
+def test_a_fixed_velocity_is_the_players_amp():
+    # the arpeggiator plays every note alike, however hard the keys were struck
+    for velocities in ((127, 64, 20), (127, 127, 127)):
+        steps = [[[n], [v]] for n, v in zip((C, E, G), velocities, strict=True)]
+        code = ac.player_code(arp(velocity="fixed", steps=steps))
+        assert code == "a1 >> pluck([0, 2, 4], dur=1/4, amp=0.79, scale=Scale.major)"
+
+
 def test_random_chords_and_chromatic():
     assert ac.player_code(arp(pattern="random")).startswith("a1 >> pluck(PRand([0, 2, 4])")
     chord = ac.player_code(arp(pattern="chord", steps=[[[C, E, G], [127, 127, 127]]]))

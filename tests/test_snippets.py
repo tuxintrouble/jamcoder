@@ -80,7 +80,7 @@ def test_the_launcher_snippets_say_what_the_launcher_reads():
     colour, _stops = snippets.expand(found["colour"].body)
     assert launcher.parse_mark(colour).colour == "red"
     for kind in launcher.VISUALS:
-        ((_, players, kinds, span),) = map(
+        ((_, players, kinds, span, _names),) = map(
             dataclasses.astuple, visuals.views(snippets.expand(found[kind].body)[0])
         )
         assert (players, kinds, span) == (("p1",), (kind,), 8)

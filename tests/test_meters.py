@@ -58,9 +58,7 @@ def test_the_master_is_made_once_it_is_not_1_and_set_after(tmp_path):
     found.set_master(1.0)  # made: back to 1 is a value as any
     assert out[-1][0] == "/n_set" and len(out) == 4
     found.switch(True)  # the meters: one after the master too
-    level, phase = out[-2:]
-    assert level[1][:4] == [meters.METER, meters.MASTER_METER, 1, meters.MASTER_GROUP]
-    assert phase[1][:4] == [meters.PHASE, meters.MASTER_PHASE, 1, meters.MASTER_GROUP]
+    assert out[-1][1][:4] == [meters.METER, meters.MASTER_METER, 1, meters.MASTER_GROUP]
     found._forget()  # a new server: made again a moment later
     assert not found._master_made and found._master_due
     assert "jamcoder_master" in meters.scd(1) and "ReplaceOut" in meters.scd(1)
@@ -159,14 +157,14 @@ def test_nothing_is_made_before_sclang_has_the_defs(tmp_path):
     found._ready = True  # what the read loop does on /jc_ready
     found.set_master(found.master)
     found._meter_master(found.enabled)
-    assert [o[0] for o in out] == ["/g_new", "/s_new", "/n_set", "/s_new", "/s_new"]
+    assert [o[0] for o in out] == ["/g_new", "/s_new", "/n_set", "/s_new"]
     assert found._meter_for("d1") == 1022
     # an older agent's group goes first, quietly: mostly there is none
-    assert [o[0] for o in out[5:9]] == ["/error", "/n_free", "/error", "/g_new"]
+    assert [o[0] for o in out[4:8]] == ["/error", "/n_free", "/error", "/g_new"]
     out.clear()
     found.switch(False)  # the group was made: freed, nothing never made
     freed = [o[1][0] for o in out if o[0] == "/n_free"]
-    assert freed == [meters.MASTER_METER, meters.MASTER_PHASE, meters.GROUP]
+    assert freed == [meters.MASTER_METER, meters.GROUP]
 
 
 def test_a_fader_has_6_db_above_as_written():
@@ -240,20 +238,6 @@ def test_a_scope_sends_a_wave_as_high_as_it_goes():
     found.switch_picture("scope", frozenset({"b1"}))
     found._hear((meters.SCOPE_REPLY, reply), 0.0)
     assert found.take_pictures("scope") == {"b1": values} and not found.take_pictures("spectrum")
-
-
-def test_the_master_says_how_alike_left_and_right_are():
-    def phase(*values):
-        return meters.phase_of(meters.PHASE_REPLY, [5, -1, *values])
-
-    assert phase(0.1, 0.1, 0.1) == 1 and phase(-0.1, 0.1, 0.1) == -1
-    assert phase(0.0, 0.1, 0.0) == 0  # one side only
-    assert abs(phase(-1e-9, 0.1, 1e-17)) < 0.01  # … the other almost silent
-    assert phase(0.0, 0.0, 0.0) is None
-    found = meters.Meters({}, None)
-    found.levels = {"@master": [0.5, 0.25], "b1": [0.1, 0.1]}
-    found._hear((meters.PHASE_REPLY, [5, -1, 0.05, 0.1, 0.1]), 0.0)
-    assert found.take() == {"@master": [0.5, 0.25, 0.5], "b1": [0.1, 0.1]}
 
 
 def test_a_sum_adds_its_players_up(tmp_path):
@@ -347,4 +331,3 @@ def test_no_number_in_the_sound_is_silence():
         assert meters.wave_of(meters.SCOPE_REPLY, wave) == (3, [0] * meters.POINTS)
         bands = [5, 3, bad, *[1.0] * (meters.BANDS - 1)]
         assert meters.spectrum_of(meters.SPECTRUM_REPLY, bands)[1][:2] == [0, 100]
-        assert meters.phase_of(meters.PHASE_REPLY, [5, -1, bad, bad, bad]) is None

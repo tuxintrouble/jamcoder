@@ -40,7 +40,7 @@ d1 >> play("x-o-", sample=2)
 d2 >> play("--[--]-", amp=0.6)
 
 # ---- bass and chords ----
-b1 >> bass([0, 0, 3, 4], dur=[1, 1/2, 2], lpf=800)
+b1 >> bass([0, 0, 3, 4], dur=[1, 1/2, 2], lpf=800, amp=0.2)
 
 p1 >> pluck([0, 2, 4, 7], dur=1/2, amp=0.7)
 
@@ -91,7 +91,7 @@ d1 >> play("x   ", sample=2)  # [kick]
 
 d2 >> play("  - ", amp=0.4)  # [hat]
 
-b1 >> bass([0, 0, 0, -2], dur=2)  # [bass]
+b1 >> bass([0, 0, 0, -2], dur=2, amp=0.2)  # [bass]
 
 p1 >> pluck([0, 4, 7, 4], amp=0.3)  # [pluck]
 
@@ -99,13 +99,13 @@ d1 >> play("x-o-x-o-", sample=2)  # [groove]
 
 d2 >> play("[--]-[--]-", amp=0.5)  # [hats]
 
-b1 >> bass([0, 0, 3, 4], dur=1/2)  # [run]
+b1 >> bass([0, 0, 3, 4], dur=1/2, amp=0.2)  # [run]
 
 p1 >> pluck([0, 2, 4, 7], dur=1/4)  # [arp pink]
 
 d1 >> play("x       ", sample=2)  # [one]
 
-b1 >> bass([0, -3], dur=4)  # [drop]
+b1 >> bass([0, -3], dur=4, amp=0.2)  # [drop]
 """
 
 GROUP_SET = (
@@ -217,7 +217,7 @@ d1 >> play("x-o-", amp=0.9)
 
 d1 >> play("x-o[--]", amp=0.9)  # [fill orange]
 
-b1 >> bass([0, 0, 3, 4], dur=1/2, lpf=800, room=0.3)
+b1 >> bass([0, 0, 3, 4], dur=1/2, lpf=800, room=0.3, amp=0.2)
 
 p1 >> pluck([0, 2, 4, 7], dur=1/4, echo=0.5)
 """
@@ -339,12 +339,12 @@ def piano_shot(app: App) -> None:
 VISUALS = """\
 d1 >> play("x-o-", sample=2)  # [punchcard]
 
-b1 >> bass([0, 0, 3, 4], dur=1/2, lpf=600)  # [scope]
+b1 >> bass([0, 0, 3, 4], dur=1/2, lpf=600, amp=0.2)  # [scope]
 
-# [punchcard spectrum p2]
+# [punchcard names spectrum p2]
 p2 >> pluck(PRand(8), dur=1/4, oct=6)
 
-k1 >> pads([(0, 2, 4), (3, 5, 7)], dur=4)  # [level]
+k1 >> pads([(0, 2, 4), (3, 5, 7)], dur=4)  # [keyboard level]
 """
 
 
@@ -654,7 +654,7 @@ d1 >> play("x-o-", amp=0.9)
 
 d2 >> play("  * ", room=0.3)
 
-b1 >> bass([0, 0, 3, 4], dur=1/2, lpf=800)
+b1 >> bass([0, 0, 3, 4], dur=1/2, lpf=800, amp=0.2)
 
 p1 >> pluck([0, 2, 4, 7], dur=1/4, echo=0.5)
 """

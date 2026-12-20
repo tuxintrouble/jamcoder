@@ -1,5 +1,5 @@
 """What JamCoder needs around it to make sound, checked and, where it can,
-put right: SuperCollider, Renardo, Renardo's SuperCollider classes, the
+put right: SuperCollider, the sound server (Linux), Renardo, Renardo's SuperCollider classes, the
 sample pack, MIDI in Renardo's Python, sc3-plugins (no Tk).
 
 `jamcoder --setup` runs it in a terminal (the install scripts end with it);
@@ -216,6 +216,9 @@ def checks(places: Places | None = None, wanted_sclang: str = "") -> list[Check]
             hint=sclang_hint(kind),
         )
     )  # fmt: skip
+    audio = audio_check(sclang, places) if kind == "linux" else None
+    if audio is not None:
+        out.append(audio)
     starter = find_renardo()
     python = renardo_python(starter, kind, places.environ, places.home)
     out.append(
@@ -273,6 +276,20 @@ def checks(places: Places | None = None, wanted_sclang: str = "") -> list[Check]
         )
     )  # fmt: skip
     return out
+
+
+def audio_check(sclang: str | None, places: Places) -> Check | None:
+    """Linux: does SuperCollider find JACK or PipeWire? Not needed for sure
+    where JACK may start itself."""
+    from . import audio_system
+
+    try:
+        audio = audio_system.look(sclang, places.environ)
+    except Exception as exc:  # the rest of the list is worth showing
+        return Check("audio", "audio", False, f"cannot check: {exc!r}", optional=True)
+    if audio is None:
+        return None
+    return Check("audio", "audio", audio.ok, audio.detail, hint=audio.hint, optional=not audio.sure)
 
 
 def sclang_hint(kind: str) -> str:
@@ -468,7 +485,7 @@ def report(found: list[Check]) -> list[str]:
     return lines
 
 
-ORDER = ("sclang", "renardo", "classes", "samples", "mido", "sc3_plugins", "dx7")
+ORDER = ("sclang", "audio", "renardo", "classes", "samples", "mido", "sc3_plugins", "dx7")
 
 
 def main(put_right: bool = True, say: Say | None = None) -> int:

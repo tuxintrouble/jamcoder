@@ -6,11 +6,14 @@ text is put together in `monitor_text` (no Tk, unit-tested).
 
 from __future__ import annotations
 
+import os
 import threading
+from collections.abc import Callable
 
 CPU_WARN, RAM_WARN, SERVER_WARN = 85.0, 90.0, 80.0
 INTERVAL_SECONDS = 1.0
 SERVER_NAMES = ("scsynth", "supernova")
+LANGUAGE_NAME = "sclang"  # compiles the synths: SuperCollider too
 SCAN_EVERY = 5  # without a sound server: look for one every so many readings
 MAX_FAILURES = 10  # readings failing in a row before the monitor gives up
 
@@ -53,6 +56,20 @@ def meters(system: dict | None, server: dict | None) -> list[tuple[str, float | 
         ("RAM", ram, ram is not None and ram >= RAM_WARN),
         ("SC", sc, sc_warn),
     ]
+
+
+def cpu_shares(system: dict | None) -> str:
+    """The CPU bar's tooltip: whose load it is, in parts of the whole computer
+    as the bar shows it; "" without a reading."""
+    system = system or {}
+    cpu = system.get("cpu")
+    if cpu is None:
+        return ""
+    ours = (system.get("shares") or {}).items()
+    lines = [f"the whole computer {cpu:.0f}%", *(f"{name} {share:.0f}%" for name, share in ours)]
+    if ours:
+        lines.append(f"other programs {max(0.0, cpu - sum(share for _, share in ours)):.0f}%")
+    return "\n".join(lines)
 
 
 class _Brake:
@@ -113,7 +130,7 @@ class Relief:
     def paused(self) -> frozenset[str]:
         """Kinds of visuals.KINDS."""
         if self._computer.on:
-            return MEASURED | {"punchcard"}
+            return MEASURED | {"punchcard", "keyboard"}
         return MEASURED if self._server.on else frozenset()
 
     @property
@@ -124,11 +141,18 @@ class Relief:
         return "SuperCollider busy: sound visuals paused" if self._server.on else ""
 
 
+def _sum(*loads: float | None) -> float | None:
+    found = [load for load in loads if load is not None]
+    return sum(found) if found else None
+
+
 class Monitor:
-    def __init__(self, post) -> None:
-        self.post = post
+    def __init__(self, post, runtime: Callable[[], int | None] = lambda: None) -> None:
+        """`runtime`: the process id of the language (Renardo), None: none runs."""
+        self.post, self.runtime = post, runtime
         self._stop = threading.Event()
-        self._server = None
+        self._server = self._language = None
+        self._known: dict[int, object] = {}  # pid -> process, whose load was read before
         self._since_scan = SCAN_EVERY  # look at the first reading
 
     def start(self) -> None:
@@ -138,7 +162,8 @@ class Monitor:
         self._stop.set()
 
     def sample(self, psutil) -> dict:
-        """One measurement. `sc_cpu` is the scsynth process, if one runs."""
+        """One measurement. `sc_cpu` is the scsynth process, if one runs;
+        `shares` who has how much of `cpu`."""
         sample = {
             "cpu": psutil.cpu_percent(interval=None),
             "ram": psutil.virtual_memory().percent,
@@ -150,21 +175,43 @@ class Monitor:
                 self._since_scan += 1
                 if self._since_scan >= SCAN_EVERY:  # going through all processes costs
                     self._since_scan = 0
-                    self._server = next(
-                        (
-                            p
-                            for p in psutil.process_iter(["name"])
-                            if p.info["name"] in SERVER_NAMES
-                        ),
-                        None,
-                    )
+                    self._server = self._language = None
+                    for p in psutil.process_iter(["name"]):
+                        name = (p.info["name"] or "").removesuffix(".exe")
+                        if name in SERVER_NAMES and self._server is None:
+                            self._server = p
+                        elif name == LANGUAGE_NAME and self._language is None:
+                            self._language = p
                 if self._server is not None:
                     self._server.cpu_percent(interval=None)  # the first call only primes
             elif self._server is not None:
                 sample["sc_cpu"] = self._server.cpu_percent(interval=None)
         except psutil.Error:
             self._server = None
+        language = self._language.pid if self._language is not None else None
+        loads = {
+            "JamCoder": self._load(psutil, os.getpid()),
+            "Renardo": self._load(psutil, self.runtime()),
+            "SuperCollider": _sum(sample["sc_cpu"], self._load(psutil, language)),
+        }
+        cores = psutil.cpu_count() or 1  # a process counts 100 for each core it fills
+        sample["shares"] = {n: load / cores for n, load in loads.items() if load is not None}
         return sample
+
+    def _load(self, psutil, pid: int | None) -> float | None:
+        """Of one process, since the last reading; None the first time."""
+        if pid is None:
+            return None
+        try:
+            known = self._known.get(pid)
+            if known is None or not known.is_running():
+                self._known[pid] = known = psutil.Process(pid)
+                known.cpu_percent(interval=None)
+                return None
+            return known.cpu_percent(interval=None)
+        except psutil.Error:  # it has ended
+            self._known.pop(pid, None)
+            return None
 
     def _run(self) -> None:
         try:

@@ -695,12 +695,13 @@ def test_a_comment_in_brackets_completes_the_visuals(lang):
     def found(line):
         return labels(complete(lang, line, text.format(line)))
 
-    assert found("# [") == ["punchcard", "spectrum", "level", "scope"]
+    assert found("# [") == ["punchcard", "spectrum", "level", "scope", "keyboard"]
     assert found("# [sp") == ["spectrum"] and found("p1 >> pluck()  # [p") == ["punchcard"]
-    others = ["spectrum", "level", "scope"]
+    others = ["spectrum", "level", "scope", "keyboard", "names"]
     assert found("# [punchcard ") == ["d1", "b1", *others, "4", "8", "16", "32"]
     grouped = "drums = Group(d1, b1)\nd1 >> play()\n"
     assert labels(complete(lang, "# [level d", grouped + "# [level d")) == ["d1", "drums"]
+    assert "names" not in found("# [level ") + found("# [punchcard names ")
     assert found("# [punchcard d1 b") == ["b1"]
     assert found("# [punchcard d1 1") == ["16"]
     assert found("# [punchcard d1 16 ") == ["b1", *others]

@@ -170,6 +170,60 @@ def test_a_comment_places_one_strip_for_all_lines_of_a_player(app):
     assert [p.name for p in cards.pictures] == ["b1", "b1", "d1"]
 
 
+def test_a_punchcard_writes_the_names_where_there_is_room(app):
+    tab = app.tab
+    tab.set_text("# [punchcard names b1]\n# [punchcard b1]\nb1 >> bass([0, 2])")
+    named, plain = show(app, "comments").pictures
+    assert named.look[0] > 2 * plain.look[0]
+    tab.set_players({"b1": {"name": "b1"}}, {})
+    pump(app)
+
+    def names():
+        items = [i for i in named.canvas.find_all() if named.canvas.type(i) == "text"]
+        return [named.canvas.itemcget(i, "text") for i in items]
+
+    tab.show_notes([{"player": "b1", "n": 0, "beat": 4, "parts": [[0, 1, 48], [0, 1, 55]]}])
+    assert names() == ["C", "G"]
+    tab.show_notes([{"player": "b1", "n": 1, "beat": 4.05, "parts": [[0, 1, 48]]}])
+    assert names() == ["C", "G"] and len(named.items) == 3  # no room: only its bar
+    tab.show_notes([{"player": "b1", "n": 2, "beat": 6, "parts": [[0, 1, 51]]}])
+    assert names() == ["C", "G", "D#"]
+    for item in (i for i in named.canvas.find_all() if named.canvas.type(i) == "text"):
+        box = named.canvas.bbox(item)
+        assert box[1] > -4 and box[3] <= named.look[0] + 2
+    assert not [i for i in plain.canvas.find_all() if plain.canvas.type(i) == "text"]
+    named.page.drop(12.02)  # the next round writes over it
+    tab.show_notes([{"player": "b1", "n": 3, "beat": 12, "parts": [[0, 1, 48]]}])
+    assert names().count("C") >= 1
+
+
+def test_a_keyboard_presses_the_keys_that_sound(app):
+    tab = app.tab
+    tab.set_text("drums = Group(b1, p1)\n# [keyboard b1]\n# [keyboard drums 4]\nb1 >> bass([0, 2])")
+    cards = show(app, "comments")
+    assert [(p.name, p.kind) for p in cards.pictures] == [
+        ("b1", "keyboard"), ("b1", "keyboard"), ("p1", "keyboard")]  # fmt: skip
+    board = cards.pictures[0]
+    width = board.canvas.winfo_reqwidth()
+    assert {p.canvas.winfo_reqwidth() for p in cards.pictures} == {width}
+    tab.set_players({"b1": {"name": "b1"}}, {})
+    pump(app)
+
+    def fill(note):
+        return board.canvas.itemcget(board.keys[note], "fill")
+
+    tab.show_notes([{"player": "b1", "n": 0, "beat": 4, "parts": [[0, 0.5, 36]]}])
+    assert min(board.keys) == 36 and len(board.keys) == 25
+    until(app, lambda: fill(36) == board.look[2])  # the player's colour
+    until(app, lambda: fill(36) == fill(38))  # up again, as if never struck
+    tab.show_notes([{"player": "b1", "n": 1, "beat": 5, "parts": [[0, 4, 73]]}])
+    until(app, lambda: max(board.keys) == 84 and fill(73) == board.look[2])
+    tab.set_players({}, {})
+    cards.draw()
+    assert fill(73) == board.plain[73] != board.look[2]  # stopped
+    assert board.canvas.winfo_reqwidth() == width
+
+
 def test_visuals_go_off_and_on_at_once(app):
     tab = app.tab
     tab.set_text(VIEWS)
@@ -222,6 +276,23 @@ def test_the_projection_shows_the_same_cards(app):
     assert not any(picture.twins for picture in cards.pictures)
 
 
+def test_back_from_the_fixed_line_the_notes_are_on_the_page(app):
+    tab = app.tab
+    tab.set_text(SET)
+    cards = show(app, "below", move="notes")
+    tab.set_players({"b1": {"name": "b1"}}, {})
+    pump(app)
+    item = {"player": "b1", "n": 0, "beat": 16, "parts": [[0, 1, 48]]}
+    app._dispatch("notes", {"items": [item], "latency": 0.25})
+    bass = cards.pictures[1]
+    until(app, lambda: bass.offset < -20)
+    show(app, "below", move="line")
+    tab.show_notes([{"player": "b1", "n": 1, "beat": 18, "parts": [[0, 1, 50]]}])
+    for (mark, (bar,)), beat in zip(bass.items.items(), (0, 2), strict=True):
+        assert mark.beat % 8 == beat
+        assert abs(bass.canvas.coords(bar)[0] - beat * bass.look[1] - 1) < 1
+
+
 def test_the_completion_writes_the_comment(app):
     tab = app.tab
     tab.set_text("\n\nb1 >> bass([0, 2])")
@@ -257,6 +328,8 @@ def test_the_lesson_on_visuals_shows_what_it_says(app):
     assert found == [
         ("p1", "punchcard", 8),
         ("d1", "punchcard", 8),
+        ("c1", "punchcard", 8),
+        ("c1", "keyboard", 8),
         ("b1", "punchcard", 16),
         ("k1", "spectrum", 8),
         ("k1", "punchcard", 8),
@@ -326,20 +399,6 @@ def test_a_level_and_a_wave_are_drawn(app):
     assert points[0] == 0 and abs(points[6] - width) <= 2
     app.toggle_visuals()
     until(app, lambda: not app.backend.levels_wanted)
-
-
-def test_the_master_shows_how_alike_left_and_right_are(app):
-    app.toggle_view("mixer")
-    pump(app, 0.2)
-    phase = app.mixer_view.master_strip.phase
-    app._dispatch("levels", {"levels": {"@master": [0.5, 0.2, 1.0]}})
-    right = phase.canvas.coords(phase.mark)[2]
-    assert right == phase.WIDTH and phase.canvas.itemcget(phase.mark, "state") == "normal"
-    app._dispatch("levels", {"levels": {"@master": [0.5, 0.2, -1.0]}})
-    assert phase.canvas.coords(phase.mark)[0] == 0
-    assert phase.canvas.itemcget(phase.mark, "fill") == app.theme["meter_clip"]
-    app._dispatch("levels", {"levels": {"@master": [0.0, 0.0]}})
-    assert phase.canvas.itemcget(phase.mark, "state") == "hidden"
 
 
 def test_a_group_is_measured_as_one(app):

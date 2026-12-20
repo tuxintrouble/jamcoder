@@ -261,6 +261,7 @@ VISUALS = {  # the pictures a comment places (launcher.VISUALS)
     "spectrum": "how a player sounds, below this line",
     "level": "how loud a player is, below this line",
     "scope": "a player's wave, below this line",
+    "keyboard": "a player's notes on a small keyboard, below this line",
 }
 _PLAYER_DEF = re.compile(r"^\s*([a-zA-Z]\w)\s*>>", re.MULTILINE)
 _NUM = r"-?(?:\d+\.\d*|\.\d+|\d+)"
@@ -519,6 +520,8 @@ class RenardoLanguage(Language):
         if given and given[0] not in VISUALS:  # a launcher mark
             return None
         items = [Item(kind, kind, VISUALS[kind]) for kind in VISUALS if kind not in given]
+        if "punchcard" in given and "names" not in given:
+            items.append(Item("names", "names", "the notes' names, written on the punchcard"))
         if given:
             players = dict.fromkeys(_PLAYER_DEF.findall(text))
             found = [(p, "player") for p in players]

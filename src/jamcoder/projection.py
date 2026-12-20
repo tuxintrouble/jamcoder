@@ -63,7 +63,7 @@ class _Font(tkfont.Font):
 
 def _room(cards) -> float:
     """What the cards below a line take, in line heights."""
-    return sum(card_height(c.picture.kind, False, 100) / 100 + 0.2 for c in cards if not c.behind)
+    return sum(card_height(c.picture.want, False, 100) / 100 + 0.2 for c in cards if not c.behind)
 
 
 def _by_line(cards) -> dict[int, list]:
@@ -1139,9 +1139,9 @@ class Projection:
         below, behind = y + line_height, end + 2 * char
         for shown in cards:
             picture = shown.picture
-            height = card_height(picture.kind, shown.behind, line_height)
+            height = card_height(picture.want, shown.behind, line_height)
             x, top = (behind, y + 2) if shown.behind else (left, below + GAP)
-            beat = beat_width(picture.span, shown.behind, char)
+            beat = beat_width(picture.want, shown.behind, char)
             beat = min(beat, (right - x) / picture.span)
             if beat * picture.span < 4 * char or top + height > bottom + 1:
                 continue

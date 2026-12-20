@@ -468,6 +468,7 @@ class CommandsPart:
                     ("both", "Punchcard and spectrum"),
                     ("level", "Level"),
                     ("scope", "Scope"),
+                    ("keyboard", "Keyboard"),
                 ),
             ),
             (self.visuals_move, (("line", "Moving line"), ("notes", "Fixed line"))),

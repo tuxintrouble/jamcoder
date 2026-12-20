@@ -47,6 +47,7 @@
 # Ctrl+Alt+D      beat editor    Ctrl+Alt+I  piano roll
 # Ctrl+Alt+U      visuals on / off: cards with what a player plays, where a comment asks:
 #                 # [punchcard p1]   # [spectrum p1 16]   # [punchcard spectrum d1 b1]
+#                 # [punchcard names p1]   # [keyboard p1]   # [level p1]   # [scope p1]
 #                 # [level d1]       # [scope b1]       # [level drums]  (a Group)
 # #! comment      keeps the line off the projection (F5)
 # Ctrl+Tab        next tab (Ctrl+Shift+Tab back)   Ctrl+1 … Ctrl+9  a tab directly

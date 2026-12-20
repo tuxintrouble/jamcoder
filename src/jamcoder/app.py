@@ -70,7 +70,7 @@ from .keys import breaking
 from .language import PlayerLine
 from .looper_window import fx_problem
 from .meters import Meter
-from .monitor import Monitor, Relief, meters, monitor_text
+from .monitor import Monitor, Relief, cpu_shares, meters, monitor_text
 from .osc_window import OscView, OscWindow, format_payload
 from .popups import Palette
 from .projection import Projection
@@ -297,7 +297,7 @@ class App(
         self._system: dict | None = None
         self._server: dict | None = None
         self._learning: EditorTab | str | None = None  # a tab's number, or "master"
-        self.monitor = Monitor(self.post) if monitor else None
+        self.monitor = Monitor(self.post, lambda: self.backend.pid) if monitor else None
         self._closed = False
         self._load_presets()
         self._build()
@@ -614,7 +614,10 @@ class App(
         for name in ("SC", "RAM", "CPU"):  # right-aligned: from the right edge
             meter = Meter(toolbar, name, theme, ui_font)
             meter.pack(side=tk.RIGHT, padx=(14, 0))
-            Tooltip(meter, self.status_load.get, theme, ui_font)
+            says = self.status_load.get
+            if name == "CPU":
+                says = lambda: cpu_shares(self._system)  # noqa: E731
+            Tooltip(meter, says, theme, ui_font)
             self.meters[name] = meter
         self.load_labels = [m.label for m in self.meters.values()]
         toolbar.bind("<Configure>", lambda e: self._fit_meters(e.width))

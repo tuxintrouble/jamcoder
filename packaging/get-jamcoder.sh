@@ -8,7 +8,7 @@
 # 3. JamCoder from PyPI, the newest (JAMCODER_VERSION=0.2.4 for another,
 #    JAMCODER_SOURCE=<folder or URL> for a checkout); GitHub if PyPI fails
 # 4. SuperCollider: on macOS with Homebrew; on Linux (apt, pacman) with
-#    sudo, after asking
+#    sudo, after asking; with PipeWire also its JACK library (pipewire-jack)
 # 5. `jamcoder --setup`: Renardo's SuperCollider classes, the samples, MIDI,
 #    sc3-plugins, the DX7 sounds from hexter (its license notice shown);
 #    then the start menu entry
@@ -72,27 +72,48 @@ fi
 
 # Linux: SuperCollider comes from the system's packages, which need sudo:
 # asked first (the answer comes from the terminal, also under curl | sh)
-linux_supercollider() {
-    if command -v apt-get >/dev/null 2>&1; then
-        set -- sh -c "sudo apt-get update && sudo apt-get install -y supercollider sc3-plugins-server"
-        WHAT="sudo apt install supercollider sc3-plugins-server"
-    elif command -v pacman >/dev/null 2>&1; then
-        set -- sudo pacman -S --needed supercollider sc3-plugins
-        WHAT="sudo pacman -S supercollider sc3-plugins"
-    else
-        say "SuperCollider: install it with your package manager (https://supercollider.github.io/downloads)"
-        return 0
-    fi
+# ask_root NAME COMMAND-AS-TEXT COMMAND...
+ask_root() {
+    NAME=$1 WHAT=$2
+    shift 2
     if ! (: </dev/tty) 2>/dev/null; then
-        say "SuperCollider: $WHAT"
+        say "$NAME: $WHAT"
         return 0
     fi
-    printf 'SuperCollider is missing. Install it now (%s)? [Y/n] ' "$WHAT"
+    printf '%s is missing. Install it now (%s)? [Y/n] ' "$NAME" "$WHAT"
     read -r ANSWER </dev/tty || ANSWER=n
     case "$ANSWER" in
-        [nN]*) say "SuperCollider: $WHAT" ;;
-        *) "$@" || say "SuperCollider did not install: $WHAT" ;;
+        [nN]*) say "$NAME: $WHAT" ;;
+        *) "$@" </dev/tty || say "$NAME did not install: $WHAT" ;;
     esac
+}
+
+linux_supercollider() {
+    if command -v apt-get >/dev/null 2>&1; then
+        ask_root SuperCollider "sudo apt install supercollider sc3-plugins-server" \
+            sh -c "sudo apt-get update && sudo apt-get install -y supercollider sc3-plugins-server"
+    elif command -v pacman >/dev/null 2>&1; then
+        ask_root SuperCollider "sudo pacman -S supercollider sc3-plugins" \
+            sudo pacman -S --needed supercollider sc3-plugins
+    else
+        say "SuperCollider: install it with your package manager (https://supercollider.github.io/downloads)"
+    fi
+}
+
+# SuperCollider plays to JACK; PipeWire takes its place with a library of its
+# own. Not asked for where a JACK server runs. `jamcoder --setup` checks it.
+linux_pipewire_jack() {
+    [ -S "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/pipewire-0" ] || return 0
+    if pgrep -x jackd >/dev/null 2>&1; then return 0; fi
+    if command -v apt-get >/dev/null 2>&1; then
+        if dpkg -s pipewire-jack >/dev/null 2>&1; then return 0; fi
+        ask_root "PipeWire's JACK library" "sudo apt install pipewire-jack" \
+            sudo apt-get install -y pipewire-jack
+    elif command -v pacman >/dev/null 2>&1; then
+        if pacman -Q pipewire-jack >/dev/null 2>&1; then return 0; fi
+        ask_root "PipeWire's JACK library" "sudo pacman -S pipewire-jack" \
+            sudo pacman -S --needed pipewire-jack
+    fi
 }
 
 if ! command -v sclang >/dev/null 2>&1 \
@@ -107,6 +128,9 @@ if ! command -v sclang >/dev/null 2>&1 \
     else
         linux_supercollider
     fi
+fi
+if [ "$(uname)" = "Linux" ]; then
+    linux_pipewire_jack
 fi
 
 say ""

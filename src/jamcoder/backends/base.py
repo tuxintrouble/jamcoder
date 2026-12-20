@@ -110,6 +110,7 @@ class Backend(ABC):
 
     name: str = "base"
     file_extensions: tuple[str, ...] = (".py",)
+    pid: int | None = None  # of the runtime's process, if it has one
 
     def __init__(self, post: Post) -> None:
         self.post = post

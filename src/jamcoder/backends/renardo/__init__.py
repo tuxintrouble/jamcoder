@@ -24,7 +24,7 @@ from typing import Any
 
 from jamcoder_agent import protocol
 
-from ... import jack_ports, paths
+from ... import audio_system, jack_ports, paths
 from ..base import Backend, Capabilities, ExecResult, Option, option_values
 from . import sclang
 from .client import AgentClient
@@ -781,9 +781,10 @@ class RenardoBackend(Backend):
                 " > engine > sclang · https://supercollider.github.io"
             )
             return False
+        libraries = self._look_at_audio(found)
         try:
             proc, log_path = sclang.launch(
-                found, self.state_dir, self.audio_device, self.audio_input
+                found, self.state_dir, self.audio_device, self.audio_input, libraries
             )
         except OSError as exc:
             self._log(f"sclang: cannot start {found}: {exc}")
@@ -802,6 +803,25 @@ class RenardoBackend(Backend):
         if ready:
             self._log("sclang: SuperCollider ready")
         return ready
+
+    def _look_at_audio(self, found: str) -> str:
+        """Linux: the folder with PipeWire's JACK library if SuperCollider
+        would load another one, else "". What is missing is only told: JACK
+        may start itself, so SuperCollider is tried anyway."""
+        if not jack():
+            return ""
+        try:
+            audio = audio_system.look(found)
+        except Exception as exc:  # a look must not keep SuperCollider from starting
+            self._log(f"audio: cannot check: {exc!r}")
+            return ""
+        if audio is None:
+            return ""
+        if not audio.ok:
+            self._log(f"audio: {audio.detail} · {audio.hint}")
+        elif audio.folder:
+            self._log(f"audio: {audio.detail}")
+        return audio.folder
 
     def _end_sclang(self) -> None:
         """End the SuperCollider that JamCoder started (none that someone

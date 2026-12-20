@@ -33,8 +33,7 @@ pairs are added onto one more pair, with a meter and pictures of its own, in a
 group of its own at the end of ours.
 
 `take()` gives {player: [peak, rms]} (0..1, the louder of left and right)
-of what came since the last call; "@master" has a third value, how alike left
-and right are: 1 the same, 0 unrelated, -1 opposite (gone in mono). Never raises into Renardo.
+of what came since the last call. Never raises into Renardo.
 """
 
 from __future__ import annotations
@@ -59,7 +58,6 @@ MASTER_NAME = "@master"  # the master's level among the players'
 MASTER_GROUP = 1_999_970  # the very end, after ours (made later, at the tail too)
 MASTER_NODE = 1_999_960
 MASTER_METER = 1_999_961
-MASTER_PHASE = 1_999_962
 MASTER_ID = 999  # its meter id
 INPUT = "jamcoder_input"  # the sound card's input for the looper (looper.py)
 INPUT_NAME = "@input"
@@ -76,8 +74,6 @@ POINTS = 128  # of a wave
 SILENT = 0.001  # a wave that stays below is a flat line
 FIRST_SUM = 1_996_000  # the group of a sum
 PICTURES = {"spectrum": (SPECTRUM, FIRST_SPECTRUM), "scope": (SCOPE, FIRST_SCOPE)}
-PHASE = "jamcoder_phase"
-PHASE_REPLY = "/jc_phase"
 BANDS = 24
 LOWEST, HIGHEST = 40.0, 16000.0  # Hz: the middle of the first and the last band
 QUIETEST, LOUDEST = -72.0, -12.0  # dB a band shows as 0 and 100
@@ -125,12 +121,6 @@ SynthDef(\\{SCOPE}, {{ |in = 0, id = 0|
     SendReply.kr(done, '{SCOPE_REPLY}',
         BufRd.kr(1, buf, (0..{POINTS - 1}) / {POINTS - 1} * len, 0, 2), id);
 }}).add;
-SynthDef(\\{PHASE}, {{ |in = 0|
-    var l, r;
-    #l, r = {CLEAN};
-    SendReply.kr(Impulse.kr(10), '{PHASE_REPLY}',
-        A2K.kr(LPF.ar([l * r, l * l, r * r], 0.5)));
-}}).add;
 SynthDef(\\{INPUT}, {{ |in = 0, stereo = 0, gain = 1, monitor = 0, bus = 0, id = 0, mout = 0|
     var left = SoundIn.ar(in), right = Select.ar(stereo, [left, SoundIn.ar(in + 1)]);
     var sig = [left, right] * Lag.kr(gain, 0.05);
@@ -147,8 +137,6 @@ OSCdef(\\jamcoder_spectra, {{ |msg| NetAddr("127.0.0.1", {int(port)}).sendMsg(*m
     '{SPECTRUM_REPLY}');
 OSCdef(\\jamcoder_scopes, {{ |msg| NetAddr("127.0.0.1", {int(port)}).sendMsg(*msg) }},
     '{SCOPE_REPLY}');
-OSCdef(\\jamcoder_phase, {{ |msg| NetAddr("127.0.0.1", {int(port)}).sendMsg(*msg) }},
-    '{PHASE_REPLY}');
 fork {{ Server.default.sync; NetAddr("127.0.0.1", {int(port)}).sendMsg('{READY}') }};
 )
 """
@@ -191,18 +179,6 @@ def wave_of(address: str, args: list[Any]) -> tuple[int, list[int]] | None:
     return int(args[1]), [round(100 * v / peak) for v in values]
 
 
-def phase_of(address: str, args: list[Any]) -> float | None:
-    """-1..1 of the master's reply (node, id, left * right, left², right²,
-    averaged); None: another reply, or silence. Over the sum of both, not their
-    product: with one side almost silent that says -1 or 1 of its noise."""
-    if address != PHASE_REPLY or len(args) != 5:
-        return None
-    both, left, right = (float(v) for v in args[2:])
-    if not math.isfinite(both + left + right) or left + right <= SILENT**2:
-        return None
-    return max(-1.0, min(1.0, 2 * both / (left + right)))
-
-
 PICTURE_OF = {SPECTRUM_REPLY: ("spectrum", spectrum_of), SCOPE_REPLY: ("scope", wave_of)}
 
 
@@ -224,7 +200,6 @@ class Meters:
         self._sums: dict[str, tuple[str, ...]] = {}  # "d1+d2" wanted: its players
         self._tapped: frozenset[str] = frozenset()  # whose notes a picture needs
         self.pictures: dict[str, dict[str, list[int]]] = {kind: {} for kind in PICTURES}
-        self.phase: float | None = None  # the master's, see `take`
         self.buses: dict[str, int] = {}  # player name -> its bus pair
         self.ids: dict[str, int] = {}  # player name -> meter id (and node)
         self.names: dict[int, str] = {MASTER_ID: MASTER_NAME, INPUT_ID: INPUT_NAME}  # id -> name
@@ -474,11 +449,8 @@ class Meters:
         if on:
             args = ("in", 0, "id", MASTER_ID)
             self._send(message("/s_new", METER, MASTER_METER, 1, MASTER_GROUP, *args))
-            self._send(message("/s_new", PHASE, MASTER_PHASE, 1, MASTER_GROUP, "in", 0))
         else:
             self._send(message("/n_free", MASTER_METER))
-            self._send(message("/n_free", MASTER_PHASE))
-            self.phase = None
 
     # --- the looper's input ------------------------------------------------------------
 
@@ -610,15 +582,13 @@ class Meters:
     # --- reading ------------------------------------------------------------------------
 
     def _hear(self, found: tuple[str, list[Any]], now: float) -> None:
-        """sclang has the defs, or a player's picture or the master's phase came."""
+        """sclang has the defs, or a player's picture came."""
         if found[0] == READY:
             self._ready = True
             self.set_master(self.master)
             with self._switching:
                 self._meter_master(self.enabled)
             return
-        if found[0] == PHASE_REPLY:
-            self.phase = phase_of(*found)
         kind, read = PICTURE_OF.get(found[0], ("", None))
         values = read(*found) if read is not None else None
         if values is None:
@@ -722,7 +692,4 @@ class Meters:
         """The loudest values since the last call, by player."""
         with self._lock:
             out, self.levels = self.levels, {}
-        found = {name: [round(p, 4), round(r, 4)] for name, (p, r) in out.items()}
-        if MASTER_NAME in found and self.phase is not None:
-            found[MASTER_NAME].append(round(self.phase, 2))
-        return found
+        return {name: [round(p, 4), round(r, 4)] for name, (p, r) in out.items()}

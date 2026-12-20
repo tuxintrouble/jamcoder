@@ -1,9 +1,10 @@
+import os
 import socket
 import struct
 import threading
 import types
 
-from jamcoder.monitor import Monitor, monitor_text
+from jamcoder.monitor import Monitor, cpu_shares, monitor_text
 from jamcoder_agent import osc
 
 
@@ -68,27 +69,55 @@ def test_monitor_text_and_overload():
     assert monitor_text(None, {"avg_cpu": 50.0, "peak_cpu": 85.0, "synths": 200})[1] is True
 
 
-def test_monitor_sample_finds_the_server_process():
-    class Process:
-        info = {"name": "scsynth"}
-        calls = 0
+class FakeProcess:
+    def __init__(self, pid, name, load):
+        self.pid, self.info, self.load = pid, {"name": name}, load
+        self.read = False
 
-        def is_running(self):
-            return True
+    def is_running(self):
+        return self.load is not None
 
-        def cpu_percent(self, interval=None):
-            Process.calls += 1
-            return 4.5
+    def cpu_percent(self, interval=None):
+        if self.load is None:
+            raise RuntimeError("gone")
+        read, self.read = self.read, True
+        return self.load if read else 0.0  # the first call only primes
 
+
+def test_monitor_sample_says_whose_load_it_is():
+    server, language = FakeProcess(7, "scsynth", 8.0), FakeProcess(8, "sclang.exe", 2.0)
+    others = {os.getpid(): FakeProcess(1, "python", 12.0), 5: FakeProcess(5, "python", 20.0)}
+    found = {**others, 7: server, 8: language}
     fake = types.SimpleNamespace(
         cpu_percent=lambda interval=None: 20.0,
+        cpu_count=lambda: 4,
         virtual_memory=lambda: types.SimpleNamespace(percent=33.0),
-        process_iter=lambda attrs: [types.SimpleNamespace(info={"name": "bash"}), Process()],
+        process_iter=lambda attrs: [FakeProcess(2, "bash", 1.0), language, server],
+        Process=found.__getitem__,
         Error=RuntimeError,
     )
-    monitor = Monitor(lambda name, payload: None)
-    assert monitor.sample(fake) == {"cpu": 20.0, "ram": 33.0, "sc_cpu": None}  # primes first
-    assert monitor.sample(fake) == {"cpu": 20.0, "ram": 33.0, "sc_cpu": 4.5}
+    runtime = [5]
+    monitor = Monitor(lambda name, payload: None, lambda: runtime[0])
+    first = {"cpu": 20.0, "ram": 33.0, "sc_cpu": None, "shares": {}}
+    assert monitor.sample(fake) == first
+    second = monitor.sample(fake)
+    assert second["sc_cpu"] == 8.0
+    assert second["shares"] == {"JamCoder": 3.0, "Renardo": 5.0, "SuperCollider": 2.5}
+    others[5].load = None  # Renardo has ended, or there is none
+    assert "Renardo" not in monitor.sample(fake)["shares"]
+    runtime[0] = None
+    assert set(monitor.sample(fake)["shares"]) == {"JamCoder", "SuperCollider"}
+
+
+def test_the_cpu_tooltip():
+    assert cpu_shares(None) == "" and cpu_shares({"cpu": None}) == ""
+    assert cpu_shares({"cpu": 12.0}) == "the whole computer 12%"
+    shares = {"JamCoder": 3.0, "Renardo": 5.2, "SuperCollider": 2.4}
+    assert cpu_shares({"cpu": 20.0, "shares": shares}).split("\n") == [
+        "the whole computer 20%", "JamCoder 3%", "Renardo 5%", "SuperCollider 2%",
+        "other programs 9%"]  # fmt: skip
+    # measured a moment apart: never below nothing
+    assert cpu_shares({"cpu": 5.0, "shares": shares}).endswith("other programs 0%")
 
 
 def test_meters_for_the_toolbar():

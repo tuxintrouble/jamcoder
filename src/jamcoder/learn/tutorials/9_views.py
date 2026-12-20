@@ -17,8 +17,6 @@ p1 >> pluck([0, 2, 4, 7], dur=1/4, amp=0.6)
 # next bar, M mutes, ◎ solos, cue sends it to the headphones only (a sound
 # card with a second output; settings page Audio). ↳ jumps to its code,
 # ▤ shows it in Player. The master at the right of every view is everything.
-# The small mark under its meter compares left and right: at the right they
-# are alike, left of the middle the sound gets thin in mono.
 
 # The fader does not touch your code: run a line again, the level stays.
 # Four fifths up is 0 dB, as written; above that it gets louder. Saving

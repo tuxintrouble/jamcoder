@@ -12,11 +12,11 @@ import tkinter as tk
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, NamedTuple
 
-from . import launcher, sample_edit, visuals
+from . import launcher, library, sample_edit, visuals
 from .language import sounding_lines
 from .meter_scale import CLIP, meter_unit
-from .theme import blend
-from .visuals import KINDS, SPAN, Mark, View
+from .theme import FONT_FAMILY, blend
+from .visuals import KINDS, NOTES, SPAN, Mark, View
 
 if TYPE_CHECKING:
     from .editor import EditorTab
@@ -24,8 +24,12 @@ if TYPE_CHECKING:
 PLACES = ("comments", "below", "behind")  # besides the comments: at every player line
 MOTIONS = ("line", "notes")  # what moves: the playhead over the page, or the page under it
 AHEAD = 1.0  # beats right of a fixed line: what is sent already, and how long it will sound
-HEIGHTS = {"spectrum": 2, "scope": 2}  # lines of text; the others
+HEIGHTS = {"spectrum": 2, "scope": 2, "keyboard": 1.5}  # lines of text; the others
 HEIGHT = 1.25
+KEYS_WIDE = 20  # characters a keyboard is wide
+WHITE_KEY, KEY_LINE = 0.06, 0.25  # how much of the player's colour they have
+NAMES_HEIGHT = 2.75  # of a punchcard with note names
+NAME_SIZE = 0.22  # of that height: the letters
 SHADES = 101  # of a spectrogram: the agent sends 0 to 100
 ROOM = "card_room:"  # + pixels: the tag that makes the room below a line
 GAP = 3  # pixels above a card
@@ -33,14 +37,18 @@ WIDEST = 16  # beats a card grows to; longer ones are drawn narrower
 TICK_MS = {"line": 50, "notes": 30}  # moving notes need the smaller steps
 
 
-def card_height(kind: str, behind: bool, line: float) -> int:
+def card_height(want: Want, behind: bool, line: float) -> int:
     """Pixels, at this line height."""
-    return round(line - 4 if behind else line * HEIGHTS.get(kind, HEIGHT))
+    lines = NAMES_HEIGHT if want.names else HEIGHTS.get(want.kind, HEIGHT)
+    return round(line - 4 if behind else line * lines)
 
 
-def beat_width(span: int, behind: bool, char: float) -> float:
+def beat_width(want: Want, behind: bool, char: float) -> float:
     """Pixels, at this width of a character."""
-    return (2 if behind else 3.5) * char * min(1.0, WIDEST / span)
+    if want.kind == "keyboard":  # no beats to see: always as wide
+        return (12 if behind else KEYS_WIDE) * char / want.span
+    wide = 2 if behind else 5 if want.names else 3.5
+    return wide * char * min(1.0, WIDEST / want.span)
 
 
 @dataclass(frozen=True)
@@ -54,6 +62,7 @@ class Want:
     line: int = 0  # its player's line; 0: a comment's card, whatever line plays
     source: str = ""  # that line's code
     members: tuple[str, ...] = ()  # of a group: whose sound, added up
+    names: bool = False  # a punchcard with the notes' names
 
     @property
     def players(self) -> tuple[str, ...]:
@@ -83,6 +92,9 @@ class Drawing:
         self.card, self.theme = card, theme
         self.kind, self.span = card.kind, card.span
         self.items: dict[Mark, list[int]] = {}
+        self.names: dict[Mark, tuple] = {}  # where a note's name stands
+        self.keys: dict[int, int] = {}  # of a keyboard: note -> its item
+        self.keys_shown: set[int] | None = None
         self.look: tuple | None = None  # how it was drawn: height, beat's width, colour, playing
         self.head = 0
         self.motion = "line"
@@ -104,6 +116,8 @@ class Drawing:
     def show(self, height: int, beat: float, colour: str, playing: bool, motion: str) -> None:
         look = (height, beat, colour, playing)
         if (look, motion) != (self.look, self.motion):
+            if motion != self.motion:
+                self.offset = 0.0  # a page stands still; a fixed line's next step moves it
             self.look, self.motion = look, motion
             self.paint()
 
@@ -115,9 +129,12 @@ class Drawing:
         self.strong = blend(back, colour, 0.85 if playing else 0.4)
         self.pale = blend(back, colour, 0.4)
         canvas.delete("all")
-        self.items = {}
+        self.items, self.names = {}, {}
         canvas.configure(width=round(self.span * beat), height=height, bg=back)
         self.grid_at = 0.0
+        if self.kind == "keyboard":
+            self._paint_keys()
+            return
         if self.kind == "scope":
             self._paint_scope(back)
             return
@@ -135,6 +152,33 @@ class Drawing:
             self.draw(mark)
         if self.card.preview:
             self.draw(Mark(0.0, self.span, (0.0, 1.0)))
+
+    def _paint_keys(self) -> None:
+        """The keys of the octaves heard, over the whole width: all in the
+        player's colour, the white ones faint, the black ones only outlined."""
+        height, beat, colour, _ = self.look
+        back = self.theme["bg"]  # it shows through the black keys
+        self.canvas.configure(bg=back)
+        first, octaves = self.card.page.octaves()
+        wide = (round(self.span * beat) - 1) / (7 * octaves + 1)
+        faint = blend(back, colour, WHITE_KEY)
+        line = blend(back, colour, KEY_LINE)
+        self.keys = {}
+        for semitone, black, x in sorted(library.piano_keys(octaves), key=lambda key: key[1]):
+            self.keys[first + semitone] = self.canvas.create_rectangle(
+                x * wide, 0, (x + (0.6 if black else 1)) * wide,
+                height * 0.6 if black else height - 1, outline=line)  # fmt: skip
+        self.plain = {n: back if n % 12 in library.BLACK_KEYS else faint for n in self.keys}
+        self.keys_shown = None
+        self._press(set())
+
+    def _press(self, down: set[int]) -> None:
+        """Those that sound in the player's colour."""
+        if down == self.keys_shown:
+            return
+        self.keys_shown = down
+        for note, item in self.keys.items():
+            self.canvas.itemconfigure(item, fill=self.look[2] if note in down else self.plain[note])
 
     def _paint_scope(self, back: str) -> None:
         height, beat, _, _ = self.look
@@ -212,6 +256,7 @@ class Drawing:
     def draw(self, mark: Mark) -> None:
         height, beat, _, _ = self.look
         canvas, found = self.canvas, []
+        top = round(NAME_SIZE * height) if self.named else 0  # room for the highest name
         shown = visuals.pieces(mark, self.span)
         if self.fixed:
             left = mark.beat - self.origin
@@ -224,12 +269,40 @@ class Drawing:
             middle, part = self.card.page.row(mark.what)
             if isinstance(mark.what, str):  # a hit: how long it rings says little
                 x1 = min(x1, x0 + 0.17 * max(beat, height))
-            y, thick = (height - 2) * (1 - middle) + 1, max(2.5, min(5.0, part * height - 1))
+            y = top + (height - top - 2) * (1 - middle) + 1
+            thick = max(2.5, min(5.0, part * (height - top) - 1))
             found.append(canvas.create_rectangle(
                 x0 + 1, y - thick / 2, max(x0 + 3, x1 - 1), y + thick / 2, width=0))  # fmt: skip
+            if self.named and mark not in self.names:
+                found += self._name(mark, x0 + 1, y - thick / 2, top)
         self.items.setdefault(mark, []).extend(found)  # pan=(-1, 1): the same mark twice
         canvas.tag_raise(self.head)
         self.colour(mark, self.strong)
+
+    @property
+    def named(self) -> bool:
+        return self.card.want.names and self.kind == "punchcard"
+
+    def _name(self, mark: Mark, x: float, y: float, size: int) -> list[int]:
+        """Its name above the bar, unless another one of this page stands there."""
+        canvas = self.canvas
+        item = canvas.create_text(
+            x, y + 1, anchor="sw", text=visuals.label(mark.what), font=(FONT_FAMILY, -size)
+        )
+        box = canvas.bbox(item)
+        left, right = box[0] - self.offset, box[2] - self.offset
+        # letters are lower than their box
+        self.names[mark] = here = (left, right, y - 0.75 * size, y)
+        page = mark.beat // self.span
+        for other, there in self.names.items():
+            if other == mark or not (self.fixed or other.beat // self.span == page):
+                continue
+            if (here[0] < there[1] and there[0] < here[1]
+                    and here[2] < there[3] and there[2] < here[3]):  # fmt: skip
+                canvas.delete(item)
+                del self.names[mark]
+                return []
+        return [item]
 
     def _wave(self, mark: Mark, piece: visuals.Piece, x0: float, x1: float, height: int) -> int:
         second, rate = mark.what
@@ -289,7 +362,12 @@ class Drawing:
         to come)."""
         if self.kind == "scope":  # no beats
             return
+        if self.kind == "keyboard":
+            lift = visuals.LIFT * self.card.tab.cards.beats.bpm / 60
+            self._press(self.card.page.keys(now, lift))
+            return
         for mark in gone:
+            self.names.pop(mark, None)
             for item in self.items.pop(mark, ()):
                 self.canvas.delete(item)
         bright = self.theme["fg"]
@@ -371,10 +449,12 @@ class _Picture(Drawing):
         if self.page.file != file:
             self.sound = None
             self.ask_sound(self.page.file)
-        if self.kind != "punchcard":
+        if self.kind not in NOTES:
             return
         if changed:
             self.repaint()
+            return
+        if self.kind == "keyboard":  # the next tick presses the keys
             return
         for drawing in self.drawn:
             for mark in new:
@@ -457,19 +537,22 @@ class Visuals:
     # --- which cards ------------------------------------------------------------------
 
     def _of_comment(self, view: View, text: str, groups: dict) -> list[Want]:
-        names = view.players or tuple(
+        who = view.players or tuple(
             p.name for p in self.tab.players if p.line <= view.line <= p.end_line
         )
-        if not names:  # behind `drums = Group(d1, d2)`
-            names = tuple(n for n, found in launcher.groups(text).items() if found[0] == view.line)
+        if not who:  # behind `drums = Group(d1, d2)`
+            who = tuple(n for n, found in launcher.groups(text).items() if found[0] == view.line)
         found = []
-        for name in names:
+        for name in who:
             inside = groups.get(name, ())
             for kind in view.kinds:
-                if inside and kind == "punchcard":  # notes do not add up: a card each
-                    found += [Want(n, kind, view.span, view.line) for n in inside]
+                names = view.names and kind == "punchcard"
+                if inside and kind in NOTES:  # notes do not add up: a card each
+                    found += [Want(n, kind, view.span, view.line, names=names) for n in inside]
                 else:
-                    found.append(Want(name, kind, view.span, view.line, members=inside))
+                    found.append(
+                        Want(name, kind, view.span, view.line, members=inside, names=names)
+                    )
         return found
 
     def wanted(self, text: str) -> list[Want]:
@@ -549,7 +632,7 @@ class Visuals:
         return self.place == "behind" and bool(picture.want.line)
 
     def _height(self, picture: _Picture) -> int:
-        return card_height(picture.kind, self._behind(picture), self.tab.line_height)
+        return card_height(picture.want, self._behind(picture), self.tab.line_height)
 
     def _make_room(self) -> None:
         """Below each line as much as its cards need."""
@@ -612,7 +695,7 @@ class Visuals:
             if info is None:
                 picture.hide()
                 continue
-            height, beat = self._height(picture), beat_width(picture.span, behind, tab._char)
+            height, beat = self._height(picture), beat_width(want, behind, tab._char)
             playing = self._plays(picture, sounding)
             picture.show(height, beat, self._colour(picture), playing, self.motion)
             if behind:

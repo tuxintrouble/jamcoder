@@ -1,7 +1,8 @@
 """The visuals' model (no Tk). A punchcard shows the notes a player really
 sent, a spectrum how it sounds, a level how loud: on a page of 8 beats (or of
 as many as its comment says) that is written over and over. A scope shows the
-wave itself, two periods of the sound now.
+wave itself, two periods of the sound now. A keyboard shows the notes on its
+keys, as long as they sound.
 
 The agent says with every note what went to SuperCollider for it (`beat`,
 `parts`, `file` of the `notes` event), so random values, vars and `every`
@@ -13,7 +14,8 @@ A comment in the code says where a card stands and what it shows:
     # [punchcard p1]
     # [spectrum p1 16]                  16 beats
     # [punchcard spectrum d1 b1]        both, for two players
-    # [level d1]   # [scope b1]
+    # [level d1]   # [scope b1]   # [keyboard p1]
+    # [punchcard p1 names]            with the names of the notes
     # [level drums]                     a Group's players together
     d1 >> play("x-o-")  # [punchcard]   the player of the line
 """
@@ -26,8 +28,13 @@ from dataclasses import dataclass
 
 from .launcher import VISUALS as KINDS
 from .launcher import comment_start, groups
+from .piano import NAMES
 
 SOUND = ("spectrum", "scope", "level")  # measured, for those shown
+NOTES = ("punchcard", "keyboard")  # drawn from the notes sent
+NAMED = "names"  # the word for a punchcard with note names
+SHORTEST = 0.15  # beats a key stays down at least: a shorter one would not be seen
+LIFT = 0.06  # seconds a key goes up when its note is struck again: one step of the picture
 SPAN = 8  # beats on a page, when nothing says otherwise
 SPANS = (1, 64)
 LOWEST_RANGE = 7.0  # semitones the rows cover at least: two notes are no canyon
@@ -53,6 +60,7 @@ class View:
     players: tuple[str, ...]  # none: the player of the line
     kinds: tuple[str, ...]
     span: int = SPAN
+    names: bool = False  # of the notes, on a punchcard
 
 
 def views(text: str) -> list[View]:
@@ -64,15 +72,17 @@ def views(text: str) -> list[View]:
         found = _VIEW.match(line[at + 1 :].lstrip())
         if found is None:
             continue
-        players, kinds, span = [], [], SPAN
+        players, kinds, span, names = [], [], SPAN, False
         for word in found.group(1).replace(",", " ").split():
             if word.isdecimal():
                 span = max(SPANS[0], min(SPANS[1], int(word)))
             elif word in KINDS:
                 kinds += [word] if word not in kinds else []
+            elif word == NAMED:
+                names = True
             elif _PLAYER.match(word) and word not in players:
                 players.append(word)
-        out.append(View(number, tuple(players), tuple(kinds), span))
+        out.append(View(number, tuple(players), tuple(kinds), span, names))
     return out
 
 
@@ -117,6 +127,14 @@ def marks_of(item: dict) -> list[Mark]:
         what = tuple(what) if isinstance(what, list) else what
         out.append(Mark(beat + float(at), max(0.0, min(MAX_LENGTH, float(length))), what))
     return out
+
+
+def label(what) -> str:
+    """What a mark is called: "C#" (the height says which octave), or the
+    character of a play string; "" for a file."""
+    if isinstance(what, tuple):
+        return ""
+    return what if isinstance(what, str) else NAMES[round(what) % 12]
 
 
 def pieces(mark: Mark, span: float = SPAN) -> list[Piece]:
@@ -166,6 +184,34 @@ class Page:
         if gone:
             self.marks = stay
         return gone
+
+    def octaves(self) -> tuple[int, int]:
+        """(the C a keyboard starts with, how many octaves): all that was
+        heard, two at least."""
+        low, high = (round(v) // 12 for v in (self.low, self.high))
+        if self.low == self.high == 0.0:
+            low = high = 5  # nothing yet: from middle C on
+        return low * 12, max(2, high - low + 1)
+
+    def keys(self, now: float, lift: float = 0.0) -> set[int]:
+        """The notes that sound at beat `now`. One struck again while its key
+        was down is up for `lift` beats first, at most 0.4 of the time since
+        the last stroke: so every stroke shows."""
+        strokes: dict[int, dict[float, float]] = {}  # note -> {beat: end}
+        for mark in self.marks:
+            if isinstance(mark.what, (int, float)) and mark.beat <= now:
+                ends = strokes.setdefault(round(mark.what), {})
+                end = mark.beat + max(mark.length, SHORTEST)
+                ends[mark.beat] = max(end, ends.get(mark.beat, end))
+        down = set()
+        for note, ends in strokes.items():
+            if max(ends.values()) <= now:
+                continue
+            last = max(ends)
+            before = [beat for beat, end in ends.items() if beat < last and end > last - lift]
+            if not before or now - last >= min(lift, 0.4 * (last - max(before))):
+                down.add(note)
+        return down
 
     def row(self, what) -> tuple[float, float]:
         """(middle, height) of its row, as parts of the card, from the bottom."""

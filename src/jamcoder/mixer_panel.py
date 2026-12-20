@@ -332,41 +332,6 @@ def master_column(
     return strip
 
 
-class PhaseBar:
-    """How alike left and right are: the mark at the right, the same; in the
-    middle, unrelated; left of it, red, opposite: gone where it is heard in mono."""
-
-    WIDTH, HEIGHT = 44, 6
-
-    def __init__(self, parent: tk.Misc, theme: dict, font) -> None:
-        self.theme, self.value = theme, None
-        self.canvas = tk.Canvas(parent, width=self.WIDTH, height=self.HEIGHT,
-                                bg=theme["panel"], highlightthickness=0)  # fmt: skip
-        groove = self.HEIGHT // 2
-        self.canvas.create_rectangle(0, groove - 1, self.WIDTH, groove + 1, width=0,
-                                     fill=mix(theme["panel"], theme["fg"], 0.15))  # fmt: skip
-        self.canvas.create_rectangle(self.WIDTH // 2, 0, self.WIDTH // 2 + 1, self.HEIGHT, width=0,
-                                     fill=mix(theme["panel"], theme["fg"], 0.3))  # fmt: skip
-        self.mark = self.canvas.create_rectangle(0, 0, 4, self.HEIGHT, width=0, state="hidden")
-        Tooltip(self.canvas, self._help, theme, font)
-
-    def _help(self) -> str:
-        now = "" if self.value is None else f" {self.value:+.1f}"
-        return f"left and right alike{now} · +1 the same, below 0 thin in mono"
-
-    def show(self, value: float | None) -> None:
-        if value == self.value:
-            return
-        self.value = value
-        if value is None:
-            self.canvas.itemconfigure(self.mark, state="hidden")
-            return
-        x = round((max(-1.0, min(1.0, value)) + 1) / 2 * (self.WIDTH - 4))
-        colour = self.theme["meter_clip" if value < -0.05 else "meter_ok"]
-        self.canvas.coords(self.mark, x, 0, x + 4, self.HEIGHT)
-        self.canvas.itemconfigure(self.mark, state="normal", fill=colour)
-
-
 class MasterStrip:
     """The master at the right of the mixer, always there: the whole output
     (the agent's master synth after every player), its level with clipping,
@@ -428,8 +393,6 @@ class MasterStrip:
         self.fader.canvas.bind("<Double-Button-1>", as_written, add=True)
         self.bar = LevelBar(body, theme, MIXER_FADER_H)
         self.bar.canvas.grid(row=1, column=0, padx=(0, TIGHT))
-        self.phase = PhaseBar(self.frame, theme, font)
-        self.phase.canvas.pack(pady=(TIGHT, 0))
         # as wide as its longest text ("-60.0 dB"): the strip keeps its width
         self.value = tk.Label(
             self.frame, text="", font=font, fg=theme["muted"], bg=back, height=2, width=8
@@ -466,9 +429,8 @@ class MasterStrip:
         self.show_value()
 
     def show_level(self, values: list[float] | None) -> None:
-        """[peak, rms], and how alike left and right are; None: silence."""
+        """[peak, rms]; None: silence."""
         self.bar.show(*(values or [0.0, 0.0])[:2])
-        self.phase.show(values[2] if values and len(values) > 2 else None)
 
     def show_value(self) -> None:
         gain = fader_gain(self.level)  # self.level: the fader's place

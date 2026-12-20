@@ -16,13 +16,17 @@ macOS and Linux, in a terminal:
 curl -LsSf https://raw.githubusercontent.com/tuxintrouble/jamcoder/main/packaging/get-jamcoder.sh | sh
 ```
 
-Nothing needs administrator rights, except SuperCollider: on Windows `winget` asks once; on Linux the script asks whether to install it with `sudo` (`apt install supercollider sc3-plugins-server`, Arch: `pacman -S supercollider sc3-plugins`; on other systems use your package manager first). On macOS SuperCollider comes with [Homebrew](https://brew.sh/) if you have it. What is there already stays: a Renardo or SuperCollider you installed before, Renardo's classes, the samples.
+Nothing needs administrator rights, except SuperCollider: on Windows `winget` asks once; on Linux the script asks whether to install it with `sudo` (`apt install supercollider sc3-plugins-server`, Arch: `pacman -S supercollider sc3-plugins`; on other systems use your package manager first). With PipeWire it also asks for `pipewire-jack`, through which SuperCollider plays. On macOS SuperCollider comes with [Homebrew](https://brew.sh/) if you have it. What is there already stays: a Renardo or SuperCollider you installed before, Renardo's classes, the samples.
 
 ## Update and remove
 
 Run the same command again to update JamCoder; Renardo and SuperCollider stay as they are. `jamcoder --uninstall` takes out the start menu entry and JamCoder, and asks before it removes a Renardo the script installed. `jamcoder --uninstall --all` also offers, one by one and with their size, JamCoder's settings, Renardo's settings with its samples, Renardo's SuperCollider classes and the sc3-plugins JamCoder unpacked. Your sets and the JamCoder sample pack in your music folder always stay, and so does SuperCollider (`winget uninstall SuperCollider.SuperCollider`, `brew uninstall --cask supercollider`). You can read the scripts first: [get-jamcoder.ps1](../packaging/get-jamcoder.ps1), [get-jamcoder.sh](../packaging/get-jamcoder.sh).
 
 Later, Help › Check setup (or `jamcoder --setup` in a terminal) shows the same list and puts right what is missing.
+
+## Linux: the sound server
+
+SuperCollider on Linux plays to JACK, or to PipeWire, which takes JACK's place. Nearly every current distribution comes with PipeWire: there you only need the package `pipewire-jack` (Fedora: `pipewire-jack-audio-connection-kit`), and JamCoder sees to it that SuperCollider finds it. With JACK itself, or PulseAudio or plain ALSA below it, start JACK before JamCoder. Help › Check setup says under *audio* what it found; more in the [manual](manual.md#linux-the-sound-server) (section 13).
 
 ## From PyPI
 

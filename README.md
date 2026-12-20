@@ -28,7 +28,7 @@ Then start JamCoder from your start menu, type a line and press `Ctrl+Enter`:
 d1 >> play("x-o-")
 ```
 
-Linux and Windows are in use; macOS is untested, reports are welcome. [PyPI, zip file, git, updating and removing](docs/install.md)
+Linux and Windows are in use; macOS is untested, reports are welcome. On Linux, SuperCollider plays through PipeWire or JACK ([what it needs](docs/install.md#linux-the-sound-server)). [PyPI, zip file, git, updating and removing](docs/install.md)
 
 ## What it is for
 
@@ -76,7 +76,7 @@ Show your code with camera, video and messages on the projector, record the show
 
 **Live Coding Music with Renardo and JamCoder** is a complete, free handbook, suitable for beginners: from the first beat through sound design, harmony and recipes for techno, ambient, trance, jungle and synthwave to your own set on stage. No knowledge of programming or music theory needed.
 
-**[Read it in English (PDF)](docs/pdf/Learn-Live-Coding-2.5.pdf)** · **[Auf Deutsch lesen (PDF)](docs/pdf/Lerne-Live-Coding-2.5.pdf)**
+**[Read it in English (PDF)](docs/pdf/Learn-Live-Coding-2.6.pdf)** · **[Auf Deutsch lesen (PDF)](docs/pdf/Lerne-Live-Coding-2.6.pdf)**
 
 Also: [user manual](docs/manual.md) · [short tutorial](docs/tutorial.md) · [connect your own controller](docs/devices.md) · lessons in the program under Help > Tutorials
 

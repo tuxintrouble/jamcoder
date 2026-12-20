@@ -23,7 +23,7 @@ from __future__ import annotations
 
 from fractions import Fraction
 
-from jamcoder_agent.controllers.arpeggio import RATES
+from jamcoder_agent.controllers.arpeggio import FIXED_VELOCITY, RATES
 
 from .recording import MAJOR, degree, layout, number, synth_code
 
@@ -62,11 +62,12 @@ def player_code(arp: dict, player: str = "a1", synth: str = "pluck") -> str:
         phase = int(arp.get("phase") or 0) % len(steps)
         steps = steps[phase:] + steps[:phase]
     pitches = [_pitch(notes, major) for notes, _ in steps]
-    amps = [_amp(v) for _, v in steps]
+    played = arp.get("velocity", "played") == "played"
+    amps = [_amp(v if played else [FIXED_VELOCITY]) for _, v in steps]
     head = f"PRand({_items(pitches)})" if random else _items(pitches)
     if len(pitches) == 1 and not random:
         head = pitches[0]
-    per_step = arp.get("velocity", "played") == "played" and not random and len(set(amps)) > 1
+    per_step = not random and len(set(amps)) > 1
     short = "" if random else short_list(steps, arp, phase, major)
     if short:
         each = len(steps) // int(arp["octaves"])  # the steps of one octave

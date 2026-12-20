@@ -25,12 +25,23 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from ... import audio_system
+
 READY = "jamcoder: SuperCollider ready"
 NO_CLASSES = "Renardo's SuperCollider classes are missing: run  renardo -c -N  once"
 # what sclang says when something is wrong, and what we tell instead
+NO_AUDIO = "found no sound server: Help > Check setup says more (audio)"
+# macOS, when the input is in use (SuperCollider's SC_CoreAudio.cpp)
+TWO_RATES = (
+    "input and output have different sample rates: set both the same in macOS's"
+    " Audio MIDI Setup, or choose another audio input (settings, Audio)"
+)
+EXITED = "Server 'localhost' exited with exit code"
 PROBLEMS = {
+    "jack server is not running or cannot be started": NO_AUDIO,
+    "ERROR: Input sample rate is": TWO_RATES,
     "Class not defined": NO_CLASSES,
-    "Server 'localhost' exited with exit code": "scsynth ended: is the audio device free?",
+    EXITED: "scsynth ended: is the audio device free?",
     "server failed to start": "scsynth did not start: is the audio device free?",
     "Exception in World_OpenUDP": "port 57110 is taken: another SuperCollider?",
 }
@@ -212,10 +223,11 @@ class Running:
 
 
 def launch(
-    sclang: str, state_dir: Path, device: str = "", input_device: str = ""
+    sclang: str, state_dir: Path, device: str = "", input_device: str = "", libraries: str = ""
 ) -> tuple[subprocess.Popen, Path]:
     """Start sclang with our start file; its output goes to sclang.log
-    (the last run's stays as sclang.log.1). Raises OSError."""
+    (the last run's stays as sclang.log.1). `libraries`: a folder to look
+    for libraries first (audio_system.Audio.folder). Raises OSError."""
     state_dir = Path(state_dir)
     state_dir.mkdir(parents=True, exist_ok=True)
     scd = state_dir / "start_sclang.scd"
@@ -236,7 +248,7 @@ def launch(
             stdin=subprocess.DEVNULL,
             stdout=log,
             stderr=subprocess.STDOUT,
-            env=build_env(),
+            env=audio_system.in_front(libraries, build_env()),
             cwd=str(state_dir),
             **extra,
         )
@@ -324,6 +336,8 @@ def wait_ready(
             text = ""
         for line in text[seen:].splitlines():
             said = problem(line)
+            if EXITED in line and told & {NO_AUDIO, TWO_RATES}:
+                continue  # why it ended is said already
             if said and said not in told:
                 told.add(said)
                 say(f"sclang: {said}")
