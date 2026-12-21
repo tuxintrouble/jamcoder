@@ -195,6 +195,7 @@ class MappedDevice:
         self.connected = False
         self.port = ""  # the MIDI port it reads, once found
         self._out = None
+        self._ending = False  # quitting: only darkness is sent
         self._lock = threading.RLock()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -453,9 +454,15 @@ class MappedDevice:
                 self.lit[number] = on
                 self._send(number, 127 if on else 0)
 
+    def lights_out(self) -> None:
+        """JamCoder quits: every light off, and none goes on again."""
+        self._ending = True
+        for number in list(self.lit):
+            self._send(number, 0)
+
     def _send(self, number: int, value: int) -> None:
         out = self._out
-        if out is None:
+        if out is None or (self._ending and value):
             return
         try:
             import mido

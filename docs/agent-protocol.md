@@ -24,7 +24,7 @@ To change the protocol, change those lists first. `tests/test_protocol.py` check
 4. `jamcoder_agent.start()` starts a TCP server on `127.0.0.1:<port>` in daemon threads. It serves one IDE at a time. The call returns at once, so that Renardo's `handle_stdin()` goes on.
 5. The IDE connects and sends `hello` with the token. With a wrong token, or without a `hello` within 5 seconds, the agent closes the connection.
 6. When the connection breaks (the IDE crashed), Renardo plays on. The agent takes a new connection at any time; after a valid `hello` it replaces the old one. The IDE keeps `pid`, `port`, `token` and the path of the log in `session.json` in the cache folder (mode 0600). At its start it tries that session first, and starts a new Renardo only if nobody answers there.
-7. To end Renardo, the IDE sends `shutdown`. The agent closes `keepalive_fd`, Renardo's `input()` gets EOF, and Renardo leaves by its normal way ("Quitting"). If that takes longer than 3 seconds, the IDE ends the whole process group (SIGTERM, then SIGKILL). To leave Renardo running, the IDE only disconnects.
+7. To end Renardo, the IDE sends `shutdown`. The agent turns the lights of the MIDI controllers off and closes `keepalive_fd`, Renardo's `input()` gets EOF, and Renardo leaves by its normal way ("Quitting"). If that takes longer than 3 seconds, the IDE ends the whole process group (SIGTERM, then SIGKILL). To leave Renardo running, the IDE only disconnects.
 
 ## Format
 

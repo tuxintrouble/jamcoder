@@ -26,3 +26,14 @@ class MixPlayer(Player):
     """A player the mixer can ask whether it plays."""
 
     isplaying = stopping = False
+
+
+def fake_mido(monkeypatch) -> None:
+    """`mido` as far as sending goes: it is in Renardo's venv, not in ours."""
+    import sys
+    import types
+
+    def message(type, **fields):
+        return types.SimpleNamespace(type=type, **fields)
+
+    monkeypatch.setitem(sys.modules, "mido", types.SimpleNamespace(Message=message))

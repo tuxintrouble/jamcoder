@@ -974,6 +974,21 @@ def test_a_text_file_is_only_edited(app, tmp_path, monkeypatch):
     assert not tab.plain and tab.text.tag_ranges("synth")  # code again
 
 
+@pytest.mark.parametrize("status", [0, 1, 2])  # chosen, cancelled, failed
+def test_after_a_desktop_dialog_the_editor_has_the_keyboard_again(app, status):
+    from jamcoder import dialogs
+
+    app.tab.text.focus_force()
+    pump(app)
+    during = []
+    app.root.after(100, lambda: during.append(str(app.root.tk.call("focus"))))
+    dialogs.run(app.root, ["sh", "-c", f"sleep 0.4; exit {status}"])
+    pump(app, 0.2)
+    assert during and during[0] != str(app.tab.text)  # the shield had it
+    assert str(app.root.tk.call("focus")) == str(app.tab.text)
+    assert not app.root.tk.call("grab", "current")
+
+
 def test_value_slider_in_a_parameters_list(app):
     tab = app.tab
     type_text(app, "p1 >> pluck([0, 2], lpf=[400, 1200])\n")

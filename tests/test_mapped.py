@@ -4,7 +4,7 @@ import weakref
 
 import pytest
 from helpers import MixPlayer as Player
-from helpers import Var
+from helpers import Var, fake_mido
 from test_controls import controls  # noqa: F401 - the fixture, with stand-ins for Renardo
 
 from jamcoder_agent.controllers import device_files, jcmix, mapped, roles
@@ -92,6 +92,22 @@ def test_lights_show_the_mode_and_the_strips(heard):
     device.handle(46, 127)
     lit = device.wanted_lights()
     assert lit[46] is False and lit[32] is False
+
+
+def test_quitting_puts_the_lights_out(heard, monkeypatch):
+    fake_mido(monkeypatch)
+    device, sent = nano(), []
+    device._out = type("Out", (), {"send": lambda self, m: sent.append((m.control, m.value))})()
+    device.instrument_page("b1", {})
+    device._relight()
+    assert (46, 127) in sent
+    device.lights_out()
+    last = dict(sent)
+    assert last and not any(last.values())
+    count = len(sent)
+    device.lit = {}
+    device._relight()
+    assert not any(value for _, value in sent[count:])  # none goes on again
 
 
 def test_a_role_with_a_mapping_makes_such_a_device(monkeypatch):

@@ -1,7 +1,7 @@
 """The agent-side APC mini mk2, without the device and without Renardo."""
 
 import pytest
-from helpers import Player, Var
+from helpers import Player, Var, fake_mido
 
 from jamcoder_agent import controllers, protocol
 from jamcoder_agent.controllers import apc_mini, jcmix, launch_grid, launchpad
@@ -32,6 +32,48 @@ def test_connecting_darkens_every_pad_and_button_first(apc):
     pads = [m for m in apc.sent if m[0] == "note_on" and m[2] < 64]
     assert len(pads) == 64 and all(m[3] == 0 for m in pads)
     assert len(apc.sent) == 64 + apc.tracks + apc.scenes and apc.lit_buttons == {}
+
+
+class MidiOut:
+    def __init__(self):
+        self.lit = {}
+
+    def send(self, message):
+        if message.type == "note_on":
+            self.lit[message.note] = message.velocity
+
+
+def test_quitting_puts_every_light_out_for_good(monkeypatch):
+    fake_mido(monkeypatch)
+    device = apc_mini.ApcMini(auto_start=False, var=Var)
+    try:
+        device._out = out = MidiOut()
+        device.set_lights({(1, 1): ("playing", "green"), (2, 3): ("clip", "green")})
+        assert sum(map(bool, out.lit.values())) == 2
+        monkeypatch.setattr(controllers, "_devices", [object(), device])  # one without lights
+        controllers.lights_out()
+        assert len(out.lit) == 64 + device.tracks + device.scenes and not any(out.lit.values())
+        device.set_lights({(3, 3): ("playing", "red")})  # the music's last events
+        assert not any(out.lit.values())
+    finally:
+        controllers.show(None)
+        apc_mini.ApcMini._active = None
+
+
+def test_a_device_that_hangs_does_not_hold_up_the_end(monkeypatch):
+    import threading
+    import time
+
+    class Hanging:
+        def lights_out(self):
+            hang.wait(5)
+
+    hang = threading.Event()
+    monkeypatch.setattr(controllers, "_devices", [Hanging()])
+    begin = time.monotonic()
+    controllers.lights_out(0.05)
+    assert time.monotonic() - begin < 1
+    hang.set()
 
 
 def test_decode_numbers(apc):

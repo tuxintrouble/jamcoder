@@ -259,6 +259,7 @@ class GridController:
         self.cells: dict[tuple[int, int], tuple[str, str]] = {}  # the whole grid's lights
         self.lit: dict[tuple[int, int], tuple[int, int]] = {}  # on the device
         self._out = None
+        self._ending = False  # quitting: only darkness is sent
         self._lock = threading.RLock()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -874,7 +875,7 @@ class GridController:
     def _send(self, kind: str, channel: int, number: int, value: int) -> None:
         """A note-on or control change to the device, if it is there."""
         out = self._out
-        if out is None:
+        if out is None or (self._ending and value):
             return
         try:
             import mido
@@ -913,6 +914,11 @@ class GridController:
                 self._send(kind, 0, int(message[1]), 0)
         with self._lock:
             self.lit_buttons = {}
+
+    def lights_out(self) -> None:
+        """JamCoder quits: every light off, and none goes on again."""
+        self._ending = True
+        self._blank()
 
     def _resend(self) -> None:
         """All lights again, to a device that was just plugged in."""

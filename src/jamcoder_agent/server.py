@@ -485,8 +485,14 @@ class AgentServer:
         """Let Renardo end: release its stdin so the next read hits EOF.
 
         Renardo then leaves through its own `handle_stdin()` exit path, as soon
-        as the IDE has closed its end too.
+        as the IDE has closed its end too. The controllers go dark first.
         """
+        try:
+            from . import controllers
+
+            controllers.lights_out()
+        except Exception as exc:  # Renardo must end all the same
+            print(f"[caw-agent] lights out: {exc!r}", flush=True)
         fd, self.keepalive_fd = self.keepalive_fd, None
         if fd is not None:
             try:

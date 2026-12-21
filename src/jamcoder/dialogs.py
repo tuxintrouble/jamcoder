@@ -104,6 +104,28 @@ def with_extension(path: str, extension: str) -> str:
 _running: list[subprocess.Popen] = []  # the dialog open now: never two at once
 
 
+def _keyboard(parent: tk.Misc) -> str:
+    """Path name of what has the keyboard, or had it last in this window."""
+    try:
+        call = parent.tk.call
+        return str(call("focus")) or str(call("focus", "-lastfor", str(parent)))
+    except tk.TclError:
+        return ""
+
+
+def _give_back(parent: tk.Misc, name: str) -> None:
+    """The keyboard to the widget `name`, or to the window if that is gone.
+    Forced: Tk took it for the shield, and a plain `focus` would not bring
+    it back from the desktop's dialog."""
+    for target in (name, str(parent)):
+        try:
+            if target:
+                parent.tk.call("focus", "-force", target)
+                return
+        except tk.TclError:
+            pass  # gone meanwhile
+
+
 def run(parent: tk.Misc, argv: list[str]) -> str | None:
     """Run a dialog program and return what it printed; "" if cancelled,
     None if it could not run. The window keeps drawing meanwhile but takes
@@ -121,6 +143,7 @@ def run(parent: tk.Misc, argv: list[str]) -> str | None:
         return None
     _running.append(process)
     shield = None
+    before = _keyboard(parent)
     given_up = []
     try:
         try:  # a tiny window that holds all input until the dialog is gone
@@ -143,6 +166,7 @@ def run(parent: tk.Misc, argv: list[str]) -> str | None:
     finally:
         _running.remove(process)
         if shield is not None:
+            _give_back(parent, before)  # while the shield is there: gone, it leaves it to nobody
             try:
                 shield.destroy()
             except tk.TclError:

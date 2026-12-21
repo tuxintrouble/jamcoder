@@ -225,6 +225,27 @@ def hide(controller: Any) -> None:
         _shown = _devices[-1] if _devices else None
 
 
+def lights_out(seconds: float = 0.5) -> None:
+    """JamCoder quits: every device goes dark, it would keep its lights
+    otherwise. In a thread of its own: one that hangs must not hold up the end."""
+
+    def out() -> None:
+        from . import mapped
+
+        found = list(_devices)
+        found += [d for d in list(mapped.devices) if not any(d is f for f in found)]
+        for device in found:
+            try:
+                if hasattr(device, "lights_out"):
+                    device.lights_out()
+            except Exception as exc:  # the others still go dark
+                print(f"[caw-agent] lights out: {exc!r}", flush=True)
+
+    thread = threading.Thread(target=out, name="caw-lights-out", daemon=True)
+    thread.start()
+    thread.join(seconds)
+
+
 def shown() -> Any:
     """The controller created last, or None."""
     return _shown

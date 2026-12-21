@@ -553,3 +553,17 @@ def test_usr1_writes_every_threads_stack():
     proc.kill()
     _, err = proc.communicate()
     assert "most recent call first" in err
+
+
+def test_shutdown_darkens_the_controllers_and_ends_in_any_case(monkeypatch):
+    from jamcoder_agent import controllers
+
+    asked = []
+
+    def broken():
+        asked.append(1)
+        raise RuntimeError("no MIDI")
+
+    monkeypatch.setattr(controllers, "lights_out", broken)
+    server = AgentServer("127.0.0.1", 0, "secret", runtime=FakeRuntime())
+    assert server.handle({"id": 1, "type": "shutdown"})["ok"] and asked
