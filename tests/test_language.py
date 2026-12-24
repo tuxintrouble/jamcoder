@@ -252,6 +252,18 @@ def test_help_for_parameters_synths_effects_and_names(lang):
     assert lang.player_name("acidbass", "") == "b1" and lang.player_name("pluck", "") == "p1"
 
 
+def test_help_for_player_methods(lang):
+    from jamcoder.backends.renardo.language import _METHODS, METHOD_HELP
+
+    assert set(_METHODS) == set(METHOD_HELP) and all(METHOD_HELP.values())
+    assert lang.help("every").split("\n") == [
+        f"every: {METHOD_HELP['every']}",
+        "Clock.every: call a function every n beats",
+    ]
+    assert lang.help("stutter").startswith("stutter: p1.stutter(4)")
+    assert lang.help("now") == "Clock.now: the beat now"
+
+
 def test_fix_suggestions():
     lang = RenardoLanguage()
     lang.set_synths([{"name": n, "args": {}} for n in ("pluck", "bass", "pads", "play")])

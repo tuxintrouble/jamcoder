@@ -175,41 +175,50 @@ VIEW_CALLS = {
     },
 }
 
-_METHODS = [
-    "stop",
-    "solo",
-    "only",
-    "every",
-    "stutter",
-    "reverse",
-    "shuffle",
-    "rotate",
-    "offbeat",
-    "follow",
-    "accompany",
-    "spread",
-    "degrade",
-    "often",
-    "sometimes",
-    "rarely",
-    "never",
-    "after",
-    "reset",
-    "kill",
-    "changeSynth",
-    # more of renardo_lib/Players.py and Repeat.py
-    "fadein",
-    "fadeout",
-    "fade",
-    "pause",
-    "jump",
-    "strum",
-    "unison",
-    "versus",
-    "penta",
-    "alt_dur",
-    "multiply",
-]
+# Player methods (renardo_lib/Players.py, Repeat.py): F1 help, in completion order
+METHOD_HELP = {
+    "stop": "p1.stop(): stops at once · stop(1): at the next bar, stop(2) a bar later",
+    "solo": "p1.solo(): only p1 is heard, the others play on silently · solo(0) ends it",
+    "only": "p1.only(): stops every other player",
+    "every": 'p1.every(4, "reverse"): calls a method every 4 beats · pattern methods '
+    '("mirror", "palindrome") are undone the next time · cycle=8: on beat 4 of every 8 · '
+    'p1.never("reverse") ends it',
+    "stutter": "p1.stutter(4): the note playing now sounds 4 times in its step · keywords "
+    'change the repeats (oct=6) · mostly with every: p1.every(8, "stutter", 4)',
+    "reverse": "p1.reverse(): every keyword's pattern backwards from here",
+    "shuffle": "p1.shuffle(): the notes in another order",
+    "rotate": "p1.rotate(1): the notes moved on by 1",
+    "offbeat": "p1.offbeat(1): dur=1, half a step late: on the off-beat",
+    "follow": "b1.follow(p1): plays p1's notes",
+    "accompany": "b1.accompany(p1): a chord tone of p1's note (0, 2 or 4 steps away), "
+    "mostly the one nearest to its last",
+    "spread": "p1.spread(): a second voice a little higher, the two panned left and right · "
+    "spread(0) undoes",
+    "degrade": "p1.degrade(0.5): leaves out notes at random · degrade(0) plays all",
+    "often": 'p1.often("stutter", 2): like every, every 1/2 to 4 beats at random',
+    "sometimes": 'p1.sometimes("reverse"): like every, every 4 to 16 beats at random',
+    "rarely": 'p1.rarely("shuffle"): like every, every 16 to 32 beats at random',
+    "never": 'p1.never("reverse"): ends what every, often … started',
+    "after": 'p1.after(16, "stop"): calls a method 16 beats after the next bar begins',
+    "reset": "p1.reset(): every keyword back to its default (also ~p1)",
+    "kill": "p1.kill(): stops at once and forgets its keywords",
+    "changeSynth": 'p1.changeSynth(["pluck", "bell"]): one of these synths, at random · '
+    'with every: p1.every(4, "changeSynth", ["pluck", "bell"])',
+    "fadein": "p1.fadein(8): from silence to full over 8 beats",
+    "fadeout": "p1.fadeout(4): to silence over 4 beats, then stops (autostop=False: not)",
+    "fade": "p1.fade(8, fvol=0.5): its volume (amplify) glides to 0.5 over 8 beats",
+    "pause": "p1.pause(): marks it as not playing · to stop it: p1.stop()",
+    "jump": "p1.jump(): plays the next note now, ahead of time",
+    "strum": "p1.strum(0.05): a chord's notes one after another, 0.05 beats apart",
+    "unison": "p1.unison(4, 0.25): 4 voices across the stereo field, detuned up to 0.25 "
+    "semitones · unison(0) undoes",
+    "versus": "p1.versus(b1.degree): only the player with the higher degree sounds, step by step",
+    "penta": "p1.penta(): the pentatonic of its scale · penta(0) back",
+    "alt_dur": "p1.alt_dur(linvar([1, 1/4], 16)): a step length that changes over time "
+    "(through bpm)",
+    "multiply": "p1.multiply(2): the notes times 2",
+}
+_METHODS = list(METHOD_HELP)
 # A control's readings (jcmidi.cc(21).  jckey.cc(7).  jckey.volume.  apf[1].): what follows the dot.
 _CONTROL = {
     "f": "f(lo, hi): float, linear",
@@ -757,6 +766,10 @@ class RenardoLanguage(Language):
             lines.append(f"Scale.{word}: {self.scales[word]}")
         if word in NAME_HELP:
             lines.append(f"{word}: {NAME_HELP[word]}")
+        if word in METHOD_HELP:
+            lines.append(f"{word}: {METHOD_HELP[word]}")
+        if word in CLOCK_CALLS:
+            lines.append(f"Clock.{word}: {CLOCK_CALLS[word]}")
         if not lines and word in self.attributes:
             lines.append(f"{word}: player keyword")
         return "\n".join(lines)
