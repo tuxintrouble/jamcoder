@@ -39,7 +39,8 @@
 #                 ← → octave; Space there: record from the next bar, again: stop and paste
 # Shift+F9        next synth for the keyboard    Ctrl+Shift+F9  previous
 # Alt+F9          arpeggiator on / off           Alt+Shift+F9   the arpeggio as a player
-# Shift+F12 recording window: sound or video
+# F12             metronome on / off: a click on every beat, higher on the one
+# Shift+F12       recording window: sound or video
 # Shift+F11       looper: opens it; again: record / stop (on the bar)
 # Shift+F8        sample editor: cut and slice the loop(…) line at the cursor, or a file
 # Ctrl+Alt+E      the editor for the player at the cursor: play("…") beat editor,

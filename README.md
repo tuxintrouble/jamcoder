@@ -50,7 +50,7 @@ Playing notes light up in the code. Add a comment such as `# [punchcard]` or `# 
 
 - **Completion** knows Renardo's synths, samples, effects, scales and parameters.
 - **The linter** underlines mistakes while you type, such as an unknown synth or parameter, and the status line says what is wrong.
-- **Macros and snippets** turn a few letters into code: `:lin200-4000/16` and `Tab` becomes `linvar([200, 4000], 16)`, `Ctrl+K` offers whole beats and basslines. Add your own.
+- **Macros and snippets** turn a few letters into code: `:lin200-4000/16` and `Tab` becomes `linvar([200, 4000], 16)`, `Ctrl+K` inserts building blocks such as `after(…)`, `# [scene …]` or `bounce(…)`. Add your own.
 
 ### Mix and shape
 
@@ -62,9 +62,15 @@ Every player has a channel with fader, pan, meter, mute and solo, and a knob for
 
 Your code is also a grid, as in the picture at the top: a column per player, a row per scene. Start them with the mouse, the keyboard or a grid controller, always on the bar.
 
+### Arrange the piece
+
+![The sequence view: scenes in a row, each with its players and its length](docs/images/view_sequence.png)
+
+Add `after(times=4, scene="drop")` to a scene's block. When you play the arrangement (`▶` in the sequence view), the scene "drop" takes over by itself once that block has played four times. The sequence view shows the whole piece as a timeline, plays and pauses it, and jumps to the scene you click. By hand, with `Ctrl+Enter` and the launcher, you stay free. The arrangement is plain code in your set.
+
 ### Play it in
 
-Play a MIDI keyboard, an arpeggio, a loop from your microphone or a sliced sample. JamCoder keeps it in time and writes it into your set as code.
+Play a MIDI keyboard, an arpeggio, a loop from your microphone or a sliced sample. JamCoder keeps it in time and writes it into your set as code. A take can loop on at once, without a gap, as on a looper; draw and fix melodies in the piano roll; switch on the metronome with `F12`.
 
 ### Take it to the stage
 

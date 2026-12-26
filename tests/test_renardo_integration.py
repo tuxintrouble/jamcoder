@@ -228,11 +228,14 @@ def test_the_editors_preview_players_send_notes_and_no_other_hidden_one(renardo)
     from jamcoder import piano_edit as pe
 
     class Backend:
+        capabilities = type("Capabilities", (), {"keyboard": False})()  # a new player: pluck
+
         def execute(self, code):
             assert renardo.request("exec", code=code)["ok"] is True
 
-        def phase(self, player, origin, next_bar=False, on_done=None):
-            answer = renardo.request("phase", player=player, origin=origin, next_bar=next_bar)
+        def phase(self, player, origin, next_bar=False, on_done=None, join=False):
+            answer = renardo.request("phase", player=player, origin=origin, next_bar=next_bar,
+                                     join=join)  # fmt: skip
             assert answer["ok"] is True
             if on_done is not None:
                 on_done(answer["origin"])
