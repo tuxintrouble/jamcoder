@@ -32,7 +32,7 @@ class FakeVoice:
         self.synth_name = synth
         self.params.update(params)
 
-    def play(self, note, gain, sus_beats=None, gate=False):
+    def play(self, note, gain, sus_beats=None, gate=False, at=0.0):
         self.next_group += 1
         self.played.append((note, round(gain, 3), sus_beats) + (("gate",) if gate else ()))
         return self.next_group
@@ -243,9 +243,12 @@ def test_recording_starts_at_the_next_bar_and_returns_whole_bars(kb):
     kb.key_up(50)
     assert kb.snapshot()["recording"] == "armed" and kb.snapshot()["recorded"] == 0
     assert set(kb.snapshot()) | {"present"} == set(protocol.EVENTS["keyboard"])
-    voice.now = 7.9  # an eager first note, a little early
+    voice.now = 7.4  # more than half a beat early: still the count-in
+    kb.key_down(48)
+    kb.key_up(48)
+    voice.now = 7.65  # an eager first note, up to half a beat early (70 BPM: 0.25 s is 0.29)
     kb.key_down(60, 90)
-    voice.now = 8.9
+    voice.now = 8.65
     kb.key_up(60)
     voice.now = 9.5
     kb.key_down(64, 127)
@@ -253,12 +256,12 @@ def test_recording_starts_at_the_next_bar_and_returns_whole_bars(kb):
     voice.now = 10.0
     kb.key_up(64)
     assert kb.snapshot()["recording"] == "on"
-    voice.now = 13.0  # 67 still down: it ends with the recording
+    voice.now = 14.5  # 67 still down: it ends with the recording (past half the bar)
     take = kb.record("stop")
     assert take["bars"] == 2 and take["beats_per_bar"] == 4.0
     notes = [(n["beat"], n["note"], n["velocity"], round(n["length"], 3)) for n in take["notes"]]
-    assert notes == [(0.0, 60, 90, 1.0), (1.5, 64, 127, 0.5), (1.5, 67, 127, 3.5)]
-    assert kb.snapshot()["recording"] == "" and len(voice.played) == 4  # all were heard
+    assert notes == [(0.0, 60, 90, 1.0), (1.5, 64, 127, 0.5), (1.5, 67, 127, 5.0)]
+    assert kb.snapshot()["recording"] == "" and len(voice.played) == 5  # all were heard
 
 
 def test_recording_close_to_the_bar_waits_one_more_and_can_be_cancelled(kb):
@@ -269,7 +272,7 @@ def test_recording_close_to_the_bar_waits_one_more_and_can_be_cancelled(kb):
     kb._voice.now = 0.0
     kb.record("start")
     kb._voice.now = 4.5  # nothing played: still one bar
-    assert kb.record("stop") == {"notes": [], "bars": 1, "beats_per_bar": 4.0}
+    assert kb.record("stop") == {"notes": [], "bars": 1, "beats_per_bar": 4.0, "start": 4.0}
 
 
 class RunningVoice(FakeVoice):
@@ -464,5 +467,135 @@ def test_live_effects_come_on_top_of_the_synth_and_go_again():
         k.set_fx(room=0.2)  # lpf named no more: the synth's own again
         assert voice.params == {"room": 0.2}
         assert k.snapshot()["fx"] == {"room": 0.2}
+    finally:
+        k.close()
+
+
+def test_a_late_stop_ends_on_the_bar_line_before():
+    rec = {"start": 8.0, "bar": 4.0, "notes": [
+        [8.0, 60, 100, 1.0],  # C on the one
+        [14.0, 64, 100, 3.0],  # E held over the line at 16
+        [15.95, 67, 100, 0.5],  # the next round's eager first note
+        [16.5, 72, 100, 0.5],  # struck after the line
+    ], "open": {}}  # fmt: skip
+    got = lp.take(rec, 17.5)  # stopped 1.5 beats into bar 3: late
+    assert got["bars"] == 2 and [n["note"] for n in got["notes"]] == [60, 64]
+    assert got["notes"][1]["length"] == 2.0 and "fixed" not in got  # E ends on the line
+    whole = lp.take(rec, 18.5)  # 2.5 beats in: that bar is meant, kept
+    assert whole["bars"] == 3 and len(whole["notes"]) == 4
+    assert lp.take({**rec, "notes": []}, 9.0)["bars"] == 1  # within the first bar: one
+
+
+def test_a_take_with_a_length_stops_by_itself(monkeypatch):
+    voice = FakeVoice()
+    voice.bpm = lambda: 6000.0  # a beat in 10 ms
+    k = lp.LivePlay("pluck", voice=voice, connect=False, log="quiet")
+    sent = []
+    from jamcoder_agent.controllers import mapped
+
+    monkeypatch.setattr(mapped, "emit", lambda event, **fields: sent.append((event, fields)))
+    voice.now = 1.0
+    assert k.record("start", click=False, bars=2)["start"] == 4.0
+    voice.now = 5.0
+    k.key_down(62)
+    voice.now = 12.5  # past the end at 12
+    for _ in range(100):
+        if sent:
+            break
+        import time
+
+        time.sleep(0.01)
+    assert sent and sent[0][0] == "recorded"
+    fields = sent[0][1]
+    assert fields["bars"] == 2 and fields["fixed"] and fields["notes"][0]["length"] == 7.0
+    assert k.record("stop") == {}  # over already
+    k.close()
+
+
+def test_the_click_counts_in_or_goes_on_through_the_take():
+    class Clock:
+        now = 6.5
+
+        def beat(self):
+            return Clock.now
+
+        def bpm(self):
+            return 60000.0  # no real waiting
+
+    class Voice:
+        def __init__(self):
+            self.played = []
+
+        def play(self, note, gain):
+            self.played.append(note)
+            Clock.now = math.floor(Clock.now) + 1  # the beat it clicked on has come
+
+    import math
+
+    low, high = lp.CLICK_LOW, lp.CLICK_HIGH
+    voice = Voice()
+    lp.count_in(Clock(), voice, 8.0, 4.0, lambda: True)
+    assert voice.played == [low, high]  # beats 7 and 8 (the one of the take)
+    Clock.now, voice.played = 6.5, []
+    lp.count_in(Clock(), voice, 8.0, 4.0, lambda: len(voice.played) < 6, through=True)
+    assert voice.played == [low, high, low, low, low, high]  # on past the start: 9 … 12
+    assert lp.clicks(True) == "count-in" and lp.clicks(False) == "off"
+    assert lp.clicks("through") == "through" and lp.clicks("?") == "count-in"
+
+
+def test_bridge_notes_loop_a_take_from_its_origin():
+    notes = [{"beat": 0.0, "note": 60, "velocity": 100, "length": 1.0},
+             {"beat": 2.0, "note": 62, "velocity": 90, "length": 0.5}]  # fmt: skip
+    assert lp.bridge_notes(notes, 8.0, 4.0, 12.5, 18.0) == [
+        (14.0, 62, 90, 0.5), (16.0, 60, 100, 1.0)]  # fmt: skip
+    assert lp.bridge_notes(notes, 8.0, 4.0, 12.0, 12.0) == []
+
+
+def test_a_looped_take_plays_on_from_its_end_until_its_player_takes_over():
+    """The live voice plays the next round at once (Renardo starts the
+    take's player a little later); from the handover the player plays."""
+    import time
+
+    voice = RunningVoice()
+    k = lp.LivePlay("pluck", voice=voice, connect=False, log="quiet")
+    try:
+        assert k.record("start", click="off", loop=True)["start"] == 8.0
+        k._rec["notes"] = [(8.0, 60, 127, 1.0), (10.0, 62, 127, 1.0)]
+        while voice.beat() < 12.2:  # stopped a little late: the take ends on 12
+            time.sleep(0.01)
+        assert k.record("stop")["bars"] == 1
+        k.handover(16.0)  # its player plays from 16
+        while voice.beat() < 21:
+            time.sleep(0.02)
+        assert [note for note, *_ in voice.played] == [62]  # 14 by the bridge
+        k.record("start", click="off")  # no loop: no bridge
+        k._rec["notes"] = [(voice.beat() + 0.1, 60, 127, 1.0)]
+        k.record("stop")
+        assert k._bridge is None
+    finally:
+        k.close()
+
+
+def test_the_metronome_clicks_every_beat_until_off_and_a_take_adds_none():
+    import time
+
+    voice, click = RunningVoice(), FakeVoice()
+    k = lp.LivePlay("pluck", voice=voice, connect=False, log="quiet")
+    k._click = click
+    try:
+        assert k.metronome(True) == {"on": True}
+        deadline = time.monotonic() + 2
+        while len(click.played) < 4 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        notes = [note for note, *_ in click.played[:4]]
+        assert lp.CLICK_HIGH in notes and lp.CLICK_LOW in notes  # the one is higher
+        k.record("start")  # its count-in would click on the same beats: it does not
+        assert sum(t.name == "live-count-in" for t in __import__("threading").enumerate()) == 0
+        k.record("cancel")
+        assert k.metronome(False) == {"on": False}
+        time.sleep(0.1)
+        count = len(click.played)
+        time.sleep(0.2)  # 4 beats
+        assert len(click.played) == count
     finally:
         k.close()

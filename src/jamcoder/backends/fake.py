@@ -8,15 +8,17 @@ Renardo or SuperCollider.
 
 from __future__ import annotations
 
+import ast
 import math
 import re
 import threading
 import time
+import types
 import wave
 from collections.abc import Callable
 from pathlib import Path
 
-from jamcoder_agent import looper
+from jamcoder_agent import arrange, looper
 from jamcoder_agent.controllers import apc_mini, arpeggio
 from jamcoder_agent.controllers.launchpad import LaunchpadMini, LaunchpadX
 from jamcoder_agent.controllers.live_play import SAMPLE_SYNTHS, counted, take
@@ -117,6 +119,34 @@ def players_in(code: str, players: dict[str, str]) -> dict[str, str]:
     return players
 
 
+def after_calls(code: str) -> list[dict]:
+    """The `after(times=…, scene=…, player=…, bars=…)` calls of a block, as the agent
+    notes them: numbers, texts and lists of them; a player by its name."""
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return []
+
+    def value(node: ast.AST):
+        if isinstance(node, ast.Constant):
+            return node.value
+        if isinstance(node, ast.Name):
+            return node.id  # player=d1
+        if isinstance(node, (ast.List, ast.Tuple)):
+            return [value(item) for item in node.elts]
+        return None
+
+    found = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "after":
+            asked = dict(zip(("times", "scene", "player"), map(value, node.args), strict=False))
+            asked.update({k.arg: value(k.value) for k in node.keywords if k.arg})
+            found.append(((node.lineno, node.col_offset), {"times": asked.get("times"),
+                          "scene": asked.get("scene"), "player": asked.get("player"),
+                          "bars": asked.get("bars")}))  # fmt: skip
+    return [asked for _at, asked in sorted(found, key=lambda f: f[0])]  # the text's order
+
+
 def silence(path: str, seconds: float, rate: int = 44100) -> None:
     """A stereo WAV of silence, as the fake's recording."""
     target = Path(path)
@@ -149,6 +179,22 @@ class FakeBackend(Backend):
         self.recording: tuple[str, float] | None = None  # (path, start) of a sound recording
         self.bpm = bpm
         self.players: dict[str, str] = {}
+        # after(): planned as the agent does (arrange.py), counted in bars offline
+        self._planned: list[tuple[float, Callable[[], None]]] = []
+        self._planned_lock = threading.Lock()
+        self.phases: dict[str, float] = {}  # player -> the beat it counts from
+        self.joined: set[str] = set()  # players started at once, in step (a looped take)
+        self.metronome_on = False
+        self.arranger = arrange.Arranger(
+            lambda: types.SimpleNamespace(meter=(4, 4)),
+            self._plan,
+            lambda fields: self.post("after", fields),
+            lambda name: None,  # no runs offline: bars
+            lambda name: name in self.players,
+            lambda name: self.player_action(name, "stop_at_bar"),
+            lambda exc: self.post("log", {"level": "normal", "text": f"after: {exc!r}"}),
+            log=lambda text: None,
+        )
         self._before_stop: dict[str, str] = {}  # who played before the last stop all
         self.mix_levels: dict[str, dict] = {}  # the mixer view's columns: vol, pan
         self.now_values: dict[tuple, float] = {}  # player_values offline, for tests
@@ -298,9 +344,13 @@ class FakeBackend(Backend):
         if on_done is not None:
             self.post("call", {"fn": on_done, "arg": {"ok": True, "time": now}})
 
-    def keyboard_record(self, action: str, on_done=None, click: bool = True) -> None:
+    def keyboard_record(
+        self, action: str, on_done=None, click: str = "count-in", bars: int = 0,
+        loop: bool = False,
+    ) -> None:  # fmt: skip
         """Like the agent's LivePlay.record, with the fake clock; a take goes
-        out as a `recorded` event, as from the agent."""
+        out as a `recorded` event, as from the agent (with `bars`, by itself
+        at its end: `record_due`)."""
         if action == "toggle":
             action = "start" if self._rec is None else "stop"
         if action == "start":
@@ -309,7 +359,8 @@ class FakeBackend(Backend):
             if start - now < BEATS_PER_BAR / 2:
                 start += BEATS_PER_BAR
             bar = float(BEATS_PER_BAR)
-            self._rec = {"start": float(start), "bar": bar, "notes": [], "open": {}}
+            self._rec = {"start": float(start), "bar": bar, "notes": [], "open": {},
+                         "bars": max(0, int(bars))}  # fmt: skip
             self._post_keyboard()
             return
         rec, self._rec = self._rec, None
@@ -320,6 +371,12 @@ class FakeBackend(Backend):
         if on_done is not None:
             self.post("call", {"fn": on_done, "arg": data})
 
+    def record_due(self, now: float) -> None:
+        """A take with a length at its end: stopped, as the agent does."""
+        rec = self._rec
+        if rec is not None and rec.get("bars") and now >= rec["start"] + rec["bars"] * rec["bar"]:
+            self.keyboard_record("stop")
+
     def _post_keyboard(self) -> None:
         """The keyboard's state as a `keyboard` event, as the agent sends it."""
         keys, rec = self.keyboard, self._rec
@@ -329,6 +386,9 @@ class FakeBackend(Backend):
         else:
             keys["recording"], keys["recorded"] = "", 0
         self.post("keyboard", {"present": True, **self._dress(keys, "keyboard")})
+
+    def metronome(self, on: bool) -> None:
+        self.metronome_on = bool(on)  # tests look; the fake clock clicks not
 
     def keyboard_synth(self, synth: str) -> None:
         self.keyboard["synth"] = synth
@@ -403,6 +463,16 @@ class FakeBackend(Backend):
             apc = self._dress(self.apc.snapshot(), "APC mini mk2")
             self.post("controller", {"present": True, **apc, "name": apc["device"]})
         self._post_mixer()
+
+    def phase(self, player: str, origin: float, next_bar: bool = False, on_done=None,
+              join: bool = False) -> None:  # fmt: skip
+        if next_bar:  # as Renardo's Clock.next_bar()
+            origin = (int(self.beat() // BEATS_PER_BAR) + 1) * BEATS_PER_BAR
+        self.phases[player] = float(origin)  # tests look; the fake clock has no patterns
+        if join:
+            self.joined.add(player)
+        if on_done is not None:
+            self.post("call", {"fn": on_done, "arg": float(origin)})
 
     def player_action(self, player: str, action: str) -> None:
         if action in ("stop", "stop_at_bar"):
@@ -767,12 +837,26 @@ class FakeBackend(Backend):
             events.append(("osc", {"items": osc, "dropped": 0}))
         return events
 
+    def _plan(self, fn: Callable[[], None], beat: float) -> None:
+        with self._planned_lock:
+            self._planned.append((beat, fn))
+
+    def run_planned(self, beat: float) -> None:
+        """What `after` planned up to `beat` (the clock's thread; tests)."""
+        with self._planned_lock:
+            due = [p for p in self._planned if p[0] <= beat]
+            self._planned = [p for p in self._planned if p[0] > beat]
+        for _at, fn in sorted(due, key=lambda p: p[0]):
+            fn()
+
     def _tick(self) -> None:
         beat = 0
         while self._running:
             for name, payload in self.beat_events(beat):
                 self.post(name, payload)
+            self.run_planned(self.beat())
             self._loop_beat(self.beat())
+            self.record_due(self.beat())
             beat += 1
             time.sleep(60.0 / self.bpm)
 
@@ -782,6 +866,7 @@ class FakeBackend(Backend):
         first_line: int = 1,
         quantize: str = "now",
         on_done: Callable[[ExecResult], None] | None = None,
+        at: float | None = None,
     ) -> int | None:
         self._runs += 1
         if quantize == "bar" and self.hold_bar:
@@ -819,6 +904,7 @@ class FakeBackend(Backend):
             result = ExecResult(ok=True)
             self.players = players_in(code, self.players)
             self._defaults(code)
+            self._afters(code)
         except SyntaxError as exc:
             result = ExecResult(
                 ok=False, error_type="SyntaxError", message=exc.msg, line=exc.lineno
@@ -826,6 +912,15 @@ class FakeBackend(Backend):
         self._post_controller()
         if on_done is not None:
             self.post("call", {"fn": on_done, "arg": result})
+
+    def _afters(self, code: str) -> None:
+        """The block's players and its after, from the next bar (where a
+        player starts), as the agent plans them."""
+        started = [n for n, _synth in _PLAYER.findall(code) if not n.startswith("_")]
+        asked = after_calls(code)
+        if started or asked:
+            start = math.ceil(self.beat() / 4 - 1e-9) * 4.0
+            self.arranger.close(arrange.Block(started, asked), start)
 
     def _defaults(self, code: str) -> None:
         """Scale.default = Scale.minor, Root.default = "D", as Renardo takes them."""
@@ -854,8 +949,12 @@ class FakeBackend(Backend):
         self._post_controller()
         self.post("call", {"fn": on_done, "arg": names})
 
+    def arrange(self, on: bool, skip: float = 0.0) -> None:
+        self.arranger.set_on(on, skip)
+
     def stop_all(self) -> None:
         self._note_playing()
+        self.arranger.clear()
         self.players = {}
         self.post("log", {"level": "normal", "text": "stop all (offline)"})
         self._post_controller()
@@ -863,6 +962,7 @@ class FakeBackend(Backend):
     def panic(self) -> None:
         self.panics += 1
         self._note_playing()
+        self.arranger.clear()
         self.players = {}
         self.post("log", {"level": "normal", "text": "panic (offline)"})
         self._post_controller()

@@ -82,7 +82,8 @@ class PlayerViewPart:
         self.toggle_view(self._view_mode or "mixer")
 
     def _control_view_shown(self) -> bool:
-        views = (self.player_view, self.mixer_view, self.fixed_view, self.launcher_view)
+        views = (self.player_view, self.mixer_view, self.fixed_view, self.launcher_view,
+                 self.sequence_view)  # fmt: skip
         return any(v is not None for v in views)
 
     def _close_control_views(self, keep_window: bool = False) -> None:
@@ -90,6 +91,7 @@ class PlayerViewPart:
         self._close_fixed_view()
         self._close_mixer_view()
         self._close_launcher_view()
+        self._close_sequence_view()
         if not keep_window:
             self._drop_views_window()
 
@@ -105,7 +107,8 @@ class PlayerViewPart:
             self._close_control_views()
 
     def _shown_view(self):
-        views = (self.player_view, self.mixer_view, self.fixed_view, self.launcher_view)
+        views = (self.player_view, self.mixer_view, self.fixed_view, self.launcher_view,
+                 self.sequence_view)  # fmt: skip
         return next((v for v in views if v is not None), None)
 
     def fold_views(self, fold: bool) -> None:
@@ -184,6 +187,7 @@ class PlayerViewPart:
                 "mixer": self._open_mixer_view,
                 "controls": self._open_fixed_view,
                 "launcher": self._open_launcher_view,
+                "sequence": self._open_sequence_view,
             }.get(name, self._open_player_view)
             opened()
         finally:
@@ -193,7 +197,8 @@ class PlayerViewPart:
 
     def _forget_view_attribute(self, panel) -> None:
         """The app no longer knows `panel` as its view (it goes soon)."""
-        for attribute in ("player_view", "mixer_view", "fixed_view", "launcher_view"):
+        for attribute in ("player_view", "mixer_view", "fixed_view", "launcher_view",
+                          "sequence_view"):  # fmt: skip
             if getattr(self, attribute, None) is panel:
                 setattr(self, attribute, None)
 
@@ -337,7 +342,7 @@ class PlayerViewPart:
         return self._pv_height
 
     def switch_control_view(self) -> None:
-        """Shift+F6: the next view, mixer → player → controls → launcher → mixer."""
+        """Shift+F6: the next view, mixer → player → controls → launcher → sequence → mixer."""
         shown = self._view_mode if self._control_view_shown() else None
         if shown is None:
             self.show_control_view("mixer" if self._view_mode == "player" else "player")
@@ -547,7 +552,9 @@ class PlayerViewPart:
 
     def device_modes_changed(self) -> None:
         """A device came, went or changed its mode: the dots on the tabs."""
-        for panel in (self.mixer_view, self.player_view, self.fixed_view, self.launcher_view):
+        views = (self.mixer_view, self.player_view, self.fixed_view, self.launcher_view,
+                 self.sequence_view)  # fmt: skip
+        for panel in views:
             if panel is not None:
                 self._mark_tabs(panel)
         if self.mixer_view is not None:  # its bank's dot

@@ -1,4 +1,4 @@
-# 16 · Playing MIDI instruments
+# 17 · Playing MIDI instruments
 #
 # Renardo can play a hardware synth, a drum machine, a software synth
 # (amsynth, Helm, Surge XT ...) or a DAW instead of its own synths: a player
@@ -86,7 +86,7 @@ Clock.midi_nudge = 0.02
 # The synth's sound goes straight to your speakers, past Renardo. To give it
 # effects, a mixer channel and the recording, bring it back as audio: on
 # Linux connect the synth's outputs to SuperCollider's inputs (qpwgraph),
-# then play the input as a player. The snippet "external synth" has it all.
+# then play the input as a player. The example "Live input" has it all.
 # a1 >> audioin(dur=4, channel=1, room=0.3)
 
 # MIDI players stop like any other.

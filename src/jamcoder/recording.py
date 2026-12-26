@@ -2,15 +2,21 @@
 
 The runtime returns the notes relative to the start, in beats, and the
 number of whole bars. Here they are put on a grid, notes that start together
-become a chord (a tuple), a gap at the start a rest, and the durations add
-up to exactly the bars recorded, so the player loops in time:
+become a chord (a tuple), a gap at the start a silent `None`, and the
+durations add up to exactly the bars recorded, so the player loops in time:
 
-    k1 >> pluck([0, 2, (0, 4)], dur=[rest(1), 1, 1/2, 3/2], scale=Scale.major)
+    k1 >> pluck([None, 2, (0, 4)], dur=[1, 1, 1/2, 3/2], scale=Scale.major)
+
+`None` rather than a `rest(…)` in dur: Renardo sends no note without a
+frequency (Players.py), and it stays silent when the lists are changed by
+hand to lengths that no longer meet.
 
 Pitches are scale degrees with `oct=5` (MIDI 60 is degree 0): steps of
 C major when every note is in it, else of the chromatic scale. How long a
 key was held becomes `sus` where it clearly differs from the step (staccato,
-or a note held over the next one); `amp` follows the velocity.
+or a note held over the next one), a tuple where the notes of a chord were
+held clearly differently (`sus=[(4, 1, 1), …]`: the root held over the next
+chords); `amp` follows the velocity.
 """
 
 from __future__ import annotations
@@ -19,8 +25,10 @@ import math
 import re
 from fractions import Fraction
 
+from .sounds import keywords
+
 MAJOR = (0, 2, 4, 5, 7, 9, 11)
-# coarse to fine, as the keyboard window lists them; "1/4" is the default there
+# coarse to fine, as the keyboard window lists them; "off" is the default there
 GRIDS = {"1/1": 1.0, "1/2": 0.5, "1/3": 1 / 3, "1/4": 0.25, "1/8": 0.125, "off": 0.0}
 EXACT = Fraction(1, 48)  # "off": as played, to about 10 ms
 LINE = 100  # a longer statement is laid out over several lines
@@ -49,8 +57,9 @@ def step_of(grid: float) -> Fraction:
     return Fraction(grid).limit_denominator(48) if grid > 0 else EXACT
 
 
-def events(take: dict, grid: float) -> list[tuple[Fraction, list[int], float, Fraction]]:
-    """(start, notes, velocity 0..1, how long held) per point in time, on the grid."""
+def events(take: dict, grid: float) -> list[tuple[Fraction, list[int], float, list[Fraction]]]:
+    """(start, notes, velocity 0..1, how long each note was held) per point
+    in time, on the grid; a length 0: not known."""
     step = step_of(grid)
     total = Fraction(take["bars"]) * Fraction(take["beats_per_bar"]).limit_denominator(48)
     found: dict[Fraction, list[tuple[int, int, float]]] = {}
@@ -63,11 +72,25 @@ def events(take: dict, grid: float) -> list[tuple[Fraction, list[int], float, Fr
     for at in sorted(found):
         notes = sorted({n for n, _, _ in found[at]})
         velocity = sum(v for _, v, _ in found[at]) / len(found[at]) / 127
-        held = max(h for _, _, h in found[at])
-        # 0: not known, no `sus` from it
-        length = max(step, round(Fraction(held) / step) * step) if held > 0 else Fraction(0)
-        out.append((at, notes, velocity, length))
+        lengths = []
+        for note in notes:  # a key struck twice on one grid point: the longer
+            held = max(h for n, _, h in found[at] if n == note)
+            lengths.append(max(step, round(Fraction(held) / step) * step) if held > 0
+                           else Fraction(0))  # fmt: skip
+        out.append((at, notes, velocity, lengths))
     return out
+
+
+def held_text(lengths: list[Fraction], slack: Fraction) -> str:
+    """The `sus` of one point in time: a length, or one per note of a chord
+    where they differ by `slack` or more (the shorter ones as played)."""
+    known = [h for h in lengths if h > 0]
+    if not known:
+        return "0"
+    if len(lengths) < 2 or max(known) - min(known) < slack:
+        return number(max(known))
+    longest = max(known)
+    return f"({', '.join(number(h if h > 0 else longest) for h in lengths)})"
 
 
 def trim(take: dict) -> dict:
@@ -84,7 +107,7 @@ def trim(take: dict) -> dict:
     moved = [{**n, "beat": max(0.0, float(n["beat"]) - cut)} for n in notes]
     end = max(n["beat"] + max(float(n.get("length") or 0.0), 1e-6) for n in moved)
     bars = max(1, min(int(take["bars"]) - int(cut / bar), math.ceil(end / bar - 1e-6)))
-    return {**take, "notes": moved, "bars": bars}
+    return {**take, "notes": moved, "bars": bars, "cut": float(take.get("cut") or 0.0) + cut}
 
 
 def to_code(take: dict, player: str = "k1", synth: str = "pluck", grid: float = 0.25) -> str:
@@ -102,9 +125,9 @@ def to_code(take: dict, player: str = "k1", synth: str = "pluck", grid: float = 
 
     pitches, durs, amps, sus = [], [], [], []
     differs = False  # a note held clearly shorter or longer than its step
-    if timeline[0][0] > 0:  # a gap before the first note: a rest takes its place
-        pitches.append(pitch(timeline[0][1][:1]))  # never heard: one degree is enough
-        durs.append(f"rest({number(timeline[0][0])})")
+    if timeline[0][0] > 0:  # a gap before the first note: a silent step
+        pitches.append("None")
+        durs.append(number(timeline[0][0]))
         amps.append(timeline[0][2])
         sus.append(number(timeline[0][0]))
     for i, (at, notes, velocity, held) in enumerate(timeline):
@@ -112,8 +135,8 @@ def to_code(take: dict, player: str = "k1", synth: str = "pluck", grid: float = 
         pitches.append(pitch(notes))
         durs.append(number(step))
         amps.append(velocity)
-        sus.append(number(held))
-        differs = differs or (held > 0 and abs(held - step) >= slack)
+        sus.append(held_text(held, slack))
+        differs = differs or any(h > 0 and abs(h - step) >= slack for h in held)
     dur = durs[0] if len(set(durs)) == 1 else f"[{', '.join(durs)}]"
     parts = [f"[{', '.join(pitches)}]", f"dur={dur}"]
     if differs:  # else Renardo's own rule (sus = dur) sounds the same
@@ -147,6 +170,12 @@ def with_fx(code: str, fx: str) -> str:
     fx = fx.strip().strip(",")
     if not fx or not code.endswith(")"):
         return code
+    found = keywords(fx)
+    if found:  # what the code sets itself (the arpeggio's sus, amp) is not set twice
+        have = set(re.findall(r"\b(\w+)=", code))
+        fx = ", ".join(f"{k}={v}" for k, v in found.items() if k not in have)
+        if not fx:
+            return code
     if "\n" not in code:
         return f"{code[:-1]}, {fx})"
     head, _, _last = code.rpartition("\n")

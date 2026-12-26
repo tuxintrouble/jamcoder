@@ -1,4 +1,4 @@
-# 13 · Jamming together
+# 14 · Jamming together
 #
 # Several people write in one text and hear one sound: it comes from the
 # host's computer. The guests need JamCoder, but no SuperCollider.

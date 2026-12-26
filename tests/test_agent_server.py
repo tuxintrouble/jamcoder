@@ -101,9 +101,12 @@ class FakeRuntime:
     def execute(self, code):
         return executor.run_code(code, self.namespace)
 
-    def execute_in_clock(self, code):
+    def execute_in_clock(self, code, beat=None):
         self.calls.append("execute_in_clock")
         return executor.run_code(code, self.namespace)
+
+    def arrange(self, on, skip=0.0):
+        self.calls.append(f"arrange {on} {skip}")
 
     def latency(self):
         return 0.25

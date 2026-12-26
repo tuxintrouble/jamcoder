@@ -25,6 +25,19 @@ def test_starts_with_one_empty_tab_and_offline_status(app):
     until(app, lambda: "BPM" in app.status_clock.get() and "●" in app.status_clock.get())
 
 
+def test_the_status_line_shows_a_beat_when_it_is_heard(app):
+    """The clock event comes `latency` ahead of the sound: played on the "1"
+    the status line shows, a recording's first note is on its start."""
+    import time
+
+    clock = {"bpm": 97, "beat": 0, "bar": 41, "beats_per_bar": 4, "latency": 0.3}
+    app._dispatch("clock", clock)
+    shown = time.monotonic()
+    assert "bar 41" not in app.status_clock.get()  # not yet: it is not heard yet
+    until(app, lambda: "bar 41" in app.status_clock.get())
+    assert time.monotonic() - shown >= 0.25
+
+
 def test_open_save_and_tabs(app, tmp_path):
     first = app.open_file(SET)
     assert len(app.tabs) == 1  # replaced the empty start tab

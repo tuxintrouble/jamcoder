@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from . import (
+    arrange,
     audio_in,
     bounce,
     controllers,
@@ -70,6 +71,20 @@ def _report(exc: BaseException) -> None:
             print(f"[caw-agent] {key[0]}: skipped after {exc!r}", flush=True)
     except Exception:  # noqa: S110  (reporting must never be the thing that fails)
         pass
+
+
+def _changing(value: Any, depth: int = 0) -> bool:
+    """A random pattern or a var anywhere in a value (PRand, var, linvar …):
+    then a player has no fixed run."""
+    if value is None or depth > 8:
+        return False
+    names = {c.__name__ for c in type(value).__mro__}
+    if names & {"GeneratorPattern", "TimeVar"}:
+        return True
+    data = getattr(value, "data", None)
+    if isinstance(data, (list, tuple)):
+        return any(_changing(item, depth + 1) for item in data)
+    return False
 
 
 def _numbers(value: Any, limit: int = MAX_CHORD) -> list[float]:
@@ -371,6 +386,19 @@ class RenardoRuntime:
         self._cue: cue.Cue | None = None
         self.namespace["slider"] = self.slider
         self.namespace["once"] = self.once
+        self.namespace["after"] = self.after
+        self._block_local = threading.local()  # the block running in this thread
+        self._events_out: Any = None  # the server, for the after events
+        self._arranger = arrange.Arranger(
+            lambda: self._clock,
+            lambda fn, beat: self._clock.schedule(self._once(fn), beat),
+            self._emit_after,
+            self.run_of,
+            self._is_playing,
+            lambda name: self._player(name).stop(1),
+            _report,
+            lambda text: print(f"[caw-agent] {text}", flush=True),
+        )
         self.namespace["midi_out"] = self.midi_out
         self._midi_routes: tuple[str, list[tuple[int, str]]] = ("", [])
         self._once_local = threading.local()  # notes of a once(now=True) being sent
@@ -1076,6 +1104,9 @@ class RenardoRuntime:
                     name = str(player.__dict__.get("id"))
                     if not name.startswith("_"):
                         given[name] = other
+                        block = getattr(self._block_local, "block", None)
+                        if block is not None:
+                            block.started.append(name)
                 except Exception as exc:
                     _report(exc)
                 return result
@@ -1115,6 +1146,56 @@ class RenardoRuntime:
             except Exception as exc:
                 _report(exc)
         return started
+
+    def phase(self, name: str, origin: float, next_bar: bool = False, join: bool = False) -> float:
+        """The player counts its pattern from beat `origin` instead of 0
+        (Renardo's `Player.count` lines a pattern up with multiples of its
+        length from beat 0): a take begun on bar 5 plays from its first bar
+        when started right after it, and goes on seamlessly. 0 takes it out.
+        Set before `>>`: a player that plays keeps its place until it starts
+        anew. The player is made if it is still Renardo's empty one.
+        `next_bar`: from the next bar on, where a `>>` now starts it (the
+        pattern from its beginning, as a clip a DAW launches). `join`: the
+        next `>>` starts it at once, with its next note in step, not at the
+        next bar (a looped take goes on; the keyboard's bridge ends there)."""
+        player_class = self.namespace["Player"]
+        player = self.namespace.get(name)
+        if player is None:
+            player = self.namespace[name] = player_class(name)
+        elif not isinstance(player, player_class):  # an EmptyPlayer: made real
+            player.__class__ = player_class
+            player.__init__(name)
+        player.__dict__.pop("count", None)
+        origin = float(self._clock.next_bar()) if next_bar else float(origin)
+        if not origin:
+            return 0.0
+        original = player_class.count
+        joining = [bool(join)]
+
+        def count(time: Any = None, event_after: bool = False) -> tuple:
+            try:
+                now = time if time is not None else player.metro.now()
+                if joining[0]:  # its start: the next note from now, not the next bar
+                    joining[0] = False
+                    now, event_after = player.metro.now(), True
+                    n, at = original(player, now - origin, event_after)
+                    self._handover(at + origin)
+                    return n, at + origin
+                n, at = original(player, now - origin, event_after)
+                return n, at + origin
+            except Exception as exc:  # Renardo's own count, rather than none
+                print(f"jamcoder: phase of {name}: {exc!r}", flush=True)
+                return original(player, time, event_after)
+
+        object.__setattr__(player, "count", count)  # not a pattern attribute
+        return origin
+
+    def _handover(self, beat: float) -> None:
+        """A looped take's player starts at `beat`: the keyboard's bridge ends."""
+        try:
+            self._keyboard().handover(beat)
+        except Exception as exc:
+            _report(exc)
 
     def player_action(self, name: str, action: str) -> None:
         """stop, stop_at_bar, mute (toggle), mute_on, mute_off or solo (toggle)."""
@@ -1656,6 +1737,9 @@ class RenardoRuntime:
         else:
             keyboard.key_up(note)
 
+    def metronome(self, on: bool) -> dict[str, Any]:
+        return self._keyboard().metronome(bool(on))
+
     def keyboard_synth(self, synth: str) -> None:
         self._keyboard().synth(synth)
 
@@ -1722,8 +1806,10 @@ class RenardoRuntime:
 
         monitor.switch(on, mapped.emit)
 
-    def keyboard_record(self, action: str, click: bool = True) -> dict[str, Any]:
-        return self._keyboard().record(action, click=click)
+    def keyboard_record(
+        self, action: str, click: Any = "count-in", bars: int = 0, loop: bool = False
+    ) -> dict[str, Any]:
+        return self._keyboard().record(action, click=click, bars=bars, loop=loop)
 
     def set_launch_hook(self, hook: Callable[[dict], None]) -> None:
         """A press on a grid controller (launch_grid) goes to the IDE."""
@@ -1976,13 +2062,89 @@ class RenardoRuntime:
                 break
             time.sleep(SYNC_WAIT_SECONDS)
         with self._exec_lock:  # never inside a preview's now_flag
-            return executor.run_code(code, self.namespace, self._compile)
+            return self._run_block(code, in_clock=False)
 
-    def execute_in_clock(self, code: str) -> dict[str, Any] | None:
+    def execute_in_clock(self, code: str, beat: float | None = None) -> dict[str, Any] | None:
         """Run a block from inside the clock's block thread: without the sync
         wait. The players of this bar run right after it, and what comes
-        later than `Clock.latency` is dropped by Renardo."""
-        return executor.run_code(code, self.namespace, self._compile)
+        later than `Clock.latency` is dropped by Renardo. `beat`: the one it
+        was planned for, where its `after` counts from."""
+        return self._run_block(code, in_clock=True, beat=beat)
+
+    def _run_block(
+        self, code: str, in_clock: bool, beat: float | None = None
+    ) -> dict[str, Any] | None:
+        """Run a block, noting the players it starts and its `after`: these
+        are planned from where the block starts (the beat it was planned for,
+        else the next bar, where Renardo starts new players)."""
+        block = arrange.Block()
+        self._block_local.block = block
+        try:
+            error = executor.run_code(code, self.namespace, self._compile)
+        finally:
+            self._block_local.block = None
+        if error is None and (block.started or block.asked):
+            try:
+                clock = self._clock
+                if beat is not None:
+                    start = beat
+                elif in_clock:  # now_flag is on there: now() is the wall clock, past the bar
+                    bar = float(clock.meter[0])
+                    start = math.floor(clock.now() / bar + 1e-6) * bar
+                else:
+                    start = clock.next_bar()
+                self._arranger.close(block, float(start))
+            except Exception as exc:  # the block ran; only its after is lost
+                _report(exc)
+        return error
+
+    # --- after ------------------------------------------------------------------
+
+    def after(self, times: Any = None, scene: Any = None, player: Any = None,
+              bars: Any = None) -> None:  # fmt: skip
+        """`after(times=4, scene="verse", player=d1)` in a block: after 4 runs
+        of its longest player the target starts (`bars=8`: after 8 bars);
+        without one its players stop; `after()` takes it away (arrange.py)."""
+        block = getattr(self._block_local, "block", None)
+        if block is None:
+            print("[caw-agent] after: only in a block run from JamCoder", flush=True)
+            return
+        block.asked.append({"times": times, "scene": scene, "player": player, "bars": bars})
+
+    def arrange(self, on: bool, skip: float = 0.0) -> None:
+        """Play or pause the arrangement (arrange.py)."""
+        self._arranger.set_on(on, skip)
+
+    def install_arranger(self, emit: Callable[..., None]) -> None:
+        """The `after` events go to the IDE."""
+        self._events_out = types.SimpleNamespace(emit=emit)
+
+    def _emit_after(self, f: dict[str, Any]) -> None:
+        out = self._events_out
+        if out is not None:
+            out.emit("after", id=f["id"], state=f["state"], players=f["players"],
+                     times=f["times"], run=f["run"], start=f["start"], end=f["end"],
+                     scene=f["scene"], player=f["player"], beat=f.get("beat"))  # fmt: skip
+
+    def _is_playing(self, name: str) -> bool:
+        player = self.namespace.get(name)
+        return bool(player is not None and player.__dict__.get("isplaying"))
+
+    def run_of(self, name: str) -> float | None:
+        """Beats of one run of a player: till the lists its `>>` gave (and
+        its degree and dur) come round together. None if its notes or
+        durations are random or a var."""
+        player = self.namespace.get(name)
+        attrs = getattr(player, "attr", None) if player is not None else None
+        if not attrs or "dur" not in attrs:
+            return None
+        given = self._last_given.get(name)
+        keys = {"degree", "dur", *(getattr(given, "kwargs", None) or {})}
+        lengths = [len(attrs[k]) for k in keys if k in attrs and hasattr(attrs[k], "__len__")]
+        dur = attrs["dur"]
+        durs = [dur[i] for i in range(len(dur))]
+        fixed = not any(_changing(attrs.get(k)) for k in ("degree", "dur"))
+        return arrange.run_length(lengths, durs, fixed)
 
     def latency(self) -> float:
         return float(getattr(self._clock, "latency", 0.0) or 0.0)
@@ -2018,6 +2180,20 @@ class RenardoRuntime:
                 self._now_users -= 1
                 clock.now_flag = self._now_users > 0
 
+    def schedule_at(self, fn: Callable[[], None], beat: float) -> float:
+        """Run `fn` at `beat` (an `after`'s end), or at the next bar if that
+        has passed. Returns the beat."""
+        clock = self._clock
+        if float(beat) <= float(clock.now()):
+            return self.schedule_next_bar(fn)
+
+        def switch() -> None:
+            with self._now():
+                fn()
+
+        clock.schedule(self._once(switch), beat)
+        return float(beat)
+
     def schedule_next_bar(self, fn: Callable[[], None]) -> float:
         """Run `fn` at the next bar, like Renardo's @nextBar. Returns the beat."""
         clock = self._clock
@@ -2032,12 +2208,14 @@ class RenardoRuntime:
 
     def stop_all(self) -> None:
         self._note_playing()
+        self._arranger.clear()
         self._clock.clear()
 
     def panic(self) -> None:
         """Clear the clock and free every node. The second step is the one
         that silences the server, so it runs even if the first one fails."""
         self._note_playing()
+        self._arranger.clear()
         try:
             self._clock.clear()
         finally:

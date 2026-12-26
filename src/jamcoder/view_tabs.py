@@ -1,8 +1,9 @@
-"""The four views under the editor share one place: mixer (F6), player
-view (F7), controls (Shift+F7) and launcher (F8). Each has the same tabs at the right of its
-head, in the order of their keys. A tab whose mode a device is in has a
-dot in the device's colour (two devices, two dots); Player and Controls
-also name the device in their head (`device_badges`)."""
+"""The five views under the editor share one place: mixer (F6), player
+view (F7), controls (Shift+F7), launcher (F8) and sequence (Ctrl+F8). Each
+has the same tabs at the right of its head, in the order of their keys. A
+tab whose mode a device is in has a dot in the device's colour (two
+devices, two dots); Player and Controls also name the device in their head
+(`device_badges`)."""
 
 from __future__ import annotations
 
@@ -13,8 +14,9 @@ from .theme import FONT_FAMILY, UI_FONT_FAMILY
 from .view_style import PAD
 from .widgets import Tooltip
 
-VIEWS = ("mixer", "player", "controls", "launcher")
-KEYS = {"mixer": "F6", "player": "F7", "controls": "Shift+F7", "launcher": "F8"}
+VIEWS = ("mixer", "player", "controls", "launcher", "sequence")
+KEYS = {"mixer": "F6", "player": "F7", "controls": "Shift+F7", "launcher": "F8",
+        "sequence": "Ctrl+F8"}  # fmt: skip
 
 
 DOT_FONT_SIZE = 6

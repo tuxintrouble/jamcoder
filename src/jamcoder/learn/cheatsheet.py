@@ -86,6 +86,8 @@ sweep = linvar([200, 4000], 16)   # glides over 16 beats
 
 # JamCoder in Renardo
 # l1 >> loop("foxdot", dur=4); once(l1)        a loop or sample one time
+# after(times=4, scene="drop")   in a block: 4 runs, then the scene (player=d1: a block)
+# after(bars=8, scene="drop")    the same, counted in bars
 d1 >> play("x-o-", spack=1)       # sample pack 1: JamCoder's own
 a1 >> audioin(dur=4, channel=1)   # an input of the audio interface
 knob = jcmidi.cc(21).hz(200, 8000)  # a controller knob, then lpf=knob

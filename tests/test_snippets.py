@@ -27,7 +27,7 @@ def test_snippet_files(tmp_path):
 
 def test_builtin_snippets_are_valid():
     builtin = snippets.load([snippets.BUILTIN_DIR])
-    assert {"drums", "bassline", "tempo"} <= {s.name for s in builtin}
+    assert {"every", "after", "tempo"} <= {s.name for s in builtin}
     for snippet in builtin:
         text, stops = expand(snippet.body)
         compile(text, snippet.name, "exec")
@@ -58,14 +58,14 @@ def test_own_snippets_are_files_one_can_create_and_edit(tmp_path):
 
     found = {s.name: s for s in snippets.load([snippets.BUILTIN_DIR, own])}
     assert found["Acid Bass!"].path == path and found["Acid Bass!"].body == "b1 >> bass(${1:[0]})$0"
-    drums = found["drums"]
-    assert drums.path.parent == snippets.BUILTIN_DIR
-    copy = snippets.own_copy(drums, own)  # a built-in one is edited as a copy
-    assert copy == own / "drums.py" and snippets.own_copy(found["Acid Bass!"], own) == path
-    copy.write_text(copy.read_text().replace("drums:", "drums: mine,"))
+    every = found["every"]
+    assert every.path.parent == snippets.BUILTIN_DIR
+    copy = snippets.own_copy(every, own)  # a built-in one is edited as a copy
+    assert copy == own / "every.py" and snippets.own_copy(found["Acid Bass!"], own) == path
+    copy.write_text(copy.read_text().replace("every:", "every: mine,"))
     again = {s.name: s for s in snippets.load([snippets.BUILTIN_DIR, own])}
-    assert again["drums"].path == copy and again["drums"].description.startswith("mine,")
-    assert again["drums"].body == drums.body
+    assert again["every"].path == copy and again["every"].description.startswith("mine,")
+    assert again["every"].body == every.body
 
 
 def test_the_launcher_snippets_say_what_the_launcher_reads():

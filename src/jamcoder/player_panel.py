@@ -142,6 +142,7 @@ class PlayerPanel(tk.Frame):
         left.pack(side="left", anchor="n")
         holder = tk.Frame(left, bg=theme["panel"])
         holder.grid(row=0, column=0, sticky="n", pady=(HALF, 0))  # level with the master
+        self.strip_holder = holder  # away while no player is at the cursor
         self.on_code: Callable[[], None] | None = None  # the strip's ↳: the player's code
         self.strip = Strip(
             holder,
@@ -289,7 +290,11 @@ class PlayerPanel(tk.Frame):
         self.after_idle(self._frame_window)
         if grow and count > 1:
             self.after_idle(lambda: self._scroll(self._scroll_page))
-        self.empty.configure(text="" if any(entries) else "no parameters yet · + adds one")
+        if column is None:  # no strip, no parameters: where they come from
+            hint = "cursor on a player's line · its strip and parameters"
+        else:
+            hint = "" if any(entries) else "no parameters yet · + adds one"
+        self.empty.configure(text=hint)
         self.show_strip(column, player)
         self.set_focus(self.focus)
 
@@ -393,11 +398,13 @@ class PlayerPanel(tk.Frame):
 
     def show_strip(self, column: dict | None, player: dict | None) -> None:
         self._column, self._player = column, player
-        if column is None:
+        if column is None:  # no player: no strip that looks as if it worked
             self.strip.update({"name": "", "players": [""]}, None, False, True)
             self.strip.fader.show(None, untouched=True)
             self.strip.value.configure(text="")
+            self.strip_holder.grid_remove()
             return
+        self.strip_holder.grid()
         colour = getattr(self, "colour", "")
         if self.strip.update(column, player, False, self.phase, colour) and self._blink_job is None:
             self._blink_job = self.after(BLINK_MS, self._blink)

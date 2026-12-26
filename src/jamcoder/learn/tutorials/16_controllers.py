@@ -1,4 +1,4 @@
-# 15 · Controllers
+# 16 · Controllers
 #
 # A fader box to mix, a grid controller to launch, a keyboard to play: they
 # run together, and none of them needs a line of code. Each one moves what

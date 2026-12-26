@@ -155,9 +155,11 @@ class Backend(ABC):
         first_line: int = 1,
         quantize: str = "now",
         on_done: Callable[[ExecResult], None] | None = None,
+        at: float | None = None,
     ) -> int | None:
         """Run a code block asynchronously; on_done is called via post().
-        Returns an id `cancel` takes while a "bar" block still waits."""
+        Returns an id `cancel` takes while a "bar" block still waits. `at`
+        (with "bar"): the beat to run at, an `after`'s end."""
 
     def cancel(self, run: int) -> None:
         """Do not run a block that waits for the bar (its on_done gets an
@@ -169,6 +171,10 @@ class Backend(ABC):
 
     def panic(self) -> None:
         self.stop_all()
+
+    def arrange(self, on: bool, skip: float = 0.0) -> None:
+        """The arrangement plays (after() hands over) or not: by hand."""
+        return  # an engine without after has nothing to switch
 
     def restart_players(self, on_done) -> None:
         """Start again the players that played before the last stop all or
@@ -189,6 +195,16 @@ class Backend(ABC):
     # {players: [{name, synth, stopping, muted, solo}]}, running players only.
     def player_action(self, player: str, action: str) -> None:
         """ "stop", "stop_at_bar", "mute" (toggle) or "solo" (toggle)."""
+        return
+
+    def phase(self, player: str, origin: float, next_bar: bool = False,
+              on_done: Callable[[float], None] | None = None,
+              join: bool = False) -> None:  # fmt: skip
+        """The player counts its pattern from beat `origin` (0: from 0, as
+        usual): a take started right after it goes on seamlessly;
+        `next_bar`: from the next bar, its pattern from the beginning;
+        `join`: the next `>>` starts it at once, in step (a looped take).
+        `on_done(origin)` in the GUI thread."""
         return
 
     def language_for(self, path) -> Language:
@@ -381,6 +397,10 @@ class Backend(ABC):
     def keyboard_synth(self, synth: str) -> None:
         return
 
+    def metronome(self, on: bool) -> None:
+        """A click on every beat one hears, higher on the one, while on."""
+        return
+
     def keyboard_hold(self, hold: bool) -> None:
         """True: a note lasts as long as its key; False: the synth's own length."""
         return
@@ -428,10 +448,11 @@ class Backend(ABC):
         return
 
     def keyboard_record(
-        self, action: str, on_done: Callable[[dict], None] | None = None, click: bool = True
-    ) -> None:
-        """ "start" (from the next bar; `click` on each beat before it), "stop"
-        or "cancel". After "stop",
+        self, action: str, on_done: Callable[[dict], None] | None = None,
+        click: str = "count-in", bars: int = 0, loop: bool = False,
+    ) -> None:  # fmt: skip
+        """ "start" (from the next bar; `click` on each beat before it; with
+        `bars` it stops by itself after them), "stop" or "cancel". After "stop",
         `on_done` gets {"notes": [{beat, note, velocity, length}], "bars",
         "beats_per_bar"} in the GUI thread; {} if nothing was recording."""
         return

@@ -6,6 +6,8 @@
 # "groove", so that scene stops it and "break" brings it back. "keep" lets a
 # player play on. A pad switches one player. The column "fx" has sounds for a
 # moment, played at once; the column "code" calls a function of your own.
+# The intro's kick says after(times=4, scene="groove"): after four runs of
+# it the groove starts by itself; its pad counts "2/4 → groove".
 # Run the card below with Ctrl+Enter, then play from the grid.
 
 Clock.bpm = 122
@@ -19,6 +21,7 @@ def lift(key="C", bars=4):
 
 # [scene intro]
 d1 >> play("x   ", sample=2, amp=0.9)  # [kick]
+after(times=4, scene="groove")
 
 d2 >> play("  - ", amp=0.4)  # [hat]
 

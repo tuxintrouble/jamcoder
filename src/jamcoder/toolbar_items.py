@@ -34,6 +34,7 @@ ITEMS = (
     Item("sample", "Sample editor", "sample", "sample editor"),
     Item("looper", "Looper", "looper", "looper"),
     Item("recording", "Recording", "recording", "recording"),
+    Item("metronome", "Metronome on / off", "metronome", "metronome on / off"),
     Item("mixer", "Mixer", "mixer", "mixer"),
     Item("player", "Player", "player", "player view"),
     Item("controls", "Controls", "controls", "controls"),

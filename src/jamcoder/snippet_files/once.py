@@ -1,3 +1,2 @@
-# once: a sample or loop that plays one time, not again and again
-${1:l1} >> ${2:loop}("${3:foxdot}", dur=${4:4})
-once(${5:l1})$0
+# once: below a player line: it plays one time, not again and again
+once(${1:l1})$0

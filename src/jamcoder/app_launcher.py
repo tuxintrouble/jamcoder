@@ -4,18 +4,130 @@ the logic and docs/manual.md for how it is used)."""
 
 from __future__ import annotations
 
-from . import launcher, track_colours
+import time
+
+from . import launcher, sequence, track_colours
 from .blocks import Block, find_block
 from .editor import EditorTab
 from .editor_shared import CLIP_MARK
 from .launcher_panel import LauncherPanel
+from .sequence_panel import SequencePanel
 
 GRID_KINDS = ("grid",)  # grid controllers (launch_grid.py)
 LAUNCH_TICK_MS = 120  # how often the grid's lights are worked out
+SEQUENCE_TICK_MS = 40  # the sequence's line, while the arrangement plays
 
 
 class LauncherPart:
     """Mixed into `App`; uses its tabs, backend, status line and settings."""
+
+    _launch_at: float | None = None  # while an after's target is sent: the beat it starts
+    afters: dict = {}  # {id: the agent's `after` event "set"}, those waiting
+    sequence_view: SequencePanel | None = None
+    _plan_key: tuple = ()  # what the plan was made from: text, bar
+    _plan: sequence.Plan | None = None
+    _plan_offset: float | None = None  # plan beat minus clock beat, while the chain runs
+    arranging = False  # the arrangement plays: after() hands over; else blocks run by hand
+
+    _handing_over = False  # a step started, its after not yet set
+    paused_at: float | None = None  # ‖: the bar on the plan where ▶ goes on
+
+    def play_sequence(self, node: tuple = (), skip: float = 0.0) -> None:
+        """▶: the arrangement plays, from its first step (or `node`, `skip`
+        beats into it) at the next bar; from now on each after() hands over
+        by itself. A step without after is the end: by hand again."""
+        tab = self.launch_tab
+        plan = self.sequence_plan()
+        if tab is None or plan.empty:
+            self.say("sequence: no after(…) in this text")
+            return
+        if not node and self.paused_at is not None:  # ▶ after ‖: on from there
+            found = sequence.step_at(plan, self.paused_at, self._bar_beats())
+            if found is not None:
+                node, skip = found[0].node, found[1]
+        self.paused_at = None
+        node = node or plan.start
+        mark = next(m for m in plan.marks if m.node == node)
+        if self.arranging:
+            self.backend.arrange(False)  # from somewhere else: what waited goes
+        self.arranging = True
+        self.backend.arrange(True, skip)  # before the blocks: the agent counts them
+        self._launch_node(tab, node)
+        bar = self._bar_beats()
+        next_bar = (self._clock_beat(heard=False) // bar + 1) * bar  # where Renardo starts it
+        self._plan_offset = mark.beat + skip - next_bar
+        if sequence.has_after(plan, node):
+            self._handing_over = True
+            into = f" bar {int(skip // bar) + 1}" if skip else ""
+            self.say(f"sequence: play · {mark.name}{into}")
+        else:
+            self._end_sequence()
+        self._show_sequence_view()
+
+    def seek_sequence(self, beat: float) -> None:
+        """A click on the time: the arrangement plays on from that bar."""
+        found = sequence.step_at(self.sequence_plan(), beat, self._bar_beats())
+        if found is not None:
+            self.play_sequence(found[0].node, found[1])
+
+    def _launch_node(self, tab: EditorTab, node: tuple) -> None:
+        kind, where = node
+        if kind == "scene":
+            self.launch_scene(where, tab=tab, follow=False)
+            return
+        clip = next((c for c in self._view_grid(tab).clips if c.first_line == where), None)
+        for block in self._blocks_of(tab, clip) if clip is not None else []:
+            self._run_block(tab, block, self._quantize_follow_up(clip))
+
+    def _end_sequence(self) -> None:
+        """The plan has run (a last step without after, a stop) or broke off:
+        back to playing by hand, so that no after surprises a loop later."""
+        if self.arranging:
+            self.leave_sequence()
+            self.say("sequence: end · blocks run by hand")
+
+    def _check_sequence_end(self) -> None:
+        """An after went by hand (a block run again, its players stopped):
+        with nothing waiting the arrangement has broken off."""
+
+        def check() -> None:
+            if self.arranging and not self.afters and not self._handing_over:
+                self._end_sequence()
+
+        self.root.after(300, check)  # an after cancelled is often followed by the next one
+
+    def pause_sequence(self) -> None:
+        """‖: everything stops; ▶ goes on with all its clips from the bar
+        where the music was."""
+        if not self.arranging:
+            return
+        plan = self.sequence_plan()
+        now = self.sequence_now(plan)
+        found = sequence.step_at(plan, now, self._bar_beats()) if now is not None else None
+        self.stop_all()  # leaves the arrangement too
+        self.paused_at = found[0].beat + found[1] if found is not None else None
+        bar = int(self.paused_at // self._bar_beats()) + 1 if self.paused_at is not None else 0
+        self.say(f"sequence: pause · bar {bar}" if bar else "sequence: pause")
+        self._show_sequence_view()
+
+    def leave_sequence(self) -> None:
+        """By hand again (stop all, panic, the plan's end): what plays plays
+        on, what an after planned goes; ▶ starts from the beginning."""
+        self.paused_at = None
+        if not self.arranging:
+            return
+        self.arranging = False
+        self._handing_over = False
+        self.backend.arrange(False)
+        self._plan_offset = None
+        self._show_sequence_view()
+
+    def toggle_sequence(self) -> None:
+        """Ctrl+Shift+F8 and the sequence view's button."""
+        if self.arranging:
+            self.pause_sequence()
+        else:
+            self.play_sequence()
 
     @property
     def launch_tab(self) -> EditorTab | None:
@@ -168,10 +280,13 @@ class LauncherPart:
         plays = launcher.clip_state(clip, self._states(tab), self._clips(tab)) != "off"
         self._fire(tab, clip, other, plays=plays)
 
-    def launch_scene(self, row: int, other: bool = False, device: str | None = None) -> None:
+    def launch_scene(
+        self, row: int, other: bool = False, device: str | None = None, tab=None, follow=True
+    ) -> None:
         """A scene button: every clip of the row, together at the bar; with
-        `other` their players stop."""
-        tab = self.launch_tab
+        `other` their players stop. `tab`: another than the current one (an
+        after's); `follow`: the editor goes to the scene."""
+        tab = tab or self.launch_tab
         if tab is None:
             return
         tab.lint_now()
@@ -189,7 +304,7 @@ class LauncherPart:
             return
         for clip in clips:
             for block in self._blocks_of(tab, clip):
-                self._run_block(tab, block, self.launch_quantize(clip))
+                self._run_block(tab, block, self._quantize_follow_up(clip))
         if grid.scenes:  # as in Ableton: what the scene has no block for stops
             playing = {name for clip in clips for name in clip.players}
             kept = grid.keeps.get(row, frozenset())
@@ -197,8 +312,10 @@ class LauncherPart:
             self.cancel_waiting(tab, columns - playing - kept)
             for name in sorted(columns & set(self._states(tab)) - playing - kept):
                 self._stop_player(tab, name)
-        self._launch_follow(tab, clips[0])
-        self.say(f"scene {row} {grid.scene_names.get(row, '')}".rstrip())
+        if follow:
+            self._launch_follow(tab, clips[0])
+        name = grid.scene_names.get(row, "")
+        self.say(f"scene {row} {name}".rstrip())
 
     def launch_track(self, column: int, other: bool = False, device: str | None = None) -> None:
         """A track button: stop the column's player (at the bar); with
@@ -315,6 +432,69 @@ class LauncherPart:
             return
         for block in blocks:
             self._run_block(tab, block, quantize)
+
+    def _quantize_follow_up(self, item) -> str:
+        """An after's target waits for its beat, with players or without."""
+        if self._launch_at is not None and self.backend.capabilities.quantized_execute:
+            return "bar"
+        return self.launch_quantize(item)
+
+    # --- after: what a block starts next ---------------------------------------------
+
+    def after_event(self, payload: dict) -> None:
+        """The agent's `after`: "set" waits (for the counter), "due" starts
+        the target at its beat, "stopped" says so; "cancelled" only goes."""
+        key, state = payload.get("id"), payload.get("state")
+        afters = dict(self.afters)
+        if state == "set":
+            afters[key] = payload
+            self._handing_over = False
+        else:
+            afters.pop(key, None)
+        if state in ("cancelled", "stopped"):  # by hand, or the chain's end: no line
+            self._plan_offset = None
+        self.afters = afters
+        self.show_after_count()
+        players = ", ".join(payload.get("players") or [])
+        if state == "due":
+            self._after_due(payload)
+        elif state == "stopped" and players:
+            self.say(f"{players}: stop (after)")
+        if state == "stopped":
+            self._end_sequence()
+        elif state == "cancelled":
+            self._check_sequence_end()
+
+    def _after_due(self, payload: dict) -> None:
+        """Half a bar before the end: the target, read from the text now, sent
+        to start on the beat. The editor stays where you are."""
+        players = [str(p) for p in payload.get("players") or []]
+        ran = [self._ran_in.get(p) for p in players]
+        tab = next((t for t in ran if t in self.tabs), None) or self.launch_tab
+        if tab is None or tab.plain:
+            return
+        tab.lint_now()
+        scene, player = payload.get("scene"), payload.get("player")
+        kind, found = launcher.follow_up(self._view_grid(tab), scene, player)
+        if kind is None:
+            self.say(f"after: {found}", error=True)
+            self._end_sequence()
+            return
+        self._launch_at = float(payload.get("beat") or payload.get("end") or 0) or None
+        try:
+            if kind == "scene":
+                self.launch_scene(found, tab=tab, follow=False)
+            else:
+                for block in self._blocks_of(tab, found):
+                    self._run_block(tab, block, self._quantize_follow_up(found))
+                self.say(f"{found.label} (after)")
+        finally:
+            self._launch_at = None
+        node = ("scene", found) if kind == "scene" else ("clip", found.first_line)
+        if sequence.has_after(self.sequence_plan(), node):
+            self._handing_over = True
+        else:  # the last step: it plays on, by hand
+            self._end_sequence()
 
     def launch_quantize(self, item) -> str:
         """ "bar" for a block with players, "now" for one without. A new player
@@ -458,13 +638,139 @@ class LauncherPart:
             shown = "clip" if state == "off" else state
             colour = self._clip_colour(clip, colours)
             lights.extend([c, clip.row, shown, colour, clip.label] for c in clip.span)
+        if self.afters:  # the counter, the target blinking in the last run
+            lights = launcher.with_afters(grid, lights, self.afters.values(), self._beat_now())
         return grid.columns, lights
+
+    def show_after_count(self) -> None:
+        """The counters in the status line, beside the clock (empty: gone)."""
+        var = getattr(self, "status_after", None)
+        if var is not None:
+            afters = self.afters.values()
+            text = launcher.after_text(afters, self._beat_now()) if afters else ""
+            if var.get() != text:
+                var.set(text)
+
+    def _bar_beats(self) -> float:
+        clock = getattr(self, "_clock_state", None) or {}
+        return float(clock.get("beats_per_bar") or 4)
+
+    def _open_sequence_view(self) -> None:
+        self._view_mode = "sequence"
+        self.sequence_view = SequencePanel(
+            self._view_parent(), self.theme, self.view_tab, self.jump_to_line,
+            self.toggle_sequence, self.seek_sequence,
+        )  # fmt: skip
+        self.sequence_view.on_resize = lambda: self.fit_control_view(self.sequence_view)
+        if self._sequence_zoom is not None:  # changed by hand: kept
+            self.sequence_view.zoom, self.sequence_view.fitting = self._sequence_zoom, False
+        self.sequence_view.on_zoom = self._keep_sequence_zoom
+        self._place_view(self.sequence_view)
+        self._show_sequence_view()
+
+    _sequence_zoom: int | None = None  # None: the whole plan in sight
+
+    def _keep_sequence_zoom(self, zoom: int | None) -> None:
+        self._sequence_zoom = zoom
+
+    def _close_sequence_view(self) -> None:
+        if self.sequence_view is not None:
+            self._unplace_view(self.sequence_view)
+            self.sequence_view = None
+
+    def jump_to_line(self, line: int) -> None:
+        """The cursor to `line` of the tab the launcher plays, in sight."""
+        tab = self.launch_tab
+        if tab is None:
+            return
+        text = tab.text
+        text.tag_remove("sel", "1.0", "end")
+        text.mark_set("insert", f"{line}.0")
+        text.see("insert")
+        text.focus_set()
+
+    def sequence_plan(self) -> sequence.Plan:
+        """The chain of the current text's `after`s (made again when the text,
+        the players the linter found in it, or the meter change)."""
+        tab = self.launch_tab
+        if tab is None or tab.plain:
+            return sequence.Plan()
+        text, bar = tab.get_text(), self._bar_beats()
+        key = (text, bar, repr(tab.players))  # the players come with the lint, a bit later
+        if self._plan is None or self._plan_key != key:
+            grid = self._view_grid(tab)
+            tints = self.track_colours(tab)
+            rows = text.splitlines()
+
+            def colour(clip, column: str) -> str:  # the column's own, unless the mark says
+                return clip.colour or tints.get(column) or self._clip_colour(clip, tints)
+
+            self._plan = sequence.plan(grid, lambda a, b: "\n".join(rows[a - 1 : b]), colour, bar)
+            self._plan_key = key
+        return self._plan
+
+    def _show_sequence_view(self) -> None:
+        view = self.sequence_view
+        if view is None:
+            return
+        tab = self.launch_tab
+        plan = self.sequence_plan()
+        grid = self._view_grid(tab) if tab is not None and not tab.plain else None
+        used = {s.column for s in plan.segments}
+        columns = [c for c in (grid.columns if grid else []) if c in used]
+        colours = self.track_hex(tab) if tab is not None else {}
+        now = self.sequence_now(plan)
+        view.set_playing(self.arranging)
+        view.show(columns, colours, plan, self.paused_at if now is None else now, self._bar_beats())
+
+    def sequence_now(self, plan: sequence.Plan) -> float | None:
+        """Where the music is on the plan. A running after says it; between
+        one after being due and the next one's block starting (and in a last
+        step without after) the line goes on with the clock, while players
+        play, up to the plan's end."""
+        beat = self._beat_now()
+        now = sequence.now_at(plan, self.afters.values(), beat) if self.afters else None
+        if now is not None:
+            self._plan_offset = now - beat
+            return now
+        if self._plan_offset is None or not self.player_states or not self.arranging:
+            self._plan_offset = None
+            return None
+        guess = beat + self._plan_offset
+        if guess > plan.end:
+            self._plan_offset = None
+            return None
+        return guess
+
+    _clock_at = 0.0  # time.monotonic() of the last clock event
+
+    def _clock_beat(self, heard: bool) -> float:
+        """The clock's beat now (bar 1, beat 0 is beat 0), between its events
+        (one a beat) from the time since the last; `heard`: `latency` later,
+        as the sound comes (the clock runs ahead of it)."""
+        clock = getattr(self, "_clock_state", None) or {}
+        per_bar = int(clock.get("beats_per_bar") or 4)
+        beat = float((int(clock.get("bar") or 1) - 1) * per_bar + int(clock.get("beat") or 0))
+        bpm = float(clock.get("bpm") or 0)
+        if bpm <= 0 or not self._clock_at:
+            return beat
+        per_second = bpm / 60
+        beat += min(time.monotonic() - self._clock_at, 1.5 / per_second) * per_second
+        if heard:
+            beat -= float(clock.get("latency") or 0) * per_second
+        return max(0.0, beat)
+
+    def _beat_now(self) -> float:
+        """The beat that is heard now."""
+        return self._clock_beat(heard=True)
 
     def _launcher_tick(self) -> None:
         """While a launcher controller is there: send it the grid when it changed."""
         if self._closed:
             return
         try:
+            self.show_after_count()
+            self._show_sequence_view()
             self._show_launcher_view()
             self._paint_block_colours()
             self._dim_elsewhere()
@@ -492,3 +798,14 @@ class LauncherPart:
         except Exception as exc:  # the lights must not stop the window
             self.log(f"caw: launcher: {exc!r}")
         self.root.after(LAUNCH_TICK_MS, self._launcher_tick)
+
+    def _sequence_tick(self) -> None:
+        """The line where the music is, smooth while the arrangement plays."""
+        if self._closed:
+            return
+        try:
+            if self.arranging and self.sequence_view is not None:
+                self._show_sequence_view()
+        except Exception as exc:  # the line must not stop the window
+            self.log(f"caw: sequence: {exc!r}")
+        self.root.after(SEQUENCE_TICK_MS, self._sequence_tick)

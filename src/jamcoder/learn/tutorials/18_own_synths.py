@@ -1,4 +1,4 @@
-# 17 · Synths of your own
+# 18 · Synths of your own
 #
 # Every synth you have played so far, pluck, saw, pads, is a small
 # SuperCollider program, a SynthDef. You can write your own, in JamCoder,

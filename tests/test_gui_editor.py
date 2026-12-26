@@ -198,12 +198,12 @@ def test_command_and_snippet_palette(tmp_path):
         app.save()
         app.edit_snippet()  # a built-in one is copied before it is edited
         pump(app)
-        app.palette.query.set("drums")
+        app.palette.query.set("every")
         pump(app)
-        assert app.palette.shown[0][0] == "drums   (built-in: edits a copy)"
+        assert app.palette.shown[0][0] == "every   (built-in: edits a copy)"
         app.palette.accept()
         pump(app, 0.2)
-        assert app.tab.document.path == user / "drums.py" and app.tab.problems == []
+        assert app.tab.document.path == user / "every.py" and app.tab.problems == []
         app.edit_snippet()
         assert "acid" in [label for label, _ in app.palette.shown]  # one's own: no copy
         app.palette.close()
@@ -215,9 +215,9 @@ def test_command_and_snippet_palette(tmp_path):
         assert [" ".join(label.split()) for label in labels if label.startswith("hats")] == [
             "hats offbeat"
         ]
-        drums = next(label for label in labels if label.startswith("drums"))
+        every = next(label for label in labels if label.startswith("every"))
         hats = next(label for label in labels if label.startswith("hats"))
-        assert drums.index("kick") == hats.index("offbeat")  # the descriptions in a column
+        assert every.index("call") == hats.index("offbeat")  # the descriptions in a column
         app.palette.query.set("hats")
         pump(app)
         # what it inserts, without its gaps' marks, below the list

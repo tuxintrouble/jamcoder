@@ -70,3 +70,17 @@ def test_the_runtimes_answer():
     found = pe.from_runtime({"values": [3, 1, 4, 1]}, "PRand(8)")
     assert found.random and len(found.notes) == 4  # the values it played this time
     assert pe.from_runtime({"error": "NameError"}, "x") is None
+
+
+def test_none_is_a_silent_step_as_in_renardo():
+    """Taken from renardo_lib's Pattern, 2026-12-25: +, -, * leave None
+    so, a chord too; /, //, % and ** are an error there."""
+    assert notes("[None, 0, 2]") == [None, 0, 2]
+    assert notes("P[0, None, 2] + 2") == [2, None, 4]
+    assert notes("P[0, None, 2] - 1") == [-1, None, 1]
+    assert notes("P[0, None, 2] + (0, 4)") == [(0, 4), None, (2, 6)]
+    assert notes("P[0, None, 2] + [0, 1]") == [0, None, 2, 1, None, 3]
+    assert notes("P[0, None, 2].mirror()") == [2, None, 0]
+    assert notes("P[0, None] & [4]") == [(0, 4), 4]  # the None in the chord is silent
+    for code in ("P[0, None] / 2", "P[0, None] // 2", "P[0, None] % 7", "P[0, None] ** 2"):
+        assert pe.offline(code) is None, code

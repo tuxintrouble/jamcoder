@@ -113,6 +113,47 @@ def test_exec_at_next_bar(renardo):
     assert renardo.request("exec", code=check)["ok"] is True
 
 
+def test_after_counts_the_longest_run_and_hands_over_on_the_bar(renardo):
+    """after() in a block: runs of the longest player, the end on a bar line,
+    `due` half a bar before, the target with `exec` `at` the end; without a
+    target the players stop there."""
+    try:
+        renardo.request("subscribe", events=["after"])
+        assert renardo.request("arrange", on=True)["ok"]  # by hand it would not count
+        assert renardo.request("exec", code="Clock.bpm = 480\nhits = []")["ok"]
+        block = "a1 >> pluck([0, 2, 4], dur=[1, 1/2], amp=0)\nafter(times=1, scene='verse')"
+        assert renardo.result(renardo.send("exec", code=block, quantize="bar"), timeout=4)["ok"]
+        is_after = lambda state: lambda m: m.get("event") == "after" and m["state"] == state  # noqa: E731
+        planned = renardo.wait(is_after("set"), timeout=2)
+        assert planned["run"] == 4.5 and planned["end"] - planned["start"] == 8  # 4.5: to the bar
+        assert planned["start"] % 4 == 0 and planned["scene"] == "verse"
+        due = renardo.wait(is_after("due"), timeout=4)
+        assert due["beat"] == planned["end"]
+        code = "hits.append(Clock.beat)"
+        target = renardo.send("exec", code=code, quantize="bar", at=due["beat"])
+        assert renardo.result(target, timeout=4)["ok"]
+        on_time = f"assert len(hits) == 1 and abs(hits[0] - {due['beat']}) < 0.25, hits"
+        reply = renardo.request("exec", code=on_time)
+        assert reply["ok"], reply
+        bars = "a3 >> pluck([0], dur=1/4, amp=0)\nafter(bars=2, scene='verse')"
+        assert renardo.result(renardo.send("exec", code=bars, quantize="bar"), timeout=4)["ok"]
+        counted = renardo.wait(lambda m: m.get("event") == "after" and m["players"] == ["a3"],
+                               timeout=2)  # fmt: skip
+        assert counted["run"] is None and counted["end"] - counted["start"] == 8  # 2 bars
+        stop = "a2 >> pluck([0], dur=1, amp=0)\nafter(times=1)"
+        assert renardo.result(renardo.send("exec", code=stop, quantize="bar"), timeout=4)["ok"]
+        renardo.wait(is_after("stopped"), timeout=4)
+        time.sleep(1)  # past the end
+        assert renardo.request("exec", code="assert not a2.isplaying")["ok"]
+        # nothing of ours is left in the clock's list (Renardo's tempo change may be)
+        check = "assert not [i for i in Clock.items if getattr(i, '__name__', '') == 'run']"
+        reply = renardo.request("exec", code=check)
+        assert reply["ok"], reply
+    finally:
+        renardo.request("stop_all")
+        renardo.request("exec", code="Clock.bpm = 120")
+
+
 def test_clock_events(renardo):
     renardo.request("subscribe", events=["clock"])
     # the first one is where the clock stands when subscribing (often still
@@ -189,6 +230,12 @@ def test_the_editors_preview_players_send_notes_and_no_other_hidden_one(renardo)
     class Backend:
         def execute(self, code):
             assert renardo.request("exec", code=code)["ok"] is True
+
+        def phase(self, player, origin, next_bar=False, on_done=None):
+            answer = renardo.request("phase", player=player, origin=origin, next_bar=next_bar)
+            assert answer["ok"] is True
+            if on_done is not None:
+                on_done(answer["origin"])
 
     part = app_piano.PianoRollPart()
     part.backend = Backend()
@@ -313,6 +360,26 @@ def test_notes_tell_what_was_sent(renardo):
         loops = [i for i in items if i["player"] == "l1"]
         assert "foxdot" in loops[0]["file"] and loops[0]["parts"][0][1] == 2
         assert all(i["parts"][0][2][1] < 0 for i in loops)
+    finally:
+        renardo.request("stop_all")
+
+
+def test_none_in_the_notes_sends_nothing(renardo):
+    """What a recording writes for a silence: `None` sends no note, also
+    when the lists are of other lengths (Players.py push_osc_to_server)."""
+    try:
+        renardo.request("subscribe", events=["notes"])
+        code = "n2 >> pluck([None, 0, 2], dur=[1/4, 1/4], amp=0.01)"
+        assert renardo.request("exec", code=code)["ok"]
+        items = []
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline and len(items) < 9:
+            found = renardo.wait(lambda m: m.get("event") == "notes", timeout=4)["items"]
+            items += [i for i in found if i["player"] == "n2"]
+        assert len(items) >= 6
+        for item in items:  # step n plays the n-th of [None, 0, 2]
+            sent = [round(part[2]) for part in item["parts"]]
+            assert sent == [[], [60], [64]][item["n"] % 3], item
     finally:
         renardo.request("stop_all")
 
@@ -859,3 +926,27 @@ def test_an_own_synth_is_registered_as_renardos(renardo):
     assert names["jcfluffy"]["params"][0][0] == "bus"
     reply = renardo.request("load_synth", name="pluck", code=code.replace("jcfluffy", "pluck"))
     assert "Renardo's own" in reply["error"]["message"]
+
+
+def test_a_phase_counts_a_players_pattern_from_its_origin(renardo):
+    """phase: the pattern's first event falls on origin + k * length, not on
+    a multiple of its length from beat 0; 0 takes it out."""
+    assert renardo.request("phase", player="q7", origin=4)["ok"] is True  # an empty player
+    assert renardo.request("exec", code="q7 >> pluck([0, 1, 2], dur=4, amp=0)")["ok"]
+    time.sleep(0.2)
+    # event n of the 3 (4 beats each) falls on 4 + 12 k + 4 (n % 3), however far it ran
+    check = "assert (q7.event_index - 4 - 4 * (q7.event_n % 3)) % 12 == 0, q7.event_index"
+    result = renardo.request("exec", code=check)
+    assert result["ok"] is True, result
+    answer = renardo.request("phase", player="q8", origin=0, next_bar=True)
+    assert answer["ok"] and answer["origin"] > 0 and answer["origin"] % 4 == 0  # the next bar
+    assert renardo.request("phase", player="q7", origin=0)["ok"] is True
+    assert renardo.request("exec", code="assert 'count' not in q7.__dict__\nq7.stop()")["ok"]
+    # join: started at once, its next event in step, not at the next bar
+    assert renardo.request("phase", player="q6", origin=4, join=True)["ok"] is True
+    code = (
+        "_b = Clock.now()\nq6 >> pluck([0, 1, 2, 3], dur=1, amp=0)\n"
+        "assert _b <= q6.event_index < _b + 1.01, (_b, q6.event_index)\nq6.stop()"
+    )
+    result = renardo.request("exec", code=code)
+    assert result["ok"] is True, result

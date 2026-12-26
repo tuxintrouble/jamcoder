@@ -21,8 +21,7 @@ def test_chords_rests_amp_and_chromatic():
     played = take([(1.0, 60, 64), (1.0, 64, 64), (1.0, 67, 64), (3.0, 61, 127)], bars=2)
     code = recording.to_code(played, "k2", "keys")
     assert code == (
-        "k2 >> keys([0, (0, 4, 7), 1], dur=[rest(1), 2, 5],"
-        " amp=[0.5, 0.5, 1], scale=Scale.chromatic)"
+        "k2 >> keys([None, (0, 4, 7), 1], dur=[1, 2, 5], amp=[0.5, 0.5, 1], scale=Scale.chromatic)"
     )
     assert recording.to_code(take([]), "k1", "pluck") == ""
 
@@ -53,7 +52,7 @@ def test_held_lengths_become_sus_only_where_they_matter():
     assert recording.to_code(staccato).endswith("dur=1, sus=1/4, scale=Scale.major)")
     mixed = held([(1, 3.0), (2, 0.5)])  # the first rings over the second
     assert recording.to_code(mixed) == (
-        "k1 >> pluck([0, 0, 0], dur=[rest(1), 1, 2], sus=[1, 3, 1/2], scale=Scale.major)"
+        "k1 >> pluck([None, 0, 0], dur=[1, 1, 2], sus=[1, 3, 1/2], scale=Scale.major)"
     )
 
 
@@ -68,7 +67,7 @@ def test_grids_from_coarse_to_fine():
 
 
 def _durations(code: str) -> list:
-    """The dur list of generated code, rests counted, as exact fractions."""
+    """The dur list of generated code, as exact fractions."""
     import ast
     from fractions import Fraction
 
@@ -77,8 +76,6 @@ def _durations(code: str) -> list:
     items = dur.elts if isinstance(dur, ast.List) else [dur]
 
     def value(node):
-        if isinstance(node, ast.Call):  # rest(x)
-            node = node.args[0]
         if isinstance(node, ast.BinOp):
             return Fraction(node.left.value, node.right.value)
         return Fraction(node.value)
@@ -104,7 +101,7 @@ def test_off_keeps_the_timing_and_the_loop_exact():
     played = {"notes": notes, "bars": 2, "beats_per_bar": 4.0}
     code = recording.to_code(played, grid=0.0)
     assert sum(_durations(code)) == 8  # exactly two bars: the loop does not drift
-    assert "sus=[" in code and "amp=[" in code and "rest(" in code
+    assert "sus=[" in code and "amp=[" in code and "[None, " in code
     lines = code.splitlines()
     assert len(lines) > 3 and all(len(line) <= recording.LINE for line in lines)
     assert lines[0] == "k1 >> pluck(" and lines[-1] == ")"
@@ -150,6 +147,11 @@ def test_live_effects_go_into_the_call():
         "k1 >> pluck(\n    [0, 2],\n    dur=1,\n    lpf=800,\n)"
     )
     assert with_fx("k1 >> pluck([0])", "") == "k1 >> pluck([0])"
+    # what the code sets itself is not set twice (a repeated keyword is a SyntaxError)
+    assert with_fx("a1 >> pluck([0], dur=1/4, sus=1/7, amp=0.7)", "amp=0.8, sus=2, lpf=900") == (
+        "a1 >> pluck([0], dur=1/4, sus=1/7, amp=0.7, lpf=900)"
+    )
+    assert with_fx("a1 >> pluck([0], amp=0.7)", "amp=0.8") == "a1 >> pluck([0], amp=0.7)"
 
 
 def test_empty_bars_at_the_start_and_the_end_go():
@@ -168,3 +170,18 @@ def test_empty_bars_at_the_start_and_the_end_go():
     first = {"bars": 2, "beats_per_bar": 4.0,
              "notes": [{"beat": 1.0, "note": 60, "velocity": 100, "length": 1}]}  # fmt: skip
     assert trim(first)["notes"][0]["beat"] == 1.0 and trim(first)["bars"] == 1
+
+
+def test_a_root_held_under_changing_chords_keeps_its_length():
+    def note(beat, key, held):
+        return {"beat": beat, "note": key, "velocity": 127, "length": held}
+
+    played = {
+        "notes": [note(0.0, 48, 3.9), note(0.0, 64, 0.95), note(0.0, 67, 0.95),
+                  note(1.0, 65, 0.95), note(1.0, 69, 0.95), note(2.0, 64, 0.95),
+                  note(2.0, 67, 0.95), note(3.0, 65, 0.95), note(3.0, 69, 0.95)],
+        "bars": 1, "beats_per_bar": 4.0,
+    }  # fmt: skip
+    code = recording.to_code(played, grid=0.25)
+    assert "[(-7, 2, 4), (3, 5), (2, 4), (3, 5)]" in code and "dur=1" in code
+    assert "sus=[(4, 1, 1), 1, 1, 1]" in code  # the C below holds the bar, as played

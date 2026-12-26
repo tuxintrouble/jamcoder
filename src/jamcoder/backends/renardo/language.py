@@ -117,6 +117,9 @@ NAME_HELP = {
     "Without: SuperCollider's own",
     "once": "once(p1): p1 plays its next event once, then stops (a sample plays out); "
     "once(p1, now=True): at once, not at the bar, and ends p1's last once sound (cut=False: not)",
+    "after": 'after(times=4, scene="verse"): in a block, after 4 runs of its longest player '
+    "the scene starts · player=d1: d1's block (in that scene, else its first) · neither: "
+    "the block stops · bars=8 for times: after 8 bars · after(): no more",
 }
 BOUNCE_KEYWORDS = {
     "dur": "beats, the sample's exact length",
@@ -1136,6 +1139,9 @@ class RenardoLanguage(Language):
 
     def unheard(self, call: PlayerCall) -> list[str]:
         return self._unheard(call.synth, call.values)
+
+    def unheard_names(self, synth: str, names: list[str]) -> list[str]:
+        return self._unheard(synth, names)
 
     def _unheard(self, synth: str, names) -> list[str]:
         """Those of `names` that nothing hears. Only where the synth's own

@@ -6,11 +6,19 @@ start, a scale degree and a length, and back.
 Renardo plays event after event: the n-th takes the n-th degree (a tuple
 is a chord), the n-th `dur` (how long until the next one) and the n-th
 `sus` (how long it sounds, `dur` when not given); every list repeats on
-its own. `rest(x)` as a `dur` is an event without a sound that still takes
-a degree. The roll unrolls that to the length where all lists meet again.
-Written back, notes that start together are one chord, a gap before the
-first note a `rest(…)`, and `sus` only where a note is not as long as its
-step. A value per event (amp, pan …) is kept per start time.
+its own. `None` as a degree is an event without a sound (Renardo sends no
+note without a frequency), and so is `rest(x)` as a `dur`. A tuple in `sus`
+gives each note of a chord its own length (Renardo unpacks the chord note
+by note, `group_modi`): `[(0, 2, 4)]` with `sus=[(4, 1, 1)]` holds the root.
+The roll unrolls that to the length where all lists meet again. Written
+back, notes that start together are one chord, a gap before the first note
+a `None`, and `sus` only where a note is not as long as its step (a tuple
+where the notes of a chord differ). A value per event (amp, pan …) is kept
+per start time.
+
+Times need not be on a grid: a played-in take without one lies on 1/48
+of a beat. The grid then only helps to place and drag; such notes stay where
+they are and show so.
 
 Rows are scale degrees (0 the root, 7 the octave above in a scale of 7
 steps); the code stays Renardo's own `[0, 2, 4]`. A tone between two of
@@ -23,6 +31,7 @@ from __future__ import annotations
 
 import ast
 import math
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from fractions import Fraction
 
@@ -30,7 +39,9 @@ from .blocks import find_block
 from .sample_edit import _column, last_in, no_blanks
 
 GRIDS = (Fraction(1), Fraction(1, 2), Fraction(1, 3), Fraction(1, 4), Fraction(1, 6),
-         Fraction(1, 8))  # fmt: skip
+         Fraction(1, 8), Fraction(1, 12), Fraction(1, 16))  # fmt: skip
+FINEST = Fraction(1, 48)  # a time the roll keeps: a take without a grid lies on it
+OFF_GRID = Fraction(1, 4)  # the grid shown for times on none of GRIDS
 MAX_EVENTS = 128  # where all lists meet again: more is not a roll any more
 MAX_BEATS = 64
 BAR = Fraction(4)  # beats: the roll grows and shrinks by bars
@@ -54,6 +65,16 @@ class Unsupported(ValueError):
 @dataclass(frozen=True)
 class Rest:
     beats: Fraction
+
+
+class _Silent:
+    """`None` as a degree: a step that sounds no note."""
+
+    def __repr__(self) -> str:
+        return "None"
+
+
+SILENT = _Silent()
 
 
 @dataclass
@@ -108,6 +129,132 @@ def filled(roll: Roll, bar: Fraction = BAR) -> Fraction:
     return min(Fraction(MAX_BEATS), max(bar, math.ceil(end / bar) * bar))
 
 
+def _towards(time: Fraction, grid: Fraction, strength: Fraction) -> Fraction:
+    """`time` moved `strength` (0..1) of the way to the nearest grid line,
+    kept on the finest time the roll holds."""
+    target = round(time / grid) * grid
+    moved = time + (target - time) * strength
+    return round(moved / FINEST) * FINEST
+
+
+def quantize(roll: Roll, grid: Fraction, strength: float = 1.0, lengths: bool = False,
+             only: list[Note] | None = None) -> int:  # fmt: skip
+    """The notes' starts (and with `lengths` their ends) moved towards the
+    grid: 1.0 onto it, 0.5 half the way; `only`: just these (a selection).
+    A value per event (amp …) goes with its start. Returns how many notes
+    moved."""
+    part = Fraction(max(0.0, min(1.0, strength))).limit_denominator(100)
+    moved, keys = 0, {}
+    picked = roll.notes if only is None else [n for n in roll.notes if _among(n, only)]
+    for note in roll.notes:
+        if not _among(note, picked):
+            keys.setdefault(note.start, note.start)  # a start one stays on keeps its value
+    for note in picked:
+        start = min(_towards(note.start, grid, part), roll.length - FINEST)
+        end = start + note.length
+        if lengths:  # a note shorter than the grid stays at least as long as it was
+            end = max(_towards(note.start + note.length, grid, part),
+                      start + min(grid, note.length))  # fmt: skip
+        if (start, end - start) != (note.start, note.length):
+            moved += 1
+        keys.setdefault(note.start, start)
+        note.start, note.length = start, end - start
+    kept: dict[tuple, Note] = {}  # two of one row landing together: the longer stays
+    for note in roll.notes:
+        other = kept.get((note.start, note.degree))
+        if other is None or note.length > other.length:
+            kept[(note.start, note.degree)] = note
+    roll.notes = list(kept.values())
+    for name, values in roll.params.items():  # a value goes with its start
+        again: dict[Fraction, float] = {}
+        for old, value in values.items():
+            again.setdefault(keys.get(old, old), value)
+        roll.params[name] = again
+    return moved
+
+
+def _among(note: Note, notes: list[Note]) -> bool:
+    """`note` itself in `notes` (not an equal one)."""
+    return any(n is note for n in notes)
+
+
+def move(roll: Roll, picked: list[Note], beats: Fraction, degree: Callable) -> bool:
+    """The picked notes `beats` later (earlier if negative), each to the
+    degree `degree(note)` gives (None: no row there). Nothing moves if one
+    would leave the roll (before 0, past the longest loop, off the rows).
+    A note of the others where a moved one lands goes; a value per event
+    moves with a start all of whose notes move. Returns whether they moved."""
+    target = []
+    for note in picked:
+        start, row = note.start + beats, degree(note)
+        if start < 0 or start + note.length > MAX_BEATS or row is None:
+            return False
+        target.append((note, start, row))
+    others = [n for n in roll.notes if not _among(n, picked)]
+    staying = {n.start for n in others}
+    moving = {n.start for n in picked} - staying
+    landed = {(start, row) for _, start, row in target}
+    roll.notes = [n for n in others if (n.start, n.degree) not in landed] + list(picked)
+    for note, start, row in target:
+        note.start, note.degree = start, row
+    for name, values in roll.params.items():
+        again = {k: v for k, v in values.items() if k not in moving}
+        for old in moving:
+            if old in values:
+                again[old + beats] = values[old]
+        roll.params[name] = again
+    return True
+
+
+def clip(roll: Roll, notes: list[Note]) -> list[tuple]:
+    """The notes for the clipboard: (start from the first one's, degree,
+    length, {parameter: value at its start}), in time order."""
+    if not notes:
+        return []
+    first = min(n.start for n in notes)
+    return [
+        (n.start - first, n.degree, n.length,
+         {name: values[n.start] for name, values in roll.params.items() if n.start in values})
+        for n in sorted(notes, key=lambda n: (n.start, n.degree))
+    ]  # fmt: skip
+
+
+def paste(roll: Roll, items: list[tuple], at: Fraction, degree: Callable | None = None
+          ) -> list[Note] | None:  # fmt: skip
+    """The clipboard's notes into the roll from beat `at`, each at the degree
+    `degree(its degree)` gives (None: no row there; without: as they were),
+    with their values. A note there of the same row and start goes. Returns
+    the new notes, or None (and nothing changes) if one would leave the roll."""
+    placed = []
+    for start, row, length, values in items:
+        new_row = degree(row) if degree is not None else row
+        start = at + start
+        if new_row is None or start < 0 or start + length > MAX_BEATS:
+            return None
+        placed.append((Note(start, new_row, length), values))
+    landed = {(n.start, n.degree) for n, _ in placed}
+    roll.notes = [n for n in roll.notes if (n.start, n.degree) not in landed]
+    for note, values in placed:
+        roll.notes.append(note)
+        for name, value in values.items():
+            roll.set_value(name, note.start, value)
+    return [n for n, _ in placed]
+
+
+def span(notes: list[Note], grid: Fraction) -> Fraction:
+    """How far a duplicate goes (Ctrl+D): from the first note's start to
+    the last one's end, made up to a beat, two beats or whole bars (below a
+    beat to grid steps), so that the copy starts on the same beat of its
+    bar as the notes (as a DAW duplicates a loop)."""
+    first = min(n.start for n in notes)
+    length = max(n.start + n.length for n in notes) - first
+    if length < 1:
+        return max(grid, math.ceil(length / grid) * grid)
+    if length <= 2:
+        return Fraction(1) if length == 1 else Fraction(2)
+    return max(1, math.ceil(length / BAR)) * BAR
+
+
 def rescale(roll: Roll, old: list, new: list) -> int:
     """The notes in another scale, each at the same pitch: its degree in
     the new one. Returns how many moved to the nearest semitone (a quarter
@@ -156,6 +303,8 @@ def _value(node: ast.AST):
     those or of `rest(x)`; anything else None."""
     if isinstance(node, ast.Constant) and type(node.value) in (int, float):
         return Fraction(node.value).limit_denominator(48)
+    if isinstance(node, ast.Constant) and node.value is None:
+        return SILENT
     if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
         inner = _value(node.operand)
         return -inner if isinstance(inner, Fraction) else None
@@ -246,6 +395,8 @@ def _as_list(value, name: str) -> list:
 
 
 def _degrees(item) -> tuple[Fraction, ...]:
+    if item is SILENT:
+        return ()
     found = item if isinstance(item, tuple) else (item,)
     if not all(isinstance(d, Fraction) for d in found):
         raise Unsupported("a degree is no number")
@@ -253,11 +404,26 @@ def _degrees(item) -> tuple[Fraction, ...]:
 
 
 def grid_of(times: list[Fraction]) -> Fraction:
-    """The coarsest grid every time is on (1/8 at the finest)."""
+    """The coarsest grid every time is on; for times on none (a take played
+    without a grid) a quarter beat to place by, the notes where they are."""
+    if not all((t / FINEST).denominator == 1 for t in times):
+        raise Unsupported("times finer than 1/48 of a beat")
     for grid in sorted(GRIDS, reverse=True):
         if all((t / grid).denominator == 1 for t in times):
             return grid
-    raise Unsupported("times off the grid of 1/8 and 1/6")
+    return OFF_GRID
+
+
+def _lengths(item, chord: tuple, d: Fraction) -> list[Fraction]:
+    """The length of each note of `chord` from one `sus` item (a number, or
+    a tuple: one each, round again where the chord has more), `d` without."""
+    if item is None:
+        return [d] * len(chord)
+    if isinstance(item, tuple):
+        if len(chord) < 2:
+            raise Unsupported("a sus of several lengths for a single note")
+        return [item[k % len(item)] for k in range(len(chord))]
+    return [item] * len(chord)
 
 
 def parse(call: MelodyCall) -> Roll:
@@ -283,7 +449,8 @@ def parse(call: MelodyCall) -> Roll:
             raise Unsupported("a dur is no positive number")
     lengths = [len(degrees), len(durs), *(len(p) for p in params.values())]
     if sus is not None:
-        if not all(isinstance(s, Fraction) and s > 0 for s in sus):
+        flat = [x for s in sus for x in (s if isinstance(s, tuple) else (s,))]
+        if not all(isinstance(s, Fraction) and s > 0 for s in flat):
             raise Unsupported("a sus is no positive number")
         lengths.append(len(sus))
     events = math.lcm(*lengths)
@@ -296,13 +463,14 @@ def parse(call: MelodyCall) -> Roll:
         if isinstance(d, Rest):
             t += d.beats
             continue
-        length = sus[i % len(sus)] if sus is not None else d
-        for degree in _degrees(degrees[i % len(degrees)]):
+        chord = _degrees(degrees[i % len(degrees)])
+        each = _lengths(sus[i % len(sus)] if sus is not None else None, chord, d)
+        for degree, length in zip(chord, each, strict=True):
             if not any(n.start == t and n.degree == degree for n in notes):
                 notes.append(Note(t, degree, length))
         for name, items in params.items():
             values[name][t] = float(items[i % len(items)])
-        times.extend((t, length))
+        times.extend((t, *each))
         t += d
         if t > MAX_BEATS:
             raise Unsupported(f"longer than {MAX_BEATS} beats")
@@ -355,6 +523,31 @@ def degree_at(semitones: int, steps: list) -> Fraction:
     return octave * size + index + part
 
 
+def merge_take(roll: Roll, notes: list[dict], offset: float, steps: list,
+               root: float = 0, octave: int = 5) -> int:  # fmt: skip
+    """A keyboard take played into the roll, laid over what is there (an
+    overdub): each note ({"beat", "note", "velocity", "length"}, MIDI as it
+    sounded) at `offset + beat` round the roll's length, as long as held
+    (to 1/48 of a beat, at most to the end), with its velocity as `amp` if
+    the line has amp values. A note where one of that row starts already
+    goes. Returns how many were added."""
+    length = roll.length
+    added = 0
+    for item in notes:
+        start = Fraction(float(offset) + float(item["beat"])).limit_denominator(48 * 64)
+        start = round(start % length / FINEST) * FINEST % length
+        held = round(Fraction(float(item.get("length") or 0)).limit_denominator(48 * 64) / FINEST)
+        held = min(max(FINEST, held * FINEST), length - start)
+        degree = degree_of_midi(int(item["note"]), steps, root, octave)
+        if any(n.start == start and n.degree == degree for n in roll.notes):
+            continue
+        roll.notes.append(Note(start, degree, held))
+        if "amp" in roll.params:
+            roll.set_value("amp", start, round(int(item.get("velocity") or 100) / 127, 2))
+        added += 1
+    return added
+
+
 def degree_of_midi(note: int, steps: list, root: float = 0, octave: int = 5) -> Fraction:
     """The degree a MIDI note is in a scale (C5 = 60 the root of octave 5)."""
     return degree_at(int(round(note - 12 * octave - root)), steps)
@@ -401,8 +594,9 @@ def explain(degree: Fraction, steps: list, scale: str = "", root: float = 0,
     return f"{text}: note {index + 1} of {scale or 'the scale'}"
 
 
-def events(roll: Roll) -> list[tuple[Fraction, tuple[Fraction, ...] | None, Fraction, Fraction]]:
-    """(start, degrees or None for the rest before the first note, dur, sus)."""
+def events(roll: Roll) -> list[tuple[Fraction, tuple[Fraction, ...] | None, Fraction, object]]:
+    """(start, degrees or None for the rest before the first note, dur, sus):
+    `sus` a length, or a tuple of one per degree where a chord's differ."""
     starts = roll.starts()
     if not starts:
         return []
@@ -413,8 +607,13 @@ def events(roll: Roll) -> list[tuple[Fraction, tuple[Fraction, ...] | None, Frac
         here = [n for n in roll.notes if n.start == start]
         step = (starts[k + 1] if k + 1 < len(starts) else roll.length) - start
         degrees = tuple(sorted({n.degree for n in here}))
-        out.append((start, degrees, step, max(n.length for n in here)))
+        each = tuple(max(n.length for n in here if n.degree == d) for d in degrees)
+        out.append((start, degrees, step, each[0] if len(set(each)) == 1 else each))
     return out
+
+
+def _sus_text(sus) -> str:
+    return f"({', '.join(number(s) for s in sus)})" if isinstance(sus, tuple) else number(sus)
 
 
 def texts(roll: Roll) -> dict[str, str | None]:
@@ -429,21 +628,18 @@ def texts(roll: Roll) -> dict[str, str | None]:
 
     def degree(d: tuple[Fraction, ...] | None) -> str:
         if d is None:
-            d = found[1][1] if len(found) > 1 else (Fraction(0),)  # never heard: any one
-            d = d[:1]
+            return "None"
         texts_ = [degree_text(x) for x in d]
         return texts_[0] if len(texts_) == 1 else f"({', '.join(texts_)})"
 
     out: dict[str, str | None] = {
         "degrees": f"[{', '.join(degree(d) for _, d, _, _ in found)}]",
-        "dur": _listed(
-            [f"rest({number(s)})" if d is None else number(s) for _, d, s, _ in found]
-        ),  # fmt: skip
+        "dur": _listed([number(s) for _, _, s, _ in found]),
     }
     out["sus"] = (
         None
         if all(s == u for _, _, s, u in found)
-        else _listed([number(u) for _, _, _, u in found])
+        else _listed([_sus_text(u) for _, _, _, u in found])
     )
     if roll.scale:
         out["scale"] = f"Scale.{roll.scale}"

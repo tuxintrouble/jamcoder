@@ -258,7 +258,7 @@ def test_hover_help_inspector_and_error_hint(app):
 
 def test_tutorials_examples_and_cheat_sheet(app):
     assert [t.split(" · ")[0] for t, _ in learn.files("tutorials")] == [
-        str(n) for n in range(1, 18)
+        str(n) for n in range(1, 19)
     ]
     assert [t for t, _ in learn.files("tutorials")][:2] == ["1 · First sound", "2 · Drums"]
     assert len(learn.files("examples")) == 12
@@ -642,6 +642,8 @@ def test_keyboard_recording_becomes_a_player(app, monkeypatch):
     monkeypatch.setattr(app.backend, "beat", lambda: clock[0])
     type_text(app, "d1 >> play('x-o-')")
     window = app.show_keyboard()
+    assert window.grid.get() == "off"  # as played, unless asked
+    window.grid.set("1/4")  # here on sixteenths
     window.canvas.focus_force()
     pump(app, 0.1)
 
@@ -1180,7 +1182,7 @@ def test_the_docked_keyboard_has_the_view_tabs_while_no_view_is_open(app):
     tabs = [
         w.cget("text") for w in keyboard.view_bar.winfo_children() if w.winfo_class() == "Label"
     ]
-    assert tabs[::-1] == ["mixer", "player", "controls", "launcher"]
+    assert tabs[::-1] == ["mixer", "player", "controls", "launcher", "sequence"]
     next(w for w in keyboard.view_bar.winfo_children() if w.cget("text") == "mixer").event_generate(
         "<Button-1>"
     )
@@ -1381,7 +1383,9 @@ def test_mixer_view_has_a_strip_per_column(app):
     app.switch_control_view()
     assert app.launcher_view is not None and app.fixed_view is None
     app.switch_control_view()
-    assert app.mixer_view is not None and app.launcher_view is None
+    assert app.sequence_view is not None and app.launcher_view is None
+    app.switch_control_view()
+    assert app.mixer_view is not None and app.sequence_view is None
 
 
 def test_knobs_on_a_var_follow_its_value_while_the_player_plays(app):
@@ -1596,7 +1600,7 @@ def test_the_launcher_view_shows_the_grid_without_a_device(app):
         for w in view.winfo_children()[0].winfo_children()[1:]
         if isinstance(w, tk.Label) and w.cget("text") not in ("▾", "▴")
     ]
-    assert sorted(tabs) == ["controls", "launcher", "mixer", "player"]
+    assert sorted(tabs) == ["controls", "launcher", "mixer", "player", "sequence"]
 
 
 def test_the_player_view_shows_one_page_turned_apart_from_the_device(app):
@@ -1862,6 +1866,216 @@ def test_scene_headings_make_the_launchers_rows(app):
     pump(app, 0.3)
     assert "h1" in app.player_states
     shot(app, "launcher_scenes", view)
+
+
+def test_an_afters_target_starts_on_its_beat_and_the_editor_stays(app):
+    app.backend.hold_bar = True  # waits for the bar: the agent's exec with `at`
+    type_text(app, '# [scene intro]\nk1 >> play("x")\nafter(times=4, scene="drop")\n\n'
+              'h1 >> play("-")\n\n# [scene drop]\nk1 >> play("x-x-")')  # fmt: skip
+    app.tab.text.mark_set("insert", "5.0")
+    sent = []
+    real = app.backend.execute
+
+    def execute(code, *args, **kw):
+        sent.append((code, kw.get("at"), kw.get("quantize")))
+        return real(code, *args, **kw)
+
+    app.backend.execute = execute
+    after = {"id": 1, "players": ["k1"], "times": 4, "run": 4.0, "start": 0.0, "end": 16.0,
+             "scene": "drop", "player": None}  # fmt: skip
+    app.after_event({**after, "state": "set"})
+    assert list(app.afters) == [1]
+    app.after_event({**after, "state": "due", "beat": 16.0})
+    assert sent == [('# [scene drop]\nk1 >> play("x-x-")', 16.0, "bar")] and not app.afters
+    assert app.tab.text.index("insert") == "5.0"  # no jump while you write elsewhere
+    app.after_event({**after, "id": 2, "scene": None, "player": "h1", "state": "due", "beat": 32})
+    assert sent[-1] == ('h1 >> play("-")', 32, "bar")
+    app.after_event({**after, "id": 3, "scene": "verse", "state": "due", "beat": 48})
+    assert app.status_msg.get() == "after: no scene verse" and len(sent) == 2
+    app.after_event({**after, "id": 4, "scene": None, "state": "stopped"})
+    assert app.status_msg.get() == "k1: stop (after)"
+
+
+def test_the_launcher_shows_an_afters_runs_and_blinks_its_target(app):
+    type_text(app, '# [scene intro]\nk1 >> play("x")\nafter(times=4, scene="drop")\n\n'
+              'h1 >> play("-")\n\n# [scene drop]\nk1 >> play("x-x-")')  # fmt: skip
+    app.show_control_view("launcher")
+    view = app.launcher_view
+    until(app, lambda: view.columns == ["k1", "h1"])
+    app.launch_scene(1)
+    until(app, lambda: {"k1", "h1"} <= set(app.player_states))
+    app.backend.arranger.clear()  # the fake counts in real time: here the test sets the beat
+    until(app, lambda: not app.afters)
+    after = {"id": 7, "state": "set", "players": ["k1"], "times": 4, "run": 4.0,
+             "start": 0.0, "end": 16.0, "scene": "drop", "player": None}  # fmt: skip
+    app.after_event(after)
+    app._beat_now = lambda: 5.0  # bar 2: the fake's own clock must not count here
+    until(app, lambda: view.cells.get((1, 1), ("", "", ""))[2] == "2/4 → drop")
+    assert view.cells[(1, 2)][0] == "clip"
+    app._beat_now = lambda: 12.0  # the last run
+    until(app, lambda: view.cells[(1, 2)][0] == "starting")
+    assert view.cells[(1, 1)][2] == "4/4 → drop"
+    until(app, lambda: app.status_after.get() == "k1 4/4 → drop")  # the status line too
+    shot(app, "status_after", app.bar)
+    shot(app, "launcher_after", view)
+    app.after_event({**after, "state": "cancelled"})
+    until(app, lambda: view.cells[(1, 2)][0] == "clip")
+    assert app.status_after.get() == ""
+
+
+def test_the_arranging_lesson_hands_its_intro_to_the_verse(app):
+    path = next(p for t, p in learn.files("tutorials") if "Arranging" in t)
+    app.open_lesson(path)
+    app.show_control_view("launcher")
+    until(app, lambda: app.launcher_view.scene_names.get(2) == "verse")
+    app.launch_scene(1)  # by hand: the after is not heeded
+    until(app, lambda: {"d1", "p1"} <= set(app.player_states))
+    pump(app)
+    assert not app.afters and not app.backend.arranger.on
+    app.show_control_view("sequence")
+    view = app.sequence_view
+    until(app, lambda: view.play_button.cget("text") == "▶ play")
+    view.play_button.event_generate("<Button-1>")  # play: from the first step, the intro
+    until(app, lambda: any(a.get("scene") == "verse" for a in app.afters.values()))
+    assert app.arranging and app.backend.arranger.on
+    [after] = app.afters.values()
+    assert after["players"] == ["d1"] and after["times"] == 4
+    until(app, lambda: app.status_after.get() in ("d1 1/4 → verse", "d1 2/4 → verse"))
+    until(app, lambda: view.play_button.cget("text") == "‖ pause")
+    shot(app, "sequence_play", view)
+    view.play_button.event_generate("<Button-1>")  # pause: all stop, the bar is kept
+    until(app, lambda: not app.afters and not app.player_states)
+    assert not app.arranging and not app.backend.arranger.on
+    assert app.paused_at in (0.0, 4.0)  # a bar of the intro
+    until(app, lambda: view.play_button.cget("text") == "▶ play")
+    until(app, lambda: view._data["now"] == app.paused_at)  # the line waits there
+    shot(app, "sequence_paused", view)
+    asked = []
+    arrange = app.backend.arrange
+    app.backend.arrange = lambda on, skip=0.0: (asked.append((on, skip)), arrange(on, skip))
+    app.toggle_sequence()  # Ctrl+Shift+F8: on from there, with all its clips
+    assert app.arranging and app.paused_at is None
+    assert len(asked) == 1 and asked[0][0] and asked[0][1] in (0.0, 4.0)
+    until(app, lambda: {"d1", "p1"} <= set(app.player_states))
+    app.pause_sequence()
+    assert app.paused_at is not None
+    app.stop_all()  # stop all forgets the bar: ▶ starts from the beginning
+    assert not app.arranging and app.paused_at is None
+
+
+def test_the_sequence_view_shows_the_plan_of_the_afters(app):
+    app.toggle_view("sequence")
+    view = app.sequence_view
+    assert view is not None and app._view_mode == "sequence"
+    until(app, lambda: view._data.get("plan") is not None and view._data["plan"].empty)
+    shot(app, "sequence_empty", view)  # an empty text: it says what shows here
+    path = next(p for t, p in learn.files("tutorials") if "Arranging" in t)
+    app.open_lesson(path)
+    until(app, lambda: not view._data["plan"].empty)
+    plan = view._data["plan"]
+    assert [s.name for s in plan.steps] == ["intro", "verse", "drop", "break", "end"]
+    assert view._data["columns"] == ["d1", "p1", "h1", "b1"] and view._data["now"] is None
+    assert view.summary.cget("text") == "5 steps · 20 bars"
+    shot(app, "sequence", view)
+    view.offset = 0.0
+    view._redraw()
+    lane = view._data["columns"].index("p1")
+    from jamcoder.sequence_panel import BAND, LANE, ZOOMS
+
+    x = view.names_width + 2 * ZOOMS[view.zoom]  # beat 2, in the intro
+    view.canvas.event_generate("<Button-1>", x=int(x), y=BAND + lane * LANE + LANE // 2)
+    line = int(app.tab.text.index("insert").split(".")[0])
+    assert app.tab.text.get(f"{line}.0", f"{line}.end").startswith("p1 >> pads(")
+    view.canvas.event_generate("<Button-1>", x=int(x), y=2)  # the step's name: its after
+    line = int(app.tab.text.index("insert").split(".")[0])
+    assert app.tab.text.get(f"{line}.0", f"{line}.end") == 'after(times=4, scene="verse")'
+    from jamcoder.sequence_panel import START_ZOOM
+
+    def whole_in_sight():
+        width = view.canvas.winfo_width() - view.names_width
+        fits = view._total() * ZOOMS[view.zoom] <= width and view.offset == 0
+        last = view.zoom == len(ZOOMS) - 1
+        return fits and (last or view._total() * ZOOMS[view.zoom + 1] > width)
+
+    assert view.fitting and whole_in_sight()  # opened: the whole arrangement
+    fitted = view.zoom
+    view.zoom_buttons["+"].event_generate("<Button-1>")
+    assert view.zoom == fitted + 1 and not view.fitting
+    view.zoom_buttons["−"].event_generate("<Button-1>")
+    view.zoom_buttons["−"].event_generate("<Button-1>")
+    assert view.zoom == fitted - 1
+    app.toggle_view("mixer")  # away and back: the zoom changed by hand is kept
+    app.toggle_view("sequence")
+    view = app.sequence_view
+    until(app, lambda: view._data.get("plan") is not None and view.canvas.winfo_width() > 100)
+    assert view.zoom == fitted - 1 and not view.fitting
+    view.zoom_buttons["fit"].event_generate("<Button-1>")
+    assert view.fitting and whole_in_sight()
+    shot(app, "sequence_fit", view)
+    app.toggle_view("mixer")  # and fit is kept as fit
+    app.toggle_view("sequence")
+    view = app.sequence_view
+    until(app, lambda: view._data.get("plan") is not None and view.canvas.winfo_width() > 100)
+    pump(app)
+    assert view.fitting and whole_in_sight()
+    view.zoom_by(START_ZOOM - view.zoom)
+    app.launch_scene(3)  # the drop plays
+    until(app, lambda: {"d1", "b1"} <= set(app.player_states))
+    app.arranging = True  # as after ▶; the fake counts nothing here, the test says the beat
+    app._beat_now = lambda: 110.0
+    after = {"id": 9, "state": "set", "players": ["d1", "b1"], "times": 8, "run": 4.0,
+             "start": 100.0, "end": 132.0, "scene": "break", "player": None}  # fmt: skip
+    app.after_event(after)
+    until(app, lambda: view._data["now"] == 34.0)  # 10 beats into the drop (24)
+    shot(app, "sequence_playing", view)
+    app.toggle_view("mixer")  # away and back: made anew, the line still in sight
+    app.toggle_view("sequence")
+    view = app.sequence_view
+
+    def line_x():
+        return view.names_width + (34.0 - view.offset) * ZOOMS[view.zoom]
+
+    until(app, lambda: view._data.get("now") == 34.0 and view.canvas.winfo_width() > 100)
+    pump(app)
+    assert view.names_width + 20 < line_x() < view.canvas.winfo_width() - 20
+    app._after_due = lambda payload: None  # the break is not started here
+    app.after_event({**after, "state": "due", "beat": 132.0})  # gone, the break not yet set
+    app._beat_now = lambda: 131.0
+    until(app, lambda: view._data["now"] == 55.0)  # the line goes on with the clock
+    app.after_event({**after, "id": 10, "state": "set", "scene": "end", "players": ["p1"],
+                     "times": 2, "run": 8.0, "start": 132.0, "end": 148.0})  # fmt: skip
+    app._beat_now = lambda: 136.0
+    until(app, lambda: view._data["now"] == 60.0)  # 4 beats into the break (56)
+    app.after_event({**after, "id": 10, "state": "cancelled", "scene": "end"})  # by hand
+    until(app, lambda: view._data["now"] is None)
+    until(app, lambda: not app.arranging)  # broken off: by hand again, no after surprises
+    asked = []
+    app.backend.run_planned = lambda beat: None  # the fake's clock hands nothing over
+    app.backend.arrange = lambda on, skip=0.0: asked.append((on, skip))
+    from jamcoder.sequence_panel import ROW
+
+    x = view.names_width + (33.0 - view.offset) * ZOOMS[view.zoom]  # bar 9, in the drop
+    view.canvas.event_generate("<Button-1>", x=int(x), y=ROW + 4)  # on the bar numbers
+    until(app, lambda: app.arranging)
+    assert asked == [(True, 8.0)]  # the drop, two bars in
+    app.after_event({**after, "state": "stopped"})  # the chain's end: by hand again
+    assert not app.arranging and asked[-1] == (False, 0.0)
+    app.toggle_view("sequence")  # folds it, as the others
+
+
+def test_a_last_step_without_after_ends_the_arrangement(app):
+    type_text(app, 'd1 >> play("x")\nafter(times=1, player=p1)\n\np1 >> pads([0])')
+    app.backend.run_planned = lambda beat: None  # the test says what is due
+    app.show_control_view("sequence")
+    until(app, lambda: not app.sequence_plan().empty)
+    app.toggle_sequence()
+    assert app.arranging and app._handing_over
+    after = {"id": 5, "state": "set", "players": ["d1"], "times": 1, "run": 0.5,
+             "start": 0.0, "end": 4.0, "scene": None, "player": "p1"}  # fmt: skip
+    app.after_event(after)
+    app.after_event({**after, "state": "due", "beat": 4.0})
+    until(app, lambda: "p1" in app.player_states)
+    assert not app.arranging  # p1 plays on, as a loop by hand
 
 
 def test_a_launch_waiting_for_the_bar_can_be_stopped_before_it(app):
@@ -2573,6 +2787,7 @@ def test_the_keyboards_live_effects_are_heard_and_recorded(app):
 
 def test_another_grid_writes_the_last_take_anew(app):
     window = app.show_keyboard()
+    window.grid.set("1/4")
     pump(app)
     app.tab.text.insert("end", "\n# after\n")
     app.tab.text.mark_set("insert", "1.0")
@@ -2590,6 +2805,25 @@ def test_another_grid_writes_the_last_take_anew(app):
     window.grid.set("1/4")
     window._grid_chosen()  # changed by hand: left alone
     assert "dur=[1, 3]" in app.tab.get_text()
+
+
+def test_trim_off_keeps_the_empty_bars_and_writes_the_take_anew(app):
+    window = app.show_keyboard()
+    pump(app)
+    assert window.trim.get() is True  # on by default
+    notes = [{"beat": 6.0, "note": 60, "velocity": 100, "length": 1},  # after a bar and a half
+             {"beat": 7.0, "note": 62, "velocity": 100, "length": 1}]  # fmt: skip
+    app._recorded({"notes": notes, "bars": 3, "beats_per_bar": 4.0})
+    # the empty first and last bar out: the second, from its half
+    assert "k1 >> pluck([None, 0, 1], dur=[2, 1, 1]" in app.tab.get_text()
+    assert app.status_msg.get().startswith("k1: 1 bar recorded")
+    window.trim.set(False)
+    window._trim_toggled()  # off: all three bars
+    assert "k1 >> pluck([None, 0, 1], dur=[6, 1, 5]" in app.tab.get_text()
+    assert app.settings["keyboard_trim"] is False and "empty bars kept" in app.status_msg.get()
+    window.trim.set(True)
+    window._trim_toggled()
+    assert "dur=[2, 1, 1]" in app.tab.get_text() and app.tab.get_text().count("k1 >>") == 1
 
 
 def test_typing_in_fx_plays_no_notes(app):
@@ -2781,3 +3015,83 @@ def test_unused_parameters_leave_the_line_in_one_step(app):
     app.tab.set_text("k1 >> bass([0], rel=1)")
     app.remove_unheard()
     assert app.status_msg.get() == "k1: nothing unused"
+
+
+def test_the_line_goes_with_the_sound_between_the_clock_events(app):
+    import time
+
+    app._clock_state = {"bar": 2, "beat": 0, "beats_per_bar": 4, "bpm": 120, "latency": 0.25}
+    app._clock_at = time.monotonic() - 0.5  # one beat at 120 since the event at beat 4
+    assert abs(app._clock_beat(heard=False) - 5.0) < 0.05
+    assert abs(app._beat_now() - 4.5) < 0.05  # heard: half a beat (0.25 s) later
+    app._clock_at = time.monotonic() - 10  # no event for long (stopped): not on and on
+    assert abs(app._clock_beat(heard=False) - 5.5) < 0.05
+
+
+def test_a_take_with_a_length_stops_by_itself_and_stays_whole(app, monkeypatch):
+    window = app.show_keyboard()
+    pump(app)
+    assert window.bars.get() == "free"
+    window.bars.set("2")
+    window._bars_chosen()
+    assert app.settings["keyboard_bars"] == "2" and app.record_bars() == 2
+    monkeypatch.setattr(app.backend, "beat", lambda: 1.0)
+    app.toggle_recording()  # from beat 4, two bars
+    assert app.backend._rec["bars"] == 2
+    app.backend.keyboard_note(60, 100, True)  # at beat 1: the count-in, not recorded
+    monkeypatch.setattr(app.backend, "beat", lambda: 9.0)  # a note in the second bar only
+    app.backend.keyboard_note(64, 100, True)
+    app.backend.keyboard_note(64, 100, False)
+    app.backend.record_due(12.0)
+    pump(app, 0.1)
+    text = app.tab.get_text()
+    assert "k1 >> pluck([None, 2], dur=[5, 3]" in text  # the empty first bar kept: 2 bars
+    window.bars.set("free")
+    window._bars_chosen()
+
+
+def test_keyboard_keys_count_by_where_they_lie(app):
+    window = app.show_keyboard()
+    window.canvas.focus_force()
+    pump(app, 0.1)
+    if not window.positional:
+        pytest.skip("not X11")
+    played = []
+    window.play = lambda note, velocity, on: played.append((note, on))
+    window.window.event_generate("<KeyPress>", keycode=47, keysym="semicolon")  # right of L
+    pump(app, 0.05)
+    window.window.event_generate("<KeyRelease>", keycode=47, keysym="semicolon")
+    pump(app, 0.2)
+    assert played[0] == (12 * (window.octave + 1) + 16, True) and played[-1][1] is False
+    window.window.event_generate("<KeyPress-a>")  # A by its keycode (38) too
+    pump(app, 0.05)
+    assert played[-1] == (12 * (window.octave + 1), True)
+    window.window.event_generate("<KeyRelease-a>")
+    pump(app, 0.2)
+    assert window.letters[0] == "A"
+
+
+def test_f12_switches_the_metronome(app):
+    assert any(key == "<F12>" for key, _ in app._panel_keys())
+    app.toggle_metronome()
+    assert app.backend.metronome_on and "metronome" in app.tools_row.marks
+    assert "metronome on" in app.status_msg.get()
+    app.toggle_metronome()
+    assert not app.backend.metronome_on and "metronome" not in app.tools_row.marks
+
+
+def test_without_a_player_the_views_show_a_hint_not_an_empty_strip(app):
+    app.toggle_view("mixer")
+    pump(app, 0.3)
+    assert app.mixer_view.empty.winfo_ismapped()  # no players in the text yet
+    app.toggle_view("player")
+    pump(app, 0.3)
+    panel = app.player_view
+    assert not panel.strip_holder.winfo_ismapped()
+    assert "player's line" in panel.empty.cget("text")
+    tab = app.tab
+    tab.set_text("p1 >> pluck([0, 2], dur=1)\n")
+    tab.lint_now()
+    app._run_block(tab, blocks.Block(1, 1, "p1 >> pluck([0, 2], dur=1)"))
+    tab.text.mark_set("insert", "1.0")
+    until(app, lambda: panel.strip_holder.winfo_ismapped())  # the cursor on its line

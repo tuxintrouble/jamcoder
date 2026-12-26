@@ -228,11 +228,13 @@ class StagePart:
         reopen = [type(w) for w in windows]
         for window in windows:  # properly: the OSC stream stops, held notes end
             window.close()
+        self._close_tool_windows()
         for child in self.root.winfo_children():
             child.destroy()
         self.tabs = []
         self.browser, self.palette, self.projection = None, None, None
         self.player_view = self.mixer_view = self.launcher_view = None  # gone with the window
+        self.sequence_view = None
         self._views_win = None  # their own window too
         self._pv_height = None  # measured again in the new colours
         self.theme = theme
@@ -274,6 +276,24 @@ class StagePart:
         if self._save_settings():
             self.say(f"theme {name}")
         self._report_theme(rejected)
+
+    def _close_tool_windows(self) -> None:
+        """The editors' and tools' windows go with the old colours: closed
+        as their ✕ closes them (else the app would hold on to dead windows
+        and could not open them again); a preview playing in one stops."""
+        for window, player in ((self.piano_window, "_jcroll"), (self.beat_window, "_jcbeat")):
+            if window is not None and window.playing:
+                self.backend.execute(f"try:\n    {player}.stop()\nexcept NameError:\n    pass")
+        self._previews_stopped()
+        for attr, closed in (
+            ("piano_window", self._piano_closed),
+            ("beat_window", self._beat_closed),
+            ("sample_window", self._sample_closed),
+            ("looper_window", self._looper_closed),
+            ("record_window", self._record_window_closed),
+        ):
+            if getattr(self, attr, None) is not None:
+                closed()
 
     def _report_theme(self, rejected: list[str]) -> None:
         files = [r for r in rejected if r.endswith(".json")]

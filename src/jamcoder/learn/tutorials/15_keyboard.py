@@ -1,4 +1,4 @@
-# 14 · Keyboard: play live and record
+# 15 · Keyboard: play live and record
 #
 # Notes from keys sound at once, not 0.25 s later like a pattern: Renardo plans
 # patterns ahead, a key cannot wait. No keyboard at hand? F9 opens one on the

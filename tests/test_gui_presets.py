@@ -74,6 +74,23 @@ def test_the_keyboard_takes_a_preset_into_fx(app):
     shot(app, "keyboard_presets", window.window)
 
 
+def test_another_synth_takes_out_of_fx_what_it_does_not_hear(app):
+    """A preset of jc_amsyn, then bass: the amsyn's own arguments go, the
+    effects stay, and the arpeggio's code gets only what bass hears."""
+    window = app.show_keyboard()
+    pump(app)
+    language = app.backend.language
+    assert language.unheard_names("bass", ["osync", "lpf", "rel"]) == ["osync"]
+    window.fx.set("osync=1, omix=0.5, lpf=900, room=0.3")
+    window.synth.set("bass")
+    window._synth_chosen()
+    assert window.fx.get() == "lpf=900, room=0.3"
+    assert app.backend.keyboard_effects == "lpf=900, room=0.3"  # heard so at once
+    window.fx.set("osync=1, lpf=900")  # typed by hand: the code gets only what it hears
+    assert app.keyboard_effects("bass") == "lpf=900"
+    assert app.keyboard_effects() == "osync=1, lpf=900"
+
+
 def test_plus_minus_step_the_presets_and_synths_wherever_the_focus_is(app):
     window = app.show_keyboard()
     pump(app)

@@ -521,6 +521,87 @@ def _columns(order: list[str], fixed: dict) -> list[str]:
     return columns
 
 
+def follow_up(grid: Grid, scene: str | None, player: str | None):
+    """What an `after(scene=…, player=…)` starts: ("scene", row), ("clip",
+    the player's block: in that scene, else its first in the text), or
+    (None, why not)."""
+    row = None
+    if scene is not None:
+        rows = [r for r, name in sorted(grid.scene_names.items())
+                if name.casefold() == scene.casefold()]  # fmt: skip
+        if not rows:
+            return None, f"no scene {scene}"
+        row = rows[0]
+        if player is None:
+            return "scene", row
+    clips = [c for c in grid.clips if player in c.players and (row is None or c.row == row)]
+    if not clips:
+        return None, f"no block of {player}" + (f" in scene {scene}" if scene else "")
+    return "clip", min(clips, key=lambda c: c.first_line)
+
+
+def after_run(after: dict, beat: float) -> tuple[int, bool]:
+    """(the run an `after` is in at `beat`, 1-based; whether it is its last)
+    from the agent's event: start, end, times, run (None: bars)."""
+    times = max(1, int(after.get("times") or 1))
+    start, end = float(after.get("start") or 0), float(after.get("end") or 0)
+    unit = float(after.get("run") or 0) or (end - start) / times or 1.0
+    run = min(times, max(1, int((beat - start) // unit) + 1))
+    return run, run == times or beat >= end - unit
+
+
+def after_target(after: dict) -> str:
+    """What an `after` starts, as the counter says it: a scene, a player, or
+    both ("drop d1"); ■ for a stop."""
+    names = (after.get("scene"), after.get("player"))
+    return " ".join(str(n) for n in names if n is not None) or "■"
+
+
+def after_text(afters, beat: float) -> str:
+    """The status line while `after`s count: "d1 2/4 → drop", one each."""
+    shown = []
+    for after in afters:
+        players = list(after.get("players") or ())
+        who = players[0] + ("…" if len(players) > 1 else "") if players else "code"
+        run, _last = after_run(after, beat)
+        shown.append(f"{who} {run}/{after.get('times')} → {after_target(after)}")
+    return "   ".join(shown)
+
+
+def with_afters(grid: Grid, lights: list, afters, beat: float) -> list:
+    """The lights with what the `after`s say: the pads of the block that
+    counts show "3/4 → drop" (the target, or ■ for a stop); in the last run
+    the target's pads blink as a launched clip does ("starting"), a block
+    that stops blinks as stopping."""
+    out = [list(light) for light in lights]
+    at = {(c, r): light for light in out for c, r in [light[:2]]}
+    for after in afters:
+        players = set(after.get("players") or ())
+        run, last = after_run(after, beat)
+        scene, player = after.get("scene"), after.get("player")
+        target = after_target(after)
+        sources = [c for c in grid.clips if players & set(c.players)
+                   and any(at.get((col, c.row), [0, 0, ""])[2] in ("playing", "partly")
+                           for col in c.span)]  # fmt: skip
+        for clip in sources:
+            for col in clip.span:
+                light = at.get((col, clip.row))
+                if light is not None:
+                    light[4] = f"{run}/{after.get('times')} → {target}"
+                    if last and scene is None and player is None:
+                        light[2] = "stopping"
+        if not last or (scene is None and player is None):
+            continue
+        kind, found = follow_up(grid, scene, player)
+        targets = grid.row(found) if kind == "scene" else [found] if kind == "clip" else []
+        for clip in targets:
+            for col in clip.span:
+                light = at.get((col, clip.row))
+                if light is not None and light[2] == "clip":
+                    light[2] = "starting"
+    return out
+
+
 def grid(text: str, players=(), fixed: dict | None = None) -> Grid:
     """The session view of a text (see the module's docstring). `fixed`:
     {column: name} the controller's code bound; the other columns follow

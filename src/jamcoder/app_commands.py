@@ -132,6 +132,8 @@ class CommandsPart:
             # Shift turns the period into ':' (German layout) or '>' (US)
             ("Panic", "Ctrl+Shift+.", [*PANIC_KEYS], self.panic),
             ("Restart last players", "Ctrl+F10", ["<Control-F10>"], self.restart_players),
+            None,
+            ("Metronome on / off", "F12", [], self.toggle_metronome),
         ]
         return [
             (
@@ -366,6 +368,8 @@ class CommandsPart:
                     ("Player", "F7 · Ctrl+Alt+P", [], lambda: self.toggle_view("player")),
                     ("Controls", "Shift+F7 · Ctrl+Alt+C", [], lambda: self.toggle_view("controls")),
                     ("Launcher", "F8 · Ctrl+Alt+G", [], lambda: self.toggle_view("launcher")),
+                    ("Sequence", "Ctrl+F8", [], lambda: self.toggle_view("sequence")),
+                    ("Play / pause sequence", "Ctrl+Shift+F8", [], self.toggle_sequence),
                     ("Next view", "Shift+F6", [], self.switch_control_view),
                     ("Keyboard", "F9 · Ctrl+Alt+K", ["<F9>"], self.toggle_keyboard),
                     ("Visuals on / off", "Ctrl+Alt+U", [], self.toggle_visuals),

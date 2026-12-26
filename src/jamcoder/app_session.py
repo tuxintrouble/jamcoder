@@ -10,7 +10,6 @@ import tkinter as tk
 
 from . import (
     collab,
-    documents,
     guest_guard,
     mixer_takeover,
     piece_time,
@@ -509,8 +508,8 @@ class SessionPart:
         elif kind == "levels" and not link.is_host:
             self.levels_event(message.get("levels") or {})
         elif kind == "clock" and not link.is_host:
-            self.status_clock.set(documents.clock_text(message.get("clock") or {}))
-            self.status_piece.set(piece_time.text(message.get("piece") or {}))
+            piece = piece_time.text(message.get("piece") or {})
+            self.show_clock_heard(message.get("clock") or {}, piece)
         elif kind == "players" and not link.is_host:
             self.host_players = {str(p["name"]): p for p in message.get("players") or []}
             self._host_muted = set(message.get("muted") or [])

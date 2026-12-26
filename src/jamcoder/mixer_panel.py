@@ -472,7 +472,7 @@ class MixerPanel(tk.Frame):
         self.players: dict[str, dict] = {}
         self.colours: dict[str, str] = {}  # {strip name: #rrggbb}, the tracks' colours
         self.strips: list[Strip] = []
-        self._shape: tuple = ()
+        self._shape: tuple | None = None  # None: not built yet (no strips is a shape too)
         head = tk.Frame(self, bg=theme["panel"])
         head.pack(fill="x")
         self.head = head  # stays when the view is folded away (app: fold_views)
@@ -550,7 +550,7 @@ class MixerPanel(tk.Frame):
         screen too; `width`: its strips a bank, as its device file says (8 if
         not); `colour` the device's."""
         if width is not None and int(width) > 0 and int(width) != self.width:
-            self.width, self._shape = int(width), ()  # banks of another size
+            self.width, self._shape = int(width), None  # banks of another size
         if colour is not None:
             self.device_colour = colour
         self.first = max(0, int(first))
@@ -561,7 +561,7 @@ class MixerPanel(tk.Frame):
     def set_grow(self, grow: bool) -> None:
         """Every strip side by side (a frame round the device's), or a bank."""
         if grow != self.grow:
-            self.grow, self._shape = grow, ()
+            self.grow, self._shape = grow, None
             self._draw()
 
     def set_focus(self, player: str) -> None:

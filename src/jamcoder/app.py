@@ -41,16 +41,17 @@ from . import (
     session,
     setup_check,
     shared,
+    sounds,
     toolbar_items,
 )
 from . import theme as themes
 from .about import HOME, AboutDialog
 from .app_arp import ArpPart
 from .app_beat import BeatEditorPart
-from .app_commands import CommandsPart
+from .app_commands import PANIC_KEYS, CommandsPart
 from .app_files import FilesPart
 from .app_fixed import FixedViewPart
-from .app_launcher import LAUNCH_TICK_MS, LauncherPart
+from .app_launcher import LAUNCH_TICK_MS, SEQUENCE_TICK_MS, LauncherPart
 from .app_looper import LooperPart
 from .app_mixer import MixerViewPart
 from .app_palettes import PalettesPart
@@ -309,6 +310,7 @@ class App(
         self.root.after(DRAIN_MS, self._drain)
         self.root.after(HOVER_MS, self._hover_tick)
         self.root.after(LAUNCH_TICK_MS, self._launcher_tick)
+        self.root.after(SEQUENCE_TICK_MS, self._sequence_tick)
         self.root.after(LAUNCH_TICK_MS, self._mixer_tick)  # the shared mixer's columns
         self.root.bind_all("<Motion>", self._mouse_moved, add="+")
         self.root.bind("<Leave>", self._mouse_left, add="+")
@@ -361,9 +363,9 @@ class App(
             if self.link is not None and self.link.is_host:
                 self.link.send({"t": "clock", "clock": payload, "piece": self.piece.now()})
             if not self._guest():  # a guest shows the host's clock
-                self.status_clock.set(documents.clock_text(payload))
-                self.status_piece.set(piece_time.text(self.piece.now()))
+                self.show_clock_heard(payload, piece_time.text(self.piece.now()))
             self._clock_state = payload
+            self._clock_at = time.monotonic()  # the beat in between: from here on (_beat_now)
             if self.keyboard_window is not None:
                 self.keyboard_window.show_scale(payload)
         elif name == "status":
@@ -388,6 +390,8 @@ class App(
                 self.piece.reset()
                 self._server = None
                 self.player_states = {}
+                self.phases = {}  # a new runtime counts from beat 0 again
+                self._metronome(False)  # a new runtime: its metronome is off
                 self.mix_lost()
                 self._players_changed()
                 if self._controller_state is not None:  # its state is from the lost runtime
@@ -461,6 +465,8 @@ class App(
             self.loop_event(payload)
         elif name == "launch":
             self._launch_event(payload)
+        elif name == "after":
+            self.after_event(payload)
         elif name == "mixer" and self.session_mixer(payload):
             self.mixer_bound(payload.get("bound") or {})
             self.show_mixer(payload.get("columns") or [], payload.get("master"))
@@ -608,6 +614,7 @@ class App(
                                  self._toolbar_commands)  # fmt: skip
         self.tools_row.on_hide = self.set_toolbar
         self._mark_visuals()
+        self.tools_row.mark("metronome", "knob" if self.metronome_on else None)
         toolbar.bind("<Button-3>", self.tools_row.menu)
         self.status_load = tk.StringVar(value="")  # the whole load as text, a tooltip
         self.meters = {}
@@ -657,7 +664,21 @@ class App(
         self.status_session.trace_add("write", show_session)
         show_session()
         Tooltip(label(self.status_piece, tk.RIGHT, padx=(12, 0)), piece_time.TIP, theme, ui_font)
-        label(self.status_clock, tk.RIGHT, padx=(12, 0))
+        clock_label = label(self.status_clock, tk.RIGHT, padx=(12, 0))
+        self.status_after = tk.StringVar(value="")  # while after() counts: "d1 2/4 → drop"
+        after_label = tk.Label(
+            bar, textvariable=self.status_after, bg=theme["panel"], fg=theme["knob"],
+            font=ui_font, padx=0, pady=0, borderwidth=0, highlightthickness=0,
+        )  # fmt: skip
+        Tooltip(after_label, lambda: "after(): runs counted → what starts next", theme, ui_font)
+
+        def show_after(*_args) -> None:
+            if self.status_after.get():
+                after_label.pack(side=tk.RIGHT, padx=(12, 0), pady=STATUS_PADY, after=clock_label)
+            else:
+                after_label.pack_forget()
+
+        self.status_after.trace_add("write", show_after)
         # an Entry so the text can be copied; as wide as its text, up to a limit
         self.msg_label = tk.Entry(
             bar,
@@ -1059,6 +1080,8 @@ class App(
             ("<F7>", lambda: self.toggle_view("player")),
             ("<Shift-F7>", lambda: self.toggle_view("controls")),
             ("<F8>", lambda: self.toggle_view("launcher")),
+            ("<Control-F8>", lambda: self.toggle_view("sequence")),
+            ("<Control-Shift-F8>", self.toggle_sequence),
             ("<Shift-F6>", self.switch_control_view),
             ("<F9>", self.toggle_keyboard),
             ("<Shift-F9>", lambda: self.step_live_synth(1)),
@@ -1070,6 +1093,11 @@ class App(
             ("<Shift-F8>", self.open_sample_editor),
             ("<Control-R>", self.restart_key),
             ("<F5>", self.projection_key),  # closing wants a second press
+            # the sound stops from every window (the piano roll's too)
+            ("<Control-period>", self.stop_all),
+            *((key, self.panic) for key in PANIC_KEYS),
+            ("<Control-F10>", self.restart_players),
+            ("<F12>", self.toggle_metronome),
         ] + [
             (f"<Control-Alt-{case(key)}>", command)
             for key, command in self._letter_keys()
@@ -1444,6 +1472,23 @@ class App(
         if block is not None:
             self._run_block(tab, block, quantize)
 
+    def show_clock_heard(self, payload: dict, piece: str | None = None) -> None:
+        """The beat in the status line when it is heard: the clock event comes
+        `latency` ahead of the sound, as the notes do. Played on the "1" it
+        shows, a recording's first note is then on its start, not early."""
+        latency = payload.get("latency")
+        delay = int(float(latency) * 1000) if isinstance(latency, (int, float)) else 0
+
+        def show() -> None:
+            self.status_clock.set(documents.clock_text(payload))
+            if piece is not None:
+                self.status_piece.set(piece)
+
+        if delay > 0:
+            self.root.after(min(delay, 2000), show)
+        else:
+            show()
+
     def _run_block(self, tab: EditorTab, block: Block, quantize: str = "now", flash=True) -> None:
         if tab.plain:
             self.say(f"{tab.document.name}: text, nothing runs")
@@ -1503,9 +1548,11 @@ class App(
             self.cancel_waiting(tab, names)
         mark = self._mark_run(tab, block, quantize)
         self.piece.change()
+        at = self._launch_at if quantize == "bar" else None  # an after's end
         run = self.backend.execute(
-            code, block.first_line, quantize=quantize, on_done=lambda result: on_done(mark, result)
-        )
+            code, block.first_line, quantize=quantize, on_done=lambda result: on_done(mark, result),
+            **({"at": at} if at is not None else {}),
+        )  # fmt: skip
         if quantize == "bar" and run is not None:
             self._waiting[mark] = (tab, run, names)
         self.send_run_marks()
@@ -1576,16 +1623,32 @@ class App(
             self.log(f"hint: {hint}")
 
     def stop_all(self) -> None:
+        self.leave_sequence()  # stopped: the arrangement does not go on
+        self._previews_stopped()
         if not self._guest():
             self.backend.stop_all()
         self._tell_host("stop_all")
         self.say("stop all")
 
     def panic(self) -> None:
+        self.leave_sequence()
+        self._previews_stopped()
         if not self._guest():
             self.backend.panic()
         self._tell_host("panic")
         self.say("panic")
+
+    def _previews_stopped(self) -> None:
+        """Stop all or panic stops the piano roll's and the beat editor's ▶
+        too: they know it, and an edit does not start them again."""
+        self._preview_running = False
+        for window in (self.piano_window, getattr(self, "beat_window", None)):
+            if window is not None:  # its playhead too, when it followed the line's player
+                window.playing = False
+                if hasattr(window, "hide_head"):
+                    window.hide_head()
+                else:
+                    window.show_step(None)
 
     def restart_players(self) -> None:
         """Ctrl+F10: the players that played before the last stop all or
@@ -1642,10 +1705,19 @@ class App(
                 arp_prefs=self.arp_prefs(),
                 set_fx=self.keyboard_fx,
                 regrid=self.regrid_take,
+                trim=bool(self.settings.get("keyboard_trim", True)),
+                set_trim=self.keyboard_trim,
+                then={n: bool(self.settings.get(f"keyboard_then_{n}")) for n in ("loop", "roll")},
+                set_then=self.keyboard_then,
+                bars=str(self.settings.get("keyboard_bars") or "free"),
+                set_bars=self.keyboard_bars,
+                click=str(self.settings.get("keyboard_click") or "count-in"),
+                set_click=self.keyboard_click,
                 fx=str(self.settings.get("keyboard_fx") or ""),
                 cue=self._cue_keyboard if self.backend.capabilities.cue else None,
                 presets=lambda synth: getattr(self.backend.language, "presets", {}).get(synth, {}),
                 chord=self.chord_to_code,
+                heard=self.heard_fx,
             )
             self.keep_on_top("keyboard")
             self.show_cued()
@@ -1676,13 +1748,35 @@ class App(
         self._save_settings()
         self.backend.keyboard_fx(fx)
 
-    def keyboard_effects(self) -> str:
-        """The live effects as code ("" for none), for what goes into the text."""
+    def keyboard_then(self, name: str, on: bool) -> None:
+        """What follows a take: "loop" it plays on at once, "roll" it opens
+        in the piano roll."""
+        self.settings[f"keyboard_then_{name}"] = bool(on)
+        self._save_settings()
+
+    def keyboard_trim(self, on: bool) -> None:
+        """*trim* in the keyboard window: kept for the next start, the last
+        take written anew."""
+        self.settings["keyboard_trim"] = on
+        self._save_settings()
+        window = self.keyboard_window
+        self.regrid_take(window.grid.get() if window is not None else "off")
+
+    def keyboard_effects(self, synth: str = "") -> str:
+        """The live effects as code ("" for none), for what goes into the text;
+        with `synth`, only what it hears."""
         window = self.keyboard_window
         if window is not None:
-            return window.effects()
-        text = str(self.settings.get("keyboard_fx") or "").strip()
-        return "" if fx_problem(text) else text
+            text = window.effects()
+        else:
+            text = str(self.settings.get("keyboard_fx") or "").strip()
+            text = "" if fx_problem(text) else text
+        return self.heard_fx(synth, text) if synth else text
+
+    def heard_fx(self, synth: str, fx: str) -> str:
+        """`fx` without what `synth` does not hear."""
+        language = self.backend.language
+        return sounds.heard(fx, lambda names: language.unheard_names(synth, names))
 
     def step_live_synth(self, direction: int) -> None:
         """The next or the previous synth for playing live, with or without
@@ -1706,6 +1800,11 @@ class App(
         self.backend.keyboard_synth(name)
         if window is not None:
             window.synth.set(name)
+            window.keep_heard()
+        else:
+            fx = str(self.settings.get("keyboard_fx") or "")
+            if self.heard_fx(name, fx) != fx:
+                self.keyboard_fx(self.heard_fx(name, fx))
         warning = self.synth_warning(name)
         self.say(
             f"live synth: {name}" + (f" · ⚠ {warning}" if warning else ""), error=bool(warning)
@@ -1743,26 +1842,70 @@ class App(
         self._save_settings_soon()
         self._keyboard_placed()
 
+    metronome_on = False
+
+    def toggle_metronome(self) -> None:
+        """F12: a click on every beat, higher on the one, until F12 again."""
+        if self.not_as_guest("metronome"):
+            return
+        if not self.backend.capabilities.keyboard:
+            self.say(f"{self.backend.name}: no metronome")
+            return
+        self._metronome(not self.metronome_on)
+        self.backend.metronome(self.metronome_on)
+        self.say("metronome on · F12: off" if self.metronome_on else "metronome off")
+
+    def _metronome(self, on: bool) -> None:
+        self.metronome_on = on
+        if getattr(self, "tools_row", None) is not None:
+            self.tools_row.mark("metronome", "knob" if on else None)
+
     def toggle_recording(self) -> None:
         """Start recording the keyboard from the next bar, or stop it. The
         runtime decides which (the REC button may have started it) and sends
         the take as a `recorded` event, which puts it into the editor."""
         if self.not_as_guest("keyboard recording"):
             return
+        loop = bool(self.settings.get("keyboard_then_loop"))  # played on at once (agent)
+        self.backend.keyboard_record("toggle", click=self.record_click(), bars=self.record_bars(),
+                                     loop=loop)  # fmt: skip
+
+    def record_bars(self) -> int:
+        """The length a take is asked for (the keyboard's *bars*), 0: free."""
+        value = str(self.settings.get("keyboard_bars") or "free")
+        return int(value) if value.isdigit() else 0
+
+    def keyboard_click(self, value: str) -> None:
+        self.settings["keyboard_click"] = value
+        self._save_settings()
+
+    def record_click(self) -> str:
+        """count-in, through or off: the keyboard's *click*."""
         window = self.keyboard_window
-        self.backend.keyboard_record("toggle", click=window.click.get() if window else True)
+        if window is not None:
+            return window.click.get()
+        return str(self.settings.get("keyboard_click") or "count-in")
+
+    def keyboard_bars(self, value: str) -> None:
+        self.settings["keyboard_bars"] = value
+        self._save_settings()
 
     def _recorded(self, take: dict) -> None:
-        """The take as a new player, on a line of its own after the cursor's."""
+        """The take as a new player, on a line of its own after the cursor's;
+        recorded from the piano roll, into the roll."""
+        if self._roll_recording:
+            self._roll_recording = False
+            if self.piano_window is not None:
+                self.piano_take(take)
+                return
         tab, window = self.tab, self.keyboard_window
-        grid = recording.GRIDS.get(window.grid.get(), 0.25) if window is not None else 0.25
+        grid = recording.GRIDS.get(window.grid.get(), 0.0) if window is not None else 0.0
         synth = (self._keyboard_state or {}).get("synth") or (
             window.synth.get() if window is not None else "pluck"
         )
         used = {p.name for p in tab.players} | set(self.player_states) if tab else set()
         name = recording.free_player(used)
-        take = recording.trim(take) if take else take
-        fx = self.keyboard_effects()
+        fx = self.keyboard_effects(synth)
         code = self._take_code(take, name, synth, grid, fx) if take and tab else ""
         if not code:
             self.say("nothing recorded")
@@ -1779,15 +1922,41 @@ class App(
         text.mark_set(TAKE_END, "insert")
         text.see("insert")
         tab.lint_now()
-        # another grid in the keyboard window writes it anew (see regrid_take)
+        # another grid or trim in the keyboard window writes it anew (see regrid_take)
         self._last_take = {"take": take, "name": name, "synth": synth, "fx": fx,
                            "tab": tab, "code": code}  # fmt: skip
-        bars = f"{take['bars']} bar" + ("s" if take["bars"] != 1 else "")
+        count = self._trimmed(take)["bars"]
+        bars = f"{count} bar" + ("s" if count != 1 else "")
         self.say(f"{name}: {bars} recorded · Ctrl+Enter plays it · grid: again")
+        line = int(text.index(TAKE_START).split(".")[0])
+        if self.settings.get("keyboard_then_loop"):  # on at the next bar, where the take ends
+            block = find_block(tab.get_text(), line)
+            if block is not None:
+                # counted from the take's first bar, as a DAW's loop: it goes on from there
+                cut = float(self._trimmed(take).get("cut") or 0.0)
+                origin = float(take.get("start") or 0.0) + cut
+                self.phases = {**self.phases, name: origin}  # its own, not the class's
+                # at once, its next note in step (the keyboard plays it on till then)
+                self.backend.phase(name, origin, join=True)
+                self._run_block(tab, block, "now")
+                self.say(f"{name}: {bars} recorded · plays on as a loop")
+        if self.settings.get("keyboard_then_roll"):
+            text.mark_set("insert", f"{line}.0")
+            self.open_piano_roll()
+
+    _roll_recording = False  # the take goes into the piano roll, not the code
 
     _last_take: dict | None = None  # the take inserted last, while its text is as written
 
+    def _trimmed(self, take: dict) -> dict:
+        """The take without its empty bars at the start and the end, unless
+        *trim* in the keyboard window is off."""
+        if take.get("fixed"):  # its length was asked for: kept whole
+            return take
+        return recording.trim(take) if self.settings.get("keyboard_trim", True) else take
+
     def _take_code(self, take: dict, name: str, synth: str, grid: float, fx: str) -> str:
+        take = self._trimmed(take)
         if take.get("arp"):  # the arpeggio played it
             code = self.arp_take_code(take, name, synth, grid)
         else:
@@ -1795,8 +1964,8 @@ class App(
         return recording.with_fx(code, fx)
 
     def regrid_take(self, label: str) -> None:
-        """The keyboard's grid changed: the take inserted last on the new
-        grid, in its place (unless its text was changed meanwhile); playing,
+        """The keyboard's grid or *trim* changed: the take inserted last
+        written anew, in its place (unless its text was changed meanwhile); playing,
         it plays so at once."""
         last = self._last_take
         if last is None:
@@ -1824,7 +1993,8 @@ class App(
             block = find_block(tab.get_text(), line)
             if block is not None:
                 self._run_block(tab, block)
-        self.say(f"{last['name']}: grid {label}")
+        trim = "" if self.settings.get("keyboard_trim", True) else " · empty bars kept"
+        self.say(f"{last['name']}: grid {label}{trim}")
 
     def watch_osc(self, watcher: object, on: bool) -> None:
         """The OSC stream is subscribed while anything shows it: the OSC

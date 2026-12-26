@@ -279,6 +279,46 @@ def test_scene_headings_put_their_blocks_into_one_row():
     assert grid.scene_names == {1: "intro", 2: "drop", 3: "outro"}
 
 
+def test_what_an_after_starts():
+    grid = launcher.grid(SCENES, _players(SCENES))
+    assert launcher.follow_up(grid, "drop", None) == ("scene", 2)
+    assert launcher.follow_up(grid, "DROP", None) == ("scene", 2)  # as the heading, any case
+    kind, clip = launcher.follow_up(grid, None, "h1")  # the player's first block in the text
+    assert kind == "clip" and clip.first_line == 6
+    kind, clip = launcher.follow_up(grid, "outro", "h1")  # its block in that scene
+    assert kind == "clip" and clip.first_line == 15
+    assert launcher.follow_up(grid, "verse", None) == (None, "no scene verse")
+    assert launcher.follow_up(grid, "drop", "h1") == (None, "no block of h1 in scene drop")
+    assert launcher.follow_up(grid, None, "x9") == (None, "no block of x9")
+
+
+def test_an_after_counts_its_runs_and_blinks_its_target_in_the_last():
+    after = {"players": ["k1"], "times": 4, "run": 4.0, "start": 16.0, "end": 32.0,
+             "scene": "drop", "player": None}  # fmt: skip
+    assert launcher.after_run(after, 16) == (1, False)
+    assert launcher.after_run(after, 23) == (2, False)
+    assert launcher.after_run(after, 28) == (4, True)
+    assert launcher.after_run(after, 12) == (1, False)  # waiting for its start
+    bars = {**after, "run": None, "times": 2, "end": 24.0}  # counted in bars
+    assert launcher.after_run(bars, 21) == (2, True)
+    odd = {**after, "run": 4.5}  # 18 beats, the end on the bar line at 36
+    assert launcher.after_run({**odd, "end": 36.0}, 30) == (4, True)
+    grid = launcher.grid(SCENES, _players(SCENES))
+    lights = [[1, 1, "playing", "red", "x..."], [2, 1, "playing", "", "-"],
+              [1, 2, "clip", "", "x-x-"]]  # fmt: skip
+    shown = launcher.with_afters(grid, lights, [after], 20)
+    assert shown[0][4] == "2/4 → drop" and shown[1][4] == "-"  # only k1's pad counts
+    assert shown[2][2] == "clip" and lights[0][4] == "x..."  # not the last run; a copy
+    shown = launcher.with_afters(grid, lights, [after], 29)
+    assert shown[2][2] == "starting"  # the target blinks
+    assert launcher.after_text([after], 20) == "k1 2/4 → drop"
+    two = {**after, "players": ["d1", "d2"], "scene": "a", "player": "d1"}
+    assert launcher.after_text([after, two], 29) == "k1 4/4 → drop   d1… 4/4 → a d1"
+    stop = {**after, "scene": None}
+    shown = launcher.with_afters(grid, lights, [stop], 29)
+    assert shown[0][2:5:2] == ["stopping", "4/4 → ■"]
+
+
 def test_a_heading_is_not_a_blocks_mark_and_a_fixed_place_still_counts():
     text = '# [scene a]\nk1 >> play("x")  # [fill]\n\nClock.bpm = 140  # [@2]\n'
     text = "Clock.bpm = 120  # [tempo @3]\n\n" + text

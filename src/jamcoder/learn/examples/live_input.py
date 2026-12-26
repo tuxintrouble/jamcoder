@@ -32,3 +32,14 @@ a1 >> audioin(dur=4, channel=(1, 2), pan=(-1, 1), amp=0.8)
 a1 >> audioin(dur=[1/2, 1/4, 1/4, 1], amp=0.8)
 
 a1.stop()
+
+# An external synth: notes out over MIDI, its sound back in as a player.
+# Linux: connect the synth's outputs to SuperCollider's inputs once (qpwgraph,
+# or pw-link "Helm:out_1" "SuperCollider:in_1"); elsewhere a loopback device
+# (BlackHole, VB-Cable) is the audio input. midi_out() says where notes go.
+midi_out(helm=0)
+m1 >> MidiOut([0, 2, 4], dur=1/2, channel=0)
+a1 >> audioin(dur=4, channel=1, amp=0.8, room=0.3)
+
+m1.stop()
+a1.stop()

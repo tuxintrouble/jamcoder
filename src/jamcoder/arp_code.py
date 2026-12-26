@@ -142,7 +142,8 @@ def _rate(rate) -> float:
 
 
 def events(take: dict) -> tuple[list[tuple[str, str, float, str]], bool]:
-    """(pitch, dur, amp, sus) per step that sounds, a gap as one rest; and
+    """(pitch, dur, amp, sus) per step that sounds, a gap as one silent
+    `None` (see recording); and
     whether the steps have no gaps (then every event is one step)."""
     arp = take.get("arp") or {}
     rate = Fraction(_rate(arp.get("rate", 0.25))).limit_denominator(48)
@@ -162,7 +163,7 @@ def events(take: dict) -> tuple[list[tuple[str, str, float, str]], bool]:
     if first > 0:  # a rest before the first step, as in recording.to_code
         gapless = False
         notes = sorted({n for n, _, _ in slots[first]})
-        out.append((_pitch(notes[:1], major), f"rest({number(rate * first)})", 1.0, ""))
+        out.append(("None", number(rate * first), 1.0, ""))
     step = first
     while step < count:
         found = slots.get(step)
@@ -173,10 +174,9 @@ def events(take: dict) -> tuple[list[tuple[str, str, float, str]], bool]:
         held = max(h for _, _, h in found)
         sus = number(Fraction(held).limit_denominator(96)) if held > 0 else ""
         out.append((_pitch(notes, major), number(rate), _amp([v for _, v, _ in found]), sus))
-        if nxt > step + 1:  # silence until the next step: a rest
+        if nxt > step + 1:  # silence until the next step
             gapless = False
-            out.append((_pitch(notes[:1], major), f"rest({number(rate * (nxt - step - 1))})",
-                        1.0, ""))  # fmt: skip
+            out.append(("None", number(rate * (nxt - step - 1)), 1.0, ""))
         step = nxt
     return out, gapless
 

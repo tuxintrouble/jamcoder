@@ -100,6 +100,10 @@ def _apply(a, b, fn):
         if isinstance(a, Pat):
             return Pat(_apply(x, b, fn) for x in a)
         return Pat(_apply(a, y, fn) for y in b)
+    if a is None or b is None:  # a silent step stays so, also with a chord
+        if fn in (operator.add, operator.sub, operator.mul):
+            return None
+        raise Unsupported("None with /, //, % or **")  # an error in Renardo
     if isinstance(a, Group) and isinstance(b, Group):
         size = math.lcm(len(a), len(b)) if a and b else 0
         return Group(_apply(a[i % len(a)], b[i % len(b)], fn) for i in range(size))
@@ -159,7 +163,7 @@ def _eval(node: ast.AST):  # noqa: C901
     if isinstance(node, ast.Expression):
         return _eval(node.body)
     if isinstance(node, ast.Constant):
-        return _number(node.value)
+        return None if node.value is None else _number(node.value)  # None: a silent step
     if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub | ast.UAdd):
         value = _eval(node.operand)
         if not isinstance(value, Fraction):

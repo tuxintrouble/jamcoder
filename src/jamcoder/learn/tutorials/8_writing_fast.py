@@ -53,7 +53,7 @@ d2 >> play("o", dur=PDur(3, 8), amp=0.7)
 # how high the note sounds, chords one over the other. In P[0, 2, 4] + 2
 # what plays lies over the notes typed, which turn pale.
 
-# Snippets: Ctrl+K inserts one (drums, bassline, every, external synth …),
+# Snippets: Ctrl+K inserts one (every, after, scene, var, bounce …),
 # Tab goes from value to value. Select lines and Ctrl+Alt+N: your own.
 
 Clock.clear()

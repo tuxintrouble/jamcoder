@@ -159,6 +159,10 @@ class Language:
         """The parameters of `call` that neither its synth nor an effect knows."""
         return []
 
+    def unheard_names(self, synth: str, names: list[str]) -> list[str]:
+        """Those of `names` that `synth` does not hear (none where it is not known)."""
+        return []
+
     def player_call(self, text: str, line: int) -> PlayerCall | None:
         """The player statement that covers `line`, for the player view."""
         return None

@@ -580,6 +580,7 @@ class RenardoBackend(Backend):
         self._subscribe()
         self._add_sample_folders()
         self._client.request("midi_roles", roles=self.midi_roles)
+        self._client.request("arrange", on=self._arranging)  # again, after a reconnect
         self._client.request("midi_ports", self._got_midi_ports)
         # ours each start: the routing the set's midi_out() gave, else
         # SuperCollider's own as Renardo's; it sends no note for a muted player
@@ -606,6 +607,9 @@ class RenardoBackend(Backend):
 
     def keyboard_synth(self, synth: str) -> None:
         self._client.request("keyboard_synth", self._report, synth=synth)
+
+    def metronome(self, on: bool) -> None:
+        self._client.request("metronome", self._report, on=bool(on))
 
     def record(self, path: str, on_done: Callable[[dict], None] | None = None) -> None:
         def reply(message: dict[str, Any]) -> None:
@@ -642,16 +646,18 @@ class RenardoBackend(Backend):
                              gain=gain, monitor=monitor, fx=fx)  # fmt: skip
 
     def keyboard_record(
-        self, action: str, on_done: Callable[[dict], None] | None = None, click: bool = True
-    ) -> None:
+        self, action: str, on_done: Callable[[dict], None] | None = None,
+        click: str = "count-in", bars: int = 0, loop: bool = False,
+    ) -> None:  # fmt: skip
         def reply(message: dict[str, Any]) -> None:
             self._report(message)
             if on_done is not None:
-                keys = ("notes", "bars", "beats_per_bar", "arp")
+                keys = ("notes", "bars", "beats_per_bar", "arp", "start", "fixed")
                 data = {k: v for k, v in message.items() if k in keys}
                 self.post("call", {"fn": on_done, "arg": data if message.get("ok") else {}})
 
-        self._client.request("keyboard_record", reply, action=action, click=click)
+        self._client.request("keyboard_record", reply, action=action, click=click, bars=bars,
+                             loop=bool(loop))  # fmt: skip
 
     def watch_osc(self, on: bool) -> None:
         self._osc_wanted = bool(on)
@@ -913,11 +919,14 @@ class RenardoBackend(Backend):
         first_line: int = 1,
         quantize: str = "now",
         on_done: Callable[[ExecResult], None] | None = None,
+        at: float | None = None,
     ) -> int | None:
         def reply(message: dict[str, Any]) -> None:
             if on_done is not None:
                 self.post("call", {"fn": on_done, "arg": exec_result(message)})
 
+        if at is not None and quantize == "bar":
+            return self._client.request("exec", reply, code=code, quantize=quantize, at=at)
         return self._client.request("exec", reply, code=code, quantize=quantize)
 
     def cancel(self, run: int) -> None:
@@ -928,6 +937,12 @@ class RenardoBackend(Backend):
 
     def panic(self) -> None:
         self._client.request("panic", self._report)
+
+    _arranging = False
+
+    def arrange(self, on: bool, skip: float = 0.0) -> None:
+        self._arranging = bool(on)
+        self._client.request("arrange", self._report, on=self._arranging, skip=float(skip))
 
     def restart_players(self, on_done) -> None:
         def reply(message: dict[str, Any]) -> None:
@@ -986,6 +1001,16 @@ class RenardoBackend(Backend):
 
     def player_action(self, player: str, action: str) -> None:
         self._client.request("player_action", self._report, player=player, action=action)
+
+    def phase(self, player: str, origin: float, next_bar: bool = False, on_done=None,
+              join: bool = False) -> None:  # fmt: skip
+        def reply(message: dict[str, Any]) -> None:
+            self._report(message)
+            if on_done is not None and message.get("ok"):
+                self.post("call", {"fn": on_done, "arg": float(message.get("origin") or 0.0)})
+
+        self._client.request("phase", reply, player=player, origin=float(origin),
+                             next_bar=bool(next_bar), join=bool(join))  # fmt: skip
 
     def set_attr(self, player: str, attr: str, value: float) -> None:
         self._client.request("set_attr", self._report, player=player, attr=attr, value=value)

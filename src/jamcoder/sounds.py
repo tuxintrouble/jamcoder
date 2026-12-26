@@ -20,6 +20,7 @@ from __future__ import annotations
 import ast
 import json
 import re
+from collections.abc import Callable
 from pathlib import Path
 
 from . import documents
@@ -117,6 +118,16 @@ def merged(text: str, sound: dict[str, str], drop=()) -> str:
     new = {k: v for k, v in sound.items() if k not in drop}
     return ", ".join(f"{k}={v}" for k, v in {**{k: v for k, v in have.items() if k not in new},
                                              **new}.items())  # fmt: skip
+
+
+def heard(text: str, unheard: Callable[[list[str]], list[str]]) -> str:
+    """The keywords `text` without those `unheard(names)` names (what the
+    synth played does not hear); as it is if it is not such code."""
+    have = keywords(text)
+    gone = set(unheard(list(have))) if have else set()
+    if not gone:
+        return text
+    return ", ".join(f"{k}={v}" for k, v in have.items() if k not in gone)
 
 
 def find(code: str, line: int) -> pe.MelodyCall | None:

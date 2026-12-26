@@ -3,12 +3,16 @@ where the keys are drawn, and note names.
 
 The computer keys lie like a piano, as in most music programs: the middle
 letter row is white keys (A S D F …), the row above it black keys (W E T …).
-Z and Y both play G#, so QWERTZ and QWERTY keyboards work alike.
+On X11 (Linux) a key counts by where it lies (its keycode), as in DAWs: the
+key right of L plays the same note on QWERTZ, QWERTY or AZERTY, and the
+label shows the letter it typed when pressed. Elsewhere it counts by its
+letter: Z and Y both play G#, so QWERTZ and QWERTY keyboards work alike.
 """
 
 from __future__ import annotations
 
 import math
+import os
 
 from .library import piano_keys
 
@@ -39,6 +43,11 @@ COMPUTER_KEYS = {
     "semicolon": 16,
 }
 OCTAVE_KEYS = {"Left": -1, "Right": 1}
+# X11 keycodes (Linux: evdev + 8) of the same keys, by where they lie on any layout
+POSITIONS = {38: 0, 25: 1, 39: 2, 26: 3, 40: 4, 41: 5, 28: 6, 42: 7, 29: 8, 43: 9, 30: 10,
+             44: 11, 45: 12, 32: 13, 46: 14, 33: 15, 47: 16}  # fmt: skip
+# what those keys say, until a key pressed says what it types
+LETTERS = {"qwertz": "AWSEDFTGZHUJKOLPÖ", "qwerty": "AWSEDFTGYHUJKOLP;"}
 MAJOR = (0, 2, 4, 5, 7, 9, 11)
 CHROMATIC = tuple(range(12))
 
@@ -102,6 +111,19 @@ def root_name(root: float) -> str:
     return NAMES[int(root) % 12] if root == int(root) else f"{root:g}"
 
 
+# the character a key types, where its keysym is not known (some systems
+# send "??" for a key outside ASCII, such as ö on a German layout)
+CHAR_KEYS = {"ö": "odiaeresis", ";": "semicolon"}
+
+
+def key_name(keysym: str, char: str = "") -> str:
+    """The name a key goes by here: its keysym, or one from the character
+    it types when the keysym is not one of the computer keys."""
+    if keysym in COMPUTER_KEYS or keysym.lower() in COMPUTER_KEYS or keysym in OCTAVE_KEYS:
+        return keysym
+    return CHAR_KEYS.get((char or "").lower(), keysym)
+
+
 def note_for(keysym: str, octave: int) -> int | None:
     """The MIDI note a computer key plays with C of `octave` at its A key."""
     offset = COMPUTER_KEYS.get(keysym.lower() if len(keysym) == 1 else keysym)
@@ -128,11 +150,27 @@ def layout(first: int = FIRST, last: int = LAST) -> list[tuple[int, bool, float]
     return [k for k in keys if k[0] <= last]
 
 
-def labels(octave: int) -> dict[int, str]:
-    """Which note shows which computer key (the first of Z and Y)."""
-    out: dict[int, str] = {}
-    for keysym, offset in COMPUTER_KEYS.items():
-        note = 12 * (octave + 1) + offset
-        if note not in out and keysym not in ("y", "semicolon"):
-            out[note] = "Ö" if keysym == "odiaeresis" else keysym.upper()
-    return out
+def default_letters(language: str | None = None) -> dict[int, str]:
+    """The label of each key (semitones above the octave's C) before any
+    was pressed: QWERTZ where German is spoken, else QWERTY."""
+    if language is None:
+        language = os.environ.get("LC_ALL") or os.environ.get("LANG") or ""
+    name = "qwertz" if language.lower()[:2] in ("de",) else "qwerty"
+    return dict(enumerate(LETTERS[name]))
+
+
+def labels(octave: int, letters: dict[int, str] | None = None) -> dict[int, str]:
+    """Which note shows which computer key."""
+    letters = letters if letters is not None else dict(enumerate(LETTERS["qwertz"]))
+    return {12 * (octave + 1) + offset: text for offset, text in letters.items()}
+
+
+def position(keycode: int | None) -> int | None:
+    """Semitones above the octave's C of the key with this X11 keycode."""
+    return POSITIONS.get(keycode) if keycode is not None else None
+
+
+def learned(char: str) -> str | None:
+    """The label a pressed key's character gives (None: nothing to show)."""
+    char = (char or "").strip()
+    return char.upper() if len(char) == 1 and char.isprintable() else None

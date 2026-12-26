@@ -40,6 +40,10 @@ def typing(event) -> bool:
         return False
 
 
+BAR_CHOICES = ("free", "1", "2", "4", "8")  # a take's length
+CLICKS = ("count-in", "through", "off")  # a take's click
+
+
 class KeyboardWindow:
     def __init__(
         self,
@@ -60,9 +64,18 @@ class KeyboardWindow:
         set_fx: Callable[[str], None] | None = None,
         fx: str = "",
         regrid: Callable[[str], None] | None = None,
+        trim: bool = True,
+        set_trim: Callable[[bool], None] | None = None,
+        then: dict | None = None,
+        set_then: Callable[[str, bool], None] | None = None,
+        bars: str = "free",
+        set_bars: Callable[[str], None] | None = None,
+        click: str = "count-in",
+        set_click: Callable[[str], None] | None = None,
         cue: Callable[[], None] | None = None,
         presets: Callable[[str], dict] | None = None,
         chord: Callable[[], None] | None = None,
+        heard: Callable[[str, str], str] | None = None,
     ) -> None:
         """`dock`: a pane of the main window to sit in; without one it gets a
         window of its own. `arp(settings)`: the arpeggiator's settings changed
@@ -70,13 +83,23 @@ class KeyboardWindow:
         `arp_code()`: the arpeggio into the editor; `arp_learn("rate" or
         "gate", True)`: a knob moves it, False: none does. `set_fx(code)`:
         the live effects ("lpf=800, room=0.4"), heard at once and written
-        into what is recorded or put in the code."""
+        into what is recorded or put in the code. `heard(synth, fx)`: fx
+        without what `synth` does not hear, for another synth."""
+        self.heard = heard
         self.arp, self.arp_code, self.arp_learn = arp, arp_code, arp_learn
         self.theme, self.play, self.choose_synth = theme, play, choose_synth
         self.on_close, self.record, self.set_hold = on_close, record, set_hold
         self.length = tk.StringVar(value="key")  # key: as long as held; fixed: the synth's sus
-        self.grid = tk.StringVar(value="1/4")
-        self.click = tk.BooleanVar(value=True)
+        self.grid = tk.StringVar(value="off")  # as played; quantized on purpose afterwards
+        self.click = tk.StringVar(value=click)  # count-in, through (the whole take) or off
+        self.trim = tk.BooleanVar(value=trim)  # empty bars at the start and end left out
+        # after a take: "loop" plays it on at once, "roll" opens it in the piano roll
+        self.then = {name: tk.BooleanVar(value=bool((then or {}).get(name)))
+                     for name in ("loop", "roll")}  # fmt: skip
+        self.set_then = set_then
+        self.bars = tk.StringVar(value=bars)  # a take's length: free, or it stops by itself
+        self.set_bars = set_bars
+        self.set_click = set_click
         self.rec_text = tk.StringVar(value="● rec")
         self.rec_state = tk.StringVar(value="space: record")
         self.docked = dock is not None
@@ -93,7 +116,10 @@ class KeyboardWindow:
         self.octave_text = tk.StringVar()
         self.mine: set[int] = set()  # held here (mouse, computer keys)
         self.remote: set[int] = set()  # held on the MIDI keyboard
-        self._keys_down: dict[str, int] = {}  # keysym -> the note it started
+        self._keys_down: dict[str, int] = {}  # key name -> the note it started
+        # keys by where they lie (X11 keycodes), labelled with what they type
+        self.positional = window.tk.call("tk", "windowingsystem") == "x11"
+        self.letters = piano.default_letters()
         self._releasing: dict[str, str] = {}  # keysym -> after job
         self._mouse_note: int | None = None
         # The scale the numbers count in: Renardo's Scale.default and
@@ -222,13 +248,34 @@ class KeyboardWindow:
             self.regrid = regrid
             Tooltip(grids, lambda: "quantize · after a take: rewrites it", theme,
                     (FONT_FAMILY, UI_FONT_SIZE))  # fmt: skip
-            ttk.Checkbutton(
-                rec,
-                text="click",
-                variable=self.click,
-                command=lambda: self.canvas.focus_set(),
-                takefocus=False,
-            ).pack(side=tk.LEFT, padx=(14, 0))
+            ttk.Label(rec, text="bars").pack(side=tk.LEFT, padx=(14, 6))
+            lengths = ttk.Combobox(rec, textvariable=self.bars, values=list(BAR_CHOICES),
+                                   width=4, state="readonly")  # fmt: skip
+            lengths.pack(side=tk.LEFT)
+            lengths.bind("<<ComboboxSelected>>", lambda e: self._bars_chosen())
+            Tooltip(lengths, lambda: "free: until stopped · 1–8: stops by itself after them",
+                    theme, (FONT_FAMILY, UI_FONT_SIZE))  # fmt: skip
+            ttk.Label(rec, text="click").pack(side=tk.LEFT, padx=(14, 6))
+            clicks = ttk.Combobox(rec, textvariable=self.click, values=list(CLICKS), width=8,
+                                  state="readonly")  # fmt: skip
+            clicks.pack(side=tk.LEFT)
+            clicks.bind("<<ComboboxSelected>>", lambda e: self._click_chosen())
+            Tooltip(clicks, lambda: "count-in: until the take · through: all along · off",
+                    theme, (FONT_FAMILY, UI_FONT_SIZE))  # fmt: skip
+            self.set_trim = set_trim
+            trims = ttk.Checkbutton(
+                rec, text="trim", variable=self.trim, command=self._trim_toggled, takefocus=False
+            )
+            trims.pack(side=tk.LEFT, padx=(14, 0))
+            Tooltip(trims, lambda: "leave out empty bars · after a take: rewrites it",
+                    theme, (FONT_FAMILY, UI_FONT_SIZE))  # fmt: skip
+            tips = {"loop": "after a take: it plays on as a loop at once",
+                    "roll": "after a take: open it in the piano roll"}  # fmt: skip
+            for name, var in self.then.items():
+                box = ttk.Checkbutton(rec, text=name, variable=var, takefocus=False,
+                                      command=lambda n=name: self._then_toggled(n))  # fmt: skip
+                box.pack(side=tk.LEFT, padx=(14, 0))
+                Tooltip(box, tips[name], theme, (FONT_FAMILY, UI_FONT_SIZE))
             if arp is not None:
                 ttk.Checkbutton(
                     rec,
@@ -396,7 +443,7 @@ class KeyboardWindow:
         self._draw_keys()
         canvas, theme = self.canvas, self.theme
         canvas.delete("label")
-        for note, letter in piano.labels(self.octave).items():
+        for note, letter in piano.labels(self.octave, self.letters).items():
             box = canvas.coords(self._items[note]) if note in self._items else None
             if not box:
                 continue
@@ -456,6 +503,26 @@ class KeyboardWindow:
         else:
             self.close()
         return "break"
+
+    def _click_chosen(self) -> None:
+        if self.set_click is not None:
+            self.set_click(self.click.get())
+        self.canvas.focus_set()
+
+    def _bars_chosen(self) -> None:
+        if self.set_bars is not None:
+            self.set_bars(self.bars.get())
+        self.canvas.focus_set()
+
+    def _then_toggled(self, name: str) -> None:
+        if self.set_then is not None:
+            self.set_then(name, self.then[name].get())
+        self.canvas.focus_set()
+
+    def _trim_toggled(self) -> None:
+        if self.set_trim is not None:
+            self.set_trim(self.trim.get())
+        self.canvas.focus_set()
 
     def _grid_chosen(self) -> None:
         if self.regrid is not None:
@@ -633,27 +700,43 @@ class KeyboardWindow:
         self._paint(note)
         self.play(note, int(self.velocity.get()), on)
 
+    def _key(self, event) -> tuple[str, int | None]:
+        """(a name for the key, semitones above the octave's C or None).
+        On X11 by where the key lies; its character becomes its label."""
+        offset = piano.position(getattr(event, "keycode", None)) if self.positional else None
+        if offset is not None:
+            letter = piano.learned(getattr(event, "char", ""))
+            shifted = int(getattr(event, "state", 0) or 0) & 0x1  # Shift types another
+            if letter and not shifted and self.letters.get(offset) != letter:
+                self.letters[offset] = letter
+                self._show_octave()
+            return f"#{event.keycode}", offset
+        keysym = piano.key_name(event.keysym, getattr(event, "char", ""))
+        note = piano.note_for(keysym, -1)  # the offset itself
+        return keysym, note
+
     def _key_down(self, event) -> str | None:
-        keysym = event.keysym
-        if keysym in piano.OCTAVE_KEYS:
+        if event.keysym in piano.OCTAVE_KEYS:
+            keysym = event.keysym
             self.octave = piano.clamp_octave(self.octave + piano.OCTAVE_KEYS[keysym])
             self._show_octave()
             return "break"
+        keysym, offset = self._key(event)
         job = self._releasing.pop(keysym, None)
         if job is not None:  # the key repeat: it was never let go
             self.window.after_cancel(job)
             return "break"
         if keysym in self._keys_down:
             return "break"
-        note = piano.note_for(keysym, self.octave)
-        if note is None:
+        if offset is None:
             return None
+        note = 12 * (self.octave + 1) + offset
         self._keys_down[keysym] = note
         self._note(note, True)
         return "break"
 
     def _key_up(self, event) -> None:
-        keysym = event.keysym
+        keysym, _ = self._key(event)
         if keysym in self._keys_down and keysym not in self._releasing:
             self._releasing[keysym] = self.window.after(RELEASE_MS, lambda: self._release(keysym))
 
@@ -695,7 +778,8 @@ class KeyboardWindow:
             if self._fx_base is None:
                 self._fx_base = self.fx.get()
             # not its oct (the keys play where they are), not a pattern
-            self.fx.set(sounds.merged(self._fx_base, sound, drop=("oct", sounds.FIRST)))
+            merged = sounds.merged(self._fx_base, sound, drop=("oct", sounds.FIRST))
+            self.fx.set(self._heard(merged))
             self._fx_changed()
         if back:
             self.canvas.focus_set()
@@ -715,8 +799,21 @@ class KeyboardWindow:
         self.choose_synth(self.synth.get())
         self.preset.set("")  # the presets are the synth's
         self._fx_base = None
+        self.keep_heard()
         if back:
             self.canvas.focus_set()  # the letters play again, not pick a synth
+
+    def _heard(self, text: str) -> str:
+        return self.heard(self.synth.get(), text) if self.heard is not None else text
+
+    def keep_heard(self) -> None:
+        """Another synth: out of fx what it does not hear (another synth's own
+        arguments, a preset's); the effects stay."""
+        text = self.fx.get()
+        kept = self._heard(text)
+        if kept != text:
+            self.fx.set(kept)
+            self._fx_changed()
 
     def _step_synth(self, step: int) -> str:
         """+ / - in the synth or preset box: the next or the last synth."""
@@ -759,7 +856,7 @@ class KeyboardWindow:
             self.preset.set(found[0] if step > 0 else found[-1])
             self._preset_chosen(back=False)
         elif base is not None:  # none: the synth alone, with the fx from before
-            self.fx.set(base)
+            self.fx.set(self._heard(base))
             self._fx_changed()
         return "break"
 

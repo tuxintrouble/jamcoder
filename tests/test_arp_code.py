@@ -258,10 +258,14 @@ def test_a_recording_short():
 
 def test_a_recording_with_a_gap():
     code = ac.compact_code(take([(1.0, C), (1.25, C), (1.5, C), (1.75, C)], swing=0.5))
-    # a rest first; with a gap the swing cannot ride on the steps
+    # a silent step first; with a gap the swing cannot ride on the steps
     assert code == (
-        "k1 >> pluck([0], dur=P[rest(1),] | P[1/4,].duplicate(4) | P[rest(2),], sus=1/8,"
-        " scale=Scale.major)"
+        "k1 >> pluck(\n"
+        "    P[None,] | P[0,].duplicate(4) | P[None,],\n"
+        "    dur=P[1,] | P[1/4,].duplicate(4) | P[2,],\n"
+        "    sus=1/8,\n"
+        "    scale=Scale.major,\n"
+        ")"
     )
     assert "delay" not in code
     swung = ac.compact_code(take([(i * 0.25, C) for i in range(16)], swing=0.5))

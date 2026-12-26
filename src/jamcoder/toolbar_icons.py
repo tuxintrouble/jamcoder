@@ -240,6 +240,12 @@ def _replay(p: _Pen) -> None:
     p.arrow_on_arc(8, 8, 5.8, 120)
 
 
+def _metronome(p: _Pen) -> None:
+    p.poly(5, 14, 11, 14, 9.5, 2.5, 6.5, 2.5)  # the body, a narrow pyramid
+    p.line(8, 12, 12.5, 4, fill=p.accent)  # the pendulum, swung out
+    p.line(4, 14, 12, 14)
+
+
 ICONS = {
     "browser": _browser,
     "inspect": _inspect,
@@ -267,6 +273,7 @@ ICONS = {
     "solo": _solo,
     "stop": _stop,
     "replay": _replay,
+    "metronome": _metronome,
 }
 
 

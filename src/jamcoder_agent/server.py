@@ -474,6 +474,11 @@ class AgentServer:
         self.runtime.load_table(buf, values, done, offset, None if total is None else int(total))
         return protocol.result_ok(msg_id)
 
+    def on_arrange(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
+        """The arrangement plays (after() hands over) or not (by hand)."""
+        self.runtime.arrange(bool(message.get("on")), float(message.get("skip") or 0.0))
+        return protocol.result_ok(msg_id)
+
     def on_panic(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
         try:
             self.runtime.panic()
@@ -527,13 +532,17 @@ class AgentServer:
         action = str(message.get("action") or "")
         if action not in ("start", "stop", "cancel", "toggle"):
             raise ValueError(f"record: start, stop, cancel or toggle, not {action!r}")
-        click = bool(message.get("click", True))
-        return protocol.result_ok(msg_id, **self._record(action, click))
+        click = message.get("click", "count-in")
+        bars = int(message.get("bars") or 0)
+        loop = bool(message.get("loop"))
+        return protocol.result_ok(msg_id, **self._record(action, click, bars, loop))
 
-    def _record(self, action: str, click: bool = True) -> dict[str, Any]:
+    def _record(
+        self, action: str, click: Any = "count-in", bars: int = 0, loop: bool = False
+    ) -> dict[str, Any]:
         """Every take goes to the IDE as a `recorded` event, wherever it was
-        stopped."""
-        result = self.runtime.keyboard_record(action, click)
+        stopped (one with a length stops by itself and says so too)."""
+        result = self.runtime.keyboard_record(action, click, bars, loop)
         if "notes" in result:
             self.emit("recorded", **result)
         return result
@@ -545,6 +554,9 @@ class AgentServer:
     def on_keyboard_fx(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
         self.runtime.keyboard_fx(str(message.get("fx") or ""))
         return protocol.result_ok(msg_id)
+
+    def on_metronome(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
+        return protocol.result_ok(msg_id, **self.runtime.metronome(bool(message.get("on"))))
 
     def on_keyboard_synth(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
         self.runtime.keyboard_synth(str(message.get("synth") or "pluck"))
@@ -697,6 +709,13 @@ class AgentServer:
         self.runtime.player_action(str(message.get("player")), str(message.get("action")))
         return protocol.result_ok(msg_id)
 
+    def on_phase(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
+        origin = self.runtime.phase(str(message.get("player")),
+                                    float(message.get("origin") or 0.0),
+                                    bool(message.get("next_bar")),
+                                    bool(message.get("join")))  # fmt: skip
+        return protocol.result_ok(msg_id, origin=origin)
+
     def on_set_attr(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
         value = message.get("value")
         if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -727,26 +746,36 @@ class AgentServer:
         if not code.strip():
             return protocol.result_ok(msg_id)
         if message.get("quantize") == "bar":
-            return self._exec_at_bar(msg_id, code)
+            at = message.get("at")
+            if isinstance(at, bool) or not isinstance(at, (int, float)):
+                at = None
+            return self._exec_at_bar(msg_id, code, at)
         self._exec_queue.put((msg_id, code))
         return None
 
-    def _exec_at_bar(self, msg_id: int, code: str) -> dict[str, Any] | None:
+    def _exec_at_bar(
+        self, msg_id: int, code: str, at: float | None = None
+    ) -> dict[str, Any] | None:
         error = self.runtime.check(code)  # report syntax errors right away
         if error is not None:
             return _error_reply(msg_id, error)
+
+        planned: list[float] = []  # the beat it runs at
 
         def run() -> None:
             with self._scheduled_lock:
                 if msg_id not in self._scheduled:
                     return  # cancelled
                 self._scheduled.discard(msg_id)
-            self._run(msg_id, code, in_clock=True)
+            self._run(msg_id, code, in_clock=True, beat=planned[0] if planned else None)
 
         with self._scheduled_lock:
             self._scheduled.add(msg_id)
         try:
-            self.runtime.schedule_next_bar(run)
+            if at is not None and hasattr(self.runtime, "schedule_at"):
+                planned.append(self.runtime.schedule_at(run, at))  # an after's end
+            else:
+                planned.append(self.runtime.schedule_next_bar(run))
         except Exception:
             with self._scheduled_lock:
                 self._scheduled.discard(msg_id)
@@ -771,11 +800,15 @@ class AgentServer:
         for msg_id in cancelled:
             self.send(protocol.result_error(msg_id, "Cancelled", "clock cleared before next bar"))
 
-    def _run(self, msg_id: int, code: str, in_clock: bool = False) -> None:
+    def _run(
+        self, msg_id: int, code: str, in_clock: bool = False, beat: float | None = None
+    ) -> None:
         try:
             # in the clock's thread nothing may wait: the players of this bar come next
-            run = self.runtime.execute_in_clock if in_clock else self.runtime.execute
-            error = run(code)
+            if in_clock:
+                error = self.runtime.execute_in_clock(code, beat)
+            else:
+                error = self.runtime.execute(code)
             reply = protocol.result_ok(msg_id) if error is None else _error_reply(msg_id, error)
         except BaseException as exc:
             reply = protocol.result_error(msg_id, type(exc).__name__, str(exc))
@@ -885,6 +918,7 @@ class AgentServer:
             ("install_cue", (), "no cueing"),  # after audio_in: its exit comes first
             ("install_bounce", (self.log,), "no bounce"),
             ("install_looper", (self.emit, self.log), "no loop recording"),
+            ("install_arranger", (self.emit,), "no after"),
             ("install_meters", (), "no level meters"),  # after bounce: both tap notes
         ):
             install = getattr(self.runtime, name, None)

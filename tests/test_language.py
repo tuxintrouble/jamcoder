@@ -262,6 +262,9 @@ def test_help_for_player_methods(lang):
     ]
     assert lang.help("stutter").startswith("stutter: p1.stutter(4)")
     assert lang.help("now") == "Clock.now: the beat now"
+    both = lang.help("after").splitlines()  # JamCoder's after(), then the player's method
+    assert both[0].startswith('after: after(times=4, scene="verse")')
+    assert both[1].startswith("after: p1.after(")
 
 
 def test_fix_suggestions():
@@ -691,6 +694,7 @@ def test_parameters_neither_the_synth_nor_an_effect_knows():
     assert problem.message == "fcut: not in fmsyn"
     assert line[problem.start : problem.end] == "fcut=2"
     assert lang.unheard(lang.player_call(line, 1)) == ["fcut"]
+    assert lang.unheard_names("fmsyn", ["fcut", "dxv", "room", "osync"]) == ["fcut", "osync"]
     lang.set_synths([{**synths[0], "params": [["amp", 1], ["dxv", 0], ["fcut", 1]]}])
     assert lang.lint(line) == []  # the synth has it now
     lang.set_synths([{"name": "fmsyn", "args": {"amp": 1}}])  # no file: nothing is known

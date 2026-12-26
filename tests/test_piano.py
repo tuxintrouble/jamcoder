@@ -26,6 +26,8 @@ def test_layout_spans_the_keyboard():
         piano.layout(37, 60)
     shown = piano.labels(4)
     assert shown[60] == "A" and shown[68] == "Z" and shown[76] == "Ö" and len(shown) == 17
+    assert piano.labels(4, piano.default_letters("en_US.UTF-8"))[76] == ";"
+    assert piano.default_letters("de_DE.UTF-8")[8] == "Z"
 
 
 def test_the_keys_shown_follow_the_octave():
@@ -64,3 +66,18 @@ def test_degree_in_other_scales_and_roots():
     assert piano.is_root(62, MINOR, 2) and piano.is_root(50, MINOR, 2)
     assert not piano.is_root(60, MINOR, 2)
     assert piano.root_name(2) == "D" and piano.root_name(0.5) == "0.5"
+
+
+def test_a_key_outside_ascii_is_known_by_what_it_types():
+    assert piano.key_name("??", "ö") == "odiaeresis" and piano.key_name("??", "Ö") == "odiaeresis"
+    assert piano.note_for(piano.key_name("??", "ö"), 4) == 76  # E5, past P
+    assert piano.key_name("a", "a") == "a" and piano.key_name("Left", "") == "Left"
+    assert piano.key_name("x", "x") == "x"  # no note: stays as it is
+
+
+def test_keys_count_by_where_they_lie():
+    assert piano.position(38) == 0 and piano.position(47) == 16  # A, and right of L
+    assert piano.position(29) == 8  # Z on QWERTZ, Y on QWERTY: the same key
+    assert piano.position(52) is None and piano.position(None) is None
+    assert piano.learned("ö") == "Ö" and piano.learned(";") == ";"
+    assert piano.learned("") is None and piano.learned(" ") is None

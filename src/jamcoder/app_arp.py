@@ -107,7 +107,8 @@ class ArpPart:
         name = recording.free_player(used, PLAYER_PREFIX)
         window = self.keyboard_window
         synth = state.get("synth") or (window.synth.get() if window is not None else "pluck")
-        code = recording.with_fx(arp_code.player_code(arp, name, synth), self.keyboard_effects())
+        fx = self.keyboard_effects(synth)
+        code = recording.with_fx(arp_code.player_code(arp, name, synth), fx)
         if not code:
             self.say("arpeggio: hold some keys first")
             return
@@ -159,7 +160,8 @@ class ArpPart:
         window = self.keyboard_window
         synth = state.get("synth") or (window.synth.get() if window is not None else "pluck")
         head = f"{name} >> {recording.synth_code(synth)}([{chord}], dur=4)"
-        self._insert_statement(tab, recording.with_fx(head, self.keyboard_effects()), run=False)
+        code = recording.with_fx(head, self.keyboard_effects(synth))
+        self._insert_statement(tab, code, run=False)
         self.say(f"{name}: the chord {chord}; Ctrl+Enter plays it")
 
     def arp_take_code(self, take: dict, name: str, synth: str, grid: float) -> str:

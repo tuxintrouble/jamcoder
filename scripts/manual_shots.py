@@ -321,14 +321,17 @@ def piano_shot(app: App) -> None:
     )
     roll = pe.parse(pe.find(code, 1))
     window.show(roll, "p1", [0, 2, 4, 5, 7, 9, 11], 0, 5, "major")
-    window.window.geometry("760x360")
+    window.window.geometry("960x360")
     pump(app, 0.5)
+    window._select([n for n in window.roll.notes if n.start >= 2.5])  # two selected
+    pump(app, 0.2)
     shot(app, "piano_roll", window.window)
+    window._select([])
     code = "p1 >> pluck([0, 1.5, 2, 4, (0, 4)], dur=[1/2, 1/2, 1, 1, 1])"
     window.show(pe.parse(pe.find(code, 1)), "p1", [0, 2, 4, 5, 7, 9, 11], 0, 5, "major")
     window.set_scales({"major": [0, 2, 4, 5, 7, 9, 11], "minor": [0, 2, 3, 5, 7, 8, 10],
                        "chromatic": list(range(12))})  # fmt: skip
-    window.window.geometry("760x420")
+    window.window.geometry("960x420")
     pump(app, 0.3)
     window._explain(pe.Fraction(3, 2))
     pump(app, 0.2)
@@ -502,6 +505,33 @@ def view_shots(app: App) -> None:
     app.root.geometry("960x500+0+0")
 
 
+def sequence_shot(app: App) -> None:
+    """The sequence view with the arranging lesson playing: the plan of its
+    afters, the line in the verse."""
+    app.root.geometry("1180x760+0+0")
+    app.root.event_generate("<Motion>", warp=True, x=2, y=2)
+    tab = app.tab
+    tab.set_text((PROJECT / "src/jamcoder/learn/tutorials/12_arranging.py").read_text())
+    tab.lint_now()
+    first = tab.text.search("Clock.bpm", "1.0").split(".")[0]
+    tab.text.mark_set("insert", f"{first}.0")
+    app.run(blocks.find_block)
+    app.show_control_view("sequence")
+    pump(app, 0.5)
+    app.play_sequence()
+    deadline = time.time() + 30
+    while time.time() < deadline and (app.sequence_view._data.get("now") or 0) < 10:
+        pump(app, 0.1)  # into the verse
+    head = tab.text.search("[scene verse]", "1.0").split(".")[0]
+    tab.text.yview(f"{int(head) - 1}.0")
+    pump(app, 0.5)
+    shot(app, "view_sequence", settle=0)
+    app.leave_sequence()
+    app._close_control_views()
+    app.backend.stop_all()
+    app.root.geometry("960x500+0+0")
+
+
 def grid_shots(app: App) -> None:
     """The clip launcher (F8): a set above it, the clips that play lit;
     then in a window of its own, and with a group column."""
@@ -641,6 +671,7 @@ def main() -> None:
     piano_shot(app)
 
     view_shots(app)
+    sequence_shot(app)
     grid_shots(app)
     app.close(force=True)
     visuals_shot(tmp)

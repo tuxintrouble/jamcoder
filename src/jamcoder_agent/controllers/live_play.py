@@ -36,6 +36,14 @@ SKIP_PORTS = ("midi through", "nanokontrol")
 PREFERRED_PORTS = ("keystation",)
 SAMPLE_SYNTHS = ("play", "play1", "play2", "loop")  # no pitch: their degree picks a sample
 RECENT_NOTES = 8
+# a note this part of a bar before a recording's start counts as on it (an
+# eager first note, half a beat in 4/4); earlier ones are the count-in
+EARLY = 1 / 8
+# a stop in the first half of a bar ends the take at the bar line before:
+# what was struck after it (the next round's start, mostly) goes; so does a
+# note this part of a bar before the end (the next round's eager first note)
+LATE_STOP = 1 / 2
+EAGER_END = 1 / 32
 CLICK_HIGH, CLICK_LOW = 84, 79  # the count-in: C6 on the one, G5 on the other beats
 RELEASE_SECONDS = 0.2  # a key let go fades out in this time
 RELEASE_DEF = "jamcoder_release"
@@ -268,29 +276,88 @@ def counted(rec: dict[str, Any] | None) -> int:
     """Notes a recording has so far, without those of the count-in."""
     if rec is None:
         return 0
-    first = rec["start"] - rec["bar"] / 16
+    first = rec["start"] - rec["bar"] * EARLY
     return sum(1 for entry in rec["notes"] if entry[0] >= first)
+
+
+def clicks(click: Any) -> str:
+    """A recording's click: "count-in" (until the start, the default),
+    "through" (on to its end) or "off"; true and false as count-in and off."""
+    if click is True or click is None:
+        return "count-in"
+    if click is False:
+        return "off"
+    return str(click) if str(click) in ("count-in", "through", "off") else "count-in"
+
+
+def take_end(rec: dict[str, Any], end: float) -> float | None:
+    """Where a take ends, in beats from its start: after its `bars` if it
+    has a length; stopped in the first half of a bar (late), at the bar line
+    before; else None (the bar the stop fell in is played to its end)."""
+    bar = rec["bar"]
+    if rec.get("bars"):
+        return float(rec["bars"]) * bar
+    played = end - rec["start"]
+    whole = math.floor(played / bar + 1e-9)
+    if whole >= 1 and played - whole * bar < bar * LATE_STOP:
+        return whole * bar
+    return None
 
 
 def take(rec: dict[str, Any], end: float) -> dict[str, Any]:
     """The notes of a recording relative to its start, as whole bars. A note
     struck a little before the start (an eager first note) counts as on it;
-    a key still down ends with the recording."""
+    a key still down ends with the recording. A take with a length, or one
+    stopped a little late, ends on its bar line (`take_end`): notes after it
+    go, and held ones end there."""
     start, bar = rec["start"], rec["bar"]
-    early = bar / 16
+    early = bar * EARLY
+    line = take_end(rec, end)
+    last = line - bar * EAGER_END if line is not None else math.inf
     notes = []
     for beat, note, velocity, length in rec["notes"]:
         if beat < start - early:  # the count-in (the same limit as `counted`)
             continue
         at = max(0.0, beat - start)
+        if at > 0 and at >= last:  # after the end, or the next round's eager first note
+            continue
         held = length if length is not None else max(0.0, end - beat)
+        if line is not None:
+            held = min(held, line - at)
         notes.append({"beat": at, "note": note, "velocity": velocity, "length": held})
-    played = max(end - start, max((n["beat"] + 1e-6 for n in notes), default=0.0))
-    bars = max(1, math.ceil(played / bar - 1e-6))
-    out = {"notes": notes, "bars": bars, "beats_per_bar": bar}
+    if line is not None:
+        bars = max(1, round(line / bar))
+    else:
+        played = max(end - start, max((n["beat"] + 1e-6 for n in notes), default=0.0))
+        bars = max(1, math.ceil(played / bar - 1e-6))
+    out = {"notes": notes, "bars": bars, "beats_per_bar": bar, "start": start}
+    if rec.get("bars"):
+        out["fixed"] = True  # its length was asked for: kept whole
     if rec.get("arp"):  # played by the arpeggiator: its step and settings
         out["arp"] = dict(rec["arp"])
     return out
+
+
+BRIDGE_AHEAD = 0.08  # seconds: a bridged note is sent so early, with its time
+BRIDGE_BARS = 2  # a bridge no player takes over from ends after so many bars
+
+
+def bridge_notes(
+    notes: list[dict[str, Any]], origin: float, length: float, since: float, until: float
+) -> list[tuple[float, int, int, float]]:
+    """(beat, note, velocity, length) of a take looped from `origin`, `length`
+    beats a round, for the notes heard from `since` until before `until`."""
+    if not notes or length <= 0 or until <= since:
+        return []
+    out = []
+    first = math.floor((since - origin) / length)
+    rounds = math.ceil((until - since) / length) + 1
+    for k in range(first, first + rounds + 1):
+        for n in notes:
+            beat = origin + k * length + float(n["beat"])
+            if since <= beat < until:
+                out.append((beat, int(n["note"]), int(n["velocity"]), float(n["length"])))
+    return sorted(out)
 
 
 def click_voice(name: str, say: Any = lambda level, text: None) -> RenardoVoice | None:
@@ -308,11 +375,13 @@ def click_voice(name: str, say: Any = lambda level, text: None) -> RenardoVoice 
 def count_in(
     clock: Any, voice: Any, start: float, bar: float, going: Any,
     say: Any = lambda level, text: None, since: float = -math.inf, on_start: bool = True,
+    through: bool = False,
 ) -> None:  # fmt: skip
     """A click on each beat from `since` until `start` (the one of the
     recording: the last click; not with `on_start=False`), higher on the
-    one, while `going()`. Waits for the beat one hears (`clock.beat()`) and
-    plays at once, like a key."""
+    one, while `going()`; `through`: on past the start, as long as it goes
+    (a metronome for the whole take). Waits for the beat one hears
+    (`clock.beat()`) and plays at once, like a key."""
     clicked = -math.inf
     since = math.ceil(since) if math.isfinite(since) else -math.inf
     while going():
@@ -320,7 +389,7 @@ def count_in(
             now = clock.beat()
             # the next whole beat; waking a hair early must not click it twice
             beat = max(math.floor(now + 1e-6) + 1, clicked + 1, since)
-            if beat > start or (beat >= start and not on_start):
+            if not through and (beat > start or (beat >= start and not on_start)):
                 return
             time.sleep(max(0.0, (beat - now) * 60.0 / clock.bpm()))
             if not going():
@@ -328,7 +397,7 @@ def count_in(
             accent = beat % bar == 0
             voice.play(CLICK_HIGH if accent else CLICK_LOW, 1.0 if accent else 0.7)
             clicked = beat
-            if beat >= start:
+            if beat >= start and not through:
                 return
         except Exception as exc:  # no click is better than a broken Renardo
             say(1, f"click failed: {exc!r}")
@@ -586,6 +655,10 @@ class LivePlay:
         self._pressed: set[int] = set()  # keys down now (MIDI or the IDE's keyboard)
         self._rec: dict[str, Any] | None = None  # a recording, armed or running
         self._click: Any = None  # the count-in's voice
+        # a looped take played on by the live voice from its end until its
+        # player takes over (Renardo starts a new player a little later)
+        self._bridge: dict[str, Any] | None = None
+        self._metro: object | None = None  # the metronome's turn while it clicks
         self._held: dict[int, list[Any]] = {}  # key -> its notes still sounding
         self._times: list[float] = []
         self._lock = threading.Lock()
@@ -703,6 +776,7 @@ class LivePlay:
 
     def panic(self) -> None:
         """End every held note."""
+        self._bridge = None
         self.arp.clear()
         with self._lock:
             groups = [g for gs in self._held.values() for g in gs] + self._sustained
@@ -803,11 +877,17 @@ class LivePlay:
             self._print(3, f"no beat: {exc!r}")
             return None
 
-    def record(self, action: str, click: bool = True) -> dict[str, Any]:
+    def record(
+        self, action: str, click: Any = "count-in", bars: int = 0, loop: bool = False
+    ) -> dict[str, Any]:
         """ "start": record from the next bar on (what comes before is the count-in,
-        with a click on every beat unless `click` is False);
+        with a click on every beat unless `click` is False); with `bars` it
+        stops by itself after them and the take goes out as a `recorded`
+        event;
         "stop": end, and return the notes; "cancel": throw away; "toggle": start
-        or stop, whichever fits (the REC button).
+        or stop, whichever fits (the REC button). `loop`: the take is to loop
+        on: the live voice plays it on from its end until its player takes
+        over (`handover`), so no note of the next round is missing.
 
         The notes come back relative to the start, in beats:
         {"notes": [{"beat", "note", "velocity", "length"}], "bars", "beats_per_bar"}."""
@@ -818,13 +898,20 @@ class LivePlay:
             start = (math.floor(now / bar) + 1) * bar
             if start - now < bar / 2:  # too little time to get ready: one bar more
                 start += bar
-            rec = {"start": start, "bar": bar, "notes": [], "open": {}}
+            rec = {"start": start, "bar": bar, "notes": [], "open": {}, "bars": max(0, int(bars)),
+                   "loop": bool(loop)}  # fmt: skip
             with self._lock:
                 self._rec = rec
-            if click:
+            if rec["bars"]:
                 threading.Thread(
-                    target=self._count_in, args=(rec,), name="live-count-in", daemon=True
+                    target=self._stop_after, args=(rec,), name="live-rec-end", daemon=True
                 ).start()
+            click = clicks(click)
+            if click != "off" and self._metro is None:  # the metronome clicks already
+                threading.Thread(
+                    target=self._count_in, args=(rec, click == "through"), name="live-count-in",
+                    daemon=True,
+                ).start()  # fmt: skip
             self._print(1, f"recording from beat {start:g}")
             return {"start": start, "beats_per_bar": bar}
         with self._lock:
@@ -832,13 +919,107 @@ class LivePlay:
         if action != "stop" or rec is None:
             return {}
         end = self._voice.beat()
-        return take(rec, end)
+        result = take(rec, end)
+        self._bridge_take(rec, result)
+        return result
 
-    def _count_in(self, rec: dict[str, Any]) -> None:
+    def _stop_after(self, rec: dict[str, Any]) -> None:
+        """A take with a length: stopped at its end (a hair after, so the
+        last note's end is in), its notes to the IDE as when stopped by hand."""
+        end = rec["start"] + rec["bars"] * rec["bar"]
+        try:
+            while self._rec is rec:
+                now = self._voice.beat()
+                if now >= end:
+                    break
+                time.sleep(min(0.05, max(0.002, (end - now) * 60.0 / self._voice.bpm())))
+            with self._lock:
+                if self._rec is not rec:  # stopped or cancelled by hand meanwhile
+                    return
+                self._rec = None
+            result = take(rec, self._voice.beat())
+            self._bridge_take(rec, result)
+            from . import mapped
+
+            mapped.emit("recorded", **result)
+            self._print(1, f"recorded {rec['bars']} bar(s)")
+        except Exception as exc:  # the take is lost, the sound goes on
+            self._print(0, f"recording's end: {exc!r}")
+
+    def metronome(self, on: bool) -> dict[str, Any]:
+        """A click on every beat one hears, higher on the one, as long as it
+        is on (the count-in's voice; a recording's own clicks pause)."""
+        if not on:
+            self._metro = None
+            return {"on": False}
+        if self._metro is None:
+            turn = self._metro = object()
+            going = lambda: self._metro is turn  # noqa: E731 - off or on anew meanwhile
+            threading.Thread(target=self._metronome, args=(going,), name="live-metronome",
+                             daemon=True).start()  # fmt: skip
+        return {"on": True}
+
+    def _metronome(self, going: Any) -> None:
+        voice = self._click_voice()
+        if voice is None:
+            self._metro = None
+            return
+        while going():  # a new bar length: on with it (a click that failed: a pause)
+            bar = self._voice.bar_length()
+            same = lambda b=bar: going() and self._voice.bar_length() == b  # noqa: E731
+            count_in(self._voice, voice, math.inf, bar, same, self._print,
+                     since=self._voice.beat(), through=True)  # fmt: skip
+            if same():
+                time.sleep(0.5)
+
+    def _bridge_take(self, rec: dict[str, Any], result: dict[str, Any]) -> None:
+        """A take that loops on: its next round on the live voice, at once."""
+        if not rec.get("loop") or not result.get("notes"):
+            return
+        bridge = {"until": math.inf, "result": result, "origin": float(rec["start"])}
+        self._bridge = bridge
+        threading.Thread(target=self._play_bridge, args=(bridge,), name="live-bridge",
+                         daemon=True).start()  # fmt: skip
+
+    def handover(self, beat: float) -> None:
+        """The take's player plays from `beat` on: the bridge ends before it."""
+        bridge = self._bridge
+        if bridge is not None:
+            bridge["until"] = float(beat)
+            self._print(2, f"loop taken over at beat {beat:g}")
+
+    def _play_bridge(self, bridge: dict[str, Any]) -> None:
+        result = bridge["result"]
+        bar = float(result["beats_per_bar"])
+        length = float(result["bars"]) * bar
+        try:
+            heard = self._voice.beat()
+            limit = heard + max(length, BRIDGE_BARS * bar)
+            for beat, note, velocity, sus in bridge_notes(
+                result["notes"], bridge["origin"], length, heard - 0.01, limit
+            ):
+                while self._bridge is bridge:  # sleep till just before it
+                    now = self._voice.beat()
+                    seconds = (beat - now) * 60.0 / self._voice.bpm()
+                    if seconds <= BRIDGE_AHEAD:
+                        break
+                    time.sleep(min(0.05, seconds - BRIDGE_AHEAD))
+                if self._bridge is not bridge or beat >= bridge["until"]:
+                    break
+                at = time.time() + max(0.0, seconds)
+                self._voice.play(note, velocity_gain(velocity, self.velocity), sus, at=at)
+        except Exception as exc:  # the loop's player takes over all the same
+            self._print(1, f"loop bridge: {exc!r}")
+        finally:
+            if self._bridge is bridge:
+                self._bridge = None
+
+    def _count_in(self, rec: dict[str, Any], through: bool = False) -> None:
         voice = self._click_voice()
         if voice is not None:
             going = lambda: self._rec is rec  # noqa: E731 - stopped or cancelled meanwhile
-            count_in(self._voice, voice, rec["start"], rec["bar"], going, self._print)
+            count_in(self._voice, voice, rec["start"], rec["bar"], going, self._print,
+                     through=through)  # fmt: skip
 
     def _click_voice(self) -> Any:
         if self._click is None:
@@ -1047,6 +1228,7 @@ class LivePlay:
         self.port_name = None
 
     def close(self) -> None:
+        self._metro = None
         self.panic()
         self.arp.close()
         self.disconnect()

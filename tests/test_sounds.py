@@ -102,3 +102,12 @@ def test_the_other_editors_write_such_calls_too():
     assert se.last_in(["f(x=1)"], (1, 5), "y=2") == (1, 5, 5, ", y=2")
     assert se.last_in(["f()"], (1, 2), "y=2") == (1, 2, 2, "y=2")
     assert se.no_blanks(["a", "  ", ""], ["a", "  x=1,", ""]) == ["a", ""]
+
+
+def test_heard_keeps_only_what_the_synth_hears():
+    deaf = {"osync", "dxv"}
+    unheard = lambda names: [n for n in names if n in deaf]  # noqa: E731
+    assert sounds.heard("osync=1, lpf=800, dxv=32, room=0.4", unheard) == "lpf=800, room=0.4"
+    assert sounds.heard("lpf=800", unheard) == "lpf=800"
+    assert sounds.heard("", unheard) == ""
+    assert sounds.heard("lpf=", unheard) == "lpf="  # not code: as it is
