@@ -464,3 +464,18 @@ def test_look_theme_is_a_name_or_the_editors():
     assert stage.look_from({}).theme == ""
     assert stage.look_from({"theme": " light "}).theme == "light"
     assert stage.look_from({"theme": None}).theme == ""
+
+
+def test_a_long_line_folds_after_a_blank_or_comma():
+    def measure(text):
+        return len(text) * 10
+
+    line = "p1 >> pluck([0, 2, 4, 7], dur=1/2, amp=0.8, room=0.5)"
+    pieces = stage.fold(line, measure, 200, 20)
+    assert "".join(line[a:b] for a, b in pieces) == line  # nothing lost
+    assert all(measure(line[a:b].rstrip()) <= 200 - (20 if i else 0)
+               for i, (a, b) in enumerate(pieces))  # fmt: skip
+    assert line[pieces[0][0] : pieces[0][1]] == "p1 >> pluck([0, 2, "
+    assert stage.fold("short", measure, 200, 20) == [(0, 5)]
+    assert stage.fold("x" * 45, measure, 200, 20) == [(0, 20), (20, 38), (38, 45)]
+    assert stage.look_from({"long_lines": "fold"}).long_lines == "fold"

@@ -65,6 +65,14 @@ def test_font_size(app):
     assert app.tab.text.cget("font").endswith("16")
     app.set_font_size(1000)
     assert app.font_size == 48
+    tab = app.tab
+    tab.text.focus_force()
+    pump(app)
+    for keysym in ("0", "KP_0", "KP_Insert"):  # Ctrl+0, also on the number pad
+        app.set_font_size(20)
+        tab.text.event_generate("<KeyPress>", keysym=keysym, state=0x4)
+        pump(app)
+        assert app.font_size == 13, keysym
 
 
 def test_keyboard_shortcuts_reach_the_commands(app):

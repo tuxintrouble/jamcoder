@@ -911,3 +911,69 @@ def test_the_projection_can_take_a_theme_of_its_own(app):
     assert app.projection.canvas.cget("bg") == dark_bg
     dialog.close()
     app.toggle_projection()
+
+
+def test_long_lines_cut_keep_the_size_and_the_log_follows_it(app):
+    import dataclasses
+
+    long = "p1 >> pluck([0, 2, 4, 7], dur=1/2, amp=0.8, room=0.5, mix=0.3, echo=0.25, lpf=900)"
+    app.tab.set_text(f"d1 >> play('x-o-')\n{long}")
+    app.toggle_projection()
+    projection = app.projection
+    projection.window.geometry("1000x600")
+    canvas = projection.canvas
+    for n in range(5):
+        app.log(f"renardo: line {n}")
+    look = dataclasses.replace(projection.look, panels=("code", "log"), font_size=40)
+    projection.set_look(look)
+    until(app, lambda: canvas.find_withtag("log"))
+    pump(app, 0.3)
+    assert projection.pixels < 40  # shrink: the long line fits its half
+    projection.set_look(dataclasses.replace(look, long_lines="cut"))
+    until(app, lambda: projection.pixels == 40)
+    texts = [canvas.itemcget(i, "text") for i in canvas.find_withtag("text")]
+    assert any(t.endswith("…") for t in texts)  # cut at the panel's edge
+    width = canvas.winfo_width()
+    assert all(canvas.bbox(i)[2] <= width / 2 + 2 for i in canvas.find_withtag("text"))
+    app.tab.text.tag_add("sel", "2.0", "2.end")  # a selection stops at the edge too
+    until(app, lambda: canvas.find_withtag("selection"))
+    assert all(canvas.bbox(i)[2] <= width / 2 + 2 for i in canvas.find_withtag("selection"))
+    app.tab.text.tag_remove("sel", "1.0", "end")
+    assert projection._line_fonts["log"].cget("size") == -40  # the fixed size, in pixels
+    shot(app, "projection_long_lines_cut", projection.window)
+    projection.close()
+
+
+def test_long_lines_in_a_saved_look():
+    assert stage.look_from({"long_lines": "cut"}).long_lines == "cut"
+    assert stage.look_from({"long_lines": "wrap?"}).long_lines == "shrink"
+
+
+def test_long_lines_fold_on_in_the_next_row(app):
+    import dataclasses
+
+    long = "p1 >> pluck([0, 2, 4, 7], dur=1/2, amp=0.8, room=0.5, mix=0.3, echo=0.25, lpf=900)"
+    app.tab.set_text(f"d1 >> play('x-o-')\n{long}\nb1 >> bass([0])")
+    app.toggle_projection()
+    projection = app.projection
+    projection.window.geometry("1000x600")
+    canvas = projection.canvas
+    look = dataclasses.replace(
+        projection.look, panels=("code", "log"), font_size=36, long_lines="fold"
+    )
+    projection.set_look(look)
+    until(app, lambda: projection.pixels == 36 and projection._layout[5])
+    folds = projection._layout[5]
+    assert list(folds) == [2] and len(folds[2]) >= 3  # only the long line, in rows
+    texts = [canvas.itemcget(i, "text") for i in canvas.find_withtag("text")]
+    assert not any(t.endswith("…") for t in texts)  # nothing cut
+    assert "".join(t.replace(" ", "") for t in texts).count("lpf=900") == 1  # all of it
+    width = canvas.winfo_width()
+    assert all(canvas.bbox(i)[2] <= width / 2 + 2 for i in canvas.find_withtag("text"))
+    tops = projection._layout[1]
+    assert tops[2] - tops[1] == pytest.approx(len(folds[2]) * projection._layout[2])
+    app.tab.text.tag_add("sel", "2.0", "2.end")
+    until(app, lambda: len(canvas.find_withtag("selection")) == len(folds[2]))  # a box per row
+    app.tab.text.tag_remove("sel", "1.0", "end")
+    shot(app, "projection_long_lines_fold", projection.window)
+    projection.close()

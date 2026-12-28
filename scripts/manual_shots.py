@@ -456,7 +456,8 @@ def try_synths_shot(app: App) -> None:
     if picker is not None:
         picker.move(2)  # a few down, playing that one
     shot(app, "try_synths", around=app.root)
-    app.tab_escape(tab)
+    if app.sound_picker is not None:  # Esc in the list, where the focus is
+        app.sound_picker.cancel()
     pump(app)
 
 

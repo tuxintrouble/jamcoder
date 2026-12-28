@@ -1534,6 +1534,7 @@ class ProjectionDialog(_Form):
         self.note_colour = tk.StringVar(value=look.note_colour)
         self.font = tk.StringVar(value=look.font)
         self.font_size = tk.StringVar(value=str(look.font_size or ""))
+        self.long_lines = tk.StringVar(value=look.long_lines)
         self._cameras = camera.devices()
         self.camera_device = tk.StringVar(value=self._device_name(look.camera_device))
         self.camera_rotate = tk.StringVar(value=str(look.camera_rotate))
@@ -1587,7 +1588,7 @@ class ProjectionDialog(_Form):
             self.panels, self.area_markdown, self.area_image, self.panel_opacity,
             self.panel_radius, self.panel_blur, self.panel_style, self.image, self.opacity,
             self.image_dim, self.notes, self.clock, self.note_colour, self.font, self.font_size,
-            self.camera_device, self.camera_rotate, self.camera_mirror,
+            self.long_lines, self.camera_device, self.camera_rotate, self.camera_mirror,
             self.camera_fit, self.camera_zoom, self.camera_tint, self.camera_dim, self.camera_fps,
             self.camera_video, self.camera_loop, self.slide_bars, self.slide_fade,
             self.logo, self.area_fit, self.logo_size, self.logo_front, self.cursor,
@@ -1871,7 +1872,12 @@ class ProjectionDialog(_Form):
         self.row(
             "size (px)",
             ttk.Spinbox(page, textvariable=self.font_size, from_=0, to=400, increment=2, width=6),
-            "empty: fits the lines (+ -)",
+            "empty: fits the lines (+ -) · also log and OSC",
+        )
+        self.row(
+            "long lines",
+            self._choice(page, self.long_lines, stage.LONG_LINES),
+            "shrink: smaller until it fits · cut: at the edge · fold: on in the next row",
         )
         self.row(
             "colours",
@@ -2197,6 +2203,7 @@ class ProjectionDialog(_Form):
                 "theme": self.look_theme.get(),
                 "font": self.font.get().strip(),
                 "font_size": self.font_size.get().strip() or 0,
+                "long_lines": self.long_lines.get(),
                 "camera_device": self._device_index(self.camera_device.get()),
                 "camera_rotate": self.camera_rotate.get(),
                 "camera_mirror": self.camera_mirror.get(),

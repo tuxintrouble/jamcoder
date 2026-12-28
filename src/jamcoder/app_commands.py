@@ -374,7 +374,7 @@ class CommandsPart:
                     (
                         "Reset font",
                         "Ctrl+0",
-                        ["<Control-Key-0>"],
+                        ["<Control-Key-0>", "<Control-KP_0>", "<Control-KP_Insert>"],
                         lambda: self.set_font_size(documents.FONT_DEFAULT),
                     ),
                     None,

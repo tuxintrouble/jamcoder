@@ -84,6 +84,29 @@ def _fitting(pick, rows: int, cards: dict[int, list]) -> tuple[list, int]:
     return found
 
 
+def _folded(lines, current, pick, cards, room, font, width, indent) -> tuple:
+    """(lines, current, folds) with the folded lines (number: pieces) and as
+    many lines as fit in `room` rows, with their folds and cards."""
+
+    def folds_of(lines: list) -> dict:
+        out = {}
+        for line in lines:
+            pieces = stage.fold(line.text, font.measure, width, indent)
+            if len(pieces) > 1:
+                out[line.number] = pieces
+        return out
+
+    def rows(lines: list, folds: dict) -> float:
+        return sum(len(folds.get(n.number, (0,))) + _room(cards.get(n.number, ())) for n in lines)
+
+    folds, shown = folds_of(lines), len(lines)
+    while shown > 1 and rows(lines, folds) > room:
+        shown -= 1
+        lines, current = pick(shown)
+        folds = folds_of(lines)
+    return lines, current, folds
+
+
 class Projection:
     def __init__(
         self, host, theme: dict = DARK, on_close=None, look: stage.Look | None = None
@@ -119,7 +142,8 @@ class Projection:
         self._area_frame = None  # Pillow: what the area shows now, for a fade
         self._area_fade: tuple | None = None
         self._md_images: dict[tuple, object] = {}  # pictures of the Markdown area
-        self._layout: tuple | None = None  # (left, top, line height, font) of the text
+        # (left, tops, line height, font, right, folds, indent) of the text
+        self._layout: tuple | None = None
         self._size = (0, 0)
         self._resized = 0.0  # when the window last changed its size
         self._image_late = False  # the picture still has the old size
@@ -756,7 +780,7 @@ class Projection:
         if not boxes:
             return
         text = source()
-        pixels = max(10, int(min(self._size) * 0.02))
+        pixels = self.look.font_size or max(10, int(min(self._size) * 0.02))
         font = self._font(family=self.family, size=-pixels)
         self._line_fonts[tag] = font  # kept: Tk drops a font nobody holds
         line_height = font.metrics("linespace")
@@ -1086,22 +1110,30 @@ class Projection:
             line_height = self.look.font_size / LINE_FILL
         pixels = max(6, int(line_height * LINE_FILL))
         font = self._font(family=family, size=-pixels)
-        for _ in range(6):  # shrink until the widest line fits (more lines may come in)
-            widest = max(font.measure(line.text) for line in lines) or 1
-            if widest <= usable_w or pixels <= 6:
-                break
-            pixels = max(6, int(pixels * usable_w / widest))
-            font = self._font(family=family, size=-pixels)
-            # smaller letters keep their line spacing, and more lines fit
-            line_height = pixels / LINE_FILL
-            rows = stage.rows_for(usable_h, int(line_height) + 1)
-            lines, current = pick(max(wanted, rows))
-            if main:
-                self.lines = lines
+        # shrink: smaller letters; cut: _draw_line ends a line at the edge;
+        # fold: on in the next row, indented
+        mode = self.look.long_lines
+        indent = font.measure("    ") if mode == "fold" else 0
+        folds: dict = {}
+        if mode == "shrink":
+            lines, current, pixels, font, line_height = self._shrunk(
+                lines, current, pick, pixels, font, line_height, (usable_w, usable_h), wanted
+            )
+        elif mode == "fold":  # folded lines take more rows: fewer lines fit
+            room = max(1, int(usable_h // line_height))
+            lines, current, folds = _folded(
+                lines, current, pick, cards, room, font, usable_w, indent
+            )
+        if main:
+            self.lines = lines
         self.pixels = pixels  # letter height as drawn
+        right = left + usable_w
+        heights = [len(folds.get(line.number, (0,))) for line in lines]
         rooms = [_room(cards.get(line.number, ())) for line in lines]
-        tops = [top + line_height * (row + sum(rooms[:row])) for row in range(len(lines))]
-        layout = (left, tops, line_height, font)
+        tops = [
+            top + line_height * (sum(heights[:row]) + sum(rooms[:row])) for row in range(len(lines))
+        ]
+        layout = (left, tops, line_height, font, right, folds, indent)
         self._blocks.append((key, lines, layout))
         if main:
             self._layout = layout
@@ -1115,20 +1147,51 @@ class Projection:
                     x0 + pad // 3,
                     y,
                     x0 + width - pad // 3,
-                    y + line_height,
+                    y + line_height * heights[row],
                     fill=theme["flash" if flashing else "current_line"],
                     width=0,
                     tags="code",
                 )
-            self._draw_selections(line, y, (left, line_height, font), selection, everyone)
+            self._draw_selections(line, y, layout, selection, everyone)
             dim = line.number in self._cued.get(key, ())
-            self._draw_line(line, left, left + usable_w, y + line_height / 2, font, colour, dim)
+            self._draw_rows(line, layout, y, colour, dim)
             if line.number in cards:
-                end = left + font.measure(line.text)
-                area = (left, y, left + usable_w, top + usable_h)
-                self._draw_cards(cards[line.number], area, end, line_height, font)
+                self._cards_at(cards[line.number], line, layout, y, top + usable_h)
         self._draw_cursors(everyone, lines, layout)
         self._draw_caret(caret, lines, layout)
+
+    def _shrunk(self, lines, current, pick, pixels, font, line_height, room, wanted) -> tuple:
+        """Smaller letters until the widest line fits the panel's width (`room`:
+        width and height); smaller letters keep their line spacing, and more
+        lines come in. (lines, current, pixels, font, line height)."""
+        usable_w, usable_h = room
+        for _ in range(6):
+            widest = max(font.measure(line.text) for line in lines) or 1
+            if widest <= usable_w or pixels <= 6:
+                break
+            pixels = max(6, int(pixels * usable_w / widest))
+            font = self._font(family=self.family, size=-pixels)
+            line_height = pixels / LINE_FILL
+            rows = stage.rows_for(usable_h, int(line_height) + 1)
+            lines, current = pick(max(wanted, rows))
+        return lines, current, pixels, font, line_height
+
+    def _draw_rows(self, line, layout: tuple, y: float, colour, dim: bool) -> None:
+        """A line on its rows: one, or a row per piece of a folded line."""
+        left, _tops, line_height, font, right, _folds, indent = layout
+        for i, piece in enumerate(self._pieces(layout, line)):
+            middle = y + line_height * (i + 0.5)
+            start = left + (indent if i else 0)
+            self._draw_line(line, start, right, middle, font, colour, dim, piece)
+
+    def _cards_at(self, cards: list, line, layout: tuple, y: float, bottom: float) -> None:
+        """A line's cards, after its last row (a folded line's too)."""
+        left, _tops, line_height, font, right, _folds, indent = layout
+        pieces = self._pieces(layout, line)
+        first = pieces[-1][0]
+        end = left + (indent if len(pieces) > 1 else 0) + font.measure(line.text[first:])
+        area = (left, y + line_height * (len(pieces) - 1), right, bottom)
+        self._draw_cards(cards, area, end, line_height, font)
 
     def _draw_cards(self, cards: list, area: tuple, end: float, line_height: float, font) -> None:
         """A line's cards, below it or behind its `end`. `area`: left and top
@@ -1161,33 +1224,70 @@ class Projection:
 
     def _draw_selections(self, line, y: float, layout: tuple, selection, everyone) -> None:
         """Behind a line: one's own selection as in the editor, and what
-        others in a session have selected, pale in their colour."""
-        left, line_height, font = layout
+        others in a session have selected, pale in their colour; never past
+        the panel's edge (cut), on each row of a folded line."""
+        line_height = layout[2]
         marks = [(selection, self.theme["select"])]
         marks += [(p.selection, blend(p.colour, self.theme["bg"], 0.7)) for p in everyone]
         for chosen, fill in marks:
             part = stage.columns_in(chosen, line.number, len(line.text))
-            if part is not None:
+            if part is None:
+                continue
+            for x0, x1, top in self._spans(layout, line, y, *part):
                 self.canvas.create_rectangle(
-                    left + font.measure(line.text[: part[0]]),
-                    y + 1,
-                    left + font.measure(line.text[: part[1]]),
-                    y + line_height - 1,
+                    x0,
+                    top + 1,
+                    x1,
+                    top + line_height - 1,
                     fill=fill,
                     width=0,
                     tags=("code", "selection") if chosen is selection else "code",
                 )
+
+    def _pieces(self, layout: tuple, line) -> list[tuple[int, int]]:
+        """The rows a line takes: its folds, else the whole line in one."""
+        return layout[5].get(line.number) or [(0, len(line.text))]
+
+    def _spans(self, layout: tuple, line, y: float, start: int, end: int) -> list[tuple]:
+        """(left, right, top) of columns `start`..`end` of a line drawn at
+        `y`, a piece per row it folds into, none past the panel's edge."""
+        left, _tops, line_height, font, right, _folds, indent = layout
+        out = []
+        for i, (first, last) in enumerate(self._pieces(layout, line)):
+            a, b = max(start, first), min(end, last)
+            if a >= b:
+                continue
+            x = left + (indent if i else 0)
+            x0 = x + font.measure(line.text[first:a])
+            if x0 < right:
+                x1 = min(right, x + font.measure(line.text[first:b]))
+                out.append((x0, x1, y + i * line_height))
+        return out
+
+    def _at(self, layout: tuple, line, y: float, col: int) -> tuple[float, float] | None:
+        """(x, top) of column `col` of a line drawn at `y`; None if it lies
+        in the part cut off."""
+        left, _tops, line_height, font, right, _folds, indent = layout
+        col = min(col, len(line.text))
+        pieces = self._pieces(layout, line)
+        for i, (first, last) in enumerate(pieces):
+            if first <= col < last or i == len(pieces) - 1:
+                x = left + (indent if i else 0) + font.measure(line.text[first:col])
+                return None if x > right else (x, y + i * line_height)
+        return None
 
     def _draw_caret(self, caret, lines: list, layout: tuple) -> None:
         """One's own cursor, a bar as in the editor (in a session everyone's
         come with their tags instead)."""
         if caret is None:
             return
-        left, tops, line_height, font = layout
+        tops, line_height = layout[1], layout[2]
         for row, line in enumerate(lines):
             if line.number == caret[0]:
-                x = left + font.measure(line.text[: min(caret[1], len(line.text))])
-                y = tops[row]
+                spot = self._at(layout, line, tops[row], caret[1])
+                if spot is None:  # in the part cut off
+                    return
+                x, y = spot
                 width = max(2, int(line_height / 14))
                 self.canvas.create_line(
                     x, y + 2, x, y + line_height - 2,
@@ -1196,16 +1296,22 @@ class Projection:
                 return
 
     def _draw_line(
-        self, line, left: float, right: float, middle: float, font, colour, dim: bool = False
-    ) -> None:
-        """One line of code in its colours; nothing reaches past `right` (the
+        self, line, left: float, right: float, middle: float, font, colour, dim: bool = False,
+        part: tuple[int, int] | None = None,
+    ) -> None:  # fmt: skip
+        """One line of code in its colours, or the `part` of it on one row of
+        a folded line (drawn from `left`); nothing reaches past `right` (the
         next panel): a run that would is cut, with an ellipsis. `dim`: a cued
         player's, faded towards the background."""
+        first, last = part or (0, len(line.text))
         for start, end, syntax in self._segments(line, colour is None):
-            x = left + font.measure(line.text[:start])
+            start, end = max(start, first), min(end, last)
+            if start >= end or not line.text[start:end].strip():
+                continue
+            x = left + font.measure(line.text[first:start])
             if x >= right:
                 break
-            piece = line.text[start:end]
+            piece = line.text[start:end].rstrip()  # blanks at the end take no room
             if x + font.measure(piece) > right:
                 while piece and x + font.measure(piece + "…") > right:
                     piece = piece[:-1]
@@ -1228,17 +1334,19 @@ class Projection:
         if not everyone:
             return
         canvas, theme = self.canvas, self.theme
-        left, tops, line_height, font = layout
+        tops, line_height = layout[1], layout[2]
         small = self._font(family=self.family, size=-max(9, int(self.pixels * 0.42)), weight="bold")
         self._cursor_font = small
-        rows = {line.number: (row, line.text) for row, line in enumerate(lines)}
+        rows = {line.number: (row, line) for row, line in enumerate(lines)}
         for person in everyone:
-            line, col = person.cursor
-            if line not in rows:
+            number, col = person.cursor
+            if number not in rows:
                 continue  # out of the picture
-            row, text = rows[line]
-            x = left + font.measure(text[: min(col, len(text))])
-            y = tops[row]
+            row, line = rows[number]
+            spot = self._at(layout, line, tops[row], col)
+            if spot is None:  # in the part cut off
+                continue
+            x, y = spot
             canvas.create_line(
                 x,
                 y + 2,
@@ -1276,21 +1384,22 @@ class Projection:
         if not self._blocks or not lit:
             return
         spans = dict(lit)  # per tab
-        for key, lines, (left, tops, line_height, font) in self._blocks:
-            rows = {line.number: (row, line.text) for row, line in enumerate(lines)}
+        for key, lines, layout in self._blocks:
+            tops, line_height = layout[1], layout[2]
+            rows = {line.number: (row, line) for row, line in enumerate(lines)}
             for number, start, end in spans.get(key, ()):
                 if number in rows:
-                    row, text = rows[number]
-                    y = tops[row]
-                    canvas.create_rectangle(
-                        left + font.measure(text[:start]),
-                        y + 2,
-                        left + font.measure(text[:end]),
-                        y + line_height - 2,
-                        fill=self.look.note_colour or self.theme["note"],
-                        width=0,
-                        tags=("code", "lit"),
-                    )
+                    row, line = rows[number]
+                    for x0, x1, y in self._spans(layout, line, tops[row], start, end):
+                        canvas.create_rectangle(
+                            x0,
+                            y + 2,
+                            x1,
+                            y + line_height - 2,
+                            fill=self.look.note_colour or self.theme["note"],
+                            width=0,
+                            tags=("code", "lit"),
+                        )
         if canvas.find_withtag("text"):
             canvas.tag_lower("lit", "text")
 

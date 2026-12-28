@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import colorsys
 import re
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import NamedTuple
@@ -20,6 +21,11 @@ MODES = ("code", "picture")  # m in the projection: the picture alone, without c
 
 
 TEXT_MODES = ("syntax", "mono", "cycle")
+LONG_LINES = (
+    "shrink",
+    "cut",
+    "fold",
+)  # a line wider than its panel: smaller, cut, or on in the next row
 PANEL_STYLES = ("smooth", "dots")  # dots: a dot pattern over the picture
 AREA_KINDS = ("code", "empty", "log", "osc", "image", "markdown", "camera")  # what an area shows
 # The layout of the projection is a nested list: a list puts its parts side by
@@ -60,6 +66,7 @@ class Look:
     note_colour: str = ""  # behind what plays; "" = the theme's
     font: str = ""  # family; "" = the editor's
     font_size: int = 0  # letter height in pixels; 0 = from the number of lines (+ -)
+    long_lines: str = "shrink"  # LONG_LINES
     image_dim: int = 0  # per cent of the background colour laid over the picture
     panels: tuple = ("code",)  # the layout as nested tuples of kinds, see LAYOUT_PRESETS
     # the first column's share of the width, the first row's of the height,
@@ -157,6 +164,7 @@ def look_from(data) -> Look:
         note_colour=note if _COLOUR.match(note) else "",
         font=str(data.get("font") or "").strip(),
         font_size=int(number("font_size", 0, 400)),
+        long_lines=data.get("long_lines") if data.get("long_lines") in LONG_LINES else "shrink",
         camera_device=int(number("camera_device", 0, 63)),
         camera_rotate=rotate
         if (rotate := _int(data.get("camera_rotate"))) in camera.ROTATIONS
@@ -651,6 +659,32 @@ def arrangement(look: Look, people: list, width: int, height: int) -> list[Area]
     rest = zip(others, boxes[len(followed) :], strict=False)
     out += [Area(kind, box) for kind, box in rest if kind != "empty"]
     return out
+
+
+def fold(
+    text: str, measure: Callable[[str], float], width: float, indent: float
+) -> list[tuple[int, int]]:
+    """A line in pieces (start, end) that each fit `width`, the second and
+    later ones after `indent`: broken after a blank or a comma where one is
+    near the end of a piece, else where the width ends. One piece if it fits."""
+    if not text or measure(text) <= width:
+        return [(0, len(text))]
+    pieces, start = [], 0
+    while start < len(text):
+        room = width - (indent if pieces else 0)
+        end = start + 1
+        while end < len(text) and measure(text[start : end + 1]) <= room:
+            end += 1
+        if end < len(text):
+            cut = max(text.rfind(" ", start, end), text.rfind(",", start, end))
+            if cut + 1 > start + (end - start) // 2:  # a break near the end, not one far back
+                end = cut + 1
+        pieces.append((start, end))
+        start = end
+        while pieces and start < len(text) and text[start] == " ":  # no blank to open a row
+            start += 1
+            pieces[-1] = (pieces[-1][0], start)
+    return pieces
 
 
 def log_tail(text: str, rows: int, columns: int) -> list[str]:
