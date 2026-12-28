@@ -50,7 +50,14 @@ def context_labels(
     the piano roll opens)."""
     out: list[str | None] = [*CONTEXT_RUN, None]
     if player:
-        out += [*CONTEXT_PLAYER, None, "Try synths…", "Preset for this line…", "Save preset…"]
+        out += [
+            *CONTEXT_PLAYER,
+            None,
+            "Try synths…",
+            "Preset for this line…",
+            "Save preset…",
+            "Bounce…",
+        ]
         out += ["Remove unused parameters", None]
     out += list(CONTEXT_CODE)
     if sample:
@@ -303,13 +310,23 @@ class CommandsPart:
                             ("Edit macro…", "", [], self.edit_macro),
                         ],
                     ),
-                    ("Remove unused parameters", "", [], self.remove_unheard),
+                    (
+                        "Remove unused parameters",
+                        "Ctrl+Shift+U",
+                        ["<Control-U>"],
+                        self.remove_unheard,
+                    ),
                     ("Try synths…", "Ctrl+Alt+H", [], self.try_synths),
                     (
                         "Presets",
                         [
-                            ("Preset for this line…", "", [], self.choose_preset),
-                            ("Save preset…", "", [], self.save_preset),
+                            (
+                                "Preset for this line…",
+                                "Ctrl+Shift+P",
+                                ["<Control-P>"],
+                                self.choose_preset,
+                            ),
+                            ("Save preset…", "Ctrl+Shift+W", ["<Control-W>"], self.save_preset),
                             ("Save effects as :name…", "", [], self.save_effects),
                             ("Edit presets…", "", [], self.edit_presets),
                             ("Import amsynth banks", "", [], self.import_amsynth),
@@ -418,6 +435,7 @@ class CommandsPart:
                     ("Piano roll", "Ctrl+Alt+I", [], self.open_piano_roll),
                     ("Circle of fifths", "Ctrl+Alt+F", [], self.open_fifths),
                     ("Looper", "Shift+F11 · Ctrl+Alt+O", ["<Shift-F11>"], self.toggle_loop_record),
+                    ("Bounce…", "Ctrl+Shift+B", ["<Control-B>"], self.open_bounce),
                     (
                         "Recording",
                         "Shift+F12 · Ctrl+Alt+R",

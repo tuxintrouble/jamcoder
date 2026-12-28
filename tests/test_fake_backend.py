@@ -72,6 +72,9 @@ def test_the_fake_speaks_the_agents_protocol():
     fake.keyboard_record("stop")
     fake.loop_record("start", bars=1)
     fake._loop_beat(10_000)  # recording, last bar, done
+    fake.players["b9"] = "bass"
+    fake.bounce("start", players=["b9"], dur=4)
+    fake.bounce_beat(10_000)  # waiting, done
     posted += fake.beat_events(3)
     fake.mixer_columns(["p1", "", "d1"])
     fake.stop_all()  # says so in the log

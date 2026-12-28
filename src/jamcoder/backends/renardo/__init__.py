@@ -637,6 +637,20 @@ class RenardoBackend(Backend):
             "keyboard_arp", reply, settings=settings or {}, sources=sources or {}, handover=handover
         )
 
+    def bounce(
+        self, action: str, on_done: Callable[[dict], None] | None = None, **how: Any
+    ) -> None:
+        def reply(message: dict[str, Any]) -> None:
+            if not message.get("ok"):
+                self._report(message)
+            if on_done is not None:
+                error = message.get("error") or {}
+                text = str(error.get("message") or "bounce failed")
+                data = dict(message) if message.get("ok") else {"error": text}
+                self.post("call", {"fn": on_done, "arg": data})
+
+        self._client.request("bounce", reply, action=action, **how)
+
     def loop_record(self, action: str = "start", **how: Any) -> None:
         self._client.request("loop_record", self._report, action=action, **how)
 

@@ -562,6 +562,26 @@ class AgentServer:
         self.runtime.keyboard_synth(str(message.get("synth") or "pluck"))
         return protocol.result_ok(msg_id)
 
+    def on_bounce(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
+        """The bounce window: "plan" (which players play, a dur that fits, the
+        file), "start" or "cancel"; `bounce` events tell how it goes."""
+        action = str(message.get("action") or "plan")
+        if action == "cancel":
+            return protocol.result_ok(msg_id, cancelled=self.runtime.bounce_cancel())
+        names = [str(n) for n in message.get("players") or []]
+        how = {"filename": message.get("filename") or None, "path": message.get("path") or None}
+        if action == "plan":
+            plan = self.runtime.bounce_plan(names, dur=float(message.get("dur") or 0), **how)
+            return protocol.result_ok(msg_id, **plan)
+        if action != "start":
+            raise ValueError(f"bounce: plan, start or cancel, not {action!r}")
+        code = message.get("code") or {}
+        code = {str(k): str(v) for k, v in code.items()} if isinstance(code, dict) else {}
+        path = self.runtime.bounce_start(
+            names, float(message.get("dur") or 0), code=code, copy=bool(message.get("copy")), **how
+        )
+        return protocol.result_ok(msg_id, path=path)
+
     def on_loop_record(self, msg_id: int, message: dict[str, Any]) -> dict[str, Any]:
         """start a take of the audio input (in step, from a loop's first bar) or cancel it;
         `loop_record` events tell how it goes."""
@@ -916,7 +936,7 @@ class AgentServer:
             ("install_smooth_time", (), "note times as Renardo sets them"),
             ("install_audio_in", (), "audioin as Renardo plays it"),
             ("install_cue", (), "no cueing"),  # after audio_in: its exit comes first
-            ("install_bounce", (self.log,), "no bounce"),
+            ("install_bounce", (self.log, self.emit), "no bounce"),
             ("install_looper", (self.emit, self.log), "no loop recording"),
             ("install_arranger", (self.emit,), "no after"),
             ("install_meters", (), "no level meters"),  # after bounce: both tap notes

@@ -49,6 +49,8 @@
 #                 notes piano roll, loop(…) sample editor
 # Ctrl+Alt+D      beat editor    Ctrl+Alt+I  piano roll
 # Ctrl+Alt+H      try synths on the line (Alt+↑ ↓ on the synth's name: the next one)
+# Ctrl+Shift+P    a preset for the line (Ctrl+Shift+W: save one), Ctrl+Shift+U unused params out
+# Ctrl+Shift+B    bounce the selection or the block into a sample
 # Ctrl+Alt+F      circle of fifths: hear keys, choose one, see the degrees as notes
 # Ctrl+Alt+U      visuals on / off: cards with what a player plays, where a comment asks:
 #                 # [punchcard p1]   # [spectrum p1 16]   # [punchcard spectrum d1 b1]

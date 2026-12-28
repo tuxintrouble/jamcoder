@@ -67,6 +67,8 @@ def test_the_tap_sits_at_the_tail_of_the_notes_group():
     ]
     assert bounce.tap_args(note, 96) == [bounce.TAP, -1, 1, 1005, "bus", 12, "out", 96]
     assert bounce.tap_args(note[:2], 96) is None  # no makeSound: MIDI or so
+    cued = [*note[:2], ["/s_new", "jamcoder_makesound_cue", 1008, 1, 1005, "bus", 12, "out", 2]]
+    assert bounce.tap_args(cued, 96) == [bounce.TAP, -1, 1, 1005, "bus", 12, "out", 96]
     assert bounce.tap_args([], 96) is None
 
 
@@ -254,14 +256,14 @@ def test_a_bounce_loads_the_defs_again_when_the_server_lost_them(tmp_path, monke
             self.asked, self.known_after = 0, known_after
 
         def has(self, name):
-            assert name == bounce.TAP  # never the recorder: it would write into buffer 0
+            assert name == bounce.RECORD  # not the tap: the meters load one of their own
             self.asked += 1
             return None if self.known_after is None else self.asked > self.known_after
 
     assert bouncer.defs_ready(Probe(0), sleep=lambda s: None) and not loaded
     assert bouncer.defs_ready(Probe(3), sleep=lambda s: None) and len(loaded) == 1
     assert not bouncer.defs_ready(Probe(10_000), sleep=lambda s: None) and len(loaded) == 2
-    assert not bouncer.defs_ready(Probe(None), sleep=lambda s: None)  # no server
+    assert bouncer.defs_ready(Probe(None), sleep=lambda s: None) is None  # no server
 
 
 class FakePattern:
@@ -363,3 +365,113 @@ def test_a_bounce_starts_on_a_bar_and_where_the_patterns_begin():
     assert bounce.start_beat(1676, 4, bar=4, cycle=Fraction(8)) == 1680  # chord 1, not 3
     assert bounce.start_beat(1676, 4, bar=4, cycle=Fraction(3, 4)) == 1680  # 12 beats
     assert bounce.start_beat(1676, 4, bar=4, cycle=Fraction(64)) == 1676  # too long a wait
+
+
+def test_the_fewest_bars_that_loop_seamlessly():
+    from fractions import Fraction
+
+    fits = bounce.fitting_dur
+    assert fits(Fraction(3, 4), 4, 4) == 12.0  # three sixteenths: three bars
+    assert fits(Fraction(2), 4, 4) == 4.0  # a bar at least
+    assert fits(Fraction(8), 4, 4) == 8.0
+    assert fits(Fraction(128), 4, 4) == 128.0  # up to SUGGEST_MAX: until they come round
+    assert fits(None, 4) is None and fits(Fraction(257), 4) is None
+    assert fits(Fraction(300), 4, 4, longest=Fraction(6)) == 12.0  # else the longest one
+    assert fits(None, 4, 4, longest=Fraction(16)) == 16.0
+
+
+def test_the_window_plans_a_bounce_by_the_players_names(tmp_path, monkeypatch):
+    import types as _types
+
+    bouncer, namespace, _ = fake_renardo(tmp_path, monkeypatch)
+    namespace["Clock"].bar_length = lambda: 4
+    p1, d1 = namespace["Player"]("p1"), namespace["Player"]("d1")
+    p1.isplaying, p1.attr = True, {"degree": FakePattern(0, 2, 4), "dur": FakePattern(0.25)}
+    d1.isplaying, d1.attr = False, {}
+    namespace.update(p1=p1, d1=d1, x=_types.SimpleNamespace())
+    plan = bouncer.plan(["p1", "d1"], dur=4, filename="bass", path="loops")
+    assert plan["players"] == [{"name": "p1", "playing": True}, {"name": "d1", "playing": False}]
+    assert plan["cycle"] == 0.75 and plan["fits"] == 12.0
+    d1.attr = {"degree": FakePattern(0, 1), "dur": FakePattern(5)}  # stopped: what it played last
+    assert bouncer.plan(["p1", "d1"], dur=4)["fits"] == 60.0  # 0.75 and 10 come round in 15 bars
+    d1.synthdef = None  # as Renardo's Player before it ever played: its attributes are defaults
+    assert bouncer.plan(["p1", "d1"], dur=4)["fits"] == 12.0
+    assert plan["hint"].startswith("p1 repeats every 0.75 beats")
+    assert plan["target"] == str(tmp_path / "pack" / "loops" / "bass.wav")
+    assert not plan["exists"] and not plan["busy"]
+    (tmp_path / "pack" / "loops").mkdir(parents=True)
+    (tmp_path / "pack" / "loops" / "bass.wav").write_bytes(b"")
+    assert bouncer.plan(["p1"], dur=12, filename="bass", path="loops")["exists"]
+    assert bouncer.plan(["p1"], dur=12)["hint"] == ""  # it fits
+    with pytest.raises(ValueError, match="no player x"):
+        bouncer.start(["x"], 4)
+
+
+def test_a_bounce_under_way_can_be_cancelled(tmp_path, monkeypatch):
+    import time as _time
+
+    bouncer, _, _ = fake_renardo(tmp_path, monkeypatch)
+    told = []
+    bouncer.emit = lambda event, **fields: told.append((event, fields))
+    assert not bouncer.cancel()  # nothing under way
+    bouncer.busy = True
+    assert bouncer.cancel()
+    began = _time.time()
+    assert not bouncer._wait(began + 5)  # wakes at once, cancelled
+    assert _time.time() - began < 1
+    bouncer._tell("cancelled", path="/x.wav")
+    assert told == [("bounce", {"state": "cancelled", "path": "/x.wav"})]
+
+
+def test_a_stopped_player_is_bounced_from_a_hidden_copy_nobody_hears(tmp_path, monkeypatch):
+    bouncer, namespace, _ = fake_renardo(tmp_path, monkeypatch)
+    Player = namespace["Player"]
+    Player.isplaying = False
+    Player.stop = lambda self: setattr(self, "isplaying", False)
+    namespace["Clock"].bar_length = lambda: 4
+    p1 = namespace["p1"] = Player("p1")
+    ran, silenced = [], []
+
+    def run(code):
+        ran.append(code)
+        namespace["_jcb_p1"].isplaying = True  # as `>>` does
+
+    bouncer.run_code = run
+    bouncer.silence = lambda names, out: silenced.append((list(names), out)) or True
+    bouncer._run = lambda *args: None  # no server: what the bounce plays is enough here
+    with pytest.raises(ValueError, match="p1 not playing"):
+        bouncer.start(["p1"], 4)  # no line to play
+    path = bouncer.start(["p1"], 4, code={"p1": "p1 >> pluck([0])"})
+    copy = namespace["_jcb_p1"]
+    assert ran == ["_jcb_p1 >> pluck([0])"] and copy.isplaying and not p1.isplaying
+    assert silenced == [(["_jcb_p1"], bouncer.silent_bus)] and bouncer.silent_bus == 1020
+    assert bouncer.tapping == set() and bouncer.busy  # _run would tap from its bar
+    assert Path(path).name.startswith("p1-")  # named after the player, not the copy
+    bouncer._stop_started()  # as _run does at its end
+    assert not copy.isplaying and silenced[-1] == (["_jcb_p1"], None) and not bouncer.labels
+
+
+def test_a_copys_line():
+    assert bounce.copy_line("p1 >> pluck([0])", "p1", "_jcb_p1") == "_jcb_p1 >> pluck([0])"
+    assert bounce.copy_line("p11 >> pluck()", "p1", "_jcb_p1") is None
+
+
+def test_a_playing_player_too_is_bounced_from_its_copy_when_asked(tmp_path, monkeypatch):
+    bouncer, namespace, _ = fake_renardo(tmp_path, monkeypatch)
+    Player = namespace["Player"]
+    Player.isplaying = True
+    Player.stop = lambda self: setattr(self, "isplaying", False)
+    namespace["Clock"].bar_length = lambda: 4
+    p1 = namespace["p1"] = Player("p1")
+    ran = []
+    bouncer.run_code = ran.append
+    bouncer.silence = lambda names, out: True
+    bouncer._run = lambda *args: None
+    bouncer.start(["p1"], 4, code={"p1": "p1 >> pluck([0, 2])"}, copy=True)
+    assert ran == ["_jcb_p1 >> pluck([0, 2])"] and p1.isplaying  # the one heard plays on
+    bouncer._stop_started()
+    assert p1.isplaying and not namespace["_jcb_p1"].isplaying
+
+
+def test_the_recorder_writes_only_when_told_to():
+    assert "|in = 0, buf = 0, run = 0|" in bounce.SCD and "run: run" in bounce.SCD

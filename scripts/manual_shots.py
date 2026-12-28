@@ -445,6 +445,44 @@ def arp_shot(app: App) -> None:
     window.toggle_arp()
 
 
+def try_synths_shot(app: App) -> None:
+    """Try synths on the bass line, with the list of synths over the code."""
+    tab = app.tab
+    tab.text.mark_set("insert", "7.3")
+    tab.text.focus_force()
+    app.try_synths()
+    pump(app, 0.5)
+    picker = app.sound_picker
+    if picker is not None:
+        picker.move(2)  # a few down, playing that one
+    shot(app, "try_synths", around=app.root)
+    app.tab_escape(tab)
+    pump(app)
+
+
+def bounce_shot(app: App) -> None:
+    """The bounce window for drums and bass, while it records."""
+    tab = app.tab
+    tab.text.tag_add("sel", "2.0", "7.end")
+    window = app.open_bounce()
+    deadline = time.time() + 5
+    while not window.target.get() and time.time() < deadline:
+        pump(app, 0.1)
+    window.dur.set("8")
+    window._changed()
+    pump(app, 0.5)
+    window.go()
+    deadline = time.time() + 20
+    while "recording" not in window.said.get() and time.time() < deadline:
+        pump(app, 0.1)
+    pump(app, 1.0)
+    shot(app, "bounce", window.window, settle=0.05)
+    window.cancel()
+    pump(app, 0.3)
+    window.close()
+    tab.text.tag_remove("sel", "1.0", "end")
+
+
 def theme_shot(app: App) -> None:
     """The theme maker with colours from a photo: a KDE wallpaper where there is
     one (only its colours are in the picture), else the recipe as it opens."""
@@ -659,6 +697,9 @@ def main() -> None:
     dialog.close()
     theme_shot(app)
     devices_shot(app)
+
+    try_synths_shot(app)
+    bounce_shot(app)
 
     app.show_keyboard()
     shot(app, "keyboard", app.keyboard_window.window)

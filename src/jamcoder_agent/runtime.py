@@ -1558,12 +1558,17 @@ class RenardoRuntime:
         found = getattr(self, "_meters", None)
         return found.take() if found is not None else {}
 
-    def install_bounce(self, log: Callable[[str, str], None]) -> None:
+    def install_bounce(
+        self, log: Callable[[str, str], None], emit: Callable[..., None] | None = None
+    ) -> None:
         """`bounce(p1, dur=4, filename=..., path=...)` in live code, and the
-        JamCoder sample pack in play strings and loop()."""
+        JamCoder sample pack in play strings and loop(); `emit` tells the
+        IDE's bounce window how a bounce goes."""
         if self._bouncer is not None:
             return
-        bouncer = bounce.Bouncer(self.namespace, log, _cache(), report=_report)
+        bouncer = bounce.Bouncer(self.namespace, log, _cache(), report=_report, emit=emit)
+        bouncer.run_code = self.execute
+        bouncer.silence = lambda names, out: self._cue is not None and self._cue.silence(names, out)
         # the tests leave a SuperCollider that is not theirs alone
         bouncer.install(load=not os.environ.get("JAMCODER_NO_SYNTHCHECK"))
         self._bouncer = bouncer
@@ -1631,6 +1636,19 @@ class RenardoRuntime:
             self._loop_click = live_play.click_voice("_loop_click")
         voice = self._loop_click
         return None if voice is None else (voice, voice)
+
+    def bounce_plan(self, names: list[str], **how: Any) -> dict[str, Any]:
+        if self._bouncer is None:
+            raise RuntimeError("bounce: not ready")
+        return self._bouncer.plan(names, **how)
+
+    def bounce_start(self, names: list[str], dur: float, **how: Any) -> str:
+        if self._bouncer is None:
+            raise RuntimeError("bounce: not ready")
+        return self._bouncer.start(names, dur, **how)
+
+    def bounce_cancel(self) -> bool:
+        return self._bouncer is not None and self._bouncer.cancel()
 
     def loop_record(self, **how: Any) -> dict[str, Any]:
         if self._looper is None:

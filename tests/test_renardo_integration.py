@@ -953,3 +953,38 @@ def test_a_phase_counts_a_players_pattern_from_its_origin(renardo):
     )
     result = renardo.request("exec", code=code)
     assert result["ok"] is True, result
+
+
+def test_the_bounce_window_plans_starts_and_hears_how_it_ends(renardo):
+    """Without a SuperCollider of its own the bounce cannot record: it says so
+    as a `bounce` event, and plan and cancel answer as the window needs."""
+    is_bounce = lambda m: m.get("event") == "bounce"  # noqa: E731
+    try:
+        renardo.request("subscribe", events=["bounce"])
+        assert renardo.request("exec", code="b7 >> pluck([0, 2, 4], dur=1/4)")["ok"]
+        plan = renardo.request("bounce", action="plan", players=["b7", "zz"], dur=4,
+                               filename="window_test", path="loops")  # fmt: skip
+        assert plan["players"] == [{"name": "b7", "playing": True},
+                                   {"name": "zz", "playing": False}]  # fmt: skip
+        assert plan["cycle"] == 0.75 and plan["fits"] == 12.0
+        assert plan["target"] == str(Path(PACK) / "loops" / "window_test.wav")
+        assert not plan["exists"] and not plan["busy"]
+        assert "dur=3 loops seamlessly" in plan["hint"]
+        started = renardo.request("bounce", action="start", players=["b7"], dur=12,
+                                  filename="window_test", path="loops")  # fmt: skip
+        assert started["ok"] and started["path"].endswith("window_test.wav")
+        event = renardo.wait(is_bounce, timeout=15)
+        assert event["state"] == "failed" and event["reason"]
+        assert not renardo.request("bounce", action="cancel")["cancelled"]  # it is over
+        refused = renardo.request("bounce", action="start", players=["zz"], dur=4)
+        assert not refused["ok"] and "zz not playing" in refused["error"]["message"]
+        refused = renardo.request("bounce", action="start", players=["zz"], dur=4,
+                                  code={"zz": "zz >> pluck([0])"})  # fmt: skip
+        assert not refused["ok"]  # its copy would be heard: not without the engine's synths
+        assert "synths are not ready" in refused["error"]["message"]
+        assert not renardo.request("inspect", code="_jcb_zz.isplaying")["ok"]  # none made
+        refused = renardo.request("bounce", action="start", players=["nope"], dur=4)
+        assert not refused["ok"] and "no player nope" in refused["error"]["message"]
+    finally:
+        renardo.request("subscribe", events=[])
+        renardo.request("exec", code="b7.stop()")

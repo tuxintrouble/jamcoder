@@ -433,6 +433,17 @@ class Backend(ABC):
         if on_done is not None:
             on_done({"ok": False, "error": "no recording here"})
 
+    def bounce(
+        self, action: str, on_done: Callable[[dict], None] | None = None, **how: Any
+    ) -> None:
+        """The bounce window: "plan" (`players`, `dur`, `filename`, `path`;
+        `on_done` gets which play, `fits`, `hint`, `target`, `exists`),
+        "start" (the same; `on_done` gets `path` or `error`) or "cancel".
+        `bounce` events tell how it goes: waiting, done, silent, failed,
+        cancelled. `on_done` runs in the GUI thread."""
+        if on_done is not None:
+            self.post("call", {"fn": on_done, "arg": {"error": "no bounce here"}})
+
     def loop_record(self, action: str = "start", **how: Any) -> None:
         """A take of the audio input: "start" (`bars`, 0: until "stop";
         `channel`, `stereo`, `click`, `offset` in ms), "stop" (at the next

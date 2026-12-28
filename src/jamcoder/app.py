@@ -49,6 +49,7 @@ from .about import HOME, AboutDialog
 from .app_arp import ArpPart
 from .app_audition import AuditionPart
 from .app_beat import BeatEditorPart
+from .app_bounce import BouncePart
 from .app_commands import GLOBAL_LABELS, PANIC_KEYS, CommandsPart
 from .app_fifths import FifthsPart
 from .app_files import FilesPart
@@ -166,6 +167,7 @@ ON_TOP_WINDOWS = {
     "piano": "piano_window",
     "fifths": "fifths_window",
     "record": "record_window",
+    "bounce": "bounce_window",
     "browser": "browser",
     "osc": "osc_window",
     "views": "_views_win",
@@ -183,6 +185,7 @@ class App(
     MixerViewPart,
     FixedViewPart,
     LooperPart,
+    BouncePart,
     ArpPart,
     SampleEditorPart,
     BeatEditorPart,
@@ -473,6 +476,8 @@ class App(
             self._recorded(payload)
         elif name == "loop_record":
             self.loop_event(payload)
+        elif name == "bounce":
+            self.bounce_event(payload)
         elif name == "launch":
             self._launch_event(payload)
         elif name == "after":

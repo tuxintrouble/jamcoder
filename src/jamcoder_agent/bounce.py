@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 import socket
 import struct
 import threading
@@ -45,7 +46,7 @@ from . import userdirs
 from .oscmsg import message, parse
 
 TAP = "jamcoder_tap"
-RECORD = "jamcoder_record"
+RECORD = "jamcoder_recorder"  # records only with run 1: a probe of it writes nothing
 RECORD_NODE = 1_999_997  # next to synthcheck.PROBE_NODE
 NTP_OFFSET = 2_208_988_800  # seconds from 1900 (OSC time) to 1970 (Unix time)
 EXTENSIONS = ("wav", "wave", "aif", "aiff", "flac")  # Renardo's BufferManager._ext
@@ -56,8 +57,8 @@ SCD = f"""(
 SynthDef(\\{TAP}, {{ |bus = 0, out = 0|
     Out.ar(out, In.ar(bus, 2));
 }}).add;
-SynthDef(\\{RECORD}, {{ |in = 0, buf = 0|
-    RecordBuf.ar(In.ar(in, 2), buf, loop: 0, doneAction: 2);
+SynthDef(\\{RECORD}, {{ |in = 0, buf = 0, run = 0|
+    RecordBuf.ar(In.ar(in, 2), buf, run: run, loop: 0, doneAction: 2);
 }}).add;
 )
 """
@@ -175,6 +176,8 @@ def bundle(at: float, *messages: bytes) -> bytes:
 
 
 EXIT = "jamcoder_makesound_live"  # audio_in.py's makeSound for `audioin`
+CUE_EXIT = "jamcoder_makesound_cue"  # cue.py's: a cued player, or a hidden copy nobody hears
+EXITS = ("makeSound", EXIT, CUE_EXIT)  # a note's last synth, whose `bus` the tap reads
 
 
 def tap_args(values: list[list[Any]], out: int) -> list[Any] | None:
@@ -184,7 +187,7 @@ def tap_args(values: list[list[Any]], out: int) -> list[Any] | None:
         return None
     group = values[0][1]
     for parts in reversed(values):
-        if parts[:1] == ["/s_new"] and parts[1:2] in (["makeSound"], [EXIT]) and "bus" in parts:
+        if parts[:1] == ["/s_new"] and len(parts) > 1 and parts[1] in EXITS and "bus" in parts:
             bus = parts[parts.index("bus") + 1]
             return [TAP, -1, 1, group, "bus", bus, "out", out]
     return None
@@ -373,11 +376,45 @@ def cycle_hint(names: str, cycle: Fraction | None, dur: float, bar: float) -> st
     return text
 
 
+SUGGEST_MAX = 256  # beats: a longer length is not suggested
+
+
+def fitting_dur(cycle: Fraction | None, bar: float, at_least: float = 0,
+                longest: Fraction | None = None) -> float | None:  # fmt: skip
+    """The bounce window's suggestion: the fewest whole bars (at least
+    `at_least` beats) in which the players come round together (`cycle`);
+    if that is more than SUGGEST_MAX beats or not known, those in which the
+    longest of them (`longest`) comes round; None if neither fits."""
+    for beats_of in (cycle, longest):
+        if beats_of is None:
+            continue
+        whole = lcm_beats(beats_of, _fraction(bar) or Fraction(4))
+        if whole > SUGGEST_MAX:
+            continue
+        beats = whole
+        while beats < at_least and beats + whole <= SUGGEST_MAX:
+            beats += whole
+        return float(beats)
+    return None
+
+
 # --- in Renardo ------------------------------------------------------------------------
 
 LOAD_SECONDS = 5.0  # sclang compiles the defs, then the server has them
 LOAD_POLL_SECONDS = 0.2
 AFTER_SECONDS = 0.2  # after the last frame, before the buffer is written
+
+
+COPY = "_jcb_"  # a hidden copy's name before its player's: hidden from the IDE
+
+
+def copy_line(code: str, name: str, copy: str) -> str | None:
+    """`p1 >> pluck(…)` as `_jcb_p1 >> pluck(…)`; None if the code does not
+    start with the player's `>>`."""
+    found = re.match(rf"(\s*){re.escape(name)}(\s*>>)", code)
+    if found is None:
+        return None
+    return code[: found.start()] + found.group(1) + copy + code[found.end(1) + len(name) :]
 
 
 def players_in(items: Iterable[Any]) -> list[Any]:
@@ -424,8 +461,19 @@ class Bouncer:
         cache: Path,
         root: Path | None = None,
         report: Callable[[BaseException], None] = lambda exc: None,
+        emit: Callable[..., None] | None = None,
     ) -> None:
         self.namespace, self.log, self.cache, self.report = namespace, log, cache, report
+        self.emit = emit  # `bounce` events for the IDE's bounce window
+        self._cancel = threading.Event()
+        # players that were not playing, started for a bounce where nobody hears
+        # them (runtime.install_bounce gives the two ways): code runs as from
+        # the IDE; silence(names, bus) sends their notes to that bus, or back
+        self.run_code: Callable[[str], Any] | None = None
+        self.silence: Callable[[list[str], int | None], bool] | None = None
+        self.silent_bus: int | None = None
+        self.started: list[Any] = []  # hidden copies playing for the bounce under way
+        self.labels: dict[int, str] = {}  # id() of a copy -> the name of its player
         self.root = pack_root() if root is None else root
         self.tapping: set[int] = set()  # id() of the players being bounced
         self.busy = False
@@ -460,18 +508,20 @@ class Bouncer:
         path.write_text(SCD, encoding="utf-8")
         self.server.loadSynthDef(str(path))
 
-    def defs_ready(self, probe: Any, sleep: Callable[[float], None] = time.sleep) -> bool:
-        """The server has both defs; loads them if not and waits a little."""
+    def defs_ready(self, probe: Any, sleep: Callable[[float], None] = time.sleep) -> bool | None:
+        """The server has both defs; loads them if not and waits a little.
+        None: no server answers at all."""
         from . import synthcheck
 
-        # only the tap is asked about: a probe starts the synth for a moment,
-        # and the recorder would write into buffer 0. One file holds both.
-        names = (TAP,)
+        # only the recorder is asked about: the meters load a tap of their
+        # own, so a tap on the server says nothing about it. One file holds
+        # both; a probe starts the recorder with run 0, which writes nothing.
+        names = (RECORD,)
         lost = synthcheck.missing(probe, names)
         if lost == []:
             return True
         if lost is None:
-            return False
+            return None
         self.load_defs()
         waited = 0.0
         while waited < LOAD_SECONDS:
@@ -511,6 +561,8 @@ class Bouncer:
 
         values = [[str(m.address), *m.values()] for m in note.values() if hasattr(m, "address")]
         args = tap_args(values, self.bus)
+        if os.environ.get("JC_DEBUG_TAP") and self.taps < 2:
+            print("DBGTAP", values, args, flush=True)
         if args is not None:
             self.taps += 1
             tap = OSCMessage("/s_new")
@@ -593,6 +645,152 @@ class Bouncer:
             out += [(number, path) for path in sound_files(folder)]
         return out
 
+    # --- the IDE's bounce window ---
+
+    def _tell(self, state: str, **fields: Any) -> None:
+        """A `bounce` event: waiting (from `start`, `beats` long), done (`path`),
+        silent, failed (`reason`) or cancelled."""
+        if self.emit is None:
+            return
+        try:
+            self.emit("bounce", state=state, **fields)
+        except Exception as exc:
+            self.report(exc)
+
+    def _players_named(self, names: Iterable[str]) -> list[Any]:
+        found = []
+        for name in names:
+            player = self.namespace.get(str(name))
+            if player is None or not hasattr(player, "isplaying"):
+                raise ValueError(f"bounce: no player {name}")
+            found.append(player)
+        return found
+
+    def plan(self, names: list[str], dur: float = 0, filename: str | None = None,
+             path: str | None = None) -> dict[str, Any]:  # fmt: skip
+        """What the window shows before a bounce: which of `names` play, a
+        `dur` in which they come round, where the file goes and if one is there."""
+        players = []
+        playing = []
+        for name in names:
+            player = self.namespace.get(str(name))
+            on = bool(player is not None and getattr(player, "isplaying", False))
+            players.append({"name": str(name), "playing": on})
+            if on:
+                playing.append(player)
+        bar = 4.0
+        cycle = longest = None
+        try:
+            bar = float(self.namespace["Clock"].bar_length())
+            # a stopped one counts with what it played last (it plays that unheard)
+            known = [self.namespace.get(str(n)) for n in names]
+            played = [p for p in known if getattr(p, "synthdef", "") is not None]  # None: never
+            attrs = [dict(getattr(p, "attr", {}) or {}) for p in played if p is not None]
+            cycles = [player_cycle(a) for a in attrs if a]
+            if cycles and all(c is not None for c in cycles):
+                cycle = lcm_beats(*cycles)
+            longest = max((c for c in cycles if c is not None), default=None)
+        except Exception as exc:  # only a suggestion
+            self.report(exc)
+        on_names = [p["name"] for p in players if p["playing"]] or [str(n) for n in names]
+        target = folder_for(path, self.root, self.nonalpha) / file_name(
+            filename or "-".join(on_names) or "bounce", on_names
+        )
+        hint = cycle_hint(", ".join(on_names), cycle, float(dur), bar) if dur else ""
+        return {
+            "players": players,
+            "bar": bar,
+            "cycle": float(cycle) if cycle is not None else None,
+            "fits": fitting_dur(cycle, bar, bar, longest),
+            "hint": hint.removeprefix("bounce: "),
+            "target": str(target),
+            "exists": target.is_file(),
+            "busy": self.busy,
+        }
+
+    def start(self, names: list[str], dur: float, filename: str | None = None,
+              path: str | None = None, code: dict[str, str] | None = None,
+              copy: bool = False) -> str:  # fmt: skip
+        """The bounce window's *bounce*: as `bounce(…)` in code, by name. A
+        player that does not play but has its line in `code` is bounced from
+        a hidden copy (COPY + its name) that plays that line where nobody
+        hears it and stops after the bounce: the player itself, the hall and
+        everything that plays stay as they are. With `copy`, every player is
+        (its line as written, not as it sounds now)."""
+        if self.busy:
+            raise RuntimeError("bounce: one at a time")
+        players = self._players_named(names)
+        stopped = [p for p in players if copy or getattr(p, "isplaying", True) is False]
+        if stopped:
+            copies = self._start_copies(stopped, code or {})
+            players = [copies.get(id(p), p) for p in players]
+        try:
+            return self(*players, dur=dur, filename=filename, path=path)
+        except Exception:
+            self._stop_started()
+            raise
+
+    def _start_copies(self, players: list[Any], code: dict[str, str]) -> dict[int, Any]:
+        """{id(player): its hidden copy, playing its line unheard}."""
+        names = [str(getattr(p, "id", "")) for p in players]
+        without = [n for n in names if not code.get(n)]
+        if without:
+            raise ValueError(f"bounce: {', '.join(without)} not playing")
+        if self.run_code is None or self.silence is None:
+            raise RuntimeError("bounce: cannot play stopped players unheard here")
+        if self.silent_bus is None:  # a pair nobody reads, below the tap's
+            server = self.server
+            if self.bus is None:
+                server.max_busses -= 2
+                self.bus = int(server.max_busses)
+            server.max_busses -= 2
+            self.silent_bus = int(server.max_busses)
+        hidden = [COPY + n for n in names]
+        if not self.silence(hidden, self.silent_bus):
+            raise RuntimeError("bounce: the engine's synths are not ready, try again")
+        copies: dict[int, Any] = {}
+        for player, name, copy in zip(players, names, hidden, strict=True):
+            line = copy_line(code[name], name, copy)
+            if line is None:
+                self.silence(hidden, None)
+                raise ValueError(f"bounce: {name}: its line does not start it")
+            found = self.namespace.get(copy)
+            if found is None:
+                found = self.namespace[copy] = self.namespace["Player"](copy)
+            self.started.append(found)
+            self.labels[id(found)] = name
+            error = self.run_code(line)
+            if error:
+                self._stop_started()
+                message = error.get("message") if isinstance(error, dict) else error
+                raise ValueError(f"bounce: {name}: {message}")
+            copies[id(player)] = found
+        self.log(f"bounce: {', '.join(names)} play unheard for the bounce", "normal")
+        return copies
+
+    def _stop_started(self) -> None:
+        """The hidden copies stop and go back to being heard (for next time)."""
+        started, self.started = self.started, []
+        for player in started:
+            try:
+                player.stop()
+            except Exception as exc:
+                self.report(exc)
+            self.labels.pop(id(player), None)
+        if started and self.silence is not None:
+            self.silence([str(getattr(p, "id", "")) for p in started], None)
+
+    def cancel(self) -> bool:
+        """Stop the bounce under way: no file is written."""
+        if not self.busy:
+            return False
+        self._cancel.set()
+        return True
+
+    def _wait(self, until: float) -> bool:
+        """Sleep until the time `until`; False if the bounce was cancelled."""
+        return not self._cancel.wait(max(0.0, until - time.time()))
+
     # --- bounce() ---
 
     def __call__(self, *players: Any, dur: float = 4, filename: str | None = None,
@@ -604,7 +802,8 @@ class Bouncer:
             raise RuntimeError("bounce: one at a time")
         if not float(dur) > 0:
             raise ValueError("bounce: dur in beats, more than 0")
-        names = [str(getattr(p, "id", None) or "player") for p in targets]
+        names = [self.labels.get(id(p)) or str(getattr(p, "id", None) or "player")
+                 for p in targets]  # fmt: skip
         pairs = zip(targets, names, strict=True)
         stopped = [name for p, name in pairs if getattr(p, "isplaying", True) is False]
         if stopped:  # it would be silence, written over a good file
@@ -616,6 +815,7 @@ class Bouncer:
             self.bus = int(server.max_busses)
         cycle = self._cycle_hint(targets, ", ".join(names), float(dur))
         self.busy = True
+        self._cancel.clear()
         args = (float(dur), targets, target, ", ".join(names), cycle)
         import threading
 
@@ -654,6 +854,7 @@ class Bouncer:
         self.taps = 0
         self.tapping = {id(p) for p in targets}
         self.log(f"bounce: {names}, {beats:g} beats from beat {start:g}", "normal")
+        self._tell("waiting", start=start, beats=beats, bpm=bpm, names=names)
         return bpm, at
 
     def _run(
@@ -670,12 +871,16 @@ class Bouncer:
         try:
             sclang_pipe.QUIET_NAMES.add(TAP)  # its questions stay out of the log
             probe = synthcheck.Probe(str(server.addr), int(server.port))
-            if not self.defs_ready(probe):
-                self.log("bounce: its synths are not on the server, try again", "normal")
+            ready = self.defs_ready(probe)
+            if ready is None:
+                self._failed("SuperCollider does not answer: restart the engine")
+                return
+            if not ready:
+                self._failed("its synths are not on the server, try again")
                 return
             rate = scsynth.sample_rate()
             if rate is None:
-                self.log("bounce: SuperCollider does not answer", "normal")
+                self._failed("SuperCollider does not answer")
                 return
             bpm, at = self._start(targets, names, beats, cycle)
             frames = frames_for(beats, bpm, rate)
@@ -683,27 +888,36 @@ class Bouncer:
             samples._buffers[buf] = object()  # Renardo leaves it alone
             scsynth.send(message("/b_alloc", buf, frames, 2))
             if not scsynth.synced() or time.time() > at - 0.02:
-                self.log("bounce: too late for the bar, try again", "normal")
+                self._failed("too late for the bar, try again")
                 return
-            record = message("/s_new", RECORD, RECORD_NODE, 1, 0, "in", self.bus, "buf", buf)
+            record = message(
+                "/s_new", RECORD, RECORD_NODE, 1, 0, "in", self.bus, "buf", buf, "run", 1
+            )
             scsynth.send(bundle(at, record))
-            time.sleep(max(0.0, at + frames / rate + AFTER_SECONDS - time.time()))
+            if not self._wait(at + frames / rate + AFTER_SECONDS):
+                self._stop_recording(scsynth, at)
+                self.log(f"bounce: {names} cancelled, {target.name} not written", "normal")
+                self._tell("cancelled", path=str(target))
+                return
             if self.taps == 0:  # silence: a file there stays as it is
                 self.log(f"bounce: {names} played nothing, {target.name} not written", "normal")
+                self._tell("silent", path=str(target))
                 return
             target.parent.mkdir(parents=True, exist_ok=True)
             write = message("/b_write", buf, str(target), "wav", "int24", frames, 0, 0)
             answer = scsynth.ask(write, _about("/b_write"), 10.0)
             if answer[:2] != ["/done", "/b_write"] or not target.is_file():
-                self.log(f"bounce: not written ({' '.join(map(str, answer)) or 'no answer'})")
+                self._failed(f"not written ({' '.join(map(str, answer)) or 'no answer'})")
                 return
             if str(target) in samples._fn_to_buf:  # played before: the new one from now on
                 samples._allocateAndLoad(str(target), force=True)
             self.log(f"bounce: {names} -> {target} ({frames / rate:.3f} s)", "normal")
+            self._tell("done", path=str(target), seconds=frames / rate)
         except Exception as exc:
-            self.log(f"bounce: failed: {exc!r}", "normal")
+            self._failed(f"failed: {exc!r}")
         finally:
             self.tapping = set()
+            self._stop_started()
             if buf is not None:
                 try:
                     scsynth.send(message("/b_free", buf))
@@ -713,6 +927,17 @@ class Bouncer:
             if probe is not None:
                 probe.close()
             self.busy = False
+
+    def _failed(self, reason: str) -> None:
+        self.log(f"bounce: {reason}", "normal")
+        self._tell("failed", reason=reason)
+
+    def _stop_recording(self, scsynth: Server, at: float) -> None:
+        """Cancelled: the recording synth goes, also one still to come at `at`."""
+        scsynth.send(message("/n_free", RECORD_NODE))
+        if time.time() < at + 0.05:
+            time.sleep(max(0.0, at + 0.05 - time.time()))
+            scsynth.send(message("/n_free", RECORD_NODE))
 
 
 # --- the browser's view ------------------------------------------------------------------

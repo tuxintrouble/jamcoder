@@ -32,6 +32,7 @@ ON_TOP = {
     "piano": "piano roll",
     "fifths": "circle of fifths",
     "record": "recording",
+    "bounce": "bounce",
     "browser": "browser",
     "osc": "OSC stream",
     "views": "views",
@@ -39,6 +40,7 @@ ON_TOP = {
 IDLE_LEVELS = ("dark", "dim", "medium", "bright")  # a waiting clip's pad (launch_grid.IDLE)
 DEFAULTS = {
     "name": "",
+    "bounce_path": "loops",  # where the bounce window puts the next file
     "session_ask": True,
     "session_port": DEFAULT_PORT,
     "complete_after": AUTO_CHARS,

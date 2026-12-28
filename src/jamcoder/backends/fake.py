@@ -187,6 +187,8 @@ class FakeBackend(Backend):
         self.phases: dict[str, float] = {}  # player -> the beat it counts from
         self.joined: set[str] = set()  # players started at once, in step (a looped take)
         self.metronome_on = False
+        self._bouncing: dict | None = None  # the bounce under way
+        self.bounced: set[str] = set()  # files bounced
         self.arranger = arrange.Arranger(
             lambda: types.SimpleNamespace(meter=(4, 4)),
             self._plan,
@@ -726,6 +728,59 @@ class FakeBackend(Backend):
         self._loop = {"sample": sample, "beats": beats, "start": start, "end": start + beats}
         self._loop_tell("armed")
 
+    def bounce(self, action: str, on_done=None, **how) -> None:
+        """As the agent's bouncer, on the fake clock: a playing player is
+        "recorded" from the bar after next; the file is only named."""
+
+        def answer(data: dict) -> None:
+            if on_done is not None:
+                self.post("call", {"fn": on_done, "arg": data})
+
+        if action == "cancel":
+            busy = self._bouncing is not None
+            if busy:
+                self.post("bounce", {"state": "cancelled", "path": self._bouncing["path"]})
+                self._bouncing = None
+            answer({"cancelled": busy})
+            return
+        names = [str(n) for n in how.get("players") or []]
+        playing = [n for n in names if n in self.players]
+        given = str(how.get("path") or "").strip()
+        name = str(how.get("filename") or "-".join(playing) or "bounce")
+        root = given.rstrip("/") if given.startswith("/") else (
+            f"{self.sample_pack() or '/fake/samples'}/{given.strip('/')}".rstrip("/")
+        )  # fmt: skip
+        target = f"{root}/{name}.wav"
+        if action == "plan":
+            answer({"players": [{"name": n, "playing": n in self.players} for n in names],
+                    "bar": float(BEATS_PER_BAR), "cycle": None, "fits": None, "hint": "",
+                    "target": target, "exists": target in self.bounced,
+                    "busy": self._bouncing is not None})  # fmt: skip
+            return
+        if self._bouncing is not None:
+            answer({"error": "bounce: one at a time"})
+            return
+        code = how.get("code") or {}
+        stopped = [n for n in names if n not in self.players and not code.get(n)]
+        if not names or stopped:
+            answer({"error": f"bounce: {', '.join(stopped) or 'which players?'} not playing"})
+            return
+        beats = float(how.get("dur") or 4)
+        start = (int(self.beat() // BEATS_PER_BAR) + 2) * BEATS_PER_BAR  # the bar after next
+        self._bouncing = {"path": target, "start": start, "beats": beats}
+        self.post("bounce", {"state": "waiting", "start": start, "beats": beats,
+                             "bpm": self.bpm, "names": ", ".join(names)})  # fmt: skip
+        answer({"path": target})
+
+    def bounce_beat(self, beat: float) -> None:
+        """The bounce under way is written once its beats have passed."""
+        job = self._bouncing
+        if job is not None and beat >= job["start"] + job["beats"]:
+            self._bouncing = None
+            self.bounced.add(job["path"])
+            seconds = job["beats"] * 60.0 / self.bpm
+            self.post("bounce", {"state": "done", "path": job["path"], "seconds": seconds})
+
     def _loop_tell(self, state: str) -> None:
         take = self._loop
         take["state"] = state
@@ -858,6 +913,7 @@ class FakeBackend(Backend):
                 self.post(name, payload)
             self.run_planned(self.beat())
             self._loop_beat(self.beat())
+            self.bounce_beat(self.beat())
             self.record_due(self.beat())
             beat += 1
             time.sleep(60.0 / self.bpm)

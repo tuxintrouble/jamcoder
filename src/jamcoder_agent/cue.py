@@ -63,6 +63,7 @@ class Cue:
         self.schedule_bar = schedule_bar
         self.on_input = on_input
         self.names: set[str] = set()  # cued now
+        self.silent: dict[str, int] = {}  # players heard by nobody: their notes' out bus
         self.seen: set[str] = set()  # cued players seen playing
         self.out = DEFAULT_OUT
         self.volume = 1.0
@@ -87,10 +88,12 @@ class Cue:
                 local.name = before
 
         def get_exit_node(node, bus, group_id, packet):
-            if self.ready and self.cued(getattr(local, "name", None)):
+            name = getattr(local, "name", None)
+            if self.ready and self.cued(name):
                 try:
                     made, last = exit_node(node, bus, group_id, packet)
-                    return self._exit(made, last, bus, group_id, packet)
+                    out = self.silent.get(name, self.out) if name is not None else self.out
+                    return self._exit(made, last, bus, group_id, packet, out)
                 except Exception as exc:  # the note sounds anyway, in the hall
                     self.report(exc)
             return exit_node(node, bus, group_id, packet)
@@ -117,27 +120,45 @@ class Cue:
         names = self.names
         return name is not None and (
             name in names
+            or name in self.silent
             or (name == LIVE and INPUT in names)
             or (name == PREVIEW and PREVIEWS in names)
         )
 
-    def _exit(self, made: Any, node: int, bus: int, group_id: int, packet: dict) -> tuple[Any, int]:
-        """The exit Renardo (or a hook before) `made`, to the cue pair:
-        Renardo's makeSound becomes the cue's, another gets the `out`."""
+    def _exit(
+        self, made: Any, node: int, bus: int, group_id: int, packet: dict, out: int | None = None
+    ) -> tuple[Any, int]:
+        """The exit Renardo (or a hook before) `made`, to the cue pair (or
+        `out`): Renardo's makeSound becomes the cue's, another gets the `out`."""
+        out = self.out if out is None else out
         if self.message_class is None:
             from renardo_lib.OSC3 import OSCMessage
 
             self.message_class = OSCMessage
         args = list(made.values()) if hasattr(made, "values") else list(made)[1:]
         if args and args[0] == "makeSound":
-            args = exit_args(node, bus, group_id, packet, self.out)
+            args = exit_args(node, bus, group_id, packet, out)
         else:
-            args = [*args, "out", int(self.out)]
+            args = [*args, "out", int(out)]
         msg = self.message_class("/s_new")
         msg.append(args)
         return msg, node
 
     # --- from the IDE ------------------------------------------------------------------
+
+    def silence(self, names: list[str], out: int | None) -> bool:
+        """Players whose notes go to the bus `out`, which nobody hears (a
+        bounce of players that were not playing), or back (`out` None).
+        False if that cannot be done: the defs are not on the server."""
+        with self._lock:
+            if out is not None and not self.ready:
+                return False
+            for name in names:
+                if out is None:
+                    self.silent.pop(name, None)
+                else:
+                    self.silent[name] = int(out)
+        return True
 
     def set(self, name: str, on: bool, playing: bool) -> None:
         """Cue `name` or take it back to the hall: at the next bar if it
