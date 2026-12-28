@@ -82,7 +82,7 @@ Show your code with camera, video and messages on the projector, record the show
 
 **Live Coding Music with Renardo and JamCoder** is a complete, free handbook, suitable for beginners: from the first beat through sound design, harmony and recipes for techno, ambient, trance, jungle and synthwave to your own set on stage. No knowledge of programming or music theory needed.
 
-<p align="center"><a href="docs/pdf/Learn-Live-Coding-3.0.pdf"><img src="docs/images/cover_en.png" width="240" alt="Cover: Live Coding Music with Renardo and JamCoder"></a>&nbsp;&nbsp;&nbsp;<a href="docs/pdf/Lerne-Live-Coding-3.0.pdf"><img src="docs/images/cover_de.png" width="240" alt="Cover of the German edition"></a></p>
+<p align="center"><a href="docs/pdf/Learn-Live-Coding-3.0.pdf"><img src="docs/images/cover_en.png" width="140" alt="Cover: Live Coding Music with Renardo and JamCoder"></a>&nbsp;&nbsp;<a href="docs/pdf/Lerne-Live-Coding-3.0.pdf"><img src="docs/images/cover_de.png" width="140" alt="Cover of the German edition"></a></p>
 
 **[Read it in English (PDF)](docs/pdf/Learn-Live-Coding-3.0.pdf)** · **[Auf Deutsch lesen (PDF)](docs/pdf/Lerne-Live-Coding-3.0.pdf)**
 
