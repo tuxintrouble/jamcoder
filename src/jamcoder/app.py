@@ -47,8 +47,9 @@ from . import (
 from . import theme as themes
 from .about import HOME, AboutDialog
 from .app_arp import ArpPart
+from .app_audition import AuditionPart
 from .app_beat import BeatEditorPart
-from .app_commands import PANIC_KEYS, CommandsPart
+from .app_commands import GLOBAL_LABELS, PANIC_KEYS, CommandsPart
 from .app_fifths import FifthsPart
 from .app_files import FilesPart
 from .app_fixed import FixedViewPart
@@ -68,7 +69,7 @@ from .browser import Browser
 from .documents import Document
 from .editor import EditorTab
 from .keyboard_window import KeyboardWindow
-from .keys import breaking
+from .keys import breaking, caps_safe
 from .language import PlayerLine
 from .looper_window import fx_problem
 from .meters import Meter
@@ -82,7 +83,7 @@ from .settings_dialog import on_top as on_top_setting
 from .setup_window import SetupDialog
 from .theme import FONT_FAMILY, UI_FONT_FAMILY, UI_FONT_SIZE, blend
 from .tkindex import at
-from .toolbar import Toolbar
+from .toolbar import ON, Toolbar
 from .view_style import HEAD_FONT, VALUE_FONT
 from .widgets import Tooltip, hover_ring
 
@@ -171,6 +172,9 @@ ON_TOP_WINDOWS = {
 }
 
 
+FREE_LETTERS = "xyz"  # Ctrl+Alt with these does nothing (see _panel_keys)
+
+
 class App(
     SessionPart,
     PanelPart,
@@ -184,6 +188,7 @@ class App(
     BeatEditorPart,
     PianoRollPart,
     FifthsPart,
+    AuditionPart,
     CommandsPart,
     FilesPart,
     PalettesPart,
@@ -611,15 +616,16 @@ class App(
         panic.bind("<Button-1>", lambda e: self.panic())
         self.panic_button = panic
         # the toolbar: tools after the tab list, actions beside panic (toolbar.py)
-        tools = tk.Frame(toolbar, bg=theme["panel"])
-        tools.pack(side=tk.LEFT, padx=(2, 0))
+        # packed first, so a narrow window cuts the tools, never stop and panic
         actions = tk.Frame(toolbar, bg=theme["panel"])
         actions.pack(side=tk.RIGHT, padx=(0, 2))
+        tools = tk.Frame(toolbar, bg=theme["panel"])
+        tools.pack(side=tk.LEFT, padx=(2, 0))
         self.tools_row = Toolbar(tools, actions, theme, ui_font, self.settings,
                                  self._toolbar_commands)  # fmt: skip
         self.tools_row.on_hide = self.set_toolbar
         self._mark_visuals()
-        self.tools_row.mark("metronome", "knob" if self.metronome_on else None)
+        self.tools_row.mark("metronome", ON if self.metronome_on else None)
         toolbar.bind("<Button-3>", self.tools_row.menu)
         self.status_load = tk.StringVar(value="")  # the whole load as text, a tooltip
         self.meters = {}
@@ -633,6 +639,8 @@ class App(
             self.meters[name] = meter
         self.load_labels = [m.label for m in self.meters.values()]
         toolbar.bind("<Configure>", lambda e: self._fit_meters(e.width))
+        for row in (tools, actions):  # buttons added or taken away: the meters again
+            row.bind("<Configure>", lambda e: self._fit_meters(toolbar.winfo_width()), add=True)
 
         # the status bar: one line. At the left recording, MIDI and the
         # keyboard; at the right the message, the clock, session and connection
@@ -1040,7 +1048,7 @@ class App(
         """The toolbar's button: lit while they are on, amber while they pause."""
         colour = None
         if self.visuals.get():
-            colour = "warn" if self.relief.paused else "knob"
+            colour = "warn" if self.relief.paused else ON
         self.tools_row.mark("visuals", colour, self.relief.reason if colour else "")
 
     def _relieve(self) -> None:
@@ -1077,8 +1085,8 @@ class App(
 
     def _panel_keys(self) -> list[tuple[str, Callable]]:
         """F4, Shift+F4, F6 to F9, Shift+F6, Shift+F7, Shift+F9, F11 and Shift+F11 work everywhere:
-        window, editor, log and the views."""
-        return [
+        window, editor, log and the views (Caps Lock or not: keys.caps_safe)."""
+        found = [
             ("<F4>", self.toggle_console),
             ("<Shift-F4>", self.toggle_osc),
             ("<F6>", lambda: self.toggle_view("mixer")),
@@ -1101,17 +1109,43 @@ class App(
             # the sound stops from every window (the piano roll's too)
             ("<Control-period>", self.stop_all),
             *((key, self.panic) for key in PANIC_KEYS),
-            ("<Control-F10>", self.restart_players),
+            # KDE has Ctrl+F10 (all windows): Ctrl+Shift+F10, beside F10's player keys
+            ("<Control-Shift-F10>", self.restart_players),
             ("<F12>", self.toggle_metronome),
         ] + [
-            (f"<Control-Alt-{case(key)}>", command)
-            for key, command in self._letter_keys()
-            for case in (str.lower, str.upper)  # Caps Lock too
+            # a free Ctrl+Alt letter falls back to Ctrl+letter in Tk (W closed
+            # the tab, X cut): it does nothing
+            (f"<Control-Alt-{key}>", lambda: None) for key in FREE_LETTERS
+        ] + [
+            (f"<Control-Alt-{key}>", command) for key, command in self._letter_keys()
         ] + [
             (f"<Control-Key-{n}>", lambda n=n: self.select_tab(n)) for n in range(1, 10)
         ] + [
             (f"<Alt-Key-{n % 10}>", lambda n=n: self.launch(n)) for n in range(1, 11)
         ]  # fmt: skip
+        found += self._global_menu_keys()
+        return [(each, command) for sequence, command in found for each in caps_safe(sequence)]
+
+    def _global_menu_keys(self) -> list[tuple[str, Callable]]:
+        """The keys of the menu entries that are not about the text at the
+        cursor (save, commands, browser …): they work in every window too."""
+
+        def walk(entries: list):
+            for entry in entries:
+                if entry is None:
+                    continue
+                if len(entry) == 2:  # a submenu
+                    yield from walk(entry[1])
+                elif entry[0] in GLOBAL_LABELS:
+                    yield from ((sequence, entry[3]) for sequence in entry[2])
+
+        return [key for _title, entries in self._commands() for key in walk(entries)]
+
+    def window_keys(self, *widgets: tk.Misc) -> None:
+        """The keys that work everywhere (`_panel_keys`), on a window of its own."""
+        for widget in widgets:
+            for sequence, command in self._panel_keys():
+                widget.bind(sequence, breaking(command))
 
     def _letter_keys(self) -> list[tuple[str, Callable]]:
         """Ctrl+Alt and a telling letter, beside the F keys (as in Ableton);
@@ -1130,6 +1164,11 @@ class App(
             ("d", self.open_beat_editor),  # drums
             ("i", self.open_piano_roll),  # instrument
             ("u", self.toggle_visuals),
+            ("a", lambda: self.toggle_view("sequence")),  # arrangement
+            ("f", self.open_fifths),  # the circle of fifths
+            ("q", self.open_fifths),  # Quintenzirkel, as it was
+            ("w", self.open_sample_editor),  # the waveform
+            ("h", self.try_synths),  # hear other sounds on the line
         ]
 
     def _iso_left_tab(self) -> list[str]:
@@ -1459,6 +1498,8 @@ class App(
         return True
 
     def tab_escape(self, tab: EditorTab) -> None:
+        if self.sound_trial_key(tab, "Escape"):
+            return
         if self._learning is tab or self._learning in ("master", "arp"):
             self._learning = None
             self.backend.controller_learn(None, self._controller_name or None)
@@ -1494,7 +1535,12 @@ class App(
         else:
             show()
 
-    def _run_block(self, tab: EditorTab, block: Block, quantize: str = "now", flash=True) -> None:
+    def _run_block(
+        self, tab: EditorTab, block: Block, quantize: str = "now", flash=True, source=None
+    ) -> None:
+        """Run `block` of `tab`; `source`: the code that runs in its place
+        (a scene's after with the scene's players), the block's own text
+        stays in its history."""
         if tab.plain:
             self.say(f"{tab.document.name}: text, nothing runs")
             return
@@ -1505,7 +1551,11 @@ class App(
             if not self.link.is_host:  # the host has the sound: it runs the block
                 tab.flush_local()  # what was typed last goes before it
                 ids = [self._slider_id(tab, i) for i in tab.slider_ids(*lines.values())]
-                code = self.backend.language.with_slider_ids(block.code, ids) if ids else block.code
+                code = (
+                    self.backend.language.with_slider_ids(source or block.code, ids)
+                    if ids
+                    else (source or block.code)
+                )
                 private = tab is not self.session_tab  # the others do not have this text
                 ref = self._run_away(tab, block, quantize) if private else 0
                 self.link.send(
@@ -1524,7 +1574,11 @@ class App(
                 self.projection.flash(block.first_line, block.last_line)
         tab.history.add(block.code)
         ids = tab.slider_ids(block.first_line, block.last_line)
-        code = self.backend.language.with_slider_ids(block.code, ids) if ids else block.code
+        code = (
+            self.backend.language.with_slider_ids(source or block.code, ids)
+            if ids
+            else (source or block.code)
+        )
         self._play_block(
             tab, block, code, quantize,
             lambda mark, result: self._exec_done(tab, block, mark, quantize, result),
@@ -1656,7 +1710,7 @@ class App(
                     window.show_step(None)
 
     def restart_players(self) -> None:
-        """Ctrl+F10: the players that played before the last stop all or
+        """Ctrl+Shift+F10: the players that played before the last stop all or
         panic start again at the bar, with their last `>>`."""
 
         def done(names: list[str]) -> None:
@@ -1863,7 +1917,7 @@ class App(
     def _metronome(self, on: bool) -> None:
         self.metronome_on = on
         if getattr(self, "tools_row", None) is not None:
-            self.tools_row.mark("metronome", "knob" if on else None)
+            self.tools_row.mark("metronome", ON if on else None)
 
     def toggle_recording(self) -> None:
         """Start recording the keyboard from the next bar, or stop it. The

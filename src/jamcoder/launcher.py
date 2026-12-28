@@ -68,6 +68,7 @@ CODE = ""  # the name of the column for blocks without players
 GAP = "-"  # a column nothing is bound to (no player has this name)
 LABEL_CHARS = 16
 _AT_ONCE = re.compile(r"\bonce\([^#\n]*\bnow\s*=\s*True")
+_AFTER = re.compile(r"(?<![\w.])after\s*\(")
 _GROUP = re.compile(r"\s*([A-Za-z_]\w*)\s*=\s*Group\(([^)]*)\)")
 
 
@@ -108,6 +109,19 @@ class Clip:
     colour: str = ""
     number: int | None = None
     more: tuple[tuple[int, int], ...] = ()  # a group's pad in a scene: its other blocks
+    # a block of several players: (player, colour, label) of marks on its lines
+    lines: tuple[tuple[str, str, str], ...] = ()
+    cut: bool = False  # a lower block of the scene took some of its players' pads
+
+    @property
+    def split(self) -> bool:
+        """Its pads start only their own player's lines: a block of several
+        players (in several columns, or some taken by a lower block)."""
+        return len(self.span) > 1 or self.cut
+
+    def line_mark(self, player: str) -> tuple[str, str]:
+        """(colour, label) a mark on `player`'s line gives its pad, or ("", "")."""
+        return next(((c, label) for p, c, label in self.lines if p == player), ("", ""))
 
     @property
     def blocks(self) -> tuple[tuple[int, int], ...]:
@@ -126,6 +140,16 @@ class Grid:
     # column -> players of other columns whose block lies here (`@column,row`):
     # its stop button stops them too
     guests: dict[int, tuple[str, ...]] = field(default_factory=dict)
+    # row -> (first, last line) of the scene's own after: a block of its own
+    # under the heading with an after and no players; it runs with the scene
+    scene_afters: dict[int, tuple[int, int]] = field(default_factory=dict)
+    # row -> the colour of its heading (`# [scene drop red]`): every pad of it
+    scene_colours: dict[int, str] = field(default_factory=dict)
+    # row -> (first, last, players) of every block of the scene, from the top:
+    # the scene button runs them all, also those a lower block took the pads of
+    scene_blocks: dict[int, tuple[tuple[int, int, tuple[str, ...]], ...]] = field(
+        default_factory=dict
+    )
 
     def players_of(self, column: int) -> tuple[str, ...]:
         """The players a column stands for: its player, a group's members,
@@ -351,6 +375,38 @@ def scene_keeps(text: str) -> dict[int, frozenset[str]]:
     return {r: frozenset(names) for r, names in out.items()}
 
 
+def _line_only(mark: Mark) -> bool:
+    """A mark of colour and label only: on a player's line in a block of
+    several players it is that player's pad's, not the block's."""
+    return (mark.number is None and mark.column is None and mark.row is None
+            and not (mark.skip or mark.skip_names or mark.region or mark.strip
+                     or mark.scene or mark.keep))  # fmt: skip
+
+
+def _statement_lines(block, players, names) -> dict[int, str]:
+    """{line: player} of the players' statements in `block`."""
+    out = {}
+    for p in players:
+        if p.name in names and block.first_line <= p.line <= block.last_line:
+            for n in range(p.line, getattr(p, "end_line", p.line) + 1):
+                out[n] = p.name
+    return out
+
+
+def _line_marks(text: str, block, players, names) -> tuple[tuple[str, str, str], ...]:
+    """(player, colour, label) of the marks on the players' lines of a block
+    of several players."""
+    if len(names) < 2:
+        return ()
+    lines = text.split("\n")
+    found: dict[str, tuple[str, str, str]] = {}
+    for n, player in _statement_lines(block, players, names).items():
+        mark = parse_mark(lines[n - 1])
+        if mark is not None and _line_only(mark) and player not in found:
+            found[player] = (player, mark.colour, mark.label)
+    return tuple(found.values())
+
+
 def _blocks(text: str, players) -> list[_Marked]:
     """Every block with its first mark (a scene heading is none), its
     players and its scene, from the top."""
@@ -361,12 +417,6 @@ def _blocks(text: str, players) -> list[_Marked]:
         block = find_block(text, start)
         if block is None:
             continue
-        mark, mark_line = None, 0
-        for n in range(block.first_line, block.last_line + 1):
-            found = parse_mark(lines[n - 1])
-            if found is not None and not found.scene and not found.keep:
-                mark, mark_line = found, n
-                break
         names = tuple(
             dict.fromkeys(
                 p.name
@@ -374,6 +424,16 @@ def _blocks(text: str, players) -> list[_Marked]:
                 if block.first_line <= p.line <= block.last_line
             )
         )
+        own = _statement_lines(block, players, names) if len(names) > 1 else {}
+        mark, mark_line = None, 0
+        for n in range(block.first_line, block.last_line + 1):
+            found = parse_mark(lines[n - 1])
+            if found is None or found.scene or found.keep:
+                continue
+            if n in own and _line_only(found):  # that player's pad's (Clip.lines)
+                continue
+            mark, mark_line = found, n
+            break
         scene = sum(1 for line in headings if line <= block.last_line)
         out.append(_Marked(block, mark, mark_line, names, scene=scene))
     return out
@@ -449,8 +509,11 @@ def _place(items: list[_Marked], columns: list[str]) -> list[tuple[_Marked, int,
     if any(item.scene for item in items):  # scenes: their row; the lower block wins
         for item in reversed(rest):
             span = span_of(item)
-            if item.scene and all((c, item.scene) not in taken for c in span):
+            free = tuple(c for c in span if (c, item.scene) not in taken)
+            if item.scene and free == span:
                 take(item, item.scene, span)
+            elif item.scene and free and len(span) > 1:  # the others' pads stay
+                take(item, item.scene, free)
             elif item.scene:
                 _join(placed, item, span)
         return placed
@@ -504,6 +567,44 @@ def _on_controller(text: str, players, fixed: dict) -> list[_Marked]:
             continue
         columns = tuple(dict.fromkeys(folded.get(p, p) for p in kept))
         out.append(_Marked(block, mark, item.mark_line, kept, columns, item.scene))
+    return out
+
+
+def has_after(code: str) -> bool:
+    """`after(…)` in the code, not in a comment."""
+    return any(
+        _AFTER.search(line if (at := comment_start(line)) is None else line[:at])
+        for line in code.split("\n")
+    )
+
+
+def with_scene_players(code: str, players) -> str:
+    """A scene's own after, told the scene's players: `after(bars=8)` →
+    `after(scene_players=["d1", "b1"], bars=8)` (the agent counts them)."""
+    names = ", ".join(f'"{p}"' for p in players)
+    out = []
+    for line in code.split("\n"):
+        at = comment_start(line)
+        head, tail = (line, "") if at is None else (line[:at], line[at:])
+        out.append(_AFTER.sub(lambda m: f"{m.group(0)}scene_players=[{names}], ", head) + tail)
+    return "\n".join(out)
+
+
+def _scene_afters(text: str, players) -> dict[int, tuple[int, int]]:
+    """{row: (first, last line)} of the blocks with an `after` and no
+    players under a scene heading (the last in a scene counts)."""
+    if not scenes(text):
+        return {}
+    _names, ranges = skipped(text)
+    out = {}
+    for item in _blocks(text, players):
+        block = item.block
+        if not item.scene or item.players or item.mark is not None:
+            continue
+        if any(a <= block.first_line and block.last_line <= b for a, b in ranges):
+            continue
+        if has_after(block.code):
+            out[item.scene] = (block.first_line, block.last_line)
     return out
 
 
@@ -618,6 +719,16 @@ def grid(text: str, players=(), fixed: dict | None = None) -> Grid:
     placed = _place(items, columns)
     widest = max((max(span) for _i, _r, span in placed), default=0)
     columns += [CODE] * (widest - len(columns))  # a fixed place right of the last column
+    found = groups(text)
+
+    def in_span(item: _Marked, span: tuple[int, ...]) -> tuple[str, ...]:
+        """The players of `item` whose column is in `span` (all, if it has its own)."""
+        if len(span) >= len(set(item.columns)) or (item.mark and item.mark.column):
+            return item.players
+        names = {columns[c - 1] for c in span}
+        members = {p for n in names for p in found.get(n, (0, ()))[1]}
+        return tuple(p for p in item.players if p in names or p in members)
+
     clips = [
         Clip(
             span[0],
@@ -626,15 +737,16 @@ def grid(text: str, players=(), fixed: dict | None = None) -> Grid:
             item.block.first_line,
             item.block.last_line,
             _clip_label(item),
-            item.players,
+            in_span(item, span),
             next((mark.colour for mark in _marks(item) if mark.colour), ""),
             next((mark.number for mark in _marks(item) if mark.number), None),
             tuple((part.block.first_line, part.block.last_line) for part in item.more),
+            _line_marks(text, item.block, players, item.players),
+            in_span(item, span) != item.players,
         )
         for item, row, span in placed
     ]
     clips.sort(key=lambda c: (c.row, c.column))
-    found = groups(text)
     members = {name: found[name][1] for name in columns if name in found}
     headings = scenes(text)
     names = {row: name for row, (_line, name, _c) in enumerate(headings, start=1) if name}
@@ -646,7 +758,27 @@ def grid(text: str, players=(), fixed: dict | None = None) -> Grid:
             new = [p for p in item.players if p not in own and p not in guests.get(column, ())]
             if new:
                 guests[column] = guests.get(column, ()) + tuple(new)
-    return Grid(columns, clips, members, names, bool(headings), scene_keeps(text), guests)
+    tints = {row: c for row, (_line, _name, c) in enumerate(headings, start=1) if c}
+    return Grid(columns, clips, members, names, bool(headings), scene_keeps(text), guests,
+                _scene_afters(text, players), tints, _scene_blocks(marked, placed))  # fmt: skip
+
+
+def _scene_blocks(marked: list[_Marked], placed) -> dict:
+    """{row: (first, last, players) of its blocks from the top}: those placed
+    in the row, and the scene's blocks that got no pad (a lower block of the
+    same players took them)."""
+    out: dict[int, list] = {}
+    where = {item.block.first_line: row for item, row, _span in placed}
+    for item, row, _span in placed:
+        for part in (item, *item.more):
+            where.setdefault(part.block.first_line, row)
+    for item in marked:
+        row = where.get(item.block.first_line, item.scene if item.scene else 0)
+        if row and (item.scene or item.block.first_line in where):
+            out.setdefault(row, []).append(
+                (item.block.first_line, item.block.last_line, item.players)
+            )
+    return {row: tuple(sorted(found)) for row, found in out.items()}
 
 
 def running(slot, states: dict) -> list[str]:
@@ -685,6 +817,36 @@ def state(slot, states: dict, pending: bool = False, error: bool = False) -> str
     if any((states.get(name) or {}).get("stopping") for name in on):
         return "stopping"
     return "playing" if len(on) == len(slot.players) else "partly"
+
+
+def pad_players(grid: Grid, clip: Clip, column: int) -> tuple[str, ...]:
+    """The players of `clip` whose pad is in `column` (a block of several
+    players has a pad in each of their columns)."""
+    own = set(grid.players_of(column))
+    return tuple(p for p in clip.players if p in own) or clip.players
+
+
+def pad_part(grid: Grid, clip: Clip, column: int, text: str, players) -> Clip:
+    """What one pad of a block of several players starts: only its
+    player's lines (`players`: the text's player lines, with `line` and
+    `end_line`). The scene button starts the whole block; a block of one
+    player, or a group's pad, is the clip itself."""
+    if not clip.split:
+        return clip
+    own = pad_players(grid, clip, column)
+    last: dict[str, tuple[int, int]] = {}  # a player twice in the block: the lower wins
+    for p in sorted(players, key=lambda p: p.line):
+        if p.name in own and any(a <= p.line <= b for a, b in clip.blocks):
+            last[p.name] = (p.line, getattr(p, "end_line", p.line))
+    ranges = sorted(last.values())
+    if not ranges:
+        return clip
+    lines = text.split("\n")
+    code = "\n".join(lines[ranges[0][0] - 1 : ranges[0][1]])
+    colour, label = clip.line_mark(own[0])
+    label = _short(label) if label else _player_call(code) or " ".join(own)
+    return Clip(column, clip.row, (column,), ranges[0][0], ranges[0][1], label, own,
+                colour or clip.colour, clip.number, tuple(ranges[1:]))  # fmt: skip
 
 
 def clip_state(

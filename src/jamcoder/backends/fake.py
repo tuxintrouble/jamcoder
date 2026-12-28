@@ -141,9 +141,11 @@ def after_calls(code: str) -> list[dict]:
         if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "after":
             asked = dict(zip(("times", "scene", "player"), map(value, node.args), strict=False))
             asked.update({k.arg: value(k.value) for k in node.keywords if k.arg})
-            found.append(((node.lineno, node.col_offset), {"times": asked.get("times"),
-                          "scene": asked.get("scene"), "player": asked.get("player"),
-                          "bars": asked.get("bars")}))  # fmt: skip
+            keys = ("times", "scene", "player", "bars")
+            noted = {k: asked.get(k) for k in keys}
+            if asked.get("scene_players"):  # a scene's own after (launcher.with_scene_players)
+                noted["scene_players"] = asked["scene_players"]
+            found.append(((node.lineno, node.col_offset), noted))
     return [asked for _at, asked in sorted(found, key=lambda f: f[0])]  # the text's order
 
 

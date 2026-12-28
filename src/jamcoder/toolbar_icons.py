@@ -246,6 +246,28 @@ def _metronome(p: _Pen) -> None:
     p.line(4, 14, 12, 14)
 
 
+def _sequence(p: _Pen) -> None:
+    """Lanes of clips one after the other, and the line where the music is."""
+    for x0, x1, y in ((1.5, 7, 3.5), (5, 13, 8), (9, 14.5, 12.5)):
+        p.line(x0, y, x1, y, width=p.width * 1.8, capstyle=tk.BUTT)
+    p.line(10.5, 1.5, 10.5, 14.5)
+
+
+def _sounds(p: _Pen) -> None:
+    """A wave, and up and down: other sounds, one after the other."""
+    p.line(1.5, 8, 3.2, 4, 5, 8, 6.8, 12, 8.6, 8, smooth=True)
+    p.poly(10.5, 6.5, 12.5, 3, 14.5, 6.5)
+    p.poly(10.5, 9.5, 12.5, 13, 14.5, 9.5)
+
+
+def _fifths(p: _Pen) -> None:
+    """The circle with its twelve keys, one of them chosen."""
+    for i in range(12):
+        a = math.radians(90 - i * 30)
+        x, y = 8 + 6 * math.cos(a), 8 - 6 * math.sin(a)
+        p.oval(x, y, 1.7 if i == 0 else 0.8, fill=p.fg, outline=False)
+
+
 ICONS = {
     "browser": _browser,
     "inspect": _inspect,
@@ -274,6 +296,9 @@ ICONS = {
     "stop": _stop,
     "replay": _replay,
     "metronome": _metronome,
+    "sequence": _sequence,
+    "sounds": _sounds,
+    "fifths": _fifths,
 }
 
 

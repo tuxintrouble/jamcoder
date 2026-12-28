@@ -43,6 +43,7 @@ class LooperPart:
                 cue=self._cue_input if self.backend.capabilities.cue else None,
             )  # fmt: skip
             self.keep_on_top("looper")
+            self.window_keys(self.looper_window.window)
             self.show_cued()
             self._loop_input(self._loop_values())
             if self._loop_take is not None:

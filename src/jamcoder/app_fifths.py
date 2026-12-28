@@ -9,7 +9,6 @@ from . import fifths, piano
 from . import piano_edit as pe
 from .blocks import Block
 from .fifths_window import FifthsWindow
-from .keys import breaking
 
 
 class FifthsPart:
@@ -35,8 +34,7 @@ class FifthsPart:
             set_prefs=self._fifths_prefs,
         )
         self.keep_on_top("fifths")
-        for sequence, command in self._panel_keys():  # Ctrl+. and the F-keys here too
-            window.window.bind(sequence, breaking(command))
+        self.window_keys(window.window)  # Ctrl+. and the F-keys here too
         window.show_scale(self._clock_state)
 
         def got(scales: dict) -> None:

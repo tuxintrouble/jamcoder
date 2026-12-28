@@ -19,7 +19,7 @@ from tkinter import ttk
 
 from .audio_file import Sound
 from .theme import FONT_FAMILY, UI_FONT_FAMILY, blend
-from .widgets import CueSwitch, Tooltip
+from .widgets import CueSwitch, Tooltip, escape_closes
 
 LENGTHS = ("free", "1", "2", "4", "8", "16")  # bars
 GAIN_DB = (-24.0, 24.0)
@@ -79,6 +79,7 @@ class LooperWindow:
         window.title("Looper – JamCoder")
         window.resizable(True, False)
         window.protocol("WM_DELETE_WINDOW", self.close)
+        escape_closes(window, self.close)  # Esc closes, as every tool window
         bars = int(values.get("loop_bars", 4))
         self.length = tk.StringVar(value="free" if bars == 0 else str(bars))
         self.channel = tk.StringVar(value=str(values.get("loop_channel", 1)))

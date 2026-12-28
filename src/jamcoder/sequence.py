@@ -3,7 +3,8 @@ other, without Tk and without Renardo.
 
 `plan` starts at the first scene (or block) with an `after` and follows the
 chain: each step lasts `times` runs of the longest player of the block that
-holds the `after` (`run_beats`, by the agent's rules in arrange.py: every
+holds the `after` (of the whole scene for a scene's own `after`, a block of
+its own under the heading; `run_beats`, by the agent's rules in arrange.py: every
 list of the player comes round together; random or a var: bars), up to the
 next bar line. A scene step plays the scene's clips (and what it keeps), a
 player's block replaces only its column, no target stops the block's
@@ -210,6 +211,16 @@ class _Walker:
                 return found
         return None
 
+    def scene_after(self, row: int, clips: list) -> launcher.Clip | None:
+        """A scene's own after (a block of its own under the heading) as a
+        clip of the whole scene: its columns, its players."""
+        own = self.grid.scene_afters.get(row)
+        if own is None:
+            return None
+        span = tuple(sorted({n for c in clips for n in c.span}))
+        players = tuple(dict.fromkeys(p for c in clips for p in c.players))
+        return launcher.Clip(span[0] if span else 0, row, span, own[0], own[1], "", players)
+
     def column(self, n: int) -> str:
         columns = self.grid.columns
         return columns[n - 1] if 0 < n <= len(columns) else ""
@@ -226,7 +237,9 @@ class _Walker:
     def label_in(self, clip, column: str) -> str:
         """A clip's label in one column's lane: a block of several players
         without a name of its own shows what this player plays there."""
-        if len(clip.span) < 2 or clip.label != " ".join(clip.players)[: len(clip.label)]:
+        if clip.split and clip.line_mark(column)[1]:  # a mark on its line
+            return clip.line_mark(column)[1]
+        if not clip.split or clip.label != " ".join(clip.players)[: len(clip.label)]:
             return clip.label
         start = re.compile(rf"^\s*{re.escape(column)}\s*>>")
         for first, last in clip.blocks:
@@ -270,15 +283,17 @@ class _Walker:
                     playing[column] = (clip.row, self.label_in(clip, column),
                                        self.colour_of(clip, column),
                                                clip.first_line)  # fmt: skip
-            holder = next((c for c in clips if self.after_of(c)), None)
+            holder = self.scene_after(where, clips) if kind == "scene" else None
+            counted = clips if holder is not None else []  # a scene's after: all its blocks
+            holder = holder or next((c for c in clips if self.after_of(c)), None)
             jump = self.after_line(holder) if holder is not None else 0
-            mark.line = jump or clips[0].first_line
+            mark.line = jump or (clips[0].first_line if clips else 0)
             asked = self.after_of(holder) if holder is not None else None
             if asked is None:  # plays on: the end of this walk
                 track.lay(playing, beat, OPEN_BARS * bar, name, mark.line, open_=True)
                 beat += OPEN_BARS * bar
                 break
-            text = "\n".join(self.lines(a, b) for a, b in holder.blocks)
+            text = "\n".join(self.lines(a, b) for c in counted or [holder] for a, b in c.blocks)
             if asked.get("bars") is not None:  # bars, whatever plays
                 length = arrange.end_beat(0.0, max(1, int(asked["bars"])), None, bar)
             else:
@@ -328,13 +343,17 @@ def plan(grid: launcher.Grid, lines: Callable[[int, int], str], colour_of: Calla
     last)` gives a block's text, `colour_of(clip, column)` its pad colour
     in that column's lane."""
     walker = _Walker(grid, lines, colour_of, bar or 4.0)
-    with_after = [c for c in sorted(grid.clips, key=lambda c: c.first_line)
-                  if walker.after_of(c)]  # fmt: skip
+    with_after = [(c.first_line, c) for c in grid.clips if walker.after_of(c)]
+    with_after += [(first, row) for row, (first, _last) in grid.scene_afters.items()]
     if not with_after:
         return Plan()
     track = Track()
-    first = with_after[0]
-    walker.walk(("scene", first.row) if grid.scenes else ("clip", first), {}, 0.0, track)
+    _line, first = min(with_after, key=lambda found: found[0])
+    if isinstance(first, int):  # a scene's own after
+        start = ("scene", first)
+    else:
+        start = ("scene", first.row) if grid.scenes else ("clip", first)
+    walker.walk(start, {}, 0.0, track)
     return Plan(track.segments, track.marks, track.steps, track.end, track.marks[0].node)
 
 

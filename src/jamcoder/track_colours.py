@@ -49,32 +49,35 @@ ALIASES = {
     "gray": "white",
     "grey": "white",
 }
-# who gets which free colour first: neighbours far apart on the colour wheel
+# who gets which free colour first: neighbours far apart on the colour wheel,
+# and the colours that mean something in the app (green plays, yellow waits,
+# orange is a value, red is danger) last
 AUTO_ORDER = (
-    "red", "cyan", "yellow", "blue", "green", "magenta",
-    "orange", "sky", "lime", "purple", "mint", "pink",
+    "cyan", "magenta", "lime", "purple", "mint", "pink", "sky", "blue",
+    "red", "yellow", "green", "orange",
 )  # fmt: skip
 NAMES = tuple(PALETTE)
 
 Rule = tuple[tuple[str, ...], str]
 
 # What a new installation starts with (settings, page colours, "presets"):
-# a colour for each kind of track, found by how players are usually named.
+# a colour for each kind of track, found by how players are usually named;
+# none of the colours that mean something in the app (green, yellow, orange, red).
 PRESETS = """\
 # The first rule a name matches gives its colour. Patterns as in a shell:
 # * any text, ? one character, [0-9] one digit. Others get a free colour.
 
 # drums
-green = ["d[0-9]*", "drum*", "k[0-9]*", "kick*", "bd*", "sd*", "sn*",
+cyan = ["d[0-9]*", "drum*", "k[0-9]*", "kick*", "bd*", "sd*", "sn*",
          "hh*", "h[0-9]*", "oh*", "cy*", "cl*", "cp*", "rim*", "tom*", "perc*"]
 # loops (before the leads: "lo" is a loop, "l1" a lead)
-blue = ["lo", "lo[0-9]*", "loop*", "br[0-9]*", "break*"]
+sky = ["lo", "lo[0-9]*", "loop*", "br[0-9]*", "break*"]
 # pads and chords
-orange = ["p[0-9]*", "pad*", "ch[0-9]*", "chord*"]
+mint = ["p[0-9]*", "pad*", "ch[0-9]*", "chord*"]
 # leads and melodies
 magenta = ["l[0-9]*", "lead*", "m[0-9]*", "mel*", "arp*"]
 # basses
-yellow = ["b[0-9]*", "bass*"]
+purple = ["b[0-9]*", "bass*"]
 # sound effects and one-shots
 white = ["fx", "fx[0-9]*", "sfx*", "f[0-9]*", "x[0-9]*", "hit*", "riser*"]
 """

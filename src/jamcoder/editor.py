@@ -303,6 +303,9 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
         self.text.bind("<Control-ButtonPress-1>", self._ctrl_click)
         # Tk's Emacs keys that would change the text by surprise on stage
         self.text.bind("<Control-t>", lambda e: "break")  # swap two characters
+        # Ctrl+H deletes a character in Tk's Text: gone from the class (a "break"
+        # here would also swallow Ctrl+Alt+H, which Tk lets fall back to it)
+        self.text.bind_class("Text", "<Control-h>", "")
         self.text.bind("<Alt-Button-4>", lambda e: self._wheel(e, 1))
         self.text.bind("<Alt-Button-5>", lambda e: self._wheel(e, -1))
         self.text.bind("<Alt-MouseWheel>", lambda e: self._wheel(e, 1 if e.delta > 0 else -1))
@@ -1030,6 +1033,9 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
         return "break"
 
     def _return(self, event=None) -> str | None:
+        trial = getattr(self.host, "sound_trial_key", None)  # Alt+Up/Down tries synths
+        if not self.popup.visible and trial is not None and trial(self, "Return"):
+            return "break"
         if self.popup.visible:
             if self.popup.selected is not None:  # Return takes the item, as Tab does,
                 return self.accept_completion()  # never a new line with the list open
@@ -1254,7 +1260,9 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
         if self.heights.visible:  # first only the heights: typing goes on
             self.heights.hide()
             return "break"
-        self.popup.hide()
+        if self.popup.visible:  # first only the list: a synth tried stays
+            self.popup.hide()
+            return "break"
         self.end_snippet()
         self.host.tab_escape(self)
         return "break"
@@ -1420,8 +1428,8 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
                 break
 
     def _draw_player(self, player: PlayerLine, y: int) -> None:
-        """Mixer strip, running dot and S/M/R, with the LED logic of a mixer:
-        S lit = stopped, M lit = muted, R lit = stop at the bar is pending."""
+        """Mixer strip, running dot and S/M/R, as the mixer's strip: S lit =
+        it plays, M lit = muted, R lit = a stop at the bar is pending."""
         gutter, theme, char = self.gutter, self.theme, self._char
         state = self.player_states.get(player.name)
         channel = self.bindings.get(player.name)
@@ -1443,10 +1451,10 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
             font=font,
             fill=dot if state else theme["gutter"],
         )
-        lit = {  # S B M, as the mixer's strip: the two stops side by side
-            "S": (state is None, theme["led_on"]),
-            "R": (bool(state and state.get("stopping")), theme["led_on"]),
-            "M": (bool(state and state.get("muted")), theme["warn"]),
+        lit = {  # S B M, lit and coloured as the mixer's strip (mixer_panel.COLOURS)
+            "S": (state is not None, theme["ok"]),
+            "R": (bool(state and state.get("stopping")), theme["warn"]),  # waits: yellow
+            "M": (bool(state and state.get("muted")), theme["led_on"]),
         }
         for i, (letter, (on, colour)) in enumerate(lit.items()):
             gutter.create_text(

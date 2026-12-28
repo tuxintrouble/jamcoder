@@ -59,6 +59,9 @@ def _only_when_needed(bar: ttk.Scrollbar, **place) -> Callable[[str, str], None]
     return scroll
 
 
+SCENE_CHARS = 10  # the scene button with a name: ▶ and 8 letters
+
+
 class LauncherPanel(tk.Frame):
     def __init__(
         self,
@@ -84,6 +87,7 @@ class LauncherPanel(tk.Frame):
         self._blink_job: str | None = None
         self.chars = PAD_CHARS  # a pad's width in characters, as the room allows
         self.scene_names: dict[int, str] = {}  # row -> its `# [scene name]`
+        self.scene_colours: dict[int, str] = {}  # row -> #rrggbb of its heading
         self.on_resize: Callable[[], None] | None = None  # more or fewer rows: its height
         # what a device's pads reach: [(first column, first row, columns, rows, colour)]
         self.areas: list[tuple[int, int, int, int, str]] = []
@@ -154,6 +158,7 @@ class LauncherPanel(tk.Frame):
                 fg=self.head_colours.get(name) or self.theme["fg"],
             )
         self._paint()
+        self._paint_scenes()  # a row that got or lost its clips
         self.after_idle(self._frame_areas)
         blinking = any(s in ("starting", "stopping") for s, _k, _l in self.cells.values())
         if blinking and self._blink_job is None:
@@ -253,11 +258,35 @@ class LauncherPanel(tk.Frame):
             Tooltip(scene, lambda r=row: f"scene {r} {self.scene_names.get(r, '')}".rstrip(),
                     self.theme, self.font)  # fmt: skip
             self.scenes.append(scene)
+        self._paint_scenes()
         self.body.update_idletasks()
         self.canvas.configure(
             scrollregion=(0, 0, self.body.winfo_reqwidth(), self.body.winfo_reqheight())
         )
         self.after_idle(self._fit)
+
+    def set_scenes(self, names: dict[int, str], colours: dict[int, str]) -> None:
+        """The scene buttons' names (`# [scene name]`) and colours, by row."""
+        if (names, colours) != (self.scene_names, self.scene_colours):
+            self.scene_names, self.scene_colours = dict(names), dict(colours)
+            self._paint_scenes()
+
+    def _paint_scenes(self) -> None:
+        """▶ and the scene's name, in its colour, readable from the stage; a
+        row with nothing to launch has no button."""
+        named = bool(self.scene_names)
+        rows_used = {r for _c, r in self.cells}
+        for row, button in enumerate(self.scenes, start=1):
+            name = self.scene_names.get(row, "")
+            used = row in rows_used or name
+            text = f"▶ {shortened(name, SCENE_CHARS - 2)}" if name else "▶"
+            button.configure(
+                text=text if used else "",
+                width=SCENE_CHARS if named else 2,
+                anchor="w" if named else "center",
+                fg=self.scene_colours.get(row) or self.theme["fg"],
+                cursor="hand2" if used else "",
+            )
 
     def _cell(self, row: int, column: int, text: str, fg: str, bold: bool = False) -> tk.Label:
         label = tk.Label(

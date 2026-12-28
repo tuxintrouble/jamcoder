@@ -23,7 +23,10 @@ from tkinter import ttk
 from . import menu_guard
 from . import sample_edit as se
 from .audio_file import Sound
-from .theme import FONT_FAMILY, blend
+from .history import History
+from .keys import caps_safe
+from .theme import FONT_FAMILY, UI_FONT_FAMILY, UI_FONT_SIZE, blend
+from .widgets import FIELD_CLASSES, Tooltip, escape_closes
 
 WAVE_H = 140  # the waveform, in pixels
 STEPS_H = 22  # the row of steps
@@ -56,7 +59,7 @@ class SampleWindow:
         self.cut: se.Cut | None = None
         self._drag: str | None = None  # "start" or "end"
         self.window = window = tk.Toplevel(parent, bg=theme["panel"])
-        window.title("Sample – JamCoder")
+        window.title("Sample editor – JamCoder")
         window.minsize(MIN_W, WAVE_H + STEPS_H + 80)
         window.protocol("WM_DELETE_WINDOW", self.close)
         self.title = tk.StringVar(value="")
@@ -96,10 +99,12 @@ class SampleWindow:
         snap = ttk.Combobox(bar, textvariable=self.snap, width=4, state="readonly",
                             values=list(se.SNAPS))  # fmt: skip
         snap.pack(side=tk.LEFT, padx=(4, 12))
-        ttk.Button(bar, text="▶ cut", style="Small.TButton", command=self.play_cut).pack(
-            side=tk.LEFT, padx=(0, 6)
+        play = ttk.Button(bar, text="▶ play", style="Small.TButton", command=self.play_cut)
+        play.pack(side=tk.LEFT, padx=(0, 6))
+        Tooltip(
+            play, "the cut, round and round · Ctrl+Space", theme, (UI_FONT_FAMILY, UI_FONT_SIZE)
         )
-        ttk.Button(bar, text="■", style="Small.TButton", command=self.stop).pack(side=tk.LEFT)
+        ttk.Button(bar, text="■ stop", style="Small.TButton", command=self.stop).pack(side=tk.LEFT)
 
         self.canvas = canvas = tk.Canvas(
             window, height=WAVE_H + STEPS_H, width=MIN_W, bg=theme["bg"],
@@ -127,12 +132,21 @@ class SampleWindow:
         self.apply_button = ttk.Button(foot, text="apply", style="Small.TButton",
                                        command=self.apply)  # fmt: skip
         self.apply_button.pack(side=tk.RIGHT)
+        Tooltip(self.apply_button, "Ctrl+Enter · ●: changed since the last apply", theme,
+                (UI_FONT_FAMILY, UI_FONT_SIZE))  # fmt: skip
         ttk.Label(foot, textvariable=self.target, style="Muted.TLabel").pack(
             side=tk.RIGHT, padx=(0, 8)
         )
         ttk.Label(foot, textvariable=self.code, style="Muted.TLabel").pack(side=tk.LEFT)
         window.bind("<Control-Return>", lambda e: self.apply())
         window.bind("<space>", lambda e: self._space(e))
+        window.bind("<Control-space>", lambda e: self._play_or_stop() or "break")  # as elsewhere
+        escape_closes(window, self.close, lambda: self.dirty, self.code.set, back_to=canvas)
+        self.history: History[se.Cut | None] = History(None)
+        for key, step in (("<Control-z>", self.undo), ("<Control-Z>", self.redo),
+                          ("<Control-y>", self.redo)):  # fmt: skip
+            for each in caps_safe(key):
+                window.bind(each, lambda e, step=step: self._step(e, step))
 
     # --- what it shows ---
 
@@ -141,6 +155,7 @@ class SampleWindow:
         """`target`: the player *apply* writes into ("" for a new one);
         `dirty`: it differs from that player's line (a file saved)."""
         self.sound, self.cut = sound, cut
+        self.history.reset(cut)
         self._name = name
         self.tempo.set(se.number(cut.tempo))
         self.slices.set(str(cut.slices))
@@ -172,7 +187,7 @@ class SampleWindow:
             self.on_save(self.cut.trimmed())
 
     def show_target(self, target: str) -> None:
-        self.target.set(f"into {target}" if target else "as a new player")
+        self.target.set(f"→ {target}" if target else "→ a new player")
 
     def apply(self) -> None:
         if self.cut is not None:
@@ -181,7 +196,7 @@ class SampleWindow:
             self.on_apply(self.cut)
 
     def _space(self, event) -> None:
-        if event.widget is not self.order_entry:  # typing the order: a space is a space
+        if event.widget.winfo_class() not in FIELD_CLASSES:  # in a field a space is a space
             self.play_cut()
 
     def _order_typed(self) -> None:
@@ -464,6 +479,13 @@ class SampleWindow:
 
     # --- the bar ---
 
+    def _play_or_stop(self) -> None:
+        """Ctrl+Space: play the cut, again: stop."""
+        if self._head is not None:
+            self.stop()
+        else:
+            self.play_cut()
+
     def play_cut(self) -> None:
         """▶: the cut as it will play, slices in their order, round and round until ■."""
         if self.cut is not None:
@@ -500,6 +522,34 @@ class SampleWindow:
     def _changed(self) -> None:
         if self.stretch.get() and not se.whole(self.cut):
             self.stretch.set(False)  # a part of the file: loop plays it
+        self.history.record(self.cut)
+        self.dirty = True
+        self._said()
+        self.draw()
+
+    def _step(self, event, step) -> str | None:
+        """Ctrl+Z / Ctrl+Y on the window; in a field being typed into they
+        are the field's (it has none), not the cut's."""
+        if event.widget.winfo_class() in FIELD_CLASSES:
+            return None
+        step()
+        return "break"
+
+    def undo(self) -> None:
+        """Ctrl+Z: the cut as before the last change."""
+        self._restore(self.history.undo())
+
+    def redo(self) -> None:
+        self._restore(self.history.redo())
+
+    def _restore(self, cut: se.Cut | None) -> None:
+        if cut is None:
+            return
+        self.cut = cut
+        self.slices.set(str(cut.slices))
+        self.tempo.set(se.number(cut.tempo))  # or leaving the field gives it again
+        if self.stretch.get() and not se.whole(cut):
+            self.stretch.set(False)
         self.dirty = True
         self._said()
         self.draw()

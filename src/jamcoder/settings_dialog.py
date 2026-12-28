@@ -208,7 +208,7 @@ PAD_TEXT = {"rerun": "runs again", "toggle": "stops"}  # launcher.MODES
 FOLLOW_TEXT = {"cursor": "goes to its block", "stage": "stays where it is"}
 LAYOUT_TEXT = {"pages": "a page at a time", "grow": "all pages side by side"}
 STEP_TEXT = {"page": "a page", "column": "a column"}
-ORDER_TEXT = {"split": "synth below, effects above", "code": "mixed, as in the code"}
+ORDER_TEXT = {"split": "synth below, effects above", "code": "mixed, as in code"}
 FILL_TEXT = {"rows": "row by row", "columns": "column by column"}
 RULER_CHOICES = ("off", "72", "80", "88", "100", "120")
 
@@ -405,11 +405,13 @@ class _Form:
         if self._into is not None:
             self._into.extend(widgets)
 
-    def heading(self, text: str) -> None:
+    def heading(self, text: str, tip: str = "") -> None:
         top = 0 if self._row == 0 else 14
         text = text[:1].upper() + text[1:]  # a title: capital first, the rest as it is
         label = ttk.Label(self.body, text=text, style="Heading.TLabel")
         label.grid(row=self._row, column=0, columnspan=2, sticky="w", pady=(top, 4))
+        if tip:
+            Tooltip(label, tip, self.theme, (UI_FONT_FAMILY, UI_FONT_SIZE))
         self._keep(label)
         self._row += 1
 
@@ -453,7 +455,7 @@ class _Form:
         return widgets[0].master
 
     def buttons(self, *pairs) -> None:
-        for index, (text, command) in reversed(list(enumerate(pairs))):
+        for index, (text, command) in enumerate(pairs):  # the first, the main one, at the right
             style = "Accent.TButton" if index == 0 else "TButton"
             button = ttk.Button(self._bar, text=text, command=command, style=style)
             button.pack(side=tk.RIGHT, padx=(8, 0), pady=(10, 0))
@@ -835,6 +837,7 @@ class SettingsDialog(_Form):
             ttk.Checkbutton(page, variable=self.reopen_tabs, text="reopen tabs"),
             "the files that were open when JamCoder closed",
         )
+        self.heading("windows")
         self.row("console", self._combo(page, self.console_side, panels.SIDES, 14))
         self.row("OSC stream", self._combo(page, self.osc_side, panels.OSC_SIDES, 14))
         box = self.frame()
@@ -914,7 +917,12 @@ class SettingsDialog(_Form):
         )
         self.header = self._text(page, 44, 4)
         self.header.insert("1.0", self._header_text)
-        self.row("new file", self.header, "starts every new file; {date} {time} {name} {title}")
+        self.row(  # an empty field says nothing: what goes in it stays in sight
+            "new file",
+            self.header,
+            "starts every new file; {date} {time} {name} {title}",
+            keep=True,
+        )
 
     def _player_view_page(self, page) -> None:
         """Which parameters get controls, in which order (player_params.arrange);
@@ -926,7 +934,7 @@ class SettingsDialog(_Form):
             "what the code names, in its order; new ones go to the end",
         )
         self.row(
-            "as in the code",
+            "as in code",
             self._combo(page, self.pv_fill, FILL_TEXT.values(), 28),
             "mixed: the row of knobs first, or knob and fader of each column",
         )
@@ -940,7 +948,11 @@ class SettingsDialog(_Form):
             ttk.Checkbutton(page, variable=self.params_lines, text="on a line of their own"),
             "what + parameter adds to a line; off: at its end",
         )
-        self.heading("pages · a device's ◀ ▶ move")
+        self.heading(
+            "pages",
+            "one page or all side by side (a frame shows what a device reaches);"
+            " a device's ◀ ▶ turn a page or a column",
+        )
         for name, layout, step in (
             # in the order of their keys: F6, F7, Shift+F7, F8
             ("mixer", self.mixer_layout, self.mixer_step),
@@ -958,7 +970,18 @@ class SettingsDialog(_Form):
                 box.pack(side="left")
             self._combo(pair, step, STEP_TEXT.values(), 9).pack(side="left", padx=(8, 0))
             self.row(name, pair)
-        self.note("side by side: a frame shows what the device reaches", column=1)
+        # the launcher's pads, by mouse or device (a device's own lights: Devices)
+        self.heading("launcher")
+        self.row(
+            "a playing pad",
+            self._combo(page, self.launcher_mode, PAD_TEXT.values(), 24),
+            "pressed again; Shift does the other; a pad still waiting for the bar: Shift cancels",
+        )
+        self.row(
+            "the editor",
+            self._combo(page, self.launcher_follow, FOLLOW_TEXT.values(), 24),
+            "when a pad runs a block",
+        )
 
     def _colours_page(self, page) -> None:
         """The tracks' colours: rules by name, the palette to choose from."""
@@ -968,7 +991,7 @@ class SettingsDialog(_Form):
         self.row(
             "rules",
             self.colour_rules,
-            'green = ["d*", "bd"]: a colour a line; the others get a free one',
+            'cyan = ["d*", "bd"]: a colour a line; the others get a free one',
             keep=True,
         )
         self.colour_problem = tk.Label(
@@ -1129,16 +1152,6 @@ class SettingsDialog(_Form):
             keep=True,
         )
         self.heading("launcher")
-        self.row(
-            "a playing pad",
-            self._combo(page, self.launcher_mode, PAD_TEXT.values(), 24),
-            "pressed again; Shift does the other; a pad still waiting for the bar: Shift cancels",
-        )
-        self.row(
-            "the editor",
-            self._combo(page, self.launcher_follow, FOLLOW_TEXT.values(), 24),
-            "when a pad runs a block",
-        )
         self.row(
             "a waiting clip",
             self._combo(page, self.pad_idle, IDLE_LEVELS, 24),
@@ -1566,7 +1579,7 @@ class ProjectionDialog(_Form):
         self.pages.bind("<<NotebookTabChanged>>", lambda e: self.fit_page(), add=True)
         self.fit_page()
         self.body, self._row = outer, after
-        self.note("in the projection window: m code / picture · f or F11 fullscreen · + - size")
+        self.note("in the projection window: m code / picture · f or F11 full screen · + - size")
         variables = [
             self.text, self.text_colour, self.cycle_seconds,
             self.panels, self.area_markdown, self.area_image, self.panel_opacity,

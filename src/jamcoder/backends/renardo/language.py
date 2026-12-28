@@ -117,14 +117,70 @@ NAME_HELP = {
     "Without: SuperCollider's own",
     "once": "once(p1): p1 plays its next event once, then stops (a sample plays out); "
     "once(p1, now=True): at once, not at the bar, and ends p1's last once sound (cut=False: not)",
-    "after": 'after(times=4, scene="verse"): in a block, after 4 runs of its longest player '
-    "the scene starts · player=d1: d1's block (in that scene, else its first) · neither: "
-    "the block stops · bars=8 for times: after 8 bars · after(): no more",
+    "after": 'after(bars=8, scene="verse"): in a block, after 8 bars the scene starts · '
+    "times=4 instead of bars: after 4 runs of the block's longest player · player=d1: "
+    "d1's block (in that scene, else its first) · neither scene nor player: the block "
+    "stops · after(): no more",
 }
 BOUNCE_KEYWORDS = {
     "dur": "beats, the sample's exact length",
     "filename": 'the file, e.g. "loop.wav"',
     "path": '"x": play("x") finds it · "loops": loop("loops/…") · or an absolute folder',
+}
+LONELY_AFTER = "after: no player in this block, it never counts (alone only under a scene heading)"
+
+
+def _lonely_afters(text: str, blocks) -> list[Problem]:
+    """An `after` in a block without players counts nothing, unless the
+    block is a scene's own after (under a `# [scene …]` heading)."""
+    headings = [line for line, _name, _colour in launcher.scenes(text)]
+    out = []
+    for first, _source, tree in blocks:
+        if tree is None or (headings and headings[0] <= first):
+            continue
+        nodes = list(ast.walk(tree))
+        if any(isinstance(n, ast.BinOp) and isinstance(n.op, ast.RShift) for n in nodes):
+            continue
+        for node in nodes:
+            if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "after":
+                start = node.col_offset
+                out.append(Problem(node.lineno + first - 1, start, start + 5, LONELY_AFTER))
+    return out
+
+
+# JamCoder's own calls: their keywords, and whether players come first
+CALL_KEYWORDS = {
+    "bounce": (BOUNCE_KEYWORDS, True),
+    "after": (
+        {
+            "bars": "bars before the target starts: after(bars=8, …)",
+            "times": "runs of the block's longest player instead of bars",
+            "scene": '"verse": the scene that starts then',
+            "player": "d1: its block starts (in that scene, else its first)",
+        },
+        False,
+    ),
+    "once": (
+        {
+            "now": "True: at once, not at the next bar",
+            "cut": "False: its last once sound plays out",
+        },
+        True,
+    ),
+    "LivePlay": (
+        {
+            "synth": '"pluck": what the keys play',
+            "port_name": "part of the MIDI input's name",
+            "hold": "False: each note as long as the synth's own sus",
+            "velocity": "how much the touch counts, 0 to 1",
+            "transpose": "semitones up or down",
+            "log": '"quiet", "normal", "verbose" or "debug"',
+            "voice": "a player whose sound the keys take",
+            "connect": "False: no MIDI input",
+            "dock": "True: under the editor · False: a window of its own",
+        },
+        False,
+    ),
 }
 # Clock. (renardo_lib/TempoClock.py): values to set, then calls
 CLOCK_VALUES = {
@@ -471,15 +527,10 @@ class RenardoLanguage(Language):
         above = "".join(part + "\n" for part in lines[first : line - 1])
         context = above + head
         call = _open_call(context)
-        if call and re.search(r"[(,]\s*\Z", context):
-            opened = context[: call[0] + 1]
-            player = [m for m in _PLAYER_CALL.finditer(opened) if m.end() == len(opened)]
-            if player:
-                block = "\n".join(lines[first:last])
-                return self._params(player[0].group(2), block, prefix, start)
-            if re.search(r"\bbounce\s*\(\Z", opened):
-                return self._bounce(context[call[0] + 1 :], "\n".join(lines), prefix, start)
-            return None
+        if call:
+            done, found = self._in_call(call, context, lines, (first, last), prefix, start)
+            if done:
+                return found
 
         if _DOTTED.search(head):  # Scale.  Clock.: only what they have, never other words
             return self._dotted(head, prefix, start)
@@ -565,22 +616,71 @@ class RenardoLanguage(Language):
         found = [i for i in items if i.label.lower().startswith(prefix.lower())]
         return Completion(start, found, auto=True) if found else None
 
-    def _bounce(self, inside: str, text: str, prefix: str, start: int) -> Completion | None:
-        """In bounce(...): the players of the set, then its keywords."""
+    def _in_call(
+        self,
+        call: tuple[int, str],
+        context: str,
+        lines: list[str],
+        block: tuple[int, int],
+        prefix: str,
+        start: int,
+    ) -> tuple[bool, Completion | None]:
+        """Inside an open call: (whether this decides, what to offer). After
+        `(` or `,`: a player's keywords, or those of JamCoder's own calls;
+        after(scene=…, player=…): their values."""
+        text = "\n".join(lines)
+        if re.search(r"[(,]\s*\Z", context):
+            opened = context[: call[0] + 1]
+            player = [m for m in _PLAYER_CALL.finditer(opened) if m.end() == len(opened)]
+            if player:
+                code = "\n".join(lines[block[0] : block[1]])
+                return True, self._params(player[0].group(2), code, prefix, start)
+            if call[1] in CALL_KEYWORDS:
+                return True, self._call_args(call[1], context[call[0] + 1 :], text, prefix, start)
+            return True, None
+        if call[1] == "after":  # after(scene="…  or  after(player=…
+            value = self._after_value(context[call[0] + 1 :] + prefix, text, start + len(prefix))
+            if value is not None:
+                return True, value
+        return False, None
+
+    def _call_args(
+        self, name: str, inside: str, text: str, prefix: str, start: int
+    ) -> Completion | None:
+        """In bounce(…), after(…), once(…), LivePlay(…): the players of the
+        set where they come first, then the call's keywords not given yet."""
+        keywords, players_first = CALL_KEYWORDS[name]
         used = set(re.findall(r"(\w+)\s*=(?!=)", inside))
         given = set(re.findall(r"\b([a-zA-Z]\w)\b", inside))
         low = prefix.lower()
         items = [
-            Item(name, f"{name}=", detail)
-            for name, detail in BOUNCE_KEYWORDS.items()
-            if name not in used and name.startswith(low)
+            Item(word, f"{word}=", detail)
+            for word, detail in keywords.items()
+            if word not in used and word.lower().startswith(low)
         ]
-        if not used:  # players come first
+        if players_first and not used:
             players = dict.fromkeys(_PLAYER_DEF.findall(text))
             items[:0] = [
                 Item(p, p, "player") for p in players if p not in given and p.startswith(prefix)
             ]
         return Completion(start, items, auto=True) if items else None
+
+    def _after_value(self, inside: str, text: str, col: int) -> Completion | None:
+        """after(scene=…: the scenes of the file, quoted; after(player=…: its players."""
+        found = re.search(r"\b(scene|player)\s*=\s*(\"?)(\w*)\Z", inside)
+        if found is None:
+            return None
+        kind, quote, typed = found.groups()
+        begin = col - len(typed) - len(quote)
+        if kind == "scene":
+            names = dict.fromkeys(label for _, label, _ in launcher.scenes(text) if label)
+            items = [Item(n, f'"{n}"', "scene") for n in names if n.startswith(typed)]
+        else:
+            players = dict.fromkeys(_PLAYER_DEF.findall(text))
+            items = (
+                [Item(p, p, "player") for p in players if p.startswith(typed)] if not quote else []
+            )
+        return Completion(begin, items, auto=True) if items else None
 
     def _synth_detail(self, name: str) -> str:
         if name in MIDI_OUT:
@@ -701,6 +801,9 @@ class RenardoLanguage(Language):
             return ""
         head = re.search(r"(\w+)\s*\Z", before[: stack[-1][1]])
         synth = head.group(1) if head else ""
+        if synth in CALL_KEYWORDS:  # JamCoder's own: after(bars, times, scene, player)
+            keywords, players_first = CALL_KEYWORDS[synth]
+            return f"{synth}({'players, ' if players_first else ''}{', '.join(keywords)})"
         if synth in MIDI_OUT:
             return f"{synth}(degree, dur, oct, amp, sus, channel) · MIDI: amp is the velocity"
         if synth not in self.synths:
@@ -1291,6 +1394,7 @@ class RenardoLanguage(Language):
             for line, start, end, message, other in self._problem_cache[source]:
                 text_of = message.format(other + shift) if other else message
                 problems.append(Problem(line + shift, start, end, text_of))
+        problems += _lonely_afters(text, blocks)
         return sorted(problems, key=lambda p: (p.line, p.start))
 
     def _block_problems(self, source: str, tree, defined: set[str]) -> list[tuple]:

@@ -1,4 +1,4 @@
-"""The find bar under an editor tab: Ctrl+F finds, Ctrl+H also replaces.
+"""The find bar under an editor tab: Ctrl+F finds, Ctrl+R also replaces.
 
 Typing marks every match and moves to the next one from the cursor; Enter
 goes on, Shift+Enter goes back, Escape closes and the text has the keyboard
@@ -18,6 +18,19 @@ from .widgets import Tooltip
 
 if TYPE_CHECKING:
     from .editor import EditorTab
+
+
+SHIFT, ALT = 0x1, 0x8  # X's modifier bits (Alt is Mod1)
+
+
+def only(event, shift: bool, action) -> str | None:
+    """`action` for Ctrl+letter just as bound: with Alt, or with Shift when
+    none was asked for, the key is another one and goes on."""
+    state = int(getattr(event, "state", 0) or 0)
+    if state & ALT or bool(state & SHIFT) != shift:
+        return None
+    action()
+    return "break"
 
 
 class FindBar:
@@ -68,6 +81,16 @@ class FindBar:
             widget.bind("<KP_Enter>", lambda e: self.go(1) or "break")
             widget.bind("<Shift-Return>", lambda e: self.go(-1) or "break")
             widget.bind("<Escape>", lambda e: self.close() or "break")
+            # the menu's keys, which live on the editor's text, here too; with
+            # Alt (Ctrl+Alt+F: fifths) or an unasked Shift (Ctrl+Shift+R) they
+            # go on to the window's
+            for key, step in (("<Control-g>", 1), ("<Control-Shift-G>", -1),
+                              ("<Control-Lock-G>", 1), ("<Control-Shift-Lock-g>", -1)):  # fmt: skip
+                widget.bind(key, lambda e, step=step: only(e, step < 0, lambda: self.go(step)))
+            for key in ("<Control-r>", "<Control-Lock-R>"):
+                widget.bind(key, lambda e: only(e, False, lambda: self.show(replace=True)))
+            for key in ("<Control-f>", "<Control-Lock-F>"):
+                widget.bind(key, lambda e: only(e, False, lambda: self.show(replace=False)))
         self.replace_entry.unbind("<Return>")
         self.replace_entry.bind("<Return>", lambda e: self.replace() or "break")
         self.query.trace_add("write", lambda *args: self.update(jump=True))

@@ -39,6 +39,9 @@ ITEMS = (
     Item("player", "Player", "player", "player view"),
     Item("controls", "Controls", "controls", "controls"),
     Item("launcher", "Launcher", "launcher", "launcher"),
+    Item("sequence", "Sequence", "sequence", "sequence"),
+    Item("sounds", "Try synths…", "sounds", "try synths on the line"),
+    Item("fifths", "Circle of fifths", "fifths", "circle of fifths"),
     Item("console", "Console", "console", "console"),
     Item("projection", "Projection", "projection", "projection"),
     Item("commands", "Commands…", "commands", "commands"),
@@ -66,11 +69,13 @@ class Group:
         return {"name": self.name, "side": self.side, "items": list(self.items)}
 
 
-DEFAULTS = (
-    Group("look", LEFT, ["browser", "inspect", "visuals"]),
-    Group("edit", LEFT, ["piano", "beat", "sample"]),
-    Group("play", LEFT, ["keyboard", "looper", "recording"]),
-    Group("run", RIGHT, ["run", "cue"]),
+DEFAULTS = (  # from finding a sound to stopping it, left to right
+    Group("find", LEFT, ["browser", "sounds", "inspect", "visuals"]),
+    Group("edit", LEFT, ["piano", "beat", "sample", "fifths"]),
+    Group("play", LEFT, ["keyboard", "looper", "recording", "metronome"]),
+    Group("views", LEFT, ["mixer", "player", "controls", "launcher", "sequence"]),
+    Group("run", RIGHT, ["run", "bar", "cue"]),
+    Group("player", RIGHT, ["mute", "solo"]),
     Group("stop", RIGHT, ["stop", "replay"]),
 )
 

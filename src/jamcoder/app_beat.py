@@ -56,6 +56,7 @@ class BeatEditorPart:
                 pick=self._beat_pick,
             )  # fmt: skip
             self.keep_on_top("beat")
+            self.window_keys(self.beat_window.window)
         self.beat_window.show(beat, dur, player)
         self.beat_window.window.lift()
         self.say(f"beat editor: {player or 'new player'}")

@@ -6,7 +6,7 @@ from __future__ import annotations
 import tkinter as tk
 from typing import TYPE_CHECKING
 
-from . import inspector, numbers
+from . import audition, inspector, numbers
 from .language import SliderCall, sounding_lines
 from .popups import ROLL_SIZE
 from .tkindex import at, position
@@ -136,9 +136,15 @@ class LivePart:
     # --- numbers: step and live update -------------------------------------------------
 
     def step_number(self, direction: int, fine: bool = False, index: str = "insert") -> None:
-        """Alt+Up/Down: change the number at the cursor (Shift: finer)."""
+        """Alt+Up/Down: change the number at the cursor (Shift: finer); on
+        a player's synth name the next synth of its role (app_audition)."""
         line, col = position(self.text, index)
         text = self.text.get(f"{line}.0", f"{line}.end")
+        span = audition.synth_span(text)
+        step_synth = getattr(self.host, "step_synth", None)
+        if span is not None and span[0] <= col <= span[1] and step_synth is not None and not fine:
+            step_synth(self, line, direction)
+            return
         span = numbers.number_at(text, col)
         if span is None:
             return

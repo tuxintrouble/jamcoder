@@ -59,7 +59,7 @@ def device_badges(frame: tk.Frame, theme: dict, font, view: str, devices: list) 
         here = mode == view
         badge = tk.Label(
             frame,
-            text=f"● {name}" if here else f"{name} → {mode.capitalize()}",
+            text=f"● {name}" if here else f"{name} → {mode}",  # as the tab: lower case
             font=font,
             padx=PAD,
             bg=colour if here else theme["panel"],

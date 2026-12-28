@@ -7,7 +7,7 @@
 # Alt+Shift+Enter run the card into the cue (headphones)
 # Ctrl+Shift+H    the player: cue ↔ hall        Ctrl+Alt+.  stop the cued players
 # Ctrl+.          stop all       Ctrl+Shift+.  panic
-# Ctrl+F10        start again what played before the last stop all or panic
+# Ctrl+Shift+F10 start again what played before the last stop all or panic
 # Ctrl+Space      complete       Tab           template after  d1 >> synth
 #                 the list also opens by itself at the first letter: Tab takes an item
 # Ctrl+K          snippets       Ctrl+P        commands
@@ -24,13 +24,14 @@
 # Alt+I           inspect pattern        F1    help for the word
 # Ctrl+I          indent the lines       Ctrl+Shift+I  unindent
 # F2              browser                F5    projection (Shift+F5 fullscreen)
-# Ctrl+Alt+S      save scene             Ctrl+L  MIDI learn
+# Ctrl+Alt+S      save snapshot          Ctrl+L  MIDI learn
 # Ctrl+B          bookmark the line      F3 / Shift+F3  next / previous bookmark
 # Alt+letter      open a menu (the underlined letter), then a letter for the entry
-# Ctrl+F / Ctrl+H find / replace         Ctrl+G  find next (Shift: previous)
+# Ctrl+F / Ctrl+R find / replace         Ctrl+G  find next (Shift: previous)
 # F4 / Shift+F4   console / OSC stream
 # F6 / F7 / F8    mixer / player / launcher under the editor (again: fold)
 #                 also Ctrl+Alt+M / P / G, Ctrl+Alt+C controls, Ctrl+Alt+V fold
+# Ctrl+F8         sequence: the plan of the afters (Ctrl+Alt+A), Ctrl+Shift+F8 play / pause
 #                 Ctrl+Alt+B browser, K keyboard, J console, O looper, R recording
 # Shift+F6        next view    Shift+F7  controls: parameters of any player
 #                 in code: jcmix.strips(d1, b1), jcpar.focus(b1), jclaunch.scene(2), jckey.synth(pluck),
@@ -43,9 +44,12 @@
 # Shift+F12       recording window: sound or video
 # Shift+F11       looper: opens it; again: record / stop (on the bar)
 # Shift+F8        sample editor: cut and slice the loop(…) line at the cursor, or a file
+#                 also Ctrl+Alt+W (waveform)
 # Ctrl+Alt+E      the editor for the player at the cursor: play("…") beat editor,
 #                 notes piano roll, loop(…) sample editor
 # Ctrl+Alt+D      beat editor    Ctrl+Alt+I  piano roll
+# Ctrl+Alt+H      try synths on the line (Alt+↑ ↓ on the synth's name: the next one)
+# Ctrl+Alt+F      circle of fifths: hear keys, choose one, see the degrees as notes
 # Ctrl+Alt+U      visuals on / off: cards with what a player plays, where a comment asks:
 #                 # [punchcard p1]   # [spectrum p1 16]   # [punchcard spectrum d1 b1]
 #                 # [punchcard names p1]   # [keyboard p1]   # [level p1]   # [scope p1]

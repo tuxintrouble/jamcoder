@@ -25,6 +25,10 @@
 #   after(times=4)                           then the block's players stop
 #   after(bars=8, scene="drop")              after 8 bars, whatever plays
 #
+# An after in a block of its own (an empty line before it) under a scene
+# heading belongs to the whole scene: it runs with the scene, gets no pad,
+# and counts (or stops) all the scene's players.
+#
 # You can always step in: running the block again counts anew; another
 # block for one of its players (a pad, Ctrl+Enter) ends the count, and so
 # does stop all. A pattern that never comes round the same way (PRand, a

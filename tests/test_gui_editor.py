@@ -171,7 +171,8 @@ def test_command_and_snippet_palette(tmp_path):
         assert any(label.startswith("Run: Stop all") for label, _ in app.palette.shown)
         app.palette.query.set("panic")
         pump(app)
-        assert app.palette.shown[0][0] == "Run: Panic   Ctrl+Shift+."  # the word first
+        first = app.palette.shown[0][0]  # the word first, its key in a column of its own
+        assert first.startswith("Run: Panic  ") and first.split()[-1] == "Ctrl+Shift+."
         shot(app, "palette")
         app.palette.accept()
         assert app.status_msg.get() == "panic" and app.palette.window is None
@@ -341,6 +342,8 @@ def test_duplicate_block_and_load_display(app):
     tab.text.mark_set("insert", "1.0")
     press(app, "Control-d")
     assert tab.get_text() == "a = 1\nb = 2\n\na = 1\nb = 2\n\nc = 3" and tab.cursor_line == 4
+    app.root.geometry("1400x700")  # room for every meter beside the toolbar
+    pump(app, 0.2)
     app._dispatch("monitor", {"cpu": 12.0, "ram": 40.0, "sc_cpu": None})
     app._dispatch("server", {"avg_cpu": 3.0, "peak_cpu": 90.0, "synths": 5})
     assert app.status_load.get() == "CPU 12%  RAM 40%  sc 3% (peak 90%) 5 synths"
@@ -388,7 +391,7 @@ def test_scene_snapshot_and_block_history(app, tmp_path):
     assert app.tab.get_text() == draft
 
     press(app, "Control-Alt-s")
-    assert app.status_msg.get().startswith("scene saved: ")
+    assert app.status_msg.get().startswith("snapshot saved: ")
     assert len(list((tmp_path / "cfg" / "scenes").iterdir())) == 1
     app.tab.set_text("something else")
     app.scene_palette()
@@ -414,7 +417,7 @@ def test_scene_snapshot_and_block_history(app, tmp_path):
     app.scene_palette()
     pump(app)
     shot(app, "scenes", app.palette.window)
-    answer("ok", "intro")
+    answer("OK", "intro")
     app.palette.entry.event_generate("<F2>")
     until(app, lambda: [p.name.split(" ", 1)[1] for p in scene_dir.iterdir()] == ["intro.py"])
     until(app, lambda: app.palette.window is not None)  # the list is back
@@ -425,7 +428,7 @@ def test_scene_snapshot_and_block_history(app, tmp_path):
     assert len(list(scene_dir.iterdir())) == 1
     answer("delete")
     app.palette.entry.event_generate("<Delete>")
-    until(app, lambda: app.status_msg.get().startswith("scene deleted: intro"))
+    until(app, lambda: app.status_msg.get().startswith("snapshot deleted: intro"))
     assert not list(scene_dir.iterdir()) and app.palette.window is None
 
 
@@ -699,7 +702,7 @@ def test_find_and_replace(app):
     press(app, "Control-g")  # on with the last search, bar closed
     assert tab.text.get("sel.first", "sel.last").lower() == "pluck"
 
-    press(app, "Control-h")
+    press(app, "Control-r")
     assert bar.replace_entry.winfo_ismapped()
     bar.new.set("blip")
     assert bar.replace_all() == 2
@@ -1298,3 +1301,102 @@ def test_a_long_line_at_the_lower_edge_does_not_make_the_bar_flicker(app):
         assert len(gone) < 5, f"padding {pad}"
         text.delete(f"{bottom}.1", f"{bottom}.end")
         until(app, lambda: not tab.xscroll.winfo_ismapped())
+
+
+def test_ctrl_h_and_ctrl_alt_keys_leave_the_text_as_it_is(app):
+    """Tk lets Ctrl+Alt+A fall back to Ctrl+A, and Ctrl+H deletes in a Text."""
+    type_text(app, "p1 >> pluck([0, 2])")
+    text = app.tab.text
+    for key in ("<Control-h>", "<Control-Alt-a>", "<Control-Alt-h>"):
+        text.focus_set()
+        text.mark_set("insert", "1.10")
+        text.event_generate(key)
+        pump(app)
+        assert app.tab.get_text() == "p1 >> pluck([0, 2])", key
+        assert text.tag_ranges("sel") == (), key
+    assert app.sound_picker is not None  # Ctrl+Alt+H: try synths
+    app.sound_picker.cancel()
+    assert app.tab.find is not None and app.tab.find.replace_entry.winfo_ismapped()  # Ctrl+H
+
+
+CONTROL, LOCK, SHIFT, ALT = 4, 2, 1, 8  # X's modifier bits (Alt is Mod1)
+
+
+def test_with_caps_lock_ctrl_letters_do_what_they_do_without(app):
+    """Caps Lock gives Tk the capital: Ctrl+K must not be Ctrl+Shift+K (delete lines)."""
+    type_text(app, "p1 >> pluck([0])\nd1 >> play('x')")
+    text = app.tab.text
+    text.focus_set()
+    text.mark_set("insert", "1.3")
+    # as X sends Ctrl+K with Caps Lock: the capital, Control and Lock, no Shift
+    # (event_generate("<Control-Lock-K>") would add Shift and send a "k")
+    text.event_generate("<KeyPress>", keysym="K", state=CONTROL | LOCK)  # a snippet
+    pump(app)
+    assert app.tab.get_text() == "p1 >> pluck([0])\nd1 >> play('x')"
+    assert app.palette is not None
+    app.palette.close()
+    calls = []
+    app.restart_key = lambda: calls.append(1)
+    app._bind_keys(text)  # bound again with the stand-in (as at start)
+    for sequence, command in app._panel_keys():
+        app.root.bind(sequence, lambda e, c=command: c() or "break")
+    text.focus_set()
+    pump(app)
+    text.event_generate("<KeyPress>", keysym="R", state=CONTROL | LOCK)  # replace, no restart
+    pump(app)
+    assert not calls and app.tab.find is not None and app.tab.find.replace_entry.winfo_ismapped()
+
+
+def test_ctrl_alt_letters_and_shift_pass_through_the_fields(app):
+    """Ctrl+Alt+F in the find field is the circle of fifths, not find; Ctrl+Alt+A
+    in a field the sequence view, not select all; Ctrl+Shift+R (with Caps Lock
+    a lower-case r) is no replace there."""
+    find = app.tab.show_find()
+    pump(app)
+    find.entry.focus_force()
+    pump(app)
+    find.entry.event_generate("<KeyPress>", keysym="f", state=CONTROL | ALT)
+    until(app, lambda: app.fifths_window is not None)
+    app.fifths_window.close()
+    pump(app)
+    find.entry.focus_force()
+    find.query.set("pluck")
+    pump(app)
+    find.entry.event_generate("<KeyPress>", keysym="a", state=CONTROL | ALT)
+    until(app, lambda: app._view_mode == "sequence" and app._control_view_shown())
+    assert not find.entry.selection_present()
+    find.entry.focus_force()
+    pump(app)
+    find.entry.event_generate("<KeyPress>", keysym="r", state=CONTROL | SHIFT | LOCK)
+    pump(app)
+    assert not find.replace_entry.winfo_ismapped()
+
+
+def test_fields_have_no_emacs_keys(app):
+    """Ctrl+K in the find field deletes nothing (in the editor it is a snippet)."""
+    app.tab.show_find()
+    pump(app)
+    entry = app.tab.find.entry
+    entry.focus_force()
+    entry.insert(0, "pluck")
+    entry.icursor(0)
+    pump(app)
+    for letter in "kdth":
+        entry.event_generate(f"<Control-{letter}>")
+    pump(app)
+    assert entry.get() == "pluck"
+
+
+def test_the_find_field_has_the_menu_keys(app):
+    type_text(app, "d1 >> play('x')\nd2 >> play('o')\n")
+    find = app.tab.show_find()
+    pump(app)
+    find.query.set("play")
+    pump(app)
+    first = find.current
+    find.entry.event_generate("<Control-g>")  # find next, from the field
+    pump(app)
+    assert find.current != first
+    find.entry.event_generate("<Control-r>")  # and replace opens
+    pump(app)
+    assert find.replace_entry.winfo_ismapped()

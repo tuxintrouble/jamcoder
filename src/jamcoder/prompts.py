@@ -34,7 +34,7 @@ class Prompt:
             style="Accent.TButton" if accent else "TButton",
             command=lambda: self.finish(result() if callable(result) else result),
         )
-        button.pack(side=tk.LEFT, padx=(8, 0))
+        button.pack(side=tk.RIGHT, padx=(8, 0))  # the first, the main one, at the right
         # ttk buttons take Space only; Return must mean the button that has the focus
         button.bind("<Return>", breaking(button.invoke))
         return button
@@ -70,7 +70,7 @@ def choose(parent: tk.Misc, title: str, text: str, options: list[str], theme: di
 
 
 def ask_text(
-    parent: tk.Misc, title: str, text: str, theme: dict = DARK, initial: str = "", ok: str = "ok"
+    parent: tk.Misc, title: str, text: str, theme: dict = DARK, initial: str = "", ok: str = "OK"
 ):
     """One line of text, or None."""
     prompt = Prompt(parent, title, text, theme)

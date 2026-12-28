@@ -2,7 +2,10 @@
 has played so many times (no Renardo import; runtime.py gives the clock).
 
 A block that runs collects the players it starts with `>>` and the `after`
-calls in it (`Block`). When it has run, `Arranger.close` plans them:
+calls in it (`Block`). When it has run, `Arranger.close` plans them. A block
+with only an `after` under a scene heading is the scene's: the IDE runs it
+with the scene and names the scene's players (`scene_players`), which count
+as the block's.
 
 - `bars` counts bars, as a plan of the piece does.
 - `times` counts runs of the block's longest player. A run lasts until all
@@ -55,6 +58,7 @@ class Pending:
     end: float
     scene: str | None
     player: str | None
+    whole: bool = False  # a scene's own after: its blocks starting with it leave it be
 
     def event(self, state: str, **more: Any) -> dict[str, Any]:
         return {"id": self.id, "state": state, "players": list(self.players),
@@ -148,10 +152,16 @@ class Arranger:
         if not self.on:
             return
         started = tuple(dict.fromkeys(block.started))
+        scene_of = block.asked[-1].get("scene_players") if block.asked and not started else None
+        whole = bool(scene_of)  # an after in a block of its own under a scene heading
+        if whole:
+            started = tuple(dict.fromkeys(str(name) for name in scene_of))
         with self._lock:
-            # a block without players replaces the last such after it asked for
+            # a block without players replaces the last such after it asked for;
+            # the scene's blocks, starting with its after, do not take it away
             gone = [p for p in self.pending.values()
-                    if set(p.players) & set(started)
+                    if (set(p.players) & set(started)
+                        and not (p.whole and not whole and abs(p.start - start) < EPSILON))
                     or (not p.players and not started and block.asked)]  # fmt: skip
             for old in gone:
                 del self.pending[old.id]
@@ -179,7 +189,7 @@ class Arranger:
         end = end_beat(start, times, run, bar)
         scene, player = asked.get("scene"), name_of(asked.get("player"))
         pending = Pending(next(self._ids), started, times, run, start, end,
-                          str(scene) if scene is not None else None, player)  # fmt: skip
+                          str(scene) if scene is not None else None, player, whole)  # fmt: skip
         with self._lock:
             self.pending[pending.id] = pending
         self.emit(pending.event("set"))

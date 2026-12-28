@@ -2101,15 +2101,17 @@ class RenardoRuntime:
     # --- after ------------------------------------------------------------------
 
     def after(self, times: Any = None, scene: Any = None, player: Any = None,
-              bars: Any = None) -> None:  # fmt: skip
-        """`after(times=4, scene="verse", player=d1)` in a block: after 4 runs
-        of its longest player the target starts (`bars=8`: after 8 bars);
-        without one its players stop; `after()` takes it away (arrange.py)."""
+              bars: Any = None, scene_players: Any = None) -> None:  # fmt: skip
+        """`after(bars=8, scene="verse", player=d1)` in a block: after 8 bars
+        the target starts (`times=4`: after 4 runs of its longest player);
+        without one its players stop; `after()` takes it away (arrange.py).
+        `scene_players`: the IDE's, for a scene's own after (its players)."""
         block = getattr(self._block_local, "block", None)
         if block is None:
             print("[caw-agent] after: only in a block run from JamCoder", flush=True)
             return
-        block.asked.append({"times": times, "scene": scene, "player": player, "bars": bars})
+        block.asked.append({"times": times, "scene": scene, "player": player, "bars": bars,
+                            "scene_players": scene_players})  # fmt: skip
 
     def arrange(self, on: bool, skip: float = 0.0) -> None:
         """Play or pause the arrangement (arrange.py)."""

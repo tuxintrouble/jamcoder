@@ -1,4 +1,4 @@
-"""File > Recording (Shift+F12 opens and closes it): the session
+"""Tools > Recording (Shift+F12 opens and closes it): the session
 recording in one window. Sound, or video of the projection, ● rec and
 ■ stop, how long it runs, and where the file goes: a folder and a name
 (empty: date and time).
@@ -15,6 +15,7 @@ from tkinter import ttk
 
 from . import capture
 from .theme import FONT_FAMILY
+from .widgets import escape_closes
 
 TICK_MS = 250
 
@@ -57,6 +58,7 @@ class RecordWindow:
         window.title("Recording – JamCoder")
         window.resizable(True, False)
         window.protocol("WM_DELETE_WINDOW", self.close)
+        escape_closes(window, self.close)  # Esc closes, as every tool window
         self.kind = tk.StringVar(value=values.get("record_kind") or "sound")
         self.folder = tk.StringVar(value=str(values.get("record_folder") or ""))
         self.format = tk.StringVar(value=values.get("record_format") or "flac")
@@ -101,7 +103,7 @@ class RecordWindow:
         foot = ttk.Frame(window, style="Panel.TFrame", padding=(8, 0, 8, 6))
         foot.pack(side=tk.TOP, fill=tk.X)
         ttk.Label(foot, textvariable=self.note, style="Muted.TLabel").pack(side=tk.LEFT)
-        window.bind("<Control-Return>", lambda e: self.rec())
+        # no Ctrl+Enter: it runs a block elsewhere, a window on top must not record by it
         self.update()
 
     def values(self) -> dict:

@@ -40,12 +40,12 @@ p2 >> pads([0, 4], dur=4, amp=0.4)
 
 # --- Stop, start, go back ----------------------------------------------------
 
-# Ctrl+. stops all players, Ctrl+F10 starts again what played, at the bar.
+# Ctrl+. stops all players, Ctrl+Shift+F10 starts again what played, at the bar.
 # Ctrl+Shift+. is the panic key: it also silences notes that hang.
 # Ctrl+Shift+Enter runs the whole tab: the set from the top.
 
 # Alt+PgUp / Alt+PgDn go back and forth between the versions you ran.
-# Ctrl+Alt+S keeps the whole text as a scene (File > Scenes… brings it back).
+# Ctrl+Alt+S keeps the whole text as a snapshot (File > Snapshots… brings it back).
 
 # --- Show and record ---------------------------------------------------------
 
@@ -53,7 +53,7 @@ p2 >> pads([0, 4], dur=4, amp=0.4)
 # that starts with #! keeps its line off it: notes to yourself.
 p2 >> pads([0, 4], dur=4, amp=0.4)  #! fade in later
 
-# Shift+F12 (File > Recording) records the sound, or a video of the
+# Shift+F12 (Tools > Recording) records the sound, or a video of the
 # screen with it.
 
 # --- Your own sound ----------------------------------------------------------

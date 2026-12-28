@@ -20,7 +20,7 @@ from .combo_jump import TypeJump
 from .library import BLACK_KEYS
 from .looper_window import fx_problem
 from .recording import GRIDS
-from .theme import FONT_FAMILY, UI_FONT_SIZE, blend
+from .theme import FONT_FAMILY, UI_FONT_FAMILY, UI_FONT_SIZE, blend
 from .widgets import CueSwitch, Tooltip, focused
 
 KEY_W, KEY_H = 22, 112  # a white key, in pixels
@@ -32,12 +32,24 @@ IN_SCALE_BLACK = 0.35  # how much lighter a black key in the scale is
 TEXT_FIELDS = frozenset({"Entry", "TEntry", "Text", "Spinbox", "TSpinbox"})
 
 
-def typing(event) -> bool:
-    """The key goes to a text field (such as *fx*): it writes, it plays no note."""
+CONTROL, ALT = 0x4, 0x8  # X's modifier bits (Alt is Mod1)
+
+
+def in_field(event) -> bool:
+    """The key goes to a text field (such as *fx*)."""
     try:
         return event.widget.winfo_class() in TEXT_FIELDS
     except (AttributeError, tk.TclError):
         return False
+
+
+def typing(event) -> bool:
+    """The key goes to a text field, or comes with Ctrl or Alt (Ctrl+S saves,
+    Ctrl+Enter runs): it plays no note, records nothing. Letting a key go
+    asks `in_field` only: a note held while Ctrl goes down still ends."""
+    if isinstance(getattr(event, "state", None), int) and event.state & (CONTROL | ALT):
+        return True
+    return in_field(event)
 
 
 BAR_CHOICES = ("free", "1", "2", "4", "8")  # a take's length
@@ -316,7 +328,7 @@ class KeyboardWindow:
         keys = canvas if self.docked else window
         keys.bind("<KeyPress-space>", lambda e: None if typing(e) else self._record() or "break")
         keys.bind("<KeyPress>", lambda e: None if typing(e) else self._key_down(e))
-        keys.bind("<KeyRelease>", lambda e: None if typing(e) else self._key_up(e))
+        keys.bind("<KeyRelease>", lambda e: None if in_field(e) else self._key_up(e))
         keys.bind("<Escape>", self._escape)
         keys.bind("<Return>", lambda e: None if typing(e) else self._chord() or "break")
         self._show_octave()
@@ -593,6 +605,9 @@ class KeyboardWindow:
             )
         more = ttk.Menubutton(row, text="⋯", style="Small.TButton", takefocus=False)
         more.pack(side=tk.RIGHT, padx=(12, 6))
+        # no Tab stop: in this window keys play and Space records
+        Tooltip(more, "arpeggio: what → code does, recordings, knobs", theme,
+                (UI_FONT_FAMILY, UI_FONT_SIZE))  # fmt: skip
         self.arp_menu = menu = tk.Menu(more, tearoff=False, bg=theme["panel"], fg=theme["fg"])
         more.configure(menu=menu)
         menu.add_command(label="→ code:", state="disabled")

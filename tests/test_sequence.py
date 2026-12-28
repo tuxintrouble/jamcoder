@@ -119,3 +119,40 @@ def test_bars_make_a_step_that_many_bars_long():
             'd1 >> play("x")\nafter(bars=2)\n')  # fmt: skip
     plan = _plan(text)
     assert [(s.start, s.length, s.times) for s in plan.steps] == [(0, 32, 8), (32, 8, 2)]
+
+
+SCENES = """Clock.bpm = 120
+
+# [scene intro]
+d1 >> play("x-o-", dur=1/2)
+
+b1 >> bass([0, 2], dur=4)
+
+after(times=2, scene="drop")
+
+
+# [scene drop]
+d1 >> play("x-o-[xx]", dur=1/2)
+
+after(bars=8)
+"""
+
+
+def test_a_scenes_own_after_is_a_block_of_its_own_and_counts_the_scene():
+    players = RenardoLanguage().players(SCENES)
+    grid = launcher.grid(SCENES, players)
+    assert grid.scene_afters == {1: (8, 8), 2: (14, 14)}
+    assert all(c.first_line not in (8, 14) for c in grid.clips)  # no pad for it
+    plan = _plan(SCENES)
+    intro, drop = plan.steps
+    assert intro.name == "intro" and intro.length == 16  # b1 is longest: 2 runs of 8 beats
+    assert intro.players == ("d1", "b1") and intro.line == 8
+    assert drop.length == 32 and drop.scene is None  # 8 bars, then the scene stops
+    assert plan.marks[-1].name == "■"
+
+
+def test_a_scenes_after_is_told_the_scenes_players():
+    code = 'after(bars=16, scene="drive")  # after('
+    assert launcher.with_scene_players(code, ["b1", "p1"]) == (
+        'after(scene_players=["b1", "p1"], bars=16, scene="drive")  # after('
+    )

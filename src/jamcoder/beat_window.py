@@ -24,9 +24,10 @@ from tkinter import ttk
 
 from . import beat_edit as be
 from .history import History
+from .keys import caps_safe
 from .param_lanes import LANE_H, Lanes
-from .theme import FONT_FAMILY, UI_FONT_SIZE, blend
-from .widgets import CueSwitch, Tooltip
+from .theme import FONT_FAMILY, UI_FONT_FAMILY, UI_FONT_SIZE, blend
+from .widgets import CueSwitch, Tooltip, escape_closes
 
 HEAD_W = 58  # the character and … (a sample from the browser)
 TAIL_W = 64  # the sample's number and ✕
@@ -106,9 +107,17 @@ class BeatWindow:
         self.cue_switch = CueSwitch(bar, theme, self.toggle_cue) if cue is not None else None
         if self.cue_switch is not None:
             self.cue_switch.pack(side=tk.LEFT, padx=(12, 0))
-        ttk.Button(bar, text="+ track", style="Small.TButton", command=self.new_track).pack(
-            side=tk.RIGHT
-        )
+        add = tk.Label(
+            bar,
+            text="+ track",
+            font=(UI_FONT_FAMILY, UI_FONT_SIZE),
+            bg=theme["bg"],
+            fg=theme["fg"],
+            cursor="hand2",
+            padx=4,
+        )  # as "+ page", "+ parameter"
+        add.pack(side=tk.RIGHT)
+        add.bind("<Button-1>", lambda e: self.new_track())
 
         self.canvas = canvas = tk.Canvas(window, bg=theme["bg"], highlightthickness=0,
                                          width=MIN_W, height=TOP_H + 4 * ROW_H + LANE_H + 40,
@@ -140,12 +149,17 @@ class BeatWindow:
             side=tk.RIGHT, padx=(0, 8)
         )
         window.bind("<Control-Return>", lambda e: self.apply())
-        window.bind("<Escape>", lambda e: self.close())
+        escape_closes(window, self.close, lambda: self.dirty, self.code.set, back_to=self.canvas)
+        # Ctrl+Space: hear it, again: stop (in every editor of a line)
+        window.bind(
+            "<Control-space>", lambda e: (self.stop() if self.playing else self.play()) or "break"
+        )
         self.history: History[be.Beat] = History(self.beat)
         self._pressing = False  # a drag is one step, recorded when the button comes up
         for key, step in (("<Control-z>", self.undo), ("<Control-Z>", self.redo),
                           ("<Control-y>", self.redo)):  # fmt: skip
-            window.bind(key, lambda e, step=step: step() or "break")
+            for each in caps_safe(key):  # Caps Lock: Ctrl+Z is still undo
+                window.bind(each, lambda e, step=step: step() or "break")
 
     # --- what it shows ---
 

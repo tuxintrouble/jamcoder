@@ -56,3 +56,27 @@ def test_a_chord_goes_into_the_code(app):
     pump(app)
     assert app.tab.get_text().strip() == "p1 >> pluck([(4, 6, 8)"
     window.close()
+
+
+def test_its_keys_leave_the_app_its_ctrl_keys(app):
+    """r and p turn the circle, Ctrl+R and Ctrl+P are the app's; Ctrl+Enter applies."""
+    type_text(app, "p1 >> pluck([0, 2])")
+    app.tab.text.mark_set("insert", "1.3")
+    app.open_fifths()
+    window = app.fifths_window
+    window.target.set("line")
+    window.set_key("major", 0)
+    pump(app)
+    ring = window.ring
+    ring.focus_force()
+    pump(app)
+    ring.event_generate("<KeyPress>", keysym="r", state=0x4)  # Ctrl+R: not relative
+    pump(app)
+    assert window.root == 0 and window.scale_name.get() == "major"
+    ring.event_generate("<KeyPress>", keysym="R", state=0x2)  # Caps Lock: still relative
+    pump(app)
+    assert window.root == 9 and window.scale_name.get() == "minor"
+    ring.event_generate("<KeyPress>", keysym="Return", state=0x4)  # Ctrl+Enter: apply
+    pump(app)
+    assert "scale=Scale.minor, root=9" in app.tab.get_text()
+    window.close()

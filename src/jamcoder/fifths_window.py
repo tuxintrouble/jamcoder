@@ -40,6 +40,26 @@ def fitting(text: str, size: int, width: int, style: str) -> tuple:
     return (FONT_FAMILY, size, style)
 
 
+def _plain(event, command, *args) -> str | None:
+    """A key of the window's own: not with Ctrl or Alt (Ctrl+R, Ctrl+P are the
+    app's, unless it is Ctrl+Enter), and not Space on a focused button, which
+    presses that button (it would take the key twice)."""
+    state = event.state if isinstance(event.state, int) else 0
+    if state & 0x8 or (state & 0x4 and event.keysym != "Return"):
+        return None
+    if event.keysym == "space" and _is_button(event.widget):
+        return None
+    command(*args)
+    return "break"
+
+
+def _is_button(widget) -> bool:
+    try:
+        return widget.winfo_class() in ("TButton", "TRadiobutton", "TCheckbutton", "Button")
+    except (AttributeError, tk.TclError):
+        return False
+
+
 class FifthsWindow:
     def __init__(
         self,
@@ -113,7 +133,8 @@ class FifthsWindow:
         self.ring.tag_bind("minor", "<Button-1>", lambda e: self._ring_click(e, minor=True))
         Tooltip(
             self.ring,
-            "outer: root · inner: minor · ←→ fifth · R relative · P parallel · space: hear",
+            "outer: root · inner: minor · numbers: degrees as in the code (from 0)"
+            " · ←→ fifth · R relative · P parallel · space: hear · Enter apply",
             theme, font,
         )  # fmt: skip
 
@@ -130,11 +151,12 @@ class FifthsWindow:
         self.keys.tag_bind("key", "<Button-1>", self._key_click)
         self.keys.bind("<Motion>", self._key_motion)
         self.keys.bind("<Leave>", lambda e: self._hover(None))
+        Tooltip(self.keys, "the numbers: degrees as in the code (from 0)", theme, font)
 
         row = ttk.Frame(window, style="Panel.TFrame", padding=(8, 4))
         row.pack(side=tk.TOP, fill=tk.X)
         ttk.Label(row, text="apply to").pack(side=tk.LEFT, padx=(0, 6))
-        for value, text in (("all", "all players"), ("line", "this line")):
+        for value, text in (("line", "this line"), ("all", "all players")):  # as in Try synths
             ttk.Radiobutton(
                 row, text=text, value=value, variable=self.target,
                 style="Switch.Toolbutton", command=self._target_chosen,
@@ -148,12 +170,13 @@ class FifthsWindow:
             )  # fmt: skip
             button.pack(side=tk.LEFT)
             self.keep_buttons.append(button)
+        Tooltip(self.keep_buttons[0], "the degrees stay: the line moves into the key", theme, font)
         Tooltip(
             self.keep_buttons[1], "the line sounds as before: its degrees written anew", theme, font
         )
         apply_button = ttk.Button(row, text="apply", style="Small.TButton", command=self.apply)
         apply_button.pack(side=tk.RIGHT)
-        Tooltip(apply_button, "Enter · at the next bar", theme, font)
+        Tooltip(apply_button, "Ctrl+Enter or Enter · at the next bar", theme, font)
         ttk.Label(
             window, textvariable=self.message, style="Muted.TLabel", padding=(8, 0, 8, 6)
         ).pack(side=tk.TOP, anchor="w")
@@ -162,14 +185,19 @@ class FifthsWindow:
             ("<Left>", lambda: self.turn(-1)),
             ("<Right>", lambda: self.turn(1)),
             ("<KeyPress-r>", self.to_relative),
+            ("<KeyPress-R>", self.to_relative),  # Caps Lock or Shift
             ("<KeyPress-p>", self.to_parallel),
+            ("<KeyPress-P>", self.to_parallel),
             ("<space>", self.hear_scale),
             ("<Return>", self.apply),
+            ("<Control-Return>", self.apply),  # as in the other editors
             ("<Escape>", self.close),
         ):
-            window.bind(sequence, lambda e, c=command: c() or "break")
+            window.bind(sequence, lambda e, c=command: _plain(e, c))
         for number in range(1, 8):
-            window.bind(f"<KeyPress-{number}>", lambda e, n=number: self._chord_key(n - 1))
+            window.bind(
+                f"<KeyPress-{number}>", lambda e, n=number: _plain(e, self._chord_key, n - 1)
+            )
         self._draw_ring()
         self._draw_keys()
         self._target_chosen(save=False)
@@ -355,8 +383,8 @@ class FifthsWindow:
         faded = blend(theme["muted"], theme["panel"], OUT_OF_SCALE)
         for index, pitch in enumerate(fifths.RING):
             inside = pitch in held
-            if pitch == root:
-                fill, text = theme["knob"], theme["bg"]
+            if pitch == root:  # the key chosen: blue, as every choice
+                fill, text = theme["select"], theme["fg"]
             elif inside:
                 fill, text = blend(white, theme["panel"], 0.15), black
             else:
@@ -376,9 +404,9 @@ class FifthsWindow:
             here = minor_key and minor_root == root
             inner = blend(theme["panel"], theme["muted"], 0.25)
             if not minor_key and pitch == root:  # the major key's relative minor
-                inner = blend(inner, theme["knob"], 0.35)
-            ring.itemconfigure(f"minor:{index}", fill=theme["knob"] if here else inner)
-            ring.itemconfigure(f"minor_label:{index}", fill=theme["bg"] if here else theme["muted"])
+                inner = blend(inner, theme["select"], 0.5)
+            ring.itemconfigure(f"minor:{index}", fill=theme["select"] if here else inner)
+            ring.itemconfigure(f"minor_label:{index}", fill=theme["fg"] if here else theme["muted"])
         key = f"{fifths.name(self.root, self.steps)} {self.scale_name.get()}"
         tint = self._mood_colour()
         ring.itemconfigure("mood", fill=tint)
@@ -460,7 +488,7 @@ class FifthsWindow:
             inside = piano.in_scale(note, self.steps, self.root)
             root = piano.is_root(note, self.steps, self.root)
             if root:
-                fill = theme["knob"]
+                fill = theme["select"]
             elif is_black:
                 fill = blend(black, white, 0.35) if inside else black
             else:

@@ -13,3 +13,14 @@ def test_letters_to_avoid_are_never_underlined():
     bar = ["File", "Edit", "Code", "Run", "View", "Tools", "Session", "Help"]
     letters = [label[i] for label, i in zip(bar, keys.underlines(bar, "gi"), strict=True)]
     assert letters == ["F", "E", "C", "R", "V", "T", "S", "H"]  # Alt+I inspects
+
+
+def test_caps_lock_does_not_change_what_a_key_does():
+    from jamcoder.keys import caps_safe
+
+    assert caps_safe("<Control-k>") == ["<Control-k>", "<Control-Lock-K>"]
+    # a capital meant Shift: said so, else Caps Lock + Ctrl+K took it
+    assert caps_safe("<Control-K>") == ["<Control-Shift-K>", "<Control-Shift-Lock-k>"]
+    assert caps_safe("<Control-Alt-h>") == ["<Control-Alt-h>", "<Control-Alt-Lock-H>"]
+    for same in ("<F4>", "<Control-period>", "<Control-Key-0>", "<KeyPress-r>"):
+        assert caps_safe(same) == [same]

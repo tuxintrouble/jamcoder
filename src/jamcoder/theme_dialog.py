@@ -22,6 +22,7 @@ from .highlight import START, tokenize_line
 from .theme import FONT_FAMILY, UI_FONT_FAMILY, UI_FONT_SIZE
 from .theme_maker import CONTRASTS, MODES, Recipe, file_name, make, read, save, starting
 from .track_colours import PALETTE
+from .widgets import Tooltip
 
 SAMPLE = """\
 Clock.bpm = 122
@@ -112,14 +113,13 @@ class ThemeMaker:
 
         def put(label: str, widget: tk.Widget, beside=None, hint: str = "", fill=True) -> None:
             nonlocal row
-            ttk.Label(page, text=label).grid(row=row, column=0, sticky="w", pady=4)
+            name = ttk.Label(page, text=label)
+            name.grid(row=row, column=0, sticky="w", pady=4)
             widget.grid(row=row, column=1, sticky="ew" if fill else "w", padx=(12, 0), pady=4)
             if beside is not None:
                 beside.grid(row=row, column=2, sticky="ew", padx=(6, 0), pady=4)
-            if hint:
-                ttk.Label(page, text=hint, style="Muted.TLabel").grid(
-                    row=row, column=3, sticky="w", padx=(10, 0)
-                )
+            for each in (name, widget) if hint else ():  # explained on hover (leitlinien 5)
+                Tooltip(each, hint, self.theme, (UI_FONT_FAMILY, UI_FONT_SIZE))
             row += 1
 
         ttk.Label(page, text="recipe", style="Heading.TLabel").grid(

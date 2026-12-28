@@ -405,3 +405,70 @@ def test_a_groups_level_is_the_sum_if_it_was_measured():
     levels = {"d1": [0.5, 0.1], "d2": [0.2, 0.2]}
     assert level_of(levels, ["d1", "d2"]) == (0.5, 0.2) and level_of(levels, ["b1"]) == (0, 0)
     assert level_of({**levels, "d1+d2": [0.7, 0.3]}, ["d1", "d2"]) == (0.7, 0.3)
+
+
+def test_a_pad_of_a_block_of_several_players_starts_only_its_own_lines():
+    from jamcoder.backends.renardo.language import RenardoLanguage
+
+    text = '# [scene a]\nb1 >> play("x")\nb2 >> bass([0, 2],\n    dur=1)\nafter(bars=4)\n'
+    players = RenardoLanguage().players(text)
+    grid = launcher.grid(text, players)
+    (clip,) = grid.clips
+    assert clip.span == (1, 2)
+    part = launcher.pad_part(grid, clip, 2, text, players)
+    assert part.players == ("b2",) and part.blocks == ((3, 4),) and part.span == (2,)
+    assert part.label.startswith("bass(")
+    assert launcher.pad_part(grid, clip, 1, text, players).blocks == ((2, 2),)
+
+
+def test_a_mark_on_a_players_line_colours_only_its_pad():
+    from jamcoder.backends.renardo.language import RenardoLanguage
+
+    text = (
+        '# [scene a]\n# [drums]\nb1 >> play("x")  # [blue]\n'
+        'b2 >> bass([0])  # [bassline pink]\nh1 >> play("-")\n\nd1 >> play("o")  # [red]\n'
+    )
+    players = RenardoLanguage().players(text)
+    grid = launcher.grid(text, players)
+    block, single = grid.clips[0], grid.at(4, 1)
+    assert block.label == "drums" and block.colour == ""  # the block's own mark
+    assert block.lines == (("b1", "blue", ""), ("b2", "pink", "bassline"))
+    pad = launcher.pad_part(grid, block, 2, text, players)
+    assert (pad.colour, pad.label) == ("pink", "bassline")
+    assert launcher.pad_part(grid, block, 3, text, players).colour == ""  # h1: its track's
+    assert single.colour == "red"  # one player: the block's mark, as before
+    placed = 'b1 >> play("x")  # [@2]\nb2 >> bass([0])'
+    row = launcher.grid(placed, RenardoLanguage().players(placed))
+    assert row.clips[0].row == 2  # a place is the block's, wherever it stands
+
+
+def test_a_scenes_colour_is_every_pad_of_it():
+    from jamcoder.backends.renardo.language import RenardoLanguage
+
+    text = '# [scene drop red]\nb1 >> play("x")  # [blue]\n\n# [scene calm]\nb1 >> play("-")\n'
+    grid = launcher.grid(text, RenardoLanguage().players(text))
+    assert grid.scene_colours == {1: "red"}
+
+
+def test_a_lower_block_takes_only_the_pads_of_its_own_players():
+    from jamcoder.backends.renardo.language import RenardoLanguage
+
+    text = '# [scene a]\nb1 >> play("x")\np1 >> play("o")\n\nb1 >> play("x-")\n'
+    players = RenardoLanguage().players(text)
+    grid = launcher.grid(text, players)
+    lower, upper = grid.at(1, 1), grid.at(2, 1)
+    assert lower.first_line == 5 and lower.players == ("b1",)
+    assert upper.first_line == 1 and upper.players == ("p1",) and upper.split
+    assert launcher.pad_part(grid, upper, 2, text, players).blocks == ((3, 3),)
+    # the scene button: both blocks, from the top (b1 sounds as the lower one)
+    assert grid.scene_blocks == {1: ((1, 3, ("b1", "p1")), (5, 5, ("b1",)))}
+
+
+def test_a_player_twice_in_a_block_its_pad_starts_the_lower_line():
+    from jamcoder.backends.renardo.language import RenardoLanguage
+
+    text = '# [scene a]\nb1 >> play("x")\np1 >> play("o")\nb1 >> play("x-")\n'
+    players = RenardoLanguage().players(text)
+    grid = launcher.grid(text, players)
+    (clip,) = grid.clips
+    assert launcher.pad_part(grid, clip, 1, text, players).blocks == ((4, 4),)

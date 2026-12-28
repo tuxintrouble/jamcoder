@@ -131,7 +131,7 @@ class PlayerPanel(tk.Frame):
         sort.pack(side="right", padx=(0, PAD))
         Tooltip(sort, lambda: "the controls in the code's order again", theme, self.font)
         every = self._button(head, "all", lambda: self.on_all and self.on_all())
-        every.pack(side="left", padx=(PAD, 0))  # beside the title: the middle is the fold arrow's
+        every.pack(side="right", padx=(0, PAD))  # with the other switches of the head
         Tooltip(every, lambda: "every parameter of the synth, also what the line does not name "
                                "(dimmed); moving one writes it", theme, self.font)  # fmt: skip
         self.all_button = every

@@ -18,6 +18,7 @@ from .widgets import Tooltip, hover_ring
 
 SETTING = "toolbar_groups"
 DRAG_PX = 6  # this far with the button down, a click becomes a drag
+ON = "on"  # mark(): a switch that is on
 
 
 class Toolbar:
@@ -74,8 +75,9 @@ class Toolbar:
         return {i.key: found[i.label] for i in tb.ITEMS if i.label in found}
 
     def mark(self, key: str, colour: str | None, note: str = "") -> None:
-        """A button in this colour of the theme, as a switch that is on; None:
-        as the others. `note` goes into its tooltip."""
+        """A button in this colour of the theme, or ON: a switch that is on
+        (the blue of a pressed switch); None: as the others. `note` goes into
+        its tooltip."""
         if colour is None:
             self.marks.pop(key, None)
         else:
@@ -90,8 +92,13 @@ class Toolbar:
     def _draw_icon(self, key: str, under_mouse: bool = False) -> None:
         theme = self.theme
         plain, accent = ("fg", "error") if under_mouse else ("muted", "muted")
+        back = theme["panel"]
         if key in self.marks:
             plain = accent = self.marks[key][0]
+            if plain == ON:  # a switch that is on: as a pressed switch elsewhere
+                plain = accent = "fg"
+                back = theme["select"]
+        self.buttons[key].configure(bg=back)
         icons.draw(self.buttons[key], tb.BY_KEY[key].icon, self.size, theme[plain], theme[accent])
 
     # --- building --------------------------------------------------------------

@@ -4,18 +4,19 @@ Opt-in, they need a display:
 scripts/headless.sh .venv/bin/python -m pytest -m gui
 """
 
+import re
 import tkinter as tk
 from tkinter import ttk
 
 import pytest
 from gui_helpers import gutter_click, gutter_texts, press, pump, shot, type_text, until
 
-from jamcoder import blocks, learn, library
+from jamcoder import blocks, learn, library, track_colours
 from jamcoder import player_params as pp
 from jamcoder import toolbar_items as tb
-from jamcoder.app import App
+from jamcoder.app import FREE_LETTERS, App
 from jamcoder.backends.fake import FakeBackend
-from jamcoder.blocks import find_block
+from jamcoder.blocks import find_block, line_at
 from jamcoder.grid_view import mix
 
 pytestmark = pytest.mark.gui
@@ -171,7 +172,7 @@ def click(widget):
 
 def test_toolbar_groups_dragged_and_chosen_on_the_row(app):
     bar = app.tools_row
-    assert list(bar.buttons)[:4] == ["browser", "inspect", "visuals", "piano"]
+    assert list(bar.buttons)[:5] == ["browser", "sounds", "inspect", "visuals", "piano"]
     assert {"run", "cue", "stop", "replay"} <= set(bar.buttons)
     menus = app._toolbar_commands()  # the tooltips: where it is in the menus
     assert menus["Browser"][4] == "Tools › Browser" and menus["Stop all"][4] == "Run › Stop all"
@@ -181,19 +182,19 @@ def test_toolbar_groups_dragged_and_chosen_on_the_row(app):
     # a drag: piano onto browser's left half goes before it
     target = bar.buttons["browser"]
     bar.drop(("item", "piano"), target, target.winfo_rootx() + 1)
-    assert bar.groups()[0].items == ["piano", "browser", "inspect", "visuals"]
-    assert bar.groups()[1].items == ["beat", "sample"]
+    assert bar.groups()[0].items == ["piano", "browser", "sounds", "inspect", "visuals"]
+    assert bar.groups()[1].items == ["beat", "sample", "fifths"]
     # a group dragged by its divider before the first group
     bar.drop(("group", 2), bar.dividers[0], 0)
-    assert [g.name for g in bar.groups()][:3] == ["play", "look", "edit"]
+    assert [g.name for g in bar.groups()][:3] == ["play", "find", "edit"]
     labels = [e[1] for e in bar.menu_entries("beat", 2)]
     assert labels[:3] == ["beat editor", "← move left", "move right →"]
     assert "to group" in labels and "group: edit" in labels and "add" in labels
     add = next(e for e in bar.menu_entries(None, 2) if e[1] == "add")[3]
-    next(e for e in add if e[1] == "mixer")[2]()
-    assert bar.groups()[2].items[-1] == "mixer" and "mixer" in bar.buttons
+    next(e for e in add if e[1] == "console")[2]()
+    assert bar.groups()[2].items[-1] == "console" and "console" in bar.buttons
     next(e for e in bar.menu_entries(None, 0) if e[1] == "move group right →")[2]()
-    assert [g.name for g in bar.groups()][:2] == ["look", "play"]
+    assert [g.name for g in bar.groups()][:2] == ["find", "play"]
     next(e for e in bar.menu_entries() if e[1] == "new group")[2]()
     assert bar.groups()[-1].name == "group 1"
     pump(app)
@@ -578,6 +579,22 @@ def test_keyboard_window_plays_with_keys_and_shows_the_midi_keyboard(app):
     pump(app, 0.05)
     window.close()  # a key still down is let go
     assert app.keyboard_window is None and app.backend.keyboard["pressed"] == []
+
+
+def test_a_held_note_ends_when_ctrl_is_down_as_it_is_let_go(app):
+    press(app, "F9")
+    window = app.keyboard_window
+    window.canvas.focus_force()
+    pump(app, 0.1)
+    window.window.event_generate("<KeyPress-a>")
+    pump(app, 0.05)
+    assert app.backend.keyboard["pressed"] == [60]
+    window.window.event_generate("<KeyRelease-a>", state=0x4)  # Ctrl went down meanwhile
+    until(app, lambda: app.backend.keyboard["pressed"] == [])
+    window.window.event_generate("<KeyPress-a>")  # and it plays again
+    pump(app, 0.05)
+    assert app.backend.keyboard["pressed"] == [60]
+    window.window.event_generate("<KeyRelease-a>")
 
 
 def test_keyboard_events_while_the_synth_list_is_open(app):
@@ -1645,7 +1662,7 @@ def test_the_player_view_shows_one_page_turned_apart_from_the_device(app):
     app._dispatch("nav", {"action": "device", "mode": "", "column": "", "device": "APC"})
     until(app, lambda: dots("mixer") == [])  # unplugged
     view.on_sort()  # the head's sort button
-    assert app.status_msg.get() == "controls sorted as in the code"
+    assert app.status_msg.get() == "controls sorted as in code"
     view.strip.knob.set(0.25)  # pan, the mixer's
     until(app, lambda: app._pv_column("b1")["pan"] == -0.5)
     view.strip.buttons["M"].event_generate("<Button-1>")
@@ -1688,11 +1705,45 @@ def test_ctrl_alt_letters_beside_the_f_keys(app):
         assert getattr(app, view) is not None, key
     press(app, "Control-Alt-v")  # the view shown folds, and unfolds
     assert app._views_folded
-    press(app, "Control-Alt-V")  # Caps Lock: the same
+    # Caps Lock: the same (X sends the capital with Control, Mod1 and Lock)
+    app.root.focus_get().event_generate("<KeyPress>", keysym="V", state=0x4 | 0x8 | 0x2)
+    pump(app)
     assert not app._views_folded
     shown = app.show_console.get()
     press(app, "Control-Alt-j")
     assert app.show_console.get() != shown
+
+
+def test_every_ctrl_alt_letter_a_menu_shows_is_bound(app):
+    """A menu that says Ctrl+Alt+Q must have the key (Ctrl+Alt+Q, Ctrl+Alt+H were not)."""
+
+    def items(menu):
+        for item in menu:
+            if item is None:
+                continue
+            if isinstance(item[1], list):
+                yield from items(item[1])
+            else:
+                yield item
+
+    letters = {key for key, _command in app._letter_keys()}
+    shown = {
+        found.lower()
+        for _title, menu in app._commands()
+        for _label, accelerator, sequences, _command in items(menu)
+        for found in re.findall(r"Ctrl\+Alt\+([A-Z])\b", accelerator)
+        if not any(s.lower() == f"<control-alt-{found.lower()}>" for s in sequences)
+    }
+    assert shown and shown - letters == set()
+    assert not set(FREE_LETTERS) & letters  # a free letter is free
+    type_text(app, "p1 >> pluck([0, 2])")
+    app.tab.text.tag_add("sel", "1.0", "1.5")
+    for key in FREE_LETTERS:  # no fall back to Ctrl+X cut, Ctrl+Z undo …
+        press(app, f"Control-Alt-{key}")
+    assert app.tab.get_text() == "p1 >> pluck([0, 2])"
+    press(app, "Control-Alt-h")
+    assert app.sound_picker is not None
+    app.sound_picker.cancel()
 
 
 def test_jcmix_bindings_order_the_views_and_jcpar_turns_the_player_view(app):
@@ -1785,8 +1836,8 @@ def test_blocks_have_a_line_in_their_colour_beside_the_code(app):
         app, "d1 >> play('x-o-')\n\nb1 >> bass([0, 2])\nb1.amp = 1\n\nd1 >> play('x')  # [pink]"
     )
     tab = app.tab
-    until(app, lambda: tab.block_colours.get(3) == PALETTE["red"])
-    assert tab.block_colours[1] == PALETTE["green"] and tab.block_colours[4] == PALETTE["red"]
+    until(app, lambda: tab.block_colours.get(3) == PALETTE["cyan"])  # the first free one
+    assert tab.block_colours[1] == PALETTE["green"] and tab.block_colours[4] == PALETTE["cyan"]
     assert 2 not in tab.block_colours and tab.block_colours[6] == PALETTE["pink"]
     pump(app, 0.2)
     shot(app, "editor_block_colours")
@@ -1896,6 +1947,107 @@ def test_an_afters_target_starts_on_its_beat_and_the_editor_stays(app):
     assert app.status_msg.get() == "k1: stop (after)"
 
 
+def test_a_pad_of_a_block_of_several_players_plays_only_its_line(app):
+    type_text(app, '# [scene a]\nk1 >> play("x")\nh1 >> play("-")')
+    app.show_control_view("launcher")
+    view = app.launcher_view
+    until(app, lambda: view.columns == ["k1", "h1"])
+    sent = []
+    real = app.backend.execute
+
+    def execute(code, *args, **kw):
+        sent.append(code)
+        return real(code, *args, **kw)
+
+    app.backend.execute = execute
+    app.launch_clip(2, 1)
+    assert sent == ['h1 >> play("-")']
+    until(app, lambda: "h1" in app.player_states)
+    _columns, lights = app.launch_view()
+    assert {light[0]: light[2] for light in lights} == {1: "clip", 2: "playing"}
+    app.launch_clip(2, 1, other=True)  # stop: only its own player
+    assert "k1" not in app.player_states
+    until(app, lambda: "h1" not in app.player_states)
+    app.tab.text.mark_set("insert", "2.0")
+    app.run(line_at)  # Alt+Enter on k1's line: its pad lights, as if pressed
+    until(app, lambda: "k1" in app.player_states)
+    _columns, lights = app.launch_view()
+    assert {light[0]: light[2] for light in lights} == {1: "playing", 2: "clip"}
+    app.launch_scene(1)  # the scene button: the whole block
+    assert sent[-1] == '# [scene a]\nk1 >> play("x")\nh1 >> play("-")'
+
+
+def test_a_player_twice_in_a_scene_the_lower_block_has_its_pad(app):
+    type_text(app, '# [scene a]\nk1 >> play("x")\nh1 >> play("-")\n\nk1 >> play("x-x-")')
+    app.show_control_view("launcher")
+    until(app, lambda: app.launcher_view.columns == ["k1", "h1"])
+    sent = []
+    real = app.backend.execute
+
+    def execute(code, *args, **kw):
+        sent.append(code)
+        return real(code, *args, **kw)
+
+    app.backend.execute = execute
+    app.launch_clip(2, 1)  # h1 keeps its pad in the upper block
+    assert sent == ['h1 >> play("-")']
+    app.launch_clip(1, 1)  # k1's pad is the lower block's
+    assert sent[-1] == 'k1 >> play("x-x-")'
+    sent.clear()
+    app.launch_scene(1)  # both blocks, from the top: the lower k1 sounds
+    assert sent == ['# [scene a]\nk1 >> play("x")\nh1 >> play("-")', 'k1 >> play("x-x-")']
+
+
+def test_a_scenes_own_after_runs_with_the_scene_and_counts_its_players(app):
+    type_text(app, '# [scene intro]\nk1 >> play("x")\n\nh1 >> play("-")\n\n'
+              'after(bars=4, scene="drop")\n\n# [scene drop]\nk1 >> play("x-x-")')  # fmt: skip
+    app.show_control_view("launcher")
+    until(app, lambda: app.launcher_view.columns == ["k1", "h1"])
+    assert app._view_grid(app.tab).scene_afters == {1: (6, 6)}
+    sent = []
+    real = app.backend.execute
+
+    def execute(code, *args, **kw):
+        sent.append(code)
+        return real(code, *args, **kw)
+
+    app.backend.execute = execute
+    app.backend.arrange(True)  # the arrangement plays
+    app.launch_scene(1)
+    assert sent[-1] == 'after(scene_players=["k1", "h1"], bars=4, scene="drop")'
+    until(app, lambda: app.afters)
+    (after,) = app.afters.values()
+    assert after["players"] == ["k1", "h1"] and after["scene"] == "drop"
+    assert app.tab.get_text().count("scene_players") == 0  # only what runs has them
+    sent.clear()
+    app.launch_track(1)  # a pad's own column, not the scene: no after with it
+    assert not any("after" in code for code in sent)
+    app.backend.arrange(False)
+
+
+def test_a_scene_of_only_its_own_after_runs_it(app):
+    """A pause scene: no players, only its after; it goes on to the next one."""
+    type_text(app, '# [scene intro]\nk1 >> play("x")\n\n# [scene pause]\n'
+              'after(bars=2, scene="drop")\n\n# [scene drop]\nk1 >> play("x-x-")')  # fmt: skip
+    app.show_control_view("launcher")
+    until(app, lambda: app.launcher_view.columns == ["k1"])
+    assert app._view_grid(app.tab).scene_afters == {2: (4, 5)}  # with its heading
+    sent = []
+    real = app.backend.execute
+
+    def execute(code, *args, **kw):
+        sent.append((code, kw.get("quantize", args[1] if len(args) > 1 else None)))
+        return real(code, *args, **kw)
+
+    app.backend.execute = execute
+    app.backend.hold_bar = True  # the after waits for the bar, as the scene's blocks
+    app.launch_scene(2)
+    assert [q for code, q in sent if "after(" in code and 'scene="drop"' in code] == ["bar"]
+    assert "empty" not in app.status_msg.get()
+    app.backend.execute = real
+    app.backend.hold_bar = False
+
+
 def test_the_launcher_shows_an_afters_runs_and_blinks_its_target(app):
     type_text(app, '# [scene intro]\nk1 >> play("x")\nafter(times=4, scene="drop")\n\n'
               'h1 >> play("-")\n\n# [scene drop]\nk1 >> play("x-x-")')  # fmt: skip
@@ -1963,6 +2115,30 @@ def test_the_arranging_lesson_hands_its_intro_to_the_verse(app):
     assert not app.arranging and app.paused_at is None
 
 
+def test_the_sequence_view_waits_while_the_text_is_typed(app):
+    """Enter after Enter: the view is made anew once the text rests."""
+    import time
+
+    from jamcoder import app_launcher
+
+    app.toggle_view("sequence")
+    view = app.sequence_view
+    path = next(p for t, p in learn.files("tutorials") if "Arranging" in t)
+    app.open_lesson(path)
+    until(app, lambda: not view._data["plan"].empty)
+    plan = view._data["plan"]
+    app.tab.text.mark_set("insert", "1.0")
+    app.tab.text.event_generate("<Return>")
+    pump(app)
+    for _ in range(3):  # typing: the plan shown is the old one
+        app._show_sequence_view()
+        assert view._data["plan"] is plan
+    time.sleep(app_launcher.SEQUENCE_SETTLE + 0.05)
+    app._show_sequence_view()
+    assert view._data["plan"] is not plan  # the text rests: anew, one line further down
+    assert view._data["plan"].marks[0].line == plan.marks[0].line + 1
+
+
 def test_the_sequence_view_shows_the_plan_of_the_afters(app):
     app.toggle_view("sequence")
     view = app.sequence_view
@@ -1975,7 +2151,7 @@ def test_the_sequence_view_shows_the_plan_of_the_afters(app):
     plan = view._data["plan"]
     assert [s.name for s in plan.steps] == ["intro", "verse", "drop", "break", "end"]
     assert view._data["columns"] == ["d1", "p1", "h1", "b1"] and view._data["now"] is None
-    assert view.summary.cget("text") == "5 steps · 20 bars"
+    assert view.summary.cget("text") == "5 parts · 20 bars"
     shot(app, "sequence", view)
     view.offset = 0.0
     view._redraw()
@@ -2644,7 +2820,7 @@ def test_the_sample_editor_cuts_a_loop_in_its_line(app, tmp_path):
     window.cut = window.cut.moved(start=2.0, end=6.0)
     window.apply()
     assert tab.text.get("3.0", "3.end") == 's1 >> loop("rec/take1", 2, dur=4, tempo=120)'
-    assert window.target.get() == "into s1" and "s1" in app.backend.players
+    assert window.target.get() == "→ s1" and "s1" in app.backend.players
     window._turn()  # reverse: the whole cut backwards
     window.apply()
     assert tab.text.get("3.0", "3.end") == ('s1 >> loop("rec/take1", 2, dur=4, tempo=120, rate=-1)')
@@ -2662,6 +2838,23 @@ def test_the_sample_editor_cuts_a_loop_in_its_line(app, tmp_path):
     assert tab.text.get("3.0", "3.end") == (
         's1 >> loop("rec/take1", [2, 4], dur=2, tempo=120, rate=[-1, 1])'
     )
+    window.tempo.set("100")  # Ctrl+Z takes it back, the field with it
+    window._tempo_given()
+    assert window.cut.tempo == 100.0
+    window.order_entry.focus_force()
+    pump(app)
+    window.order_entry.event_generate("<Control-z>")  # in a field: the field's
+    pump(app)
+    assert window.cut.tempo == 100.0
+    window.canvas.focus_force()
+    pump(app)
+    window.window.event_generate("<Control-z>")
+    pump(app)
+    assert window.cut.tempo == 120.0 and window.tempo.get() == "120"
+    window._tempo_given()  # leaving the field gives what it shows: no change
+    assert window.cut.tempo == 120.0
+    window.redo()
+    assert window.tempo.get() == "100"
     window.close()
     assert app.sample_window is None
 
@@ -2856,7 +3049,7 @@ def test_player_and_controls_say_which_device_works_them(app):
     app.toggle_view("player")
     pump(app)
     texts = lambda view: [b.cget("text") for b in view.devices.winfo_children()]  # noqa: E731
-    assert texts(app.player_view) == ["nanoKONTROL2 → Controls"]  # it is elsewhere
+    assert texts(app.player_view) == ["nanoKONTROL2 → controls"]  # it is elsewhere
     shot(app, "player_device_elsewhere", app.player_view)
     app.toggle_view("controls")
     pump(app)
@@ -2866,7 +3059,7 @@ def test_player_and_controls_say_which_device_works_them(app):
     shot(app, "controls_device_here", app.fixed_view)
     app.device_mode_heard({"device": "nanoKONTROL2", "mode": "player"})  # CYCLE on the device
     pump(app)
-    assert texts(app.fixed_view) == ["nanoKONTROL2 → Player"]
+    assert texts(app.fixed_view) == ["nanoKONTROL2 → player"]
     app.device_mode_heard({"device": "nanoKONTROL2", "mode": ""})  # unplugged
     pump(app)
     assert texts(app.fixed_view) == []
@@ -3095,3 +3288,48 @@ def test_without_a_player_the_views_show_a_hint_not_an_empty_strip(app):
     app._run_block(tab, blocks.Block(1, 1, "p1 >> pluck([0, 2], dur=1)"))
     tab.text.mark_set("insert", "1.0")
     until(app, lambda: panel.strip_holder.winfo_ismapped())  # the cursor on its line
+
+
+def test_keys_that_work_everywhere_work_in_every_window(app):
+    """Ctrl+. stops from a tool window; Ctrl+P and Ctrl+S from console and
+    keyboard; with Ctrl held the keyboard plays no note."""
+    stops, saves, palettes = [], [], []
+    app.stop_all = lambda: stops.append(1)
+    app.save = lambda tab=None: saves.append(1) or True
+    app.command_palette = lambda: palettes.append(1)
+    app.open_beat_editor()
+    pump(app)
+    window = app.beat_window.window
+    window.focus_force()
+    pump(app)
+    window.event_generate("<Control-period>")
+    pump(app)
+    assert stops  # the beat editor's Ctrl+.
+    app.beat_window.close()
+    app.toggle_keyboard()
+    pump(app)
+    keyboard = app.keyboard_window
+    keyboard.canvas.focus_force()
+    pump(app)
+    keyboard.canvas.event_generate("<KeyPress>", keysym="s", state=0x4)  # Ctrl+S
+    pump(app)
+    assert saves and not keyboard._keys_down  # saved, no note
+    keyboard.canvas.event_generate("<KeyPress>", keysym="p", state=0x4)  # Ctrl+P
+    pump(app)
+    assert palettes
+
+
+def test_the_launcher_names_its_scenes_in_their_colour(app):
+    """On stage one must see which row is the drop: its name at the ▶, in the
+    heading's colour; a row with nothing to launch has no ▶."""
+    type_text(
+        app, '# [scene intro]\nk1 >> play("x")\n\n# [scene the drop orange]\nk1 >> play("x-x-")'
+    )
+    app.show_control_view("launcher")
+    until(app, lambda: app.launcher_view.columns == ["k1"])
+    view = app.launcher_view
+    assert view.scene_names == {1: "intro", 2: "the drop"}
+    texts = [b.cget("text") for b in view.scenes]
+    assert texts[:2] == ["▶ intro", "▶ the drop"] and texts[2] == ""
+    assert view.scenes[1].cget("fg") == track_colours.hex_of("orange")
+    shot(app, "launcher_scene_names", view)

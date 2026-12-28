@@ -235,12 +235,56 @@ class Tooltip:
             self.tip = None
 
 
+EMACS_LETTERS = "kdthbf"
+FIELD_CLASSES = frozenset({"Entry", "TEntry", "TCombobox", "Spinbox", "TSpinbox"})
+DISCARD_MS = 3000  # how long a first Esc waits for the second
+
+
+def escape_closes(
+    window: tk.Toplevel,
+    close: Callable[[], None],
+    dirty: Callable[[], bool] = lambda: False,
+    tell: Callable[[str], None] | None = None,
+    back_to: tk.Misc | None = None,
+) -> None:
+    """Esc in a tool window, the same everywhere: in a field it goes back to
+    `back_to` (the grid); with changes not applied (`dirty`) the first Esc
+    says so in `tell` and a second one discards; else it closes."""
+    armed: list[str] = []
+
+    def disarm() -> None:
+        armed.clear()
+
+    def escape(event) -> str:
+        try:
+            in_field = event.widget.winfo_class() in FIELD_CLASSES
+        except (AttributeError, tk.TclError):
+            in_field = False
+        if in_field and back_to is not None:
+            back_to.focus_set()
+            return "break"
+        if dirty() and not armed and tell is not None:
+            tell("not applied · Esc again: discard")
+            armed.append(window.after(DISCARD_MS, disarm))
+            return "break"
+        for job in armed:
+            window.after_cancel(job)
+        armed.clear()
+        close()
+        return "break"
+
+    window.bind("<Escape>", escape)
+
+
 def entry_keys(root: tk.Misc) -> None:
     """Fields (fx, search …) as elsewhere: Ctrl+A chooses all of it (Tk's
     X11 default goes to the start), Ctrl+End and Ctrl+Home to the end and
-    the start; before the app's own keys, which then do not reach the editor."""
+    the start; before the app's own keys, which then do not reach the editor.
+    Tk's Emacs keys do nothing."""
 
-    def select_all(event) -> str:
+    def select_all(event) -> str | None:
+        if int(getattr(event, "state", 0) or 0) & 0x8:  # Ctrl+Alt+A: the sequence view
+            return None
         event.widget.selection_range(0, "end")
         event.widget.icursor("end")
         return "break"
@@ -254,6 +298,10 @@ def entry_keys(root: tk.Misc) -> None:
         root.bind_class(cls, "<Control-a>", select_all)
         root.bind_class(cls, "<Control-End>", lambda e: move(e, "end"))
         root.bind_class(cls, "<Control-Home>", lambda e: move(e, 0))
+        # Tk's Emacs keys (Ctrl+K kills to the end, Ctrl+D deletes, Ctrl+T swaps,
+        # Ctrl+H, Ctrl+B, Ctrl+F) mean other things in the editor: here nothing
+        for letter in EMACS_LETTERS:
+            root.bind_class(cls, f"<Control-{letter}>", "")
 
 
 class RowTip:

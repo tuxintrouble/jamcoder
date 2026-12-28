@@ -1,4 +1,4 @@
-"""The stage in the app: projection, themes, scenes and the block history."""
+"""The stage in the app: projection, themes, snapshots (scenes.py) and the block history."""
 
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ class StagePart:
 
     record_window: RecordWindow | None = None
 
-    # --- File > Recording: the session recording in a window --------------------
+    # --- Tools > Recording: the session recording in a window --------------------
 
     def toggle_record_window(self) -> None:
         """Shift+F12: the window opens and closes; a recording runs on without it."""
@@ -59,6 +59,7 @@ class StagePart:
             on_close=self._record_window_closed,
         )  # fmt: skip
         self.keep_on_top("record")
+        self.window_keys(self.record_window.window)
 
     def _record_state(self) -> tuple[str | None, float, str]:
         recorder = self.recorder
@@ -310,17 +311,17 @@ class StagePart:
         try:
             scene = scenes.save_scene(self.scene_dir, tab.document.name, tab.get_text())
         except OSError as exc:
-            self._failed("scene not saved", exc)
+            self._failed("snapshot not saved", exc)
             return
-        self.say(f"scene saved: {scene.label}")
+        self.say(f"snapshot saved: {scene.label}")
 
     def scene_palette(self) -> None:
         entries = [(scene.label, scene) for scene in scenes.list_scenes(self.scene_dir)]
         if not entries:
-            self.say("no scenes yet (Ctrl+Alt+S)")
+            self.say("no snapshots yet (Ctrl+Alt+S)")
             return
         self._open_palette(
-            "Scenes",
+            "Snapshots",
             entries,
             self.open_scene,
             {"F2": self.rename_scene, "Delete": self.delete_scene},
@@ -328,27 +329,27 @@ class StagePart:
         )
 
     def rename_scene(self, scene: scenes.Scene) -> None:
-        name = prompts.ask_text(self.root, "Rename scene", "name", self.theme, scene.name)
+        name = prompts.ask_text(self.root, "Rename snapshot", "name", self.theme, scene.name)
         if name and name.strip():
             try:
                 scene = scenes.rename_scene(scene, name)
             except OSError as exc:
-                self._failed("scene not renamed", exc)
+                self._failed("snapshot not renamed", exc)
             else:
-                self.say(f"scene: {scene.label}")
+                self.say(f"snapshot: {scene.label}")
         self.scene_palette()
 
     def delete_scene(self, scene: scenes.Scene) -> None:
-        text = f"Delete the scene {scene.label}?"
-        if prompts.choose(self.root, "Delete scene", text, ["delete", "cancel"], self.theme) == (
+        text = f"Delete the snapshot {scene.label}?"
+        if prompts.choose(self.root, "Delete snapshot", text, ["delete", "cancel"], self.theme) == (
             "delete"
         ):
             try:
                 scenes.delete_scene(scene)
             except OSError as exc:
-                self._failed("scene not deleted", exc)
+                self._failed("snapshot not deleted", exc)
             else:
-                self.say(f"scene deleted: {scene.label}")
+                self.say(f"snapshot deleted: {scene.label}")
         if scenes.list_scenes(self.scene_dir):
             self.scene_palette()
 
@@ -360,7 +361,7 @@ class StagePart:
             self._failed("cannot open", exc)
             return
         self._add_tab(self._untitled(), text, dirty=True)
-        self.say(f"scene: {scene.label}")
+        self.say(f"snapshot: {scene.label}")
 
     def block_version(self, direction: int) -> None:
         tab = self.tab

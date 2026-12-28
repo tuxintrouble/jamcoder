@@ -33,7 +33,7 @@ ROW = 14  # px of a line on top: the steps, then the bar numbers
 BAND = 2 * ROW + 2
 ZOOMS = (0.75, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0, 24.0, 32.0, 48.0)  # px per beat
 START_ZOOM = 6  # 6 px a beat: a bar of 4/4 is 24 px
-EMPTY = "no after(…) in this text"
+EMPTY = "no after(…) in this text · snippet after adds one"
 
 
 class SequencePanel(tk.Frame):
@@ -97,6 +97,7 @@ class SequencePanel(tk.Frame):
         self.canvas.pack(fill="both", expand=True, pady=(HALF, 0))
         self.across = ttk.Scrollbar(self, orient="horizontal", command=self._scrolled)
         self.measure = tkfont.Font(font=self.font)
+        self._widths: dict[str, int] = {}
         self.names_width = self.measure.measure("m" * 8) + PAD
         for event, step in (("<Button-4>", -1), ("<Button-5>", 1)):  # X11's wheel
             self.canvas.bind(event, lambda e, s=step: self._wheel(e, s))
@@ -212,7 +213,7 @@ class SequencePanel(tk.Frame):
         self.playing = on
         theme = self.theme
         self.play_button.configure(text="‖ pause" if on else "▶ play",
-                                   bg=theme["knob"] if on else theme["bg"],
+                                   bg=theme["ok"] if on else theme["bg"],  # green: it plays
                                    fg=theme["bg"] if on else theme["fg"])  # fmt: skip
 
     def _follow_now(self) -> None:
@@ -261,7 +262,7 @@ class SequencePanel(tk.Frame):
                 self.after_idle(self.on_resize)
         steps = plan.steps
         total = plan.end / (bar or 4.0)
-        self.summary.configure(text=f"{len(steps)} steps · {total:.0f} bars" if steps else "")
+        self.summary.configure(text=f"{len(steps)} parts · {total:.0f} bars" if steps else "")
         self._redraw()
 
     def _redraw(self) -> None:  # noqa: C901 - one drawing, in order
@@ -286,7 +287,7 @@ class SequencePanel(tk.Frame):
             return
         grid_line = mix(theme["muted"], theme["panel"], 0.25)
         every = 1
-        while every * bar * ppb < self.measure.measure("000") + PAD:
+        while every * bar * ppb < self._width("000") + PAD:
             every *= 2
         for beat, number in sequence.bar_lines(start, min(right, plan.end), bar):
             strong = (number - 1) % (4 * every) == 0
@@ -316,7 +317,8 @@ class SequencePanel(tk.Frame):
             mx = x(mark.beat)
             if mx < left_px - 1 or mx > x(right):
                 continue
-            colour = theme["muted"] if mark.name[:1] in ("↻", "?") else theme["knob"]
+            # a scene's start: neutral (orange is for values), a loop or guess dimmed
+            colour = theme["muted"] if mark.name[:1] in ("↻", "?") else theme["fg"]
             canvas.create_line(mx, 0, mx, height, fill=colour)
             following = [m.beat for m in marks[i + 1 :] if m.beat > mark.beat]
             room = int((x(min(following)) if following else x(right)) - mx) - 6
@@ -361,11 +363,25 @@ class SequencePanel(tk.Frame):
                 self.across.pack(fill="x", after=self.canvas)
             self.across.set(low, high)
 
+    def _width(self, text: str) -> int:
+        """`text`'s width in the view's font; measured once (Tk is slow at it)."""
+        width = self._widths.get(text)
+        if width is None:
+            if len(self._widths) > 4000:
+                self._widths.clear()
+            width = self._widths[text] = self.measure.measure(text)
+        return width
+
     def _fit_text(self, text: str, room: int) -> str:
-        if room <= self.measure.measure("m"):
+        if room <= self._width("m"):
             return ""
-        if self.measure.measure(text) <= room:
+        if self._width(text) <= room:
             return text
-        while text and self.measure.measure(text + "…") > room:
-            text = text[:-1]
-        return text + "…" if text else ""
+        low, high = 0, len(text)  # the longest start that fits with "…"
+        while low < high:
+            mid = (low + high + 1) // 2
+            if self._width(text[:mid] + "…") <= room:
+                low = mid
+            else:
+                high = mid - 1
+        return text[:low] + "…" if low else ""

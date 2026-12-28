@@ -250,6 +250,7 @@ class PanelPart:
         if on and side == "window" and self.osc_window is None:
             self.osc_window = OscWindow(self.root, self.theme, self._osc_closed)
             self.keep_on_top("osc")
+            self.window_keys(self.osc_window.window)
             self.watch_osc(self.osc_window, True)
         elif on and side != "window" and self.osc_dock is None:
             self.osc_dock = OscView(self.docks[side], self.theme)

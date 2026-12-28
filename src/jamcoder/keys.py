@@ -3,7 +3,30 @@ that open menus and pick their entries (Alt+F, then N …)."""
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
+
+_LETTER = re.compile(r"<((?:(?:Control|Alt|Shift|Lock)-)*)(?:Key-)?([A-Za-z])>")
+
+
+def caps_safe(sequence: str) -> list[str]:
+    """The Tk sequences for a Ctrl or Alt key with a letter, Caps Lock or not.
+    With Caps Lock Tk sees the capital, so `<Control-K>` (meant: Ctrl+Shift+K)
+    also took Ctrl+K: a capital means Shift, said so; a small letter gets its
+    Caps Lock twin. Other sequences stay as they are."""
+    found = _LETTER.fullmatch(sequence)
+    if found is None:
+        return [sequence]
+    mods = [m for m in found.group(1).split("-") if m]
+    letter = found.group(2)
+    if "Lock" in mods or not ({"Control", "Alt"} & set(mods)):
+        return [sequence]
+    plain = [m for m in mods if m != "Shift"]
+    if letter.isupper() or "Shift" in mods:  # Ctrl+Shift+K: with Caps Lock it is a "k"
+        shift = "-".join([*plain, "Shift"])
+        return [f"<{shift}-{letter.upper()}>", f"<{shift}-Lock-{letter.lower()}>"]
+    mods_text = "-".join(plain)
+    return [f"<{mods_text}-{letter}>", f"<{mods_text}-Lock-{letter.upper()}>"]
 
 
 def breaking(command: Callable, *args) -> Callable:

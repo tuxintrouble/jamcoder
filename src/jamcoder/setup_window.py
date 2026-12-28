@@ -38,7 +38,7 @@ class SetupDialog:
         self.fixed = False  # something changed: the engine should start again
         self._queue: queue.Queue = queue.Queue()
         self.window = window = tk.Toplevel(parent, bg=theme["panel"], padx=20, pady=16)
-        window.title("Check setup")
+        window.title("Check setup – JamCoder")
         window.transient(parent)
         ttk.Label(window, text="What JamCoder needs to make sound", style="Heading.TLabel").pack(
             anchor="w"

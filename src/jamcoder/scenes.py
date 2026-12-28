@@ -1,6 +1,6 @@
 """Scene snapshots and the history of executed blocks (no Tk, unit-tested).
 
-A scene is the whole text of a tab at one moment, kept as a file. The block
+A snapshot (called a scene here) is the whole text of a tab at one moment, kept as a file. The block
 history lives in memory: every executed version of a block, found again by
 the name the block starts with (`d1`, `Clock`, ...).
 """

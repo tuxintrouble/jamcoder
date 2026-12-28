@@ -11,7 +11,7 @@ import tkinter as tk
 from collections.abc import Callable, Iterable
 from tkinter import ttk
 
-from .theme import FONT_FAMILY
+from .theme import FONT_FAMILY, UI_FONT_FAMILY, UI_FONT_SIZE
 from .widgets import Tooltip
 
 LANE_H = 30  # a row's bars
@@ -39,8 +39,9 @@ class Lanes:
         self._rows: list[tuple[tk.StringVar, ttk.Combobox, tk.Label]] = []
         self._tops: list[float] = []
         font = (FONT_FAMILY, 9)
-        self.plus = tk.Label(canvas, text="+ parameter", bg=theme["bg"], fg=theme["muted"],
-                             cursor="hand2", font=font)  # fmt: skip
+        self.plus = tk.Label(canvas, text="+ parameter", bg=theme["bg"], fg=theme["fg"],
+                             cursor="hand2", font=(UI_FONT_FAMILY, UI_FONT_SIZE),
+                             padx=4)  # fmt: skip
         self.plus.bind("<Button-1>", lambda e: self.add())
         Tooltip(self.plus, "another parameter row", theme, font)
 

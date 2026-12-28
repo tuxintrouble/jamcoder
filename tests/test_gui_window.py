@@ -4,6 +4,7 @@ Opt-in, they need a display:
 scripts/headless.sh .venv/bin/python -m pytest -m gui
 """
 
+import re
 import time
 import tkinter as tk
 from pathlib import Path
@@ -917,6 +918,8 @@ def test_every_menu_key_is_in_the_manuals_key_table(app):
                 for part in item[1].replace(" · ", " / ").split(" / "):  # Ctrl+/ is one key
                     plus = part.strip().split("+")
                     keys.append("+".join(arrows.get(p, p) for p in plus) if plus[-1] else part)
+                in_range = "`Alt+1` … `Alt+0`" in table  # the launcher slots, as a range
+                keys = [k for k in keys if not (in_range and re.fullmatch(r"Alt\+[0-9]", k))]
                 if not all(f"`{key}`" in table for key in keys):
                     missing.append(f"{item[1]} ({item[0]})")
 
@@ -1132,11 +1135,14 @@ def test_the_status_line_says_how_long_the_piece_goes_on(app):
 
 
 def test_a_narrow_toolbar_leaves_out_whole_meters(app):
-    app.root.geometry("1180x500")
+    app.root.geometry("1280x500")
     pump(app, 0.2)
     assert all(meter.winfo_ismapped() for meter in app.meters.values())
     app.root.geometry("800x500")
     pump(app, 0.2)
     assert not app.meters["CPU"].winfo_ismapped()
+    panic = app.panic_button  # the tools are cut before stop and panic
+    assert panic.winfo_ismapped() and panic.winfo_rootx() + panic.winfo_width() <= 800
+    assert app.tools_row.buttons["stop"].winfo_ismapped()
     for meter in app.meters.values():
         assert not meter.winfo_ismapped() or meter.winfo_width() >= meter.winfo_reqwidth()

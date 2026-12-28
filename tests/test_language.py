@@ -1,7 +1,12 @@
 import pytest
 
 from jamcoder import macros, sounds
-from jamcoder.backends.renardo.language import RenardoLanguage, free_player, load_params
+from jamcoder.backends.renardo.language import (
+    LONELY_AFTER,
+    RenardoLanguage,
+    free_player,
+    load_params,
+)
 from jamcoder.language import Language
 
 SYNTHS = [
@@ -263,7 +268,7 @@ def test_help_for_player_methods(lang):
     assert lang.help("stutter").startswith("stutter: p1.stutter(4)")
     assert lang.help("now") == "Clock.now: the beat now"
     both = lang.help("after").splitlines()  # JamCoder's after(), then the player's method
-    assert both[0].startswith('after: after(times=4, scene="verse")')
+    assert both[0].startswith('after: after(bars=8, scene="verse")')
     assert both[1].startswith("after: p1.after(")
 
 
@@ -491,6 +496,36 @@ def test_bounce_offers_the_players_then_its_keywords(lang):
     assert [(i.label, i.insert) for i in done.items] == [("path", "path=")]
     assert "play(" in done.items[0].detail
     assert "bounce" in lang.complete(["boun"], 1, 4).items[0].label
+
+
+def test_after_offers_its_keywords_then_scenes_and_players(lang):
+    lines = ["# [scene intro]", "d1 >> play('x-o-')", "", "# [scene verse]", "p1 >> pluck([0])",
+             "after("]  # fmt: skip
+    assert [i.label for i in lang.complete(lines, 6, 6).items] == [
+        "bars", "times", "scene", "player"
+    ]  # fmt: skip
+    lines[5] = "after(bars=8, "
+    assert [i.label for i in lang.complete(lines, 6, 14).items] == ["times", "scene", "player"]
+    lines[5] = 'after(bars=8, scene="'
+    done = lang.complete(lines, 6, len(lines[5]))
+    assert [(i.label, i.insert) for i in done.items] == [("intro", '"intro"'), ("verse", '"verse"')]
+    assert done.start == len(lines[5]) - 1  # the quote typed is replaced
+    lines[5] = 'after(bars=8, scene="ve'
+    assert [i.label for i in lang.complete(lines, 6, len(lines[5])).items] == ["verse"]
+    lines[5] = "after(bars=8, player="
+    assert [i.label for i in lang.complete(lines, 6, len(lines[5])).items] == ["d1", "p1"]
+
+
+def test_inside_jamcoders_own_calls_the_status_line_names_their_keywords(lang):
+    assert lang._signature("after(") == "after(bars, times, scene, player)"
+    assert lang._signature("bounce(p1, ") == "bounce(players, dur, filename, path)"
+
+
+def test_once_and_liveplay_offer_their_keywords(lang):
+    lines = ["p1 >> pluck([0])", "once(p1, "]
+    assert [i.label for i in lang.complete(lines, 2, 9).items] == ["now", "cut"]
+    lines = ["LivePlay(syn"]
+    assert [i.label for i in lang.complete(lines, 1, 12).items] == ["synth"]
 
 
 def test_a_file_name_in_play_is_a_slip():
@@ -723,3 +758,14 @@ def test_a_comment_in_brackets_completes_the_visuals(lang):
     assert found("# [punchcard d1 16 ") == ["b1", *others]
     for line in ("# [1 p", "# [scene s", "# p", "# [punchcard d1] s", "# d1 >> p"):
         assert complete(lang, line, text.format(line)) is None
+
+
+def test_an_after_without_players_counts_only_as_a_scenes_own(lang):
+    text = "Clock.bpm = 120\nafter(bars=4)\n\n# [scene a]\nd1 >> play('x')\n\nafter(bars=4)\n"
+    found = [(p.line, p.message) for p in lang.lint(text) if p.message.startswith("after")]
+    assert found == [(2, LONELY_AFTER)]
+
+
+def test_an_after_with_a_player_is_no_slip(lang):
+    text = "d1 >> play('x')\nafter(bars=4)\n"
+    assert not [p for p in lang.lint(text) if p.message.startswith("after")]

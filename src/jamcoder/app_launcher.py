@@ -5,6 +5,7 @@ the logic and docs/manual.md for how it is used)."""
 from __future__ import annotations
 
 import time
+from dataclasses import replace
 
 from . import launcher, sequence, track_colours
 from .blocks import Block, find_block
@@ -16,6 +17,7 @@ from .sequence_panel import SequencePanel
 GRID_KINDS = ("grid",)  # grid controllers (launch_grid.py)
 LAUNCH_TICK_MS = 120  # how often the grid's lights are worked out
 SEQUENCE_TICK_MS = 40  # the sequence's line, while the arrangement plays
+SEQUENCE_SETTLE = 0.4  # seconds the text rests before the sequence view is made anew
 
 
 class LauncherPart:
@@ -26,6 +28,8 @@ class LauncherPart:
     sequence_view: SequencePanel | None = None
     _plan_key: tuple = ()  # what the plan was made from: text, bar
     _plan: sequence.Plan | None = None
+    _plan_seen: tuple = ()  # the newest text the view has seen, and since when
+    _sequence_shown: tuple | None = None  # what the view shows: (columns, colours)
     _plan_offset: float | None = None  # plan beat minus clock beat, while the chain runs
     arranging = False  # the arrangement plays: after() hands over; else blocks run by hand
 
@@ -177,6 +181,7 @@ class LauncherPart:
         names += [clip.label for clip in grid.clips if not clip.players]
         rules = track_colours.parse_rules(str(self.settings.get("track_colours") or ""))
         marked = [clip.colour for clip in grid.clips if clip.colour]
+        marked += [c for clip in grid.clips for _p, c, _label in clip.lines if c]
         colours = track_colours.assign(names, rules, marked)
         ran = self._clips(tab)
         for name, members in grid.members.items():  # a group without a rule: as its member ran
@@ -270,15 +275,19 @@ class LauncherPart:
         if tab is None:
             return
         tab.lint_now()
-        clip = (self._grid(tab, device) if device else self._view_grid(tab)).at(column, row)
+        grid = self._grid(tab, device) if device else self._view_grid(tab)
+        clip = grid.at(column, row)
         if clip is None and column in self.armed_columns and not other:
             self.loop_rec(slot=(column, row))  # an armed column: the looper records there
             return
         if clip is None:
             self.say(f"pad {column} {row}: empty")
             return
-        plays = launcher.clip_state(clip, self._states(tab), self._clips(tab)) != "off"
-        self._fire(tab, clip, other, plays=plays)
+        mine = replace(clip, players=launcher.pad_players(grid, clip, column))
+        plays = launcher.clip_state(mine, self._states(tab), self._clips(tab)) != "off"
+        # a block of several players: the pad starts its own player's lines
+        part = launcher.pad_part(grid, clip, column, tab.get_text(), tab.players)
+        self._fire(tab, part, other, plays=plays)
 
     def launch_scene(
         self, row: int, other: bool = False, device: str | None = None, tab=None, follow=True
@@ -292,7 +301,8 @@ class LauncherPart:
         tab.lint_now()
         grid = self._grid(tab, device) if device else self._view_grid(tab)
         clips = grid.row(row)
-        if not clips:
+        own = grid.scene_afters.get(row)  # the scene's own after: a scene of it alone too
+        if not clips and own is None:
             self.say(f"scene {row}: empty")
             return
         if other:
@@ -302,18 +312,32 @@ class LauncherPart:
                 self._stop_player(tab, name)
             self.say(f"scene {row}: stop")
             return
-        for clip in clips:
-            for block in self._blocks_of(tab, clip):
-                self._run_block(tab, block, self._quantize_follow_up(clip))
+        # every block of the scene from the top, also one whose pads a lower
+        # block of the same players took: the lower one sounds, as in the text
+        for first, last, players in grid.scene_blocks.get(row) or [
+            (a, b, c.players) for c in clips for a, b in c.blocks
+        ]:
+            item = launcher.Slot(0, first, last, 0, "", players)
+            block = self._blocks_of(tab, item)[0]
+            self._run_block(tab, block, self._quantize_follow_up(item))
+        if own is not None:  # the scene's own after, last: it counts the whole scene
+            players = list(dict.fromkeys(p for clip in clips for p in clip.players))
+            block = self._blocks_of(tab, launcher.Slot(0, *own, 0, "", ()))[0]
+            source = launcher.with_scene_players(block.code, players)
+            # at the bar with the scene's blocks (also when the first column has
+            # none), else they would take it for gone before it counts
+            quantize = "bar" if self.backend.capabilities.quantized_execute else "now"
+            self._run_block(tab, block, quantize, flash=False, source=source)
         if grid.scenes:  # as in Ableton: what the scene has no block for stops
             playing = {name for clip in clips for name in clip.players}
+            playing |= {n for _a, _b, names in grid.scene_blocks.get(row, ()) for n in names}
             kept = grid.keeps.get(row, frozenset())
             columns = {p for n in range(1, len(grid.columns) + 1) for p in grid.players_of(n)}
             self.cancel_waiting(tab, columns - playing - kept)
             for name in sorted(columns & set(self._states(tab)) - playing - kept):
                 self._stop_player(tab, name)
         if follow:
-            self._launch_follow(tab, clips[0])
+            self._launch_follow(tab, clips[0] if clips else launcher.Slot(0, *own, 0, "", ()))
         name = grid.scene_names.get(row, "")
         self.say(f"scene {row} {name}".rstrip())
 
@@ -590,13 +614,22 @@ class LauncherPart:
         self.launcher_view.set_areas(self._grid_areas())
         columns, lights = self.launch_view(None)
         colours = self.track_hex()
-        shown = (tuple(columns), tuple(map(tuple, lights)), tuple(sorted(colours.items())))
+        tab = self.launch_tab
+        names, scene_colours = {}, {}
+        if tab is not None:  # the scene buttons: `# [scene name colour]`
+            grid = self._view_grid(tab)
+            names = dict(grid.scene_names)
+            scene_colours = {
+                row: track_colours.hex_of(colour) for row, colour in grid.scene_colours.items()
+            }
+        shown = (
+            tuple(columns), tuple(map(tuple, lights)), tuple(sorted(colours.items())),
+            tuple(sorted(names.items())), tuple(sorted(scene_colours.items())),
+        )  # fmt: skip
         if shown != self._launcher_shown:
             self._launcher_shown = shown
             self.launcher_view.show_grid(columns, lights, colours)
-            tab = self.launch_tab
-            if tab is not None:  # the scene buttons' names, from `# [scene name]`
-                self.launcher_view.scene_names = self._view_grid(tab).scene_names
+            self.launcher_view.set_scenes(names, scene_colours)
 
     def _launch_event(self, payload: dict) -> None:
         """A press on a launcher controller (from the agent or the panel)."""
@@ -629,15 +662,22 @@ class LauncherPart:
         self._view_members = dict(grid.members)  # for the tick: a group's players
         states, current = self._states(tab), self._clips(tab)
         colours = self.track_colours(tab, grid)
-        text = tab.text
+        text, source = tab.text, tab.get_text()
         lights = []
         for clip in grid.clips:
             pending = any("pending" in text.tag_names(f"{a}.0") for a, _ in clip.blocks)
             error = any(text.tag_nextrange("error", f"{a}.0", f"{b}.end") for a, b in clip.blocks)
-            state = launcher.clip_state(clip, states, current, pending, error)
-            shown = "clip" if state == "off" else state
             colour = self._clip_colour(clip, colours)
-            lights.extend([c, clip.row, shown, colour, clip.label] for c in clip.span)
+            for c in clip.span:  # a block of several players: each pad by its own player
+                mine, label, tint = clip, clip.label, colour
+                if clip.split:  # its own line's label and colour, its player's
+                    mine = replace(clip, players=launcher.pad_players(grid, clip, c))
+                    part = launcher.pad_part(grid, clip, c, source, tab.players)
+                    label, tint = part.label, self._clip_colour(part, colours)
+                tint = grid.scene_colours.get(clip.row) or tint  # the scene's colour wins
+                state = launcher.clip_state(mine, states, current, pending, error)
+                shown = "clip" if state == "off" else state
+                lights.append([c, clip.row, shown, tint, label])
         if self.afters:  # the counter, the target blinking in the last run
             lights = launcher.with_afters(grid, lights, self.afters.values(), self._beat_now())
         return grid.columns, lights
@@ -702,23 +742,43 @@ class LauncherPart:
             tints = self.track_colours(tab)
             rows = text.splitlines()
 
-            def colour(clip, column: str) -> str:  # the column's own, unless the mark says
-                return clip.colour or tints.get(column) or self._clip_colour(clip, tints)
+            def colour(clip, column: str) -> str:  # the column's own, unless a mark says
+                own = clip.line_mark(column)[0] if clip.lines else ""
+                scene = grid.scene_colours.get(clip.row, "")  # the heading's wins
+                return (scene or own or clip.colour or tints.get(column)
+                        or self._clip_colour(clip, tints))  # fmt: skip
 
             self._plan = sequence.plan(grid, lambda a, b: "\n".join(rows[a - 1 : b]), colour, bar)
             self._plan_key = key
         return self._plan
+
+    def _typing(self) -> bool:
+        """The text of the launcher's tab changed less than SEQUENCE_SETTLE
+        ago: Enter after Enter must not wait for the view to be made anew."""
+        tab = self.launch_tab
+        if tab is None or self._plan is None or self._sequence_shown is None:
+            return False
+        key = (id(tab), tab.get_text(), self._bar_beats(), repr(tab.players))
+        now = time.monotonic()
+        if not self._plan_seen or self._plan_seen[0] != key:
+            self._plan_seen = (key, now)
+        return now - self._plan_seen[1] < SEQUENCE_SETTLE
 
     def _show_sequence_view(self) -> None:
         view = self.sequence_view
         if view is None:
             return
         tab = self.launch_tab
-        plan = self.sequence_plan()
-        grid = self._view_grid(tab) if tab is not None and not tab.plain else None
-        used = {s.column for s in plan.segments}
-        columns = [c for c in (grid.columns if grid else []) if c in used]
-        colours = self.track_hex(tab) if tab is not None else {}
+        if self._typing():  # as it was, only the line where the music is moves on
+            plan = self._plan
+            columns, colours = self._sequence_shown
+        else:
+            plan = self.sequence_plan()
+            grid = self._view_grid(tab) if tab is not None and not tab.plain else None
+            used = {s.column for s in plan.segments}
+            columns = [c for c in (grid.columns if grid else []) if c in used]
+            colours = self.track_hex(tab) if tab is not None else {}
+            self._sequence_shown = (columns, colours)
         now = self.sequence_now(plan)
         view.set_playing(self.arranging)
         view.show(columns, colours, plan, self.paused_at if now is None else now, self._bar_beats())

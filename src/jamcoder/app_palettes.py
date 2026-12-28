@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable
 from pathlib import Path
 
 from . import (
@@ -22,6 +23,7 @@ from .tkindex import at, position
 
 # Help > Keys: a key that needs Shift on a German keyboard, and the one that does not
 KEY_ALTERNATIVES = {"Ctrl+/": "Ctrl+/ or #"}
+PALETTE_NAME_W = 44  # the commands column: longer names push their key out
 SAVE_DELAY_MS = 500  # settings are written this long after the last change
 
 
@@ -42,6 +44,7 @@ class PalettesPart:
         if self.browser is None or not self.browser.open:
             self.browser = Browser(self, self.theme)
             self.keep_on_top("browser")
+            self.window_keys(self.browser.window)  # Ctrl+., F-keys, Ctrl+S here too
         self.browser.show(tab or str(self.settings.get("browser_tab") or ""))
 
     def browser_tab_shown(self, tab: str) -> None:
@@ -285,7 +288,7 @@ class PalettesPart:
         self.command_palette(keys_only=True)
 
     def command_palette(self, keys_only: bool = False) -> None:
-        entries = []
+        rows: list[tuple[str, str, Callable]] = []  # name, key, command
 
         def add(menu: str, items: list) -> None:
             for item in items:
@@ -295,25 +298,42 @@ class PalettesPart:
                     add(menu, item[1])
                 elif item[3] not in (self.command_palette, self.key_palette):
                     label, accelerator, _, command = item
-                    if keys_only and accelerator:
-                        key = KEY_ALTERNATIVES.get(accelerator, accelerator)
-                        entries.append((f"{key:<15}{menu}: {label.rstrip('…')}", command))
-                    elif not keys_only:
-                        shortcut = f"   {accelerator}" if accelerator else ""
-                        entries.append((f"{menu}: {label.rstrip('…')}{shortcut}", command))
+                    key = (
+                        KEY_ALTERNATIVES.get(accelerator, accelerator) if keys_only else accelerator
+                    )
+                    rows.append((f"{menu}: {label.rstrip('…')}", key, command))
 
         for menu, items in self._commands():
             add(menu, items)
+
+        def flip(variable, then):  # a check entry of the menus
+            return lambda: (variable.set(not variable.get()), then())
+
+        # the menu entries made outside _commands (checks, the session menu)
         panel = [
             ("View: Console", "F4", self.toggle_console),
             ("View: OSC stream", "Shift+F4", self.toggle_osc),
             ("View: Clear console", "", self.clear_log),
-        ]
-        for label, key, command in panel:
-            if keys_only and key:
-                entries.append((f"{key:<15}{label}", command))
-            elif not keys_only:
-                entries.append((f"{label}   {key}".rstrip(), command))
+            ("View: Full screen", "F11", self.toggle_fullscreen),
+            ("View: Toolbar", "", flip(self.show_toolbar, self.set_toolbar)),
+            ("View: Player switches in the margin", "",
+             flip(self.show_player_strip, self._player_strip_toggled)),
+            ("Run: Restart engine", "Ctrl+Shift+R ×2", self.restart_engine),
+            ("Run: Keep engine running on quit", "",
+             flip(self.keep_runtime, self._keep_runtime_toggled)),
+            ("Session: Host session", "", self.host_dialog),
+            ("Session: Join session", "", self.join_dialog),
+            ("Session: Remove guest", "", self.remove_guest),
+            ("Session: Leave session", "", self.leave_session),
+        ]  # fmt: skip
+        rows += panel
+        if keys_only:  # two columns: the key, as wide as the longest, and the command
+            rows = [row for row in rows if row[1]]
+            width = max((len(key) for _name, key, _c in rows), default=0)
+            entries = [(f"{key:<{width}}  {name}", command) for name, key, command in rows]
+        else:  # the command, then its key in a column of its own
+            width = min(PALETTE_NAME_W, max((len(name) for name, _k, _c in rows), default=0))
+            entries = [(f"{name:<{width}}  {key}".rstrip(), command) for name, key, command in rows]
         self._open_palette("Keys" if keys_only else "Commands", entries, lambda command: command())
 
     def snippet_dirs(self) -> list[Path]:

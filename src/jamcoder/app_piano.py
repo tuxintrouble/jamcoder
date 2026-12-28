@@ -15,7 +15,6 @@ from jamcoder_agent.protocol import NOTED_HIDDEN
 from . import pattern_eval, recording
 from . import piano_edit as pe
 from .blocks import Block
-from .keys import breaking
 from .piano_window import PianoWindow
 
 PLAYER_PREFIX = "p"  # a new player: p1, p2, …
@@ -59,9 +58,7 @@ class PianoRollPart:
                 clock=lambda: self._beat_now() - self._piano_head(),
             )  # fmt: skip
             self.keep_on_top("piano")
-            for widget in (self.piano_window.window, self.piano_window.canvas):
-                for sequence, command in self._panel_keys():  # Ctrl+. and F-keys here too
-                    widget.bind(sequence, breaking(command))
+            self.window_keys(self.piano_window.window, self.piano_window.canvas)
         steps, root, octave, name = self._piano_scale(call)
         self.piano_window.show(roll, player, steps, root, octave, name)
         window = self.piano_window

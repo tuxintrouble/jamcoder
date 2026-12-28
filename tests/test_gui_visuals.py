@@ -347,7 +347,8 @@ def test_the_sound_comes_first(app):
     notes, spectrum = cards.pictures[:2]
     button, marks = app.tools_row.buttons["visuals"], app.tools_row.marks
     colours = {button.itemcget(i, "fill") for i in button.find_all()}
-    assert colours == {app.theme["knob"]}  # lit: they are on
+    assert colours == {app.theme["fg"]}  # lit: they are on, a pressed switch
+    assert button.cget("bg") == app.theme["select"]
     tab.set_players({"b1": {"name": "b1"}}, {})
     tab.note_started(3, 3)
     tab.show_notes([{"player": "b1", "n": 0, "beat": 4, "parts": [[0, 1, 48]]}])
@@ -368,7 +369,7 @@ def test_the_sound_comes_first(app):
 
     app.relief = type(app.relief)()  # calm again
     app._relieve()
-    assert app.status_msg.get() == "visuals back" and marks["visuals"][0] == "knob"
+    assert app.status_msg.get() == "visuals back" and marks["visuals"][0] == "on"
     tab.show_notes([{"player": "b1", "n": 2, "beat": 6, "parts": [[0, 1, 52]]}])
     assert notes.look[3] and len(notes.page.marks) == 2 and cards.job is not None
     until(app, lambda: measured(app) == {"b1"})

@@ -23,12 +23,22 @@ from .widgets import entry_keys
 
 PANIC_KEYS = ("<Control-Shift-period>", "<Control-colon>", "<Control-greater>")
 
+# Menu entries whose keys work in every window (App._global_menu_keys), not
+# only in the editor: what does not need the text at the cursor.
+GLOBAL_LABELS = frozenset((
+    "New", "New text file", "Open…", "Save", "Save as…", "Recording", "Quit",
+    "Stop cued players", "All tabs", "Projection full screen", "Commands…",
+    "Browser", "Looper", "Settings…",
+))  # fmt: skip
+
 # The editor's right-click menu: labels of `_commands`, None a separator.
 # Which groups show depends on the place clicked (see `context_labels`).
 CONTEXT_RUN = ("Run block", "Run line", "Run block at next bar")
 CONTEXT_PLAYER = ("Stop / start player", "Mute player", "Solo player", "Cue / main player")
 CONTEXT_CODE = ("Help for word", "Inspect pattern", "Value slider", "MIDI learn")
 CONTEXT_EDIT = ("Cut", "Copy", "Paste", "Comment lines in / out", "Toggle bookmark")
+# the line's editor: in the right-click menu with the one key for all of them
+LINE_EDITORS = ("Sample editor", "Beat editor", "Piano roll")
 
 
 def context_labels(
@@ -40,7 +50,7 @@ def context_labels(
     the piano roll opens)."""
     out: list[str | None] = [*CONTEXT_RUN, None]
     if player:
-        out += [*CONTEXT_PLAYER, None, "Preset for this line…", "Save preset…"]
+        out += [*CONTEXT_PLAYER, None, "Try synths…", "Preset for this line…", "Save preset…"]
         out += ["Remove unused parameters", None]
     out += list(CONTEXT_CODE)
     if sample:
@@ -131,8 +141,16 @@ class CommandsPart:
             ("Stop all", "Ctrl+.", ["<Control-period>"], self.stop_all),
             # Shift turns the period into ':' (German layout) or '>' (US)
             ("Panic", "Ctrl+Shift+.", [*PANIC_KEYS], self.panic),
-            ("Restart last players", "Ctrl+F10", ["<Control-F10>"], self.restart_players),
+            ("Restart last players", "Ctrl+Shift+F10", [], self.restart_players),
             None,
+            ("Play / pause sequence", "Ctrl+Shift+F8", [], self.toggle_sequence),
+            (
+                "Launcher slots",  # bound in _panel_keys
+                [
+                    (f"Slot {n}", f"Alt+{n % 10}", [], lambda n=n: self.launch(n))
+                    for n in range(1, 11)
+                ],
+            ),
             ("Metronome on / off", "F12", [], self.toggle_metronome),
         ]
         return [
@@ -147,15 +165,9 @@ class CommandsPart:
                     ("Save as…", "Ctrl+Shift+S", ["<Control-S>"], self.save_as),
                     ("Restore autosave", "", [], self.restore_autosave),
                     None,
-                    ("Save scene", "Ctrl+Alt+S", ["<Control-Alt-s>"], self.save_scene),
-                    ("Scenes…", "", [], self.scene_palette),
-                    None,
-                    (
-                        "Recording",
-                        "Shift+F12 · Ctrl+Alt+R",
-                        ["<Shift-F12>"],
-                        self.toggle_record_window,
-                    ),
+                    # a copy of the text to go back to (launcher scenes are # [scene])
+                    ("Save snapshot", "Ctrl+Alt+S", ["<Control-Alt-s>"], self.save_scene),
+                    ("Snapshots…", "", [], self.scene_palette),
                     None,
                     ("Close tab", "Ctrl+W", ["<Control-w>"], self.close_tab),
                     ("Quit", "Ctrl+Q", ["<Control-q>"], self.close),
@@ -181,7 +193,12 @@ class CommandsPart:
                         "Find",
                         [
                             ("Find…", "Ctrl+F", ["<Control-f>"], lambda: self._find(False)),
-                            ("Replace…", "Ctrl+H", ["<Control-h>"], lambda: self._find(True)),
+                            (
+                                "Replace…",
+                                "Ctrl+R",
+                                ["<Control-r>", "<Control-h>"],  # Ctrl+H: as elsewhere
+                                lambda: self._find(True),
+                            ),
                             ("Find next", "Ctrl+G", ["<Control-g>"], lambda: self._find_next(1)),
                             (
                                 "Find previous",
@@ -287,6 +304,7 @@ class CommandsPart:
                         ],
                     ),
                     ("Remove unused parameters", "", [], self.remove_unheard),
+                    ("Try synths…", "Ctrl+Alt+H", [], self.try_synths),
                     (
                         "Presets",
                         [
@@ -305,7 +323,6 @@ class CommandsPart:
                     ("Number down", "Alt+Down", [], lambda: self._step(-1)),
                     ("Value slider", "Ctrl+E", ["<Control-e>"], self.value_slider),
                     ("MIDI learn", "Ctrl+L", ["<Control-l>"], self.midi_learn),
-                    ("Player controls as in code", "", [], self.sort_controls),
                     None,
                     (
                         "Older version of block",
@@ -368,9 +385,10 @@ class CommandsPart:
                     ("Player", "F7 · Ctrl+Alt+P", [], lambda: self.toggle_view("player")),
                     ("Controls", "Shift+F7 · Ctrl+Alt+C", [], lambda: self.toggle_view("controls")),
                     ("Launcher", "F8 · Ctrl+Alt+G", [], lambda: self.toggle_view("launcher")),
-                    ("Sequence", "Ctrl+F8", [], lambda: self.toggle_view("sequence")),
-                    ("Play / pause sequence", "Ctrl+Shift+F8", [], self.toggle_sequence),
+                    ("Sequence", "Ctrl+F8 · Ctrl+Alt+A", [], lambda: self.toggle_view("sequence")),
                     ("Next view", "Shift+F6", [], self.switch_control_view),
+                    ("Fold / unfold view", "Ctrl+Alt+V", [], self.toggle_views),
+                    ("Player controls as in code", "", [], self.sort_controls),
                     ("Keyboard", "F9 · Ctrl+Alt+K", ["<F9>"], self.toggle_keyboard),
                     ("Visuals on / off", "Ctrl+Alt+U", [], self.toggle_visuals),
                     None,
@@ -389,7 +407,7 @@ class CommandsPart:
                     ("Commands…", "Ctrl+P", ["<Control-p>"], self.command_palette),
                     None,
                     ("Browser", "F2 · Ctrl+Alt+B", ["<F2>"], self.show_browser),
-                    ("Sample editor", "Shift+F8", [], self.open_sample_editor),
+                    ("Sample editor", "Shift+F8 · Ctrl+Alt+W", [], self.open_sample_editor),
                     (
                         "Editor for this line",
                         "Ctrl+Alt+E",
@@ -398,11 +416,17 @@ class CommandsPart:
                     ),  # fmt: skip
                     ("Beat editor", "Ctrl+Alt+D", [], self.open_beat_editor),
                     ("Piano roll", "Ctrl+Alt+I", [], self.open_piano_roll),
-                    ("Circle of fifths", "Ctrl+Alt+Q", [], self.open_fifths),
+                    ("Circle of fifths", "Ctrl+Alt+F", [], self.open_fifths),
                     ("Looper", "Shift+F11 · Ctrl+Alt+O", ["<Shift-F11>"], self.toggle_loop_record),
+                    (
+                        "Recording",
+                        "Shift+F12 · Ctrl+Alt+R",
+                        ["<Shift-F12>"],
+                        self.toggle_record_window,
+                    ),
                     None,
                     (
-                        "Keyboard",  # playing live, with the window open or not
+                        "Keyboard options",  # playing live, with the window open or not
                         [
                             (
                                 "Next live synth",
@@ -631,7 +655,8 @@ class CommandsPart:
     def _bind_keys(self, widget: tk.Misc) -> None:
         """Bind shortcuts on the Text itself, so they beat its default bindings."""
         for sequence, command in self._bindings:
-            widget.bind(sequence, breaking(command))
+            for each in keys.caps_safe(sequence):  # Caps Lock does not change the key
+                widget.bind(each, breaking(command))
 
     def _bind_context_menu(self, tab) -> None:
         """Right click in the editor: the commands for that place."""
@@ -691,6 +716,8 @@ class CommandsPart:
                 menu.add_separator()
             else:
                 label, accelerator, _, command = item
+                if label in LINE_EDITORS:  # the editor for this line: one key
+                    accelerator = "Ctrl+Alt+E"
                 menu.add_command(label=label, accelerator=accelerator, command=command)
         self._context = menu  # for tests
         if event is not None:

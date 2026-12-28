@@ -27,9 +27,10 @@ from . import piano_edit as pe
 from . import theme as themes
 from .history import History
 from .keyboard_window import IN_SCALE_BLACK, OUT_OF_SCALE  # the keyboard's colours
+from .keys import caps_safe
 from .param_lanes import LANE_H, Lanes
 from .theme import FONT_FAMILY, UI_FONT_SIZE, blend
-from .widgets import CueSwitch, Tooltip
+from .widgets import CueSwitch, Tooltip, escape_closes
 
 KEY_W = 64  # the rows' names
 KEYS_W = 112  # the keys view: keyboard, note, degree
@@ -260,11 +261,16 @@ class PianoWindow:
             side=tk.RIGHT, padx=(0, 8)
         )
         window.bind("<Control-Return>", lambda e: self.apply())
-        window.bind("<Escape>", lambda e: self.close())
+        escape_closes(window, self.close, lambda: self.dirty, self.code.set, back_to=self.canvas)
+        # Ctrl+Space: hear it, again: stop (in every editor of a line)
+        window.bind(
+            "<Control-space>", lambda e: (self.stop() if self.playing else self.play()) or "break"
+        )
         self.history: History[pe.Roll] = History(self.roll)
         for key, step in (("<Control-z>", self.undo), ("<Control-Z>", self.redo),
                           ("<Control-y>", self.redo)):  # fmt: skip
-            window.bind(key, lambda e, step=step: step() or "break")
+            for each in caps_safe(key):  # Caps Lock: Ctrl+Z is still undo
+                window.bind(each, lambda e, step=step: step() or "break")
 
     # --- what it shows ---
 
@@ -630,7 +636,13 @@ class PianoWindow:
             else:
                 colour = blend(theme["bg"], theme["fg"], 0.15 if past else 0.3)
                 beat = step // per_beat
-                if step < shown:
+                if step < shown and per_bar and step % per_bar == 0:  # bars, as the sequence
+                    canvas.create_text(x + 2, TOP_H - 2, text=str(step // per_bar + 1),
+                                       anchor="sw", font=(FONT_FAMILY, 9, "bold"),
+                                       fill=theme["fg"])  # fmt: skip
+                elif step < shown and per_bar:  # a beat: a tick
+                    canvas.create_line(x, TOP_H - 4, x, TOP_H, fill=theme["muted"])
+                elif step < shown:  # no whole bars on this grid: the beats
                     canvas.create_text(x + 2, TOP_H - 2, text=str(beat + 1), anchor="sw",
                                        font=(FONT_FAMILY, 8), fill=theme["muted"])  # fmt: skip
             if step == steps or (per_bar and step % per_bar == 0 and not past):

@@ -185,3 +185,21 @@ def test_bars_count_bars_whatever_plays():
     world.run(["d1"], 0, bars=8, scene="drop")
     [planned] = world.events
     assert planned["times"] == 8 and planned["run"] is None and planned["end"] == 32.0
+
+
+def test_a_scenes_own_after_counts_the_scene_and_its_blocks_leave_it_be():
+    world = World({"d1": 4.0, "b1": 8.0})
+    world.run([], 16, times=2, scene="verse", scene_players=["d1", "b1"])
+    (set_,) = world.events
+    assert set_["players"] == ["d1", "b1"] and set_["run"] == 8.0 and set_["end"] == 32
+    world.run(["d1"], 16)  # a block of the scene, run on the same bar: the count goes on
+    assert world.arranger.pending and world.states() == ["set"]
+    world.run(["d1"], 20)  # by hand later: it ends the count, as for any after
+    assert not world.arranger.pending and world.states() == ["set", "cancelled"]
+
+
+def test_a_scenes_own_after_without_target_stops_the_scene():
+    world = World({"d1": 4.0, "b1": 4.0})
+    world.run([], 0, bars=2, scene_players=["d1", "b1"])
+    world.until(8)
+    assert world.stopped == ["d1", "b1"]

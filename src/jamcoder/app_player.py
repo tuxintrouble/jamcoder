@@ -231,7 +231,7 @@ class PlayerViewPart:
             return slot
         if not self._views_in_window():
             window = self._views_win = tk.Toplevel(self.root, bg=self.theme["panel"])
-            window.title("JamCoder · views")
+            window.title("Views – JamCoder")
             window.geometry(str(self.settings.get("views_geometry") or "1100x280"))
             window.protocol("WM_DELETE_WINDOW", self._close_control_views)
             self.keep_on_top("views")
@@ -441,7 +441,7 @@ class PlayerViewPart:
     def sort_controls(self) -> None:
         """Sort the player view's controls anew, as the code is now."""
         self._pv_kept = {}
-        self.say("controls sorted as in the code")
+        self.say("controls sorted as in code")
         self.player_view_follow()
 
     def toggle_pv_all(self) -> None:

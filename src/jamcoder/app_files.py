@@ -374,6 +374,7 @@ class FilesPart:
         documents.remove_backup(tab.document, self._backup_dir(tab.document))
         self.tabs.remove(tab)
         self.notebook.forget(tab)
+        self.trials_gone(tab)  # a synth tried on it: the player as before
         tab.destroy()
 
     def close_tab(self, tab: EditorTab | None = None) -> None:
