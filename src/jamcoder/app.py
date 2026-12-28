@@ -49,6 +49,7 @@ from .about import HOME, AboutDialog
 from .app_arp import ArpPart
 from .app_beat import BeatEditorPart
 from .app_commands import PANIC_KEYS, CommandsPart
+from .app_fifths import FifthsPart
 from .app_files import FilesPart
 from .app_fixed import FixedViewPart
 from .app_launcher import LAUNCH_TICK_MS, SEQUENCE_TICK_MS, LauncherPart
@@ -162,6 +163,7 @@ ON_TOP_WINDOWS = {
     "sample": "sample_window",
     "beat": "beat_window",
     "piano": "piano_window",
+    "fifths": "fifths_window",
     "record": "record_window",
     "browser": "browser",
     "osc": "osc_window",
@@ -181,6 +183,7 @@ class App(
     SampleEditorPart,
     BeatEditorPart,
     PianoRollPart,
+    FifthsPart,
     CommandsPart,
     FilesPart,
     PalettesPart,
@@ -368,6 +371,8 @@ class App(
             self._clock_at = time.monotonic()  # the beat in between: from here on (_beat_now)
             if self.keyboard_window is not None:
                 self.keyboard_window.show_scale(payload)
+            if self.fifths_window is not None:
+                self.fifths_window.show_scale(payload)
         elif name == "status":
             self._conn_text = status_text(payload)
             if not self._guest():

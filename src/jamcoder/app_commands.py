@@ -398,6 +398,7 @@ class CommandsPart:
                     ),  # fmt: skip
                     ("Beat editor", "Ctrl+Alt+D", [], self.open_beat_editor),
                     ("Piano roll", "Ctrl+Alt+I", [], self.open_piano_roll),
+                    ("Circle of fifths", "Ctrl+Alt+Q", [], self.open_fifths),
                     ("Looper", "Shift+F11 · Ctrl+Alt+O", ["<Shift-F11>"], self.toggle_loop_record),
                     None,
                     (

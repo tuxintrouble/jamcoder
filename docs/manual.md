@@ -553,6 +553,19 @@ In the line, notes that start together become a chord (`(0, 4)`), the time to th
 - **step** turns on step input, with a row of its own: a key or a chord played (or a key clicked) goes to the frame, **step length** long, and the frame moves on by that; play the next one when you like, not in time. A chord counts once all its keys are up again. With the roll in focus: `1` to `6` pick the length (whole note, 4 beats, to 1/32), `→` is a rest of that length, `-` ties (the last step's notes a length longer), `Backspace` takes the last step out and goes back. `Space` stays as it is in the roll; in the keyboard window it starts a recording.
 - **● rec** (with a keyboard) records into the roll rather than into the code: from the next bar, with the roll playing if it has notes, so you play over it; press it again to stop. The notes lie where you played them in the loop, over those there (an overdub; a note on one of the same row and time is left out), as played, to 1/48 of a beat; *quantize* tightens them, `Ctrl+Z` takes the whole take out. Into an empty roll a take comes as a loop of its own bars. *apply* writes it into the line.
 
+### Keys and scales: the circle of fifths
+
+Tools > Circle of fifths (`Ctrl+Alt+Q`) opens a window to hear keys, choose one, and see how Renardo's degrees become notes in it. It starts in Renardo's key (`Scale.default`, `Root.default`) and follows it until you choose another.
+
+![The circle of fifths in D major: the scale as an arc, its chords, the keyboard below](images/fifths.png)
+
+- **The ring:** outside the twelve major keys, a fifth apart (C at the top, G to its right, F to its left), inside the relative minor of each. The notes of the scale are light, its root is in the accent colour. The notes of a major scale and its modes lie side by side: moving to a neighbour changes one note. The middle names the key and how its scale sounds (*wistful, hopeful* for dorian), in a colour: warm for a scale with a major third, from light orange (lydian) to dark brown (mixolydian), cool for one with a minor third, from light blue (dorian) to anthracite (locrian). The colour is lighter the brighter the scale sounds. The key itself (C or D major) has no mood of its own: with equal tuning one only sounds higher than the other. The ring is written as usual, sharps to the right of C and flats to its left; the notes of the scale as the key writes them (F major has Bb, E major G# and D#), in the code too (`Root.default = "Bb"`).
+- **Notes and degrees:** the ring and the keys show both. The degrees count from the root as Renardo plays them; a note outside the scale is a degree between two (`0.5`). Round the ring they go up by 4 (0, 4, 1, 5 …), as each place is a fifth on; on the keys they rise one by one.
+- **Choose and hear:** **root** at the top, or a click on the outer ring, makes that note the root (the scale stays, minor becomes major), on the inner ring its minor key; the scale plays up an octave. `←` `→` go a fifth down or up, `R` to the relative key (C major ↔ A minor), `P` to the parallel one (C major ↔ C minor), `Space` plays the scale again. **scale** at the top offers every scale Renardo knows.
+- **Chords:** for a scale of seven notes, a button for the triad on each degree: numeral, name and its degrees (`V` in C major is G, `(4, 6, 8)`). A click or `1` to `7` plays it, the mouse over it lights its keys, `Shift`+click writes its degrees at the cursor.
+- **The keys:** two octaves from C4 (degree 0 with `oct=5`), the scale's notes light, the root in the accent colour, the rest faded. The mouse over a key lights its place on the ring and the other way round; a click plays it.
+- **apply** (`Enter`) puts the key into the code. **all players** sets `Scale.default` and `Root.default` at the next bar. **this line** writes `scale=Scale.…, root=…` into the player line at the cursor. **keep degrees**, the default, leaves the notes as they are: the melody keeps its shape and sounds in the new key. **keep notes** (only for the line) makes the line sound as before instead: its degrees are written anew for the new scale, a note outside it as a degree between two. When the number of notes changes (major to a pentatonic scale) the window says so: the same degrees then make another melody.
+
 ### Live looping: the looper
 
 Tools > Looper (`Shift+F11`) opens the looper. It records your audio input in step and plays the take back as a loop, without a gap.
@@ -970,6 +983,7 @@ Patterns are planned a quarter of a second ahead and do not suffer from a busy c
 | | `Shift+F8` | sample editor for the `loop(…)` line at the cursor (elsewhere: a file) |
 | | `Ctrl+Alt+E` | the editor for the player at the cursor: beat editor for `play("…")`, piano roll for notes, sample editor for `loop(…)` |
 | | `Ctrl+Alt+D` / `Ctrl+Alt+I` | beat editor / piano roll |
+| | `Ctrl+Alt+Q` | circle of fifths (in it: `←` `→` a fifth, `R` relative, `P` parallel, `Space` hear, `1`–`7` chords, `Enter` apply) |
 | | `F11` | the window over the whole screen |
 | | `Shift+F9` / `Ctrl+Shift+F9` | next / previous synth for the keyboard |
 | | `Alt+F9` / `Alt+Shift+F9` (Tools > Keyboard) | arpeggiator on / off · the arpeggio as a player |

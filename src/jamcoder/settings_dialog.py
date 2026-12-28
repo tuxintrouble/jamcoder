@@ -30,6 +30,7 @@ ON_TOP = {
     "sample": "sample editor",
     "beat": "beat editor",
     "piano": "piano roll",
+    "fifths": "circle of fifths",
     "record": "recording",
     "browser": "browser",
     "osc": "OSC stream",
