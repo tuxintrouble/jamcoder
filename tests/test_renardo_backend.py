@@ -368,7 +368,12 @@ def test_restart_leaves_one_log_tail_and_keeps_the_old_log(make, tmp_path):
     psutil.Process(backend.pid).kill()
     assert inbox.wait_state("stopped")
     del inbox.items[:]
-    assert backend.restart() is True
+    # its watching thread tidies up a moment after "stopped": until then restart()
+    # says no, and the app tries again (restart_engine), so the test does too
+    deadline = time.time() + 5
+    while not backend.restart():
+        assert time.time() < deadline, "restart() still refused after 5 s"
+        time.sleep(0.05)
     assert inbox.wait_state("connected")
     assert run(backend, "print('second run', flush=True)").ok
     assert inbox.wait(lambda n, p: n == "log" and "second run" in p["text"])
