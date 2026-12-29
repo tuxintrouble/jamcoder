@@ -472,3 +472,74 @@ def test_a_player_twice_in_a_block_its_pad_starts_the_lower_line():
     grid = launcher.grid(text, players)
     (clip,) = grid.clips
     assert launcher.pad_part(grid, clip, 1, text, players).blocks == ((4, 4),)
+
+
+SETUP = """\
+# [setup]
+Clock.bpm = 140
+Scale.default = "minor"
+
+d1 >> play("x-o-")  # [setup bass]
+
+# [autofold]
+# [scene setup red]
+b1 >> bass([0])
+
+# [autofold off]
+"""
+
+
+def test_setup_and_autofold_are_words_of_the_file_not_pads():
+    m = launcher.parse_mark
+    assert m("# [setup]") == launcher.Mark(setup=True)
+    assert m("# [autofold]").autofold == "on" and m("# [autofold on]").autofold == "on"
+    assert m("# [autofold off]").autofold == "off"
+    # only alone: elsewhere the word is a label, quoted always
+    assert m("# [setup bass]") == launcher.Mark(label="setup bass")
+    assert m('# ["setup"]') == launcher.Mark(label="setup")
+    assert m("# [autofold maybe]") == launcher.Mark(label="autofold maybe")
+    scene = m("# [scene setup red]")
+    assert scene.scene and scene.label == "setup" and scene.colour == "red"
+    grid = launcher.grid(SETUP, [P("d1", 5), P("b1", 9)])
+    assert [c.players for c in grid.clips] == [("b1",)]  # setup: no pad; d1 is above the scenes
+    assert grid.scene_names == {1: "setup"}
+    assert [(b.first_line, b.last_line) for b in launcher.setup_blocks(SETUP)] == [(1, 3)]
+    assert launcher.setup_blocks("# [setup bass]\nd1 >> play('x')") == []
+    plain = "# [setup]\nClock.bpm = 140\n\nd1 >> play('x')"  # no scenes: still no pad
+    assert [c.players for c in launcher.grid(plain, [P("d1", 4)]).clips] == [("d1",)]
+
+
+def test_an_autofold_line_holds_down_to_the_next():
+    text = (
+        "x = 1\n# [autofold]\np1 >> pluck()\n# [autofold off]\nd1 >> play('x')\n# [autofold on]\nb1"
+    )
+    assert launcher.autofold(text, 1) is None  # above the first: the settings
+    assert launcher.autofold(text, 2) is True and launcher.autofold(text, 3) is True
+    assert launcher.autofold(text, 4) is False and launcher.autofold(text, 5) is False
+    assert launcher.autofold(text, 7) is True
+    assert launcher.autofold(SETUP) is False  # no line: the last in the file
+    assert launcher.autofold("# [autofold]\nx = 1") is True
+    assert launcher.autofold("x = 1  # [autofold] in a string? no: a mark") is True
+    assert launcher.autofold("s = '# [autofold]'") is None  # in a string
+    assert launcher.autofold("x = 1") is None
+
+
+def test_mark_parts_name_what_the_words_are():
+    def parts(line):
+        return [(line[a:b], kind) for a, b, kind in launcher.mark_parts(line)]
+
+    assert parts("# [setup]") == [("setup", "key")]
+    assert parts("# [setup bass]") == []  # a label
+    assert parts("# [autofold off]") == [("autofold", "key"), ("off", "key")]
+    assert parts("# [scene drop red keep h1]") == [
+        ("scene", "key"),
+        ("red", "red"),
+        ("keep", "key"),
+    ]
+    assert parts("b1 >> bass([0])  # [bass run pink]") == [("pink", "pink")]
+    assert parts('# ["red" lime]') == [("lime", "lime")]  # the quoted red is label
+    assert parts("# [red herring colour=lime]") == [("colour=lime", "lime")]
+    assert parts("# [red blue]") == [("red", "red")]  # the first colour word only
+    assert parts("# [- begin]") == [("-", "key"), ("begin", "key")]
+    assert parts("# [punchcard p1]") == [] and parts("# plain comment [x]") == []
+    assert parts("x = '# [setup]'") == []

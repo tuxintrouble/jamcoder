@@ -12,6 +12,7 @@ from . import (
     bookmarks,
     dialogs,
     documents,
+    launcher,
     menu_guard,
     paths,
     prompts,
@@ -61,6 +62,7 @@ class FilesPart:
         tab.note_heights = bool(self.settings.get("note_heights", True))
         tab.note_result = str(self.settings.get("note_result") or "layer")
         tab.set_ruler(ruler(self.settings.get("ruler", 80)))
+        tab.autofold = bool(self.settings.get("autofold", False))
         tab.set_gutter(self.show_player_strip.get(), bool(self.settings.get("line_numbers", True)))
         self.configure_visuals(tab)
         tab.history = scenes.History()
@@ -205,10 +207,34 @@ class FilesPart:
         tab = self._add_tab(document, text)
         self._note_recent(path)
         tab.set_bookmarks(bookmarks.stored(self.settings, str(path)))
+        self.setup_on_open(tab)
         if documents.load_backup(tab.document, text, self._backup_dir(tab.document)) is not None:
             self.say("autosave found: File > Restore autosave")
             self.log(f"caw: unsaved changes found for {path.name} (File > Restore autosave)")
         return tab
+
+    def setup_on_open(self, tab: EditorTab) -> None:
+        """A file just opened: its `# [setup]` blocks run once, now or as
+        soon as the engine is there (a start with tabs reopened)."""
+        if not tab.plain and launcher.setup_blocks(tab.get_text()):
+            tab.setup_pending = True
+            self.run_setups()
+
+    def run_setups(self) -> None:
+        """The `# [setup]` blocks of the tabs opened while there was no engine;
+        a guest's sound is the host's, so it waits."""
+        if not self._conn_good or self._guest():
+            return
+        for tab in self.tabs:
+            if not tab.setup_pending:
+                continue
+            tab.setup_pending = False
+            found = launcher.setup_blocks(tab.get_text())
+            for block in found:
+                self._run_block(tab, block)
+            if found:
+                where = ", ".join(f"line {b.first_line}" for b in found)
+                self.log(f"caw: {tab.document.name}: setup ran ({where})\n")
 
     def _remember_tabs(self) -> None:
         """The open files and the one in front, for the next start. A guest's

@@ -247,7 +247,7 @@ def test_the_projection_shows_the_same_cards(app):
     notes, spectrum = cards.pictures[:2]
     twin, low = notes.twins[0], spectrum.twins[0]
     until(app, lambda: twin.canvas.winfo_ismapped())
-    ((_, lines, (_, tops, height, _)),) = projection._blocks
+    ((_, lines, (_, tops, height, *_)),) = projection._blocks
     assert twin.look[0] > notes.look[0]  # in the size of its letters
     assert tops[0] + height <= twin.canvas.winfo_y()
     assert low.canvas.winfo_y() + low.look[0] <= tops[1]  # the next line is below both

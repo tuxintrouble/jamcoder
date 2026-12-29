@@ -31,6 +31,20 @@ Launching such a scene stops, at the bar, the players it has no block for,
 as in Ableton; `keep` lets them play on: `# [scene drop keep h1 b1]`, or a
 line `# [keep h1]` under the heading.
 
+Words of the file, each alone in its brackets on a line of its own:
+- `# [setup]` in a block: it runs once when the file opens (tempo, scale,
+  root), and it gets no pad;
+- `# [autofold]` / `# [autofold off]`: from this line down to the next
+  such line, lines longer than the editor's line length fold their
+  arguments by themselves (as Ctrl+J), or do not, whatever the settings
+  say; above the first one the settings decide.
+
+Keywords (`scene`, `keep`, `strip`, `setup`, `autofold`, `-`) count only as
+a mark's first word, `setup` and `autofold` only alone: `# [scene setup]`
+is a scene named setup, `# [setup bass]` a pad named so. Words in quotes are
+always label: `# ["setup"]`, `# [scene "red"]`. The editor colours what a
+mark's words are (`mark_parts`).
+
 What stays off the controller:
 - `# [-]` in a block: the block;
 - `# [- d3 p9]` anywhere: these players (no column, no fader);
@@ -85,6 +99,8 @@ class Mark:
     strip: bool = False  # `# [strip]` on a Group line: one column for its players
     scene: bool = False  # `# [scene name colour]`: the blocks below are one row
     keep: tuple[str, ...] = ()  # `keep h1 b1`: players a scene lets play on
+    setup: bool = False  # `# [setup]`: the block runs when the file opens
+    autofold: str = ""  # `# [autofold]`: "on"; `# [autofold off]`: "off"
 
 
 @dataclass(frozen=True)
@@ -221,6 +237,10 @@ def parse_mark(line: str) -> Mark | None:
         return Mark(skip=not region and not names, skip_names=names, region=region)
     if tokens == ["strip"]:
         return Mark(strip=True)
+    if tokens == ["setup"]:
+        return Mark(setup=True)
+    if tokens in (["autofold"], ["autofold", "on"], ["autofold", "off"]):
+        return Mark(autofold=tokens[1] if len(tokens) > 1 else "on")
     if tokens[:1] == ["keep"]:
         return Mark(keep=tuple(tokens[1:]))
     if tokens[:1] == ["scene"]:
@@ -359,6 +379,83 @@ def scenes(text: str) -> list[tuple[int, str, str]]:
     return out
 
 
+def setup_blocks(text: str) -> list[Block]:
+    """The blocks with a `# [setup]` line, from the top: run when the file opens."""
+    out = []
+    lines = text.split("\n")
+    for n, line in enumerate(lines, start=1):
+        if "setup" not in line:
+            continue
+        mark = parse_mark(line)
+        block = find_block(text, n) if mark is not None and mark.setup else None
+        if block is not None and all(block.first_line != b.first_line for b in out):
+            out.append(block)
+    return out
+
+
+def autofold(text: str, at: int | None = None) -> bool | None:
+    """The file's own say on folding long lines at line `at` (1-based): the
+    nearest `# [autofold]` (True) or `# [autofold off]` (False) line at or
+    above it, None without one; without `at` the last in the file."""
+    said = None
+    for n, line in enumerate(text.split("\n"), start=1):
+        if at is not None and n > at:
+            break
+        if "autofold" in line:
+            mark = parse_mark(line)
+            if mark is not None and mark.autofold:
+                said = mark.autofold == "on"
+    return said
+
+
+KEYWORDS = ("scene", "keep", "strip", "setup", "autofold", "-")
+
+
+def mark_parts(line: str) -> list[tuple[int, int, str]]:
+    """(start, end, kind) of the words of a line's mark that are not label:
+    kind "key" for a keyword (and `on`/`off`, `begin`/`end` after theirs),
+    a colour's name for the word that gives the colour. Empty without a
+    mark."""
+    if "[" not in line:
+        return []
+    mark = parse_mark(line)
+    if mark is None:
+        return []
+    at = comment_start(line)
+    rest = line[at + 1 :]
+    opened = at + 1 + len(rest) - len(rest.lstrip()) + 1  # after the "["
+    found = _BRACKETS.match(rest.lstrip())
+    words = [
+        (m.start() + opened, m.end() + opened, m.group(3)) for m in _TOKEN.finditer(found.group(1))
+    ]
+    out: list[tuple[int, int, str]] = []
+    plain = [(a, b, w) for a, b, w in words if w is not None]  # not in quotes
+    first = words[0][2] if words else None
+    meant = {
+        "scene": mark.scene, "strip": mark.strip, "setup": mark.setup,
+        "autofold": bool(mark.autofold), "keep": True,
+        "-": bool(mark.skip or mark.skip_names or mark.region),
+    }  # fmt: skip
+    if first in KEYWORDS and meant[first]:
+        out.append((words[0][0], words[0][1], "key"))
+        follows = {"autofold": ("on", "off"), "-": ("begin", "end")}.get(first, ())
+        out += [(a, b, "key") for a, b, w in plain[1:2] if w in follows]
+        if first == "scene":
+            out += [(a, b, "key") for a, b, w in plain[1:] if w == "keep"][:1]
+    if mark.colour:
+        explicit = [(a, b) for a, b, w in plain if _COLOUR_IS.match(w)]
+        if explicit:
+            out.append((*explicit[-1], mark.colour))
+        else:
+            keeps = [a for a, b, w in plain if w == "keep"] if mark.scene else []
+            cut = keeps[0] if keeps else len(line)
+            for a, b, w in plain[1 if mark.scene else 0 :]:
+                if a < cut and track_colours.colour_name(w) == mark.colour:
+                    out.append((a, b, mark.colour))
+                    break
+    return sorted(out)
+
+
 def scene_keeps(text: str) -> dict[int, frozenset[str]]:
     """{row: players its launch lets play on}: `keep` in the heading or in a
     `# [keep …]` line below it."""
@@ -380,7 +477,8 @@ def _line_only(mark: Mark) -> bool:
     several players it is that player's pad's, not the block's."""
     return (mark.number is None and mark.column is None and mark.row is None
             and not (mark.skip or mark.skip_names or mark.region or mark.strip
-                     or mark.scene or mark.keep))  # fmt: skip
+                     or mark.scene or mark.keep or mark.setup
+                     or mark.autofold))  # fmt: skip
 
 
 def _statement_lines(block, players, names) -> dict[int, str]:
@@ -428,7 +526,7 @@ def _blocks(text: str, players) -> list[_Marked]:
         mark, mark_line = None, 0
         for n in range(block.first_line, block.last_line + 1):
             found = parse_mark(lines[n - 1])
-            if found is None or found.scene or found.keep:
+            if found is None or found.scene or found.keep or found.autofold:
                 continue
             if n in own and _line_only(found):  # that player's pad's (Clip.lines)
                 continue
@@ -552,7 +650,7 @@ def _on_controller(text: str, players, fixed: dict) -> list[_Marked]:
     for item in _blocks(text, players):
         mark = item.mark
         if mark is not None and (
-            mark.skip or mark.skip_names or mark.region or mark.strip or mark.keep
+            mark.skip or mark.skip_names or mark.region or mark.strip or mark.keep or mark.setup
         ):
             continue
         block = item.block

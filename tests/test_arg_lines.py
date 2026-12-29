@@ -33,3 +33,15 @@ def test_the_statement_around_a_line():
     assert arg_lines.statement(lines, 2) == (2, 6)
     assert arg_lines.statement(lines, 1) == (1, 1)
     assert arg_lines.statement(lines, 8) == (8, 8)
+
+
+def test_fold_long_folds_only_a_long_line_of_one_statement():
+    long = "p1 >> pluck([0, 2, 4, 7], dur=1/2, amp=0.8, lpf=1500, room=0.4)"
+    folded = arg_lines.fold_long([long], 1, 40)
+    assert folded == (1, arg_lines.toggle(long)) and "\n" in folded[1]
+    assert arg_lines.fold_long([long], 1, 80) is None  # short enough
+    assert arg_lines.fold_long([long], 1, 0) is None  # no line length: off
+    spread = arg_lines.toggle(long).split("\n")
+    assert arg_lines.fold_long(spread, 1, 10) is None  # spread already
+    assert arg_lines.fold_long(["# " + "x" * 60], 1, 40) is None  # no call
+    assert arg_lines.fold_long([long], 2, 40) is None

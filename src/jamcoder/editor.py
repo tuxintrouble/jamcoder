@@ -22,6 +22,7 @@ from . import (
     collab,
     editing,
     indent,
+    launcher,
     note_complete,
     pattern_eval,
     snippets,
@@ -39,6 +40,7 @@ from .piano_edit import semitone
 from .popups import CompletionPopup, HelpPopup, NoteHeights, NoteMark
 from .theme import DARK, FONT_FAMILY, blend
 from .tkindex import at, offset, position
+from .track_colours import SCREEN
 from .visuals_view import Visuals
 
 HIGHLIGHT_DELAY_MS = 30  # bundle fast typing into one pass
@@ -150,6 +152,10 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
         self._marks_job: str | None = None  # the matching bracket and the same words, soon
         self._typed: tuple[int, float] | None = None  # kind of the last typed character, when
         self.ruler_column = 0  # the thin line after this many characters; 0: none
+        self.autofold = False  # the settings' say; the file's `# [autofold]` wins
+        self._line_seen: str | None = None  # the cursor's line as it came there (mark "seen")
+        self.setup_pending = False  # its `# [setup]` blocks wait for the engine (app_files)
+        self._folding = False
         self.block_colours: dict[int, str] = {}  # line -> #rrggbb: a thin line beside the code
         self.elsewhere: frozenset[int] = frozenset()  # lines whose player another line started
         self._origin = 6  # x of column 0 (the text's padx), less any sideways scroll
@@ -224,6 +230,8 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
 
         for tag in TAGS:
             self.text.tag_configure(tag, foreground=theme["syntax"][tag])
+        for tag, colour in self._mark_colours(theme).items():  # over the comment's colour
+            self.text.tag_configure(tag, foreground=colour)
         self.text.tag_configure("current_line", background=theme["current_line"])
         self.text.tag_configure("pending", background=theme["pending"])
         self.text.tag_configure("flash", background=theme["flash"])
@@ -360,6 +368,7 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
         self.document.backed_up = not dirty
         self.highlight_now()
         self.lint_now()
+        self._seen(None)  # a new text: no line was changed in it
         self._cursor_moved()
 
     @property
@@ -409,6 +418,76 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
         if colours != self.block_colours:
             self.block_colours = colours
             self._draw_gutter()
+
+    # --- autofold --------------------------------------------------------------------
+
+    def folds(self, line: int) -> bool:
+        """Whether long lines fold by themselves at `line`: the nearest
+        `# [autofold]` / `# [autofold off]` above it, else the settings."""
+        if self.plain or self.language.name != "renardo" or not self.ruler_column:
+            return False
+        said = launcher.autofold(self.get_text(), line)
+        return self.autofold if said is None else said
+
+    def _line_left(self) -> None:
+        """The cursor went to another line: the one it left folds if it was
+        changed there and is now longer than the line length."""
+        if self._folding:
+            return
+        seen = self._seen_line()
+        if seen is not None and seen == self._cursor()[0]:
+            return  # still on it: what it was when the cursor came stays the measure
+        if seen is not None and self._row(seen) != self._line_seen:
+            self.fold_line(seen)
+        self._seen(self._cursor()[0])  # after the fold: the cursor may have moved down
+
+    def _seen(self, line: int | None) -> None:
+        """Remember `line` as the cursor found it; a mark keeps its place
+        when lines come or go above it (typed elsewhere, a guest's edit)."""
+        if line is None:
+            self._line_seen = None
+            return
+        self.text.mark_set("seen", f"{line}.0")
+        self.text.mark_gravity("seen", "left")
+        self._line_seen = self._row(line)
+
+    def _seen_line(self) -> int | None:
+        if self._line_seen is None or "seen" not in self.text.mark_names():
+            return None
+        return int(self.text.index("seen").split(".")[0])
+
+    def fold_here(self) -> bool:
+        """Before a run: the cursor's line folds if it was changed and is too long."""
+        line = self._cursor()[0]
+        if self._seen_line() != line or self.text.tag_ranges("sel"):
+            return False
+        if self._row(line) == self._line_seen or not self.fold_line(line):
+            return False
+        self._seen(self._cursor()[0])
+        return True
+
+    def fold_line(self, line: int) -> bool:
+        """Line `line` folded as Ctrl+J would, if autofold is on and it is
+        too long (arg_lines.fold_long); one undo step, the cursor stays on
+        its text."""
+        if not self.folds(line):
+            return False
+        found = arg_lines.fold_long(self.get_text().split("\n"), line, self.ruler_column)
+        if found is None:
+            return False
+        self._folding = True
+        try:
+            self._replace(f"{line}.0", f"{line}.end", found[1])
+            if self._cursor()[0] == line:  # still on it (a run): to the statement's end
+                self.text.mark_set("insert", f"{line + found[1].count(chr(10))}.end")
+        finally:
+            self._folding = False
+        self.highlight_now()
+        self._draw_gutter()
+        return True
+
+    def _row(self, line: int) -> str:
+        return self.text.get(f"{line}.0", f"{line}.end")
 
     def set_ruler(self, column: int) -> None:
         self.ruler_column = column
@@ -624,12 +703,32 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
                 text.tag_remove(tag, "1.0", "end")
             self._draw_gutter()
             return
-        for line, tokens in self.highlighter.update(self.get_text().split("\n")):
+        lines = self.get_text().split("\n")
+        marks = self.language.name == "renardo"
+        for line, tokens in self.highlighter.update(lines):
             for tag in TAGS:
                 text.tag_remove(tag, f"{line}.0", f"{line}.end")
             for token in tokens:
                 text.tag_add(token.tag, at(line, token.start), at(line, token.end))
+            if marks:
+                self._colour_mark(line, lines[line - 1])
         self._draw_gutter()
+
+    @staticmethod
+    def _mark_colours(theme: dict) -> dict[str, str]:
+        """The tags of a mark's words: its keywords, and each colour's name in that colour."""
+        return {"mark_key": theme["syntax"]["keyword"]} | {
+            f"mark_{name}": colour for name, colour in SCREEN.items()
+        }
+
+    def _colour_mark(self, line: int, row: str) -> None:
+        """A launcher mark's words in what they mean (launcher.mark_parts):
+        keywords as such, a colour's name in its colour, labels as comment."""
+        text = self.text
+        for tag in self._mark_colours(DARK):
+            text.tag_remove(tag, f"{line}.0", f"{line}.end")
+        for start, end, kind in launcher.mark_parts(row):
+            text.tag_add(f"mark_{kind}", at(line, start), at(line, end))
 
     # --- gutter ---------------------------------------------------------------------
 
@@ -641,6 +740,7 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
             self._place_peers()
 
     def _cursor_moved(self) -> None:
+        self._line_left()
         self.text.tag_remove("current_line", "1.0", "end")
         self.text.tag_add("current_line", "insert linestart", "insert lineend+1c")
         self._draw_gutter()
@@ -1217,9 +1317,14 @@ class EditorTab(LivePart, SharedPart, ttk.Frame):
         new = arg_lines.toggle("\n".join(lines[first - 1 : last]))
         if new is None:
             return False
-        self._replace(f"{first}.0", f"{last}.end", new)
-        text.tag_remove("sel", "1.0", "end")
-        text.mark_set("insert", f"{first}.end")
+        self._folding = True
+        try:
+            self._replace(f"{first}.0", f"{last}.end", new)
+            text.tag_remove("sel", "1.0", "end")
+            text.mark_set("insert", f"{first}.end")
+        finally:
+            self._folding = False
+        self._seen(first)  # joined on purpose: autofold leaves it
         text.see("insert")
         return True
 

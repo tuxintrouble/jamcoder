@@ -191,6 +191,7 @@ def test_settings_values_are_cleaned():
         "note_heights": True,  # each note's height while a list is typed
         "note_result": "layer",  # what a pattern plays: over the notes typed (or behind the line)
         "ruler": 80,  # the line after 80 characters
+        "autofold": False,  # long lines stay as typed
         "block_colours": True,  # a line beside the code in the block's colour
         "line_numbers": True,
         "params_on_new_lines": True,  # the player view: a parameter a line

@@ -171,3 +171,16 @@ def toggle(text: str) -> str | None:
     inner = indent + INDENT
     body = "".join(f"{inner}{arg},\n" for arg in args)
     return f"{head}(\n{body}{indent}){tail}"
+
+
+def fold_long(lines: list[str], line: int, width: int) -> tuple[int, str] | None:
+    """Autofold: (line, its statement folded) when `line` is a statement of
+    one line longer than `width` characters whose call can spread its
+    arguments; None otherwise (already spread, no call, `width` 0: off)."""
+    if width <= 0 or not 1 <= line <= len(lines) or len(lines[line - 1]) <= width:
+        return None
+    found = statement(lines, line)
+    if found is None or found != (line, line):
+        return None
+    new = toggle(lines[line - 1])
+    return (line, new) if new is not None and "\n" in new else None

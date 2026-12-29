@@ -51,6 +51,7 @@ DEFAULTS = {
     "ui_size": 100,  # per cent
     "reopen_tabs": True,  # at the start, the files that were open at the end
     "ruler": 80,
+    "autofold": False,  # lines past the ruler fold their arguments (a file's `# [autofold]` wins)
     "block_colours": True,
     "line_numbers": True,
     "params_on_new_lines": True,
@@ -125,6 +126,7 @@ def cleaned(values: dict) -> dict:
             values["note_result"] if values.get("note_result") in NOTE_RESULTS else "layer"
         ),
         "ruler": ruler(values.get("ruler", 80)),
+        "autofold": bool(values.get("autofold", False)),
         "block_colours": bool(values.get("block_colours", True)),
         "line_numbers": bool(values.get("line_numbers", True)),
         "params_on_new_lines": bool(values.get("params_on_new_lines", True)),
@@ -739,6 +741,7 @@ class SettingsDialog(_Form):
         self.line_numbers = tk.BooleanVar(value=bool(current["line_numbers"]))
         column = ruler(current.get("ruler", 80))
         self.ruler = tk.StringVar(value=str(column) if column else "off")
+        self.autofold = tk.BooleanVar(value=bool(current.get("autofold", False)))
         self.params_lines = tk.BooleanVar(value=bool(current["params_on_new_lines"]))
         self.pv_order = tk.StringVar(value=ORDER_TEXT[current["pv_order"]])
         self.launcher_mode = tk.StringVar(value=PAD_TEXT[current["launcher_mode"]])
@@ -892,11 +895,16 @@ class SettingsDialog(_Form):
         )
         ttk.Label(aids, text="line length").pack(side="left", padx=(16, 6))
         self._combo(aids, self.ruler, RULER_CHOICES, 6).pack(side="left")
+        ttk.Checkbutton(aids, variable=self.autofold, text="fold longer lines").pack(
+            side="left", padx=(16, 0)
+        )
         self.row(
             "typing",
             aids,
             "( [ { \" ' come with their partner; each note's height while a list is typed;"
-            " a thin line after so many characters",
+            " a thin line after so many characters; a line past it gets its arguments one"
+            " a line when you leave it (Ctrl+J; # [autofold] / # [autofold off] in a file win from"
+            " their line down)",
         )
         self.row(
             "pattern result",
@@ -1350,6 +1358,7 @@ class SettingsDialog(_Form):
                 "block_colours": self.block_colours.get(),
                 "line_numbers": self.line_numbers.get(),
                 "ruler": ruler(self.ruler.get()),
+                "autofold": self.autofold.get(),
                 "params_on_new_lines": self.params_lines.get(),
                 "pv_order": next(k for k, v in ORDER_TEXT.items() if v == self.pv_order.get()),
                 "launcher_mode": next(

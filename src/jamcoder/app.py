@@ -397,6 +397,8 @@ class App(
             if good and payload.get("connected"):
                 self._mix_sent = None  # its strips: told anew
                 self.master_restore()  # a new runtime: the master's control again
+            if good:
+                self.run_setups()  # files opened before the engine was there
             if not good:
                 self.status_clock.set("")
                 self.status_piece.set("")
@@ -1519,6 +1521,7 @@ class App(
         if tab.language.name == "supercollider":  # a .scd: the whole synth loads
             self.load_synth(tab)
             return
+        tab.fold_here()  # a long line just typed folds first (autofold)
         block: Block | None = finder(tab.get_text(), tab.cursor_line)
         if block is not None:
             self._run_block(tab, block, quantize)
@@ -2252,6 +2255,7 @@ class App(
             tab.note_heights = bool(self.settings.get("note_heights", True))
             tab.note_result = str(self.settings.get("note_result") or "layer")
             tab.set_ruler(ruler(self.settings.get("ruler", 80)))
+            tab.autofold = bool(self.settings.get("autofold", False))
             tab.set_gutter(numbers=bool(self.settings.get("line_numbers", True)))
         self.backend.configure(self.settings.get(self.backend.name) or {})
         if self._control_view_shown() and self._views_window_wanted() != self._views_in_window():

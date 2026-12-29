@@ -138,3 +138,64 @@ def test_the_picker_keeps_nothing_when_a_line_came_above(app):
     pump(app)
     assert app.tab.get_text() == "p2 >> blip([0])\n" + LINE
     assert "nothing kept" in app.status_msg.get()
+
+
+class Key:
+    """An arrow key's event as the picker's bindings see it."""
+
+    def __init__(self, widget):
+        self.widget = widget
+
+
+def test_right_opens_the_presets_each_is_heard_and_enter_keeps_one(app):
+    running(app, LINE)
+    app.try_synths()
+    picker = app.sound_picker
+    assert picker.value() == ("pluck", None)  # the line's own synth first
+    soft = app.backend.language.presets["pluck"]["soft"]
+    assert "pluck ▸" in picker.box.get(0)
+    picker._right(Key(picker.box))
+    pump(app)
+    labels = list(picker.box.get(0, "end"))
+    assert "pluck ▸" not in labels[0]
+    assert any(label.strip() == "pluck:soft" for label in labels)
+    assert picker.value() == ("pluck", None)  # opening plays nothing new
+    while picker.value() != ("pluck", "soft"):
+        picker.move(1)
+    pump(app, 0.3)  # heard where the list rests
+    heard = app.backend.executed[-1]
+    assert heard.startswith("p1 >> pluck([0, 2, 4], dur=1/2")
+    assert all(f"{key}=" in heard for key in soft)  # the preset's values
+    assert app.tab.get_text() == LINE  # the text stays until Enter
+    assert all(f"{key}=" in picker.code.get("1.0", "end") for key in soft)
+    shot(app, "sound_picker_presets", picker.window)
+    picker._left(Key(picker.box))  # ← closes them, back on their synth
+    pump(app)
+    assert picker.value() == ("pluck", None)
+    assert not any(label.strip() == "pluck:soft" for label in picker.box.get(0, "end"))
+    picker._right(Key(picker.box))
+    pump(app)
+    while picker.value() != ("pluck", "soft"):
+        picker.move(1)
+    picker.keep()
+    assert app.status_msg.get() == "p1: pluck:soft (this line)"  # before the run's "ok"
+    pump(app)
+    kept = app.tab.get_text()
+    assert kept.startswith("p1 >> pluck([0, 2, 4], dur=1/2")
+    assert all(f"{key}=" in kept for key in soft)
+    assert app.sound_picker is None
+    assert app.backend.executed[-1] == kept  # the player plays what the text says
+
+
+def test_a_search_for_a_presets_name_finds_it_with_its_synth(app):
+    running(app, LINE)
+    app.try_synths()
+    picker = app.sound_picker
+    picker.query.set("soft")
+    pump(app)
+    values = [value for _, value in picker.shown]
+    assert ("pluck", "soft") in values
+    assert values[values.index(("pluck", "soft")) - 1] == ("pluck", None)  # under its synth
+    picker.cancel()
+    pump(app)
+    assert app.backend.executed[-1] == LINE
